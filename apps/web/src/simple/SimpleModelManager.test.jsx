@@ -18,7 +18,7 @@ beforeEach(() => {
 
 // sc-15400: the Simple Model Manager row showed `needs ${mlx.minMemoryGb} GB` unconditionally. That
 // blanket integer OVER-states for a user who only installed a lighter tier — z_image declares 48 while
-// its measured q4 tier peaks at 19.42 GiB, and krea_realtime_14b declares 64 against a 27.90 GiB q4. The
+// its measured q4 tier peaks at 19.42 GiB, and a 14B video model declared 64 against a 27.90 GiB q4. The
 // advanced Models screen already dodges this by SUPPRESSING the badge for variant-matrix models
 // (`hasTierMatrix`); Simple has no per-tier panel to defer to, so it instead shows the number for the
 // tier actually in play.
@@ -45,9 +45,11 @@ beforeEach(() => {
 // Real catalog numbers from config/manifests/builtin.models.jsonc.
 const Z_IMAGE_Q4_BYTES = 20852069456; // 19.42 GiB — z_image's ONLY measured tier
 const LANE_MODEL_Q4_BYTES = 32749818036; // 30.50 GiB
-const KREA_RT_Q4_BYTES = 29957689344; // 27.90 GiB
-const KREA_RT_Q8_BYTES = 36980832256; // 34.44 GiB
-const KREA_RT_BF16_BYTES = 50154536960; // 46.71 GiB
+// A 14B video ladder (measured for the since-retired Krea Realtime 14B, SW-7541) kept as a
+// realistic multi-tier fixture.
+const VIDEO_14B_Q4_BYTES = 29957689344; // 27.90 GiB
+const VIDEO_14B_Q8_BYTES = 36980832256; // 34.44 GiB
+const VIDEO_14B_BF16_BYTES = 50154536960; // 46.71 GiB
 
 // REAL `footprint.diskSizeBytes` values, because sc-15400 round 4 made them LOAD-BEARING: an installed
 // tier with no measured peak is now filled from `variantFootprintBytes`, which reads exactly this field.
@@ -55,7 +57,39 @@ const KREA_RT_BF16_BYTES = 50154536960; // 46.71 GiB
 // unmeasured tier as a 14 GiB (transient-only) requirement — a fixture understating what ships, in the
 // one field the fill consumes.
 const Z_IMAGE_DISK = { q4: 5907321677, q8: 10996438540, bf16: 20538412852 };
-const KREA_RT_DISK = { q4: 20265258499, q8: 27290719452, bf16: 40463370856 };
+// The memory guidance the catalog route served for that 14B ladder (mlx lane measured; no candle
+// lane), inlined because the model it was measured on is no longer in the native catalog fixture.
+const VIDEO_14B_MLX_TIER = (minHostGb, measuredHostGb) => ({
+  minHostGb, installedHostGb: measuredHostGb, installedEstimated: false, floorGb: 64, measuredHostGb, resolutionMinHostGb: {},
+});
+const VIDEO_14B_CANDLE_TIER = { minHostGb: null, installedHostGb: null, installedEstimated: false, floorGb: null, measuredHostGb: null };
+const VIDEO_14B_GUIDANCE = {
+  mlx: {
+    suggestion: [
+      { tier: "bf16", minHostGb: 51.900058322482636 },
+      { tier: "q8", minHostGb: 38.26787100897895 },
+      { tier: "q4", minHostGb: 31.00030263264974 },
+    ],
+    tiers: {
+      q4: VIDEO_14B_MLX_TIER(31.00030263264974, 32),
+      q8: VIDEO_14B_MLX_TIER(38.26787100897895, 39),
+      bf16: VIDEO_14B_MLX_TIER(51.900058322482636, 52),
+    },
+    blanketGb: 64,
+    entryFloorGb: 64,
+    uncalibrated: false,
+    resolutionMinHostGb: {},
+  },
+  candle: {
+    suggestion: [{ tier: "bf16", minHostGb: null }, { tier: "q8", minHostGb: null }, { tier: "q4", minHostGb: null }],
+    tiers: { q4: VIDEO_14B_CANDLE_TIER, q8: VIDEO_14B_CANDLE_TIER, bf16: VIDEO_14B_CANDLE_TIER },
+    blanketGb: null,
+    entryFloorGb: null,
+    uncalibrated: false,
+    resolutionMinHostGb: {},
+  },
+};
+const VIDEO_14B_DISK = { q4: 20265258499, q8: 27290719452, bf16: 40463370856 };
 const LANE_MODEL_DISK = { q4: 21830326407, q8: 32753474289, bf16: 30651441376 };
 const FLUX_DEV_DISK = { q4: 9617334683, q8: 18010071290, bf16: 33746402173 };
 const SENSENOVA_DISK = { q4: 11824472971, q8: 19927870461, bf16: 35121691427 };
@@ -289,19 +323,20 @@ describe("SimpleModelManager memory label", () => {
   });
 
   it("budgets the CEILING over installed tiers when more than one is on disk", async () => {
-    // Krea's full measured ladder: q4 27.90 / q8 34.44 / bf16 46.71 GiB. With q4 AND bf16 installed the
+    // The full measured 14B ladder: q4 27.90 / q8 34.44 / bf16 46.71 GiB. With q4 AND bf16 installed the
     // row must quote the heaviest thing the user can actually run, not the lightest.
     const model = {
-      id: "krea_realtime_14b",
-      name: "Krea Realtime 14B",
+      id: "tiered_video_14b",
+      name: "Tiered Video 14B",
       type: "video",
       installState: "installed",
       mlx: { minMemoryGb: 64 },
+      memoryGuidance: VIDEO_14B_GUIDANCE,
       hasVariantMatrix: true,
       variants: [
-        variant("q4", "installed", KREA_RT_Q4_BYTES, KREA_RT_DISK.q4),
-        variant("q8", "missing", KREA_RT_Q8_BYTES, KREA_RT_DISK.q8),
-        variant("bf16", "installed", KREA_RT_BF16_BYTES, KREA_RT_DISK.bf16),
+        variant("q4", "installed", VIDEO_14B_Q4_BYTES, VIDEO_14B_DISK.q4),
+        variant("q8", "missing", VIDEO_14B_Q8_BYTES, VIDEO_14B_DISK.q8),
+        variant("bf16", "installed", VIDEO_14B_BF16_BYTES, VIDEO_14B_DISK.bf16),
       ],
     };
     await render(root, { models: [model] });
@@ -317,9 +352,9 @@ describe("SimpleModelManager memory label", () => {
           ...model,
           type: "image",
           variants: [
-            variant("q4", "installed", KREA_RT_Q4_BYTES, KREA_RT_DISK.q4),
-            variant("q8", "missing", KREA_RT_Q8_BYTES, KREA_RT_DISK.q8),
-            variant("bf16", "missing", KREA_RT_BF16_BYTES, KREA_RT_DISK.bf16),
+            variant("q4", "installed", VIDEO_14B_Q4_BYTES, VIDEO_14B_DISK.q4),
+            variant("q8", "missing", VIDEO_14B_Q8_BYTES, VIDEO_14B_DISK.q8),
+            variant("bf16", "missing", VIDEO_14B_BF16_BYTES, VIDEO_14B_DISK.bf16),
           ],
         },
       ],

@@ -699,7 +699,7 @@ describe("missingRequiredModels", () => {
 
 // THE CLASS GUARD, web half (sc-17159, GH #2074). `VIDEO_MODES` is a reachability gate, not a
 // display list: `videoModelUsable` requires a model to serve at least one mode IN THIS ARRAY, and
-// `VideoStudio.jsx` falls a recipe back to `text_to_video` for any mode it does not contain. So a
+// `VideoStudio.jsx` refuses to generate a replayed recipe whose mode it does not contain. So a
 // capability the shipped manifest advertises but this array omits makes the model unusable in the
 // Video Studio however completely the server is wired.
 //
@@ -718,7 +718,8 @@ describe("declared video capabilities are all offerable", () => {
   );
 
   it("reads a real video catalog, so the assertions below are not vacuous", () => {
-    expect(shipped.length).toBeGreaterThanOrEqual(12);
+    // Ten since Bernini, Krea Realtime and SVD were retired (SW-7541).
+    expect(shipped.length).toBeGreaterThanOrEqual(10);
     expect(shipped.flatMap((entry) => entry.capabilities ?? []).length).toBeGreaterThanOrEqual(30);
   });
 
@@ -940,10 +941,6 @@ describe("unified served-availability helpers", () => {
         supported: false,
         reason: { feature: "image_upscale (Real-ESRGAN)", detail: "torch path.", suggestedEpic: "sc-3489" },
       },
-      imageUpscaleAuraSr: {
-        supported: false,
-        reason: { feature: "image_upscale (AuraSR)", detail: "dropped on Mac.", suggestedEpic: "sc-3668" },
-      },
       imageUpscaleSeedvr2: { supported: true },
     },
     training: {
@@ -959,7 +956,6 @@ describe("unified served-availability helpers", () => {
     notAvailableLabel: "Not available on Mac (MLX only)",
     features: {
       imageUpscale: { supported: true },
-      imageUpscaleAuraSr: { supported: false },
       imageUpscaleSeedvr2: { supported: true },
       imageUpscaleIris: { supported: true },
     },
@@ -1065,10 +1061,7 @@ describe("unified served-availability helpers", () => {
   });
 
   it("gates upscale engines off platform-intrinsic capability flags independent of gating switches", () => {
-    expect(upscaleEngineBlocked(mlxGating, "aura-sr")).toBe(true);
     expect(upscaleEngineBlocked(mlxGating, "real-esrgan")).toBe(false);
-    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "aura-sr")).toBe(true);
-    expect(upscaleEngineBlocked(candleGating, "aura-sr")).toBe(true);
     expect(upscaleEngineBlocked(candleGating, "real-esrgan")).toBe(false);
 
     expect(upscaleEngineBlocked(mlxGating, "seedvr2")).toBe(false);

@@ -1,9 +1,9 @@
 // Upscale engines + their valid factors (sc-2433). Real-ESRGAN 2x/4x is the cross-platform default
 // (`ort`: CoreML on Mac / CUDA off-Mac, sc-3489 / sc-5499); SeedVR2 2x/4x is the one-step diffusion
 // upscaler (native MLX on Mac / candle off-Mac, epic 4811 / sc-5928 / sc-5160) and exposes a
-// detail/softness control (`softness: true`). `aura-sr` is kept here only so a stale saved selection
-// gracefully falls back — it is hidden on every platform (dropped, sc-3668 / sc-5499) via
-// `upscaleEngineBlocked`.
+// detail/softness control (`softness: true`). AuraSR is retired (SW-7541): a stale saved `aura-sr`
+// selection is no longer an entry here, so `isOfferedUpscaleEngine` reports it unavailable and the
+// studios keep it visible as an unavailable choice until the user picks a supported engine.
 //
 // `iris` (sc-25683) is the Iris-3B restoration transform. It is NOT sized by `factors`: it takes any
 // positive `scale` (default 4×; 1× restores without resizing) plus input sizing and colour fix, and
@@ -14,8 +14,14 @@ export const UPSCALE_ENGINES = [
   { key: "real-esrgan", label: "Real-ESRGAN", factors: [2, 4] },
   { key: "seedvr2", label: "SeedVR2", factors: [2, 4], softness: true },
   { key: "iris", label: "Iris restore", factors: [4], restoration: true },
-  { key: "aura-sr", label: "AuraSR", factors: [4] },
 ];
+
+// Whether an engine key names an upscaler SceneWorks still ships. A saved selection that fails this
+// (the retired `aura-sr`) is preserved as recorded — never swapped for another engine — and the
+// generation stays blocked until the user picks a supported engine.
+export function isOfferedUpscaleEngine(engineKey) {
+  return UPSCALE_ENGINES.some((entry) => entry.key === engineKey);
+}
 
 export function upscaleFactorsForEngine(engineKey) {
   const found = UPSCALE_ENGINES.find((entry) => entry.key === engineKey);

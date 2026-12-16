@@ -200,8 +200,6 @@ const VIDEO = {
     "advanced.sampler": everyModel,
     "advanced.scheduler": everyModel,
     "video.seed": everyModel,
-    // `showQualitySegment`: only the SVD adapter reads `quality`.
-    "video.quality": (model) => model.adapter === "svd_video",
     "advanced.quantTier": (model, env) => nativeTierLane(model, env) && downloadTiers(model) > 0,
     // `supportsPromptEnhancement && supportsTextEncoderSelection`; the API fills the options per machine.
     "advanced.textEncoderModel": onThisMachine(TEXT_ENCODER_TEXT),
@@ -221,8 +219,7 @@ const VIDEO = {
     "advanced.guidanceScale": videoGuidance,
     // `showClipStrength` (VideoStudio).
     "advanced.videoConditioningStrength": (model, env) =>
-      (["extend_clip", "video_bridge"].includes(env.mode) && !isMinimaxH3CatalogModel(model.id)) ||
-      (env.mode === "video_to_video" && model.adapter === "krea_realtime"),
+      ["extend_clip", "video_bridge"].includes(env.mode) && !isMinimaxH3CatalogModel(model.id),
     "advanced.bridgeRightVideoConditioningStrength": (model, env) => env.mode === "video_bridge" && !isMinimaxH3CatalogModel(model.id),
     // LTX-2.5 takes a negative prompt on its Dev transformer only, which the user can pick.
     "video.negativePrompt": (model) => ltx25(model) || model.video?.supportsNegativePrompt !== false,
@@ -237,7 +234,6 @@ const VIDEO = {
     "advanced.sampler": "SamplerSchedulerFields in the Sampling tab (VideoSamplingSettings.jsx)",
     "advanced.scheduler": "SamplerSchedulerFields in the Sampling tab (VideoSamplingSettings.jsx)",
     "video.seed": "SamplingSeedField in the Sampling tab (VideoSamplingSettings.jsx)",
-    "video.quality": "the quality segment in the Sampling tab (VideoSamplingSettings.jsx, `showQualitySegment`)",
   },
 };
 

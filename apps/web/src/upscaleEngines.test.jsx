@@ -8,6 +8,7 @@ import {
   availableUpscaleEngines,
   useUpscaleEngineFallback,
   DEFAULT_UPSCALE_ENGINE,
+  isOfferedUpscaleEngine,
 } from "./upscaleEngines.js";
 
 // sc-8853: the upscale table + gating hook are now single-sourced. These lock in
@@ -44,14 +45,15 @@ describe("UPSCALE_ENGINES table (canonical key shape)", () => {
     }
   });
 
-  it("exposes the known engines (Iris restoration joined in sc-25683)", () => {
-    expect(UPSCALE_ENGINES.map((e) => e.key)).toEqual(["real-esrgan", "seedvr2", "iris", "aura-sr"]);
+  it("exposes the known engines (Iris restoration joined in sc-25683; AuraSR retired in SW-7541)", () => {
+    expect(UPSCALE_ENGINES.map((e) => e.key)).toEqual(["real-esrgan", "seedvr2", "iris"]);
     expect(UPSCALE_ENGINES.find((e) => e.key === "iris").restoration).toBe(true);
   });
 
   it("resolves factors per engine key, defaulting to [2,4]", () => {
     expect(upscaleFactorsForEngine("real-esrgan")).toEqual([2, 4]);
-    expect(upscaleFactorsForEngine("aura-sr")).toEqual([4]);
+    // The retired engine has no table entry any more, so it resolves like any unknown key.
+    expect(upscaleFactorsForEngine("aura-sr")).toEqual([2, 4]);
     expect(upscaleFactorsForEngine("nonexistent")).toEqual([2, 4]);
   });
 
@@ -63,7 +65,7 @@ describe("UPSCALE_ENGINES table (canonical key shape)", () => {
 });
 
 describe("availableUpscaleEngines", () => {
-  it("drops aura-sr and seedvr2 when their capabilities are absent", () => {
+  it("drops seedvr2 when its capability is absent", () => {
     const caps = { features: {} };
     expect(availableUpscaleEngines(caps).map((e) => e.key)).toEqual(["real-esrgan"]);
   });
@@ -104,10 +106,10 @@ describe("useUpscaleEngineFallback", () => {
     const setUpscaleEngine = vi.fn();
     const setUpscaleFactor = vi.fn();
     renderHook({
-        macCapabilities: { features: {} }, // aura-sr gated out
-        upscaleEngine: "aura-sr",
+        macCapabilities: { features: {} }, // seedvr2 gated out
+        upscaleEngine: "seedvr2",
         setUpscaleEngine,
-        upscaleFactor: 4, // aura-sr's factor, not supported by real-esrgan? it is (2,4)
+        upscaleFactor: 4,
         setUpscaleFactor,
       });
     expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);
@@ -120,13 +122,31 @@ describe("useUpscaleEngineFallback", () => {
     const setUpscaleFactor = vi.fn();
     renderHook({
         macCapabilities: { features: {} },
-        upscaleEngine: "aura-sr",
+        upscaleEngine: "seedvr2",
         setUpscaleEngine,
         upscaleFactor: 3, // not in real-esrgan factors [2,4]
         setUpscaleFactor,
       });
     expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);
     expect(setUpscaleFactor).toHaveBeenCalledWith(2);
+  });
+
+  // SW-7541: a saved or replayed selection of the retired AuraSR engine keeps its recorded identity
+  // — the studio names it and blocks Generate — rather than silently running on Real-ESRGAN.
+  it("leaves a retired engine selection alone instead of swapping it", () => {
+    const setUpscaleEngine = vi.fn();
+    const setUpscaleFactor = vi.fn();
+    renderHook({
+        macCapabilities: { features: {} },
+        upscaleEngine: "aura-sr",
+        setUpscaleEngine,
+        upscaleFactor: 4,
+        setUpscaleFactor,
+      });
+    expect(setUpscaleEngine).not.toHaveBeenCalled();
+    expect(setUpscaleFactor).not.toHaveBeenCalled();
+    expect(isOfferedUpscaleEngine("aura-sr")).toBe(false);
+    expect(isOfferedUpscaleEngine("real-esrgan")).toBe(true);
   });
 
   it("snaps a restored Iris selection back only once the catalog shows it uninstalled", () => {

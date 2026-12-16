@@ -132,10 +132,6 @@ const VIDEO_MODE_GROUP = {
   "Reference → Video": "Create",
   Extend: "From video",
   Bridge: "From video",
-  "Video → Video": "From video",
-  "Reference + Video": "From video",
-  "Multi-Clip → Video": "From video",
-  "Clip + Ref Video": "From video",
   "Replace person": "People",
   "Animate character": "People",
 };
@@ -154,23 +150,23 @@ const selectMode = async (container, label) => {
   }
 };
 
-// sc-15398 — `quality` (fast/balanced/best) is read by exactly ONE adapter: `svd_steps` maps it to
-// 15/25/30 inference steps for `svd_video`. Every other video engine ignores the key, so the
-// control is gated on the adapter that honors it. This pair is what makes the gate meaningful:
-// asserting only the hidden case would pass just as well if the segment were deleted outright.
-describe("VideoStudio Quality segment adapter gate (sc-15398)", () => {
+// sc-15398 / SW-7541 — `quality` (fast/balanced/best) was read by exactly one adapter, SVD's
+// `svd_steps`. SVD is retired, so no shipped video engine reads the key and no model shows the
+// segment. A promptless (image-conditioned) model still submits with no authored prompt: that is a
+// catalog flag (`promptless`), not an SVD special case.
+describe("VideoStudio promptless models and the retired Quality segment", () => {
   let container;
   let root;
 
-  const SVD = {
-    id: "svd",
-    name: "Stable Video Diffusion",
+  const PROMPTLESS = {
+    id: "image_conditioned_video",
+    name: "Image-conditioned video",
     type: "video",
-    family: "svd",
-    adapter: "svd_video",
+    family: "test-video",
+    adapter: "test_video",
     capabilities: ["image_to_video"],
     promptless: true,
-    defaults: { duration: 4, fps: 7, resolution: "1024x576", quality: "balanced" },
+    defaults: { duration: 4, fps: 8, resolution: "1024x576" },
     limits: {},
     quantization: {},
     loraCompatibility: {},
@@ -199,27 +195,11 @@ describe("VideoStudio Quality segment adapter gate (sc-15398)", () => {
     await act(async () => {});
   }
 
-  it("shows Quality under Sampling for the SVD adapter, which honors it", async () => {
-    await render(baseContext({ videoModels: [SVD] }));
-    await openSettingsTab(container, "Sampling");
-
-    const segment = container.querySelector(".quality-segment");
-    expect(segment).toBeTruthy();
-    expect([...segment.querySelectorAll("button")].map((b) => b.textContent.trim())).toEqual([
-      "Draft",
-      "Balanced",
-      "Final",
-    ]);
-  });
-
-  it("submits image-only SVD with no authored prompt", async () => {
-    const manifestPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../config/manifests/builtin.models.jsonc");
-    const shippedSvd = JSON5.parse(readFileSync(manifestPath, "utf8")).models.find((entry) => entry.id === "svd");
-    expect(shippedSvd?.promptless).toBe(true);
+  it("submits a promptless image-conditioned model with no authored prompt", async () => {
     window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({
-      mode: "image_to_video", model: "svd", prompt: "", sourceAssetId: "still",
+      mode: "image_to_video", model: PROMPTLESS.id, prompt: "", sourceAssetId: "still",
     }));
-    const context = baseContext({ videoModels: [{ ...shippedSvd, installState: "installed", usable: true }], assets: [
+    const context = baseContext({ videoModels: [{ ...PROMPTLESS, installState: "installed", usable: true }], assets: [
       { id: "still", projectId: "project_1", type: "image", displayName: "Start frame", status: {} },
     ] });
     await render(context);
@@ -227,7 +207,7 @@ describe("VideoStudio Quality segment adapter gate (sc-15398)", () => {
     expect(renderClip.disabled).toBe(false);
     await click(renderClip);
     expect(context.createVideoJob).toHaveBeenCalledWith(expect.objectContaining({
-      model: "svd", mode: "image_to_video", prompt: "", sourceAssetId: "still",
+      model: PROMPTLESS.id, mode: "image_to_video", prompt: "", sourceAssetId: "still",
     }));
   });
 
@@ -239,13 +219,13 @@ describe("VideoStudio Quality segment adapter gate (sc-15398)", () => {
     expect(buttonWithText(container, "Render clip").disabled).toBe(true);
   });
 
-  it("hides Quality for an adapter that never reads the key", async () => {
-    await render(baseContext({ videoModels: [LTX] }));
+  it("shows no Quality segment, since no shipped engine reads the key", async () => {
+    await render(baseContext({ videoModels: [LTX, PROMPTLESS] }));
     await openSettingsTab(container, "Sampling");
 
     expect(container.querySelector(".quality-segment")).toBeNull();
-    // The Steps override — which beats `quality` even on SVD — is still there, so the run is not
-    // left without a way to trade speed for fidelity.
+    // The Steps override is still there, so the run is not left without a way to trade speed for
+    // fidelity.
     expect(
       [...container.querySelectorAll("label")].some((label) => label.textContent.trim().startsWith("Steps")),
     ).toBe(true);
@@ -565,25 +545,18 @@ describe("VideoStudio fit mode (sc-6139)", () => {
   });
 });
 
-describe("VideoStudio Bernini task modes", () => {
+describe("VideoStudio reference-driven mode (and the retired video-edit modes)", () => {
   let container;
   let root;
 
-  // Bernini exposes the full planner video surface (sc-4703). No `macSupport` here so
-  // the (gating-off) test env leaves the mode buttons enabled — `capabilities` gates submit.
-  const BERNINI = {
-    id: "bernini",
-    name: "Bernini",
+  // A reference-image video model with an extend lane. No `macSupport` here so the (gating-off)
+  // test env leaves the mode buttons enabled — `capabilities` gates submit.
+  const REFERENCE_MODEL = {
+    id: "reference_video_test",
+    name: "Reference video test",
     type: "video",
-    family: "bernini",
-    capabilities: [
-      "text_to_video",
-      "video_to_video",
-      "reference_to_video",
-      "reference_video_to_video",
-      "multi_video_to_video",
-      "ads2v",
-    ],
+    family: "test-video",
+    capabilities: ["text_to_video", "extend_clip", "reference_to_video"],
     defaults: { duration: 5, resolution: "848x480", fps: 16 },
     limits: { durations: [3, 4, 5], fps: [16], resolutions: ["848x480", "480x848"] },
     quantization: {},
@@ -592,8 +565,6 @@ describe("VideoStudio Bernini task modes", () => {
   };
 
   const clip = { id: "vid_src", type: "video", projectId: "project_1", displayName: "Source Clip" };
-  const clip2 = { id: "vid_src_2", type: "video", projectId: "project_1", displayName: "Source Clip Two" };
-  const refClip = { id: "vid_ref", type: "video", projectId: "project_1", displayName: "Reference Clip" };
   const refA = { id: "img_ref_a", type: "image", projectId: "project_1", displayName: "Reference A" };
   const refB = { id: "img_ref_b", type: "image", projectId: "project_1", displayName: "Reference B" };
 
@@ -625,40 +596,46 @@ describe("VideoStudio Bernini task modes", () => {
     [...(container.querySelector(".video-inputs")?.querySelectorAll(".asset-picker-label") ?? [])].map(
       (el) => el.textContent,
     );
+  const allModeTabLabels = async () => {
+    const labels = [];
+    for (const group of [...container.querySelectorAll(".video-mode-group")]) {
+      await click(group);
+      labels.push(...[...container.querySelectorAll('.studio-mode-tabs [role="tab"]')].map((tab) => tab.textContent.trim()));
+    }
+    return labels;
+  };
 
-  it("shows the right media slots for each mode", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip, refA, refB] });
+  // SW-7541: Video → Video, Reference + Video, Multi-Clip → Video and Clip + Ref Video were served
+  // only by the retired Bernini and Krea Realtime. They are no longer offered, even to a stale
+  // catalog record that still declares them.
+  it("offers none of the retired video-edit modes", async () => {
+    const stale = {
+      ...REFERENCE_MODEL,
+      capabilities: [...REFERENCE_MODEL.capabilities, "video_to_video", "reference_video_to_video", "multi_video_to_video", "ads2v"],
+    };
+    await render(baseContext({ videoModels: [stale] }));
+    const labels = await allModeTabLabels();
+    expect(labels).toEqual(expect.arrayContaining(["Text → Video", "Reference → Video", "Extend"]));
+    for (const retired of ["Video → Video", "Reference + Video", "Multi-Clip → Video", "Clip + Ref Video"]) {
+      expect(labels).not.toContain(retired);
+    }
+  });
+
+  it("shows the reference-image slot for Reference → Video", async () => {
+    const context = baseContext({ videoModels: [REFERENCE_MODEL], assets: [clip, refA, refB] });
     await render(context);
-
-    await selectMode(container, "Video → Video");
-    expect(pickerLabels()).toContain("Source clip");
-    expect(pickerLabels()).not.toContain("Reference images");
 
     await selectMode(container, "Reference → Video");
     expect(pickerLabels()).toContain("Reference images");
     expect(pickerLabels()).not.toContain("Source clip");
-
-    await selectMode(container, "Reference + Video");
-    expect(pickerLabels()).toEqual(expect.arrayContaining(["Source clip", "Reference images"]));
-
-    // mv2v: a single multi-clip picker, no single "Source clip" or reference images.
-    await selectMode(container, "Multi-Clip → Video");
-    expect(pickerLabels()).toContain("Source clips");
-    expect(pickerLabels()).not.toContain("Source clip");
-    expect(pickerLabels()).not.toContain("Reference images");
-
-    // ads2v: source clip + reference video + reference images.
-    await selectMode(container, "Clip + Ref Video");
-    expect(pickerLabels()).toEqual(
-      expect.arrayContaining(["Source clip", "Reference video", "Reference images"]),
-    );
+    expect(pickerLabels()).not.toContain("Reference video");
   });
 
   it("uses the Image Studio source flow for both clip and image pickers", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip, refA] });
+    const context = baseContext({ videoModels: [REFERENCE_MODEL], assets: [clip, refA] });
     await render(context);
 
-    await selectMode(container, "Video → Video");
+    await selectMode(container, "Extend");
     await click(buttonWithText(container, "Select clip"));
     let modal = document.querySelector(".media-source-modal");
     expect([...modal.querySelectorAll('[role="tab"]')].map((el) => el.textContent.trim())).toEqual([
@@ -681,7 +658,7 @@ describe("VideoStudio Bernini task modes", () => {
   });
 
   it("keeps Render disabled until the required reference image is selected", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip, refA, refB] });
+    const context = baseContext({ videoModels: [REFERENCE_MODEL], assets: [clip, refA, refB] });
     await render(context);
     await selectMode(container, "Reference → Video");
 
@@ -697,33 +674,23 @@ describe("VideoStudio Bernini task modes", () => {
     expect(buttonWithText(container, "Render clip").disabled).toBe(false);
   });
 
-  it("submits the source clip for video_to_video", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip], selectedAsset: clip });
-    await render(context);
-    await selectMode(container, "Video → Video");
-    await click(buttonWithText(container, "Render clip"));
-
-    expect(context.createVideoJob).toHaveBeenCalledTimes(1);
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload).toMatchObject({ mode: "video_to_video", sourceClipAssetId: "vid_src" });
-    expect(payload.referenceAssetIds).toEqual([]);
-  });
-
   // sc-17160: the audio-reference list is on every video job body, present-but-empty when the
   // user picked none, so a replay reader never has to tell "absent" from "empty" and the picker
   // (sc-17161) has a field to fill rather than a payload shape to invent.
   it("carries the audio-reference list on the submitted payload", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip], selectedAsset: clip });
+    const context = baseContext({ videoModels: [REFERENCE_MODEL] });
     await render(context);
-    await selectMode(container, "Video → Video");
     await click(buttonWithText(container, "Render clip"));
 
     const payload = context.createVideoJob.mock.calls[0][0];
+    expect(payload.mode).toBe("text_to_video");
     expect(payload.referenceAudioAssetIds).toEqual([]);
+    // The ads2v reference video slot is gone with the mode.
+    expect(payload).not.toHaveProperty("referenceClipAssetId");
   });
 
   it("submits all chosen reference images for reference_to_video", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [refA, refB] });
+    const context = baseContext({ videoModels: [REFERENCE_MODEL], assets: [refA, refB] });
     await render(context);
     await selectMode(container, "Reference → Video");
 
@@ -741,97 +708,6 @@ describe("VideoStudio Bernini task modes", () => {
     expect(payload.mode).toBe("reference_to_video");
     expect(payload.referenceAssetIds).toEqual(["img_ref_a", "img_ref_b"]);
     expect(payload.sourceClipAssetId).toBeNull();
-  });
-
-  it("submits both clip and references for reference_video_to_video", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip, refA], selectedAsset: clip });
-    await render(context);
-    await selectMode(container, "Reference + Video");
-
-    await click(buttonWithText(container, "Select images"));
-    const modal = document.querySelector(".asset-picker-modal");
-    const option = [...modal.querySelectorAll('[role="option"]')].find((el) => el.textContent.includes("Reference A"));
-    await click(option);
-    await click(buttonWithText(modal, "Use Selection"));
-    await click(buttonWithText(container, "Render clip"));
-
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload).toMatchObject({
-      mode: "reference_video_to_video",
-      sourceClipAssetId: "vid_src",
-    });
-    expect(payload.referenceAssetIds).toEqual(["img_ref_a"]);
-  });
-
-  it("requires at least two clips before submitting multi_video_to_video", async () => {
-    const context = baseContext({ videoModels: [BERNINI], assets: [clip, clip2], selectedAsset: clip });
-    await render(context);
-    await selectMode(container, "Multi-Clip → Video");
-
-    // One clip auto-selected from selectedAsset isn't enough — mv2v needs >=2.
-    expect(buttonWithText(container, "Render clip").disabled).toBe(true);
-
-    await click(buttonWithText(container, "Select clips"));
-    const modal = document.querySelector(".asset-picker-modal");
-    for (const name of ["Source Clip", "Source Clip Two"]) {
-      const option = [...modal.querySelectorAll('[role="option"]')].find((el) => el.textContent.includes(name));
-      await click(option);
-    }
-    await click(buttonWithText(modal, "Use Selection"));
-
-    expect(buttonWithText(container, "Render clip").disabled).toBe(false);
-    await click(buttonWithText(container, "Render clip"));
-
-    expect(context.createVideoJob).toHaveBeenCalledTimes(1);
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload.mode).toBe("multi_video_to_video");
-    expect(payload.sourceClipAssetIds).toEqual(["vid_src", "vid_src_2"]);
-    expect(payload.sourceClipAssetId).toBeNull();
-    expect(payload.referenceAssetIds).toEqual([]);
-  });
-
-  it("submits source clip, reference video, and references for ads2v", async () => {
-    const context = baseContext({
-      videoModels: [BERNINI],
-      assets: [clip, refClip, refA],
-      selectedAsset: clip,
-    });
-    await render(context);
-    await selectMode(container, "Clip + Ref Video");
-
-    // Source clip auto-selected; reference video + a reference image still required.
-    expect(buttonWithText(container, "Render clip").disabled).toBe(true);
-
-    // The source clip picker shows "Change" (auto-selected), so the first "Select clip"
-    // button in document order is the empty reference-video picker.
-    await click(buttonWithText(container, "Select clip"));
-    let modal = document.querySelector(".asset-picker-modal");
-    const refClipOption = [...modal.querySelectorAll('[role="option"]')].find((el) =>
-      el.textContent.includes("Reference Clip"),
-    );
-    await click(refClipOption);
-    await click(buttonWithText(modal, "Use Selection"));
-
-    // Pick a reference image.
-    await click(buttonWithText(container, "Select images"));
-    modal = document.querySelector(".asset-picker-modal");
-    const refImageOption = [...modal.querySelectorAll('[role="option"]')].find((el) =>
-      el.textContent.includes("Reference A"),
-    );
-    await click(refImageOption);
-    await click(buttonWithText(modal, "Use Selection"));
-
-    expect(buttonWithText(container, "Render clip").disabled).toBe(false);
-    await click(buttonWithText(container, "Render clip"));
-
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload).toMatchObject({
-      mode: "ads2v",
-      sourceClipAssetId: "vid_src",
-      referenceClipAssetId: "vid_ref",
-    });
-    expect(payload.referenceAssetIds).toEqual(["img_ref_a"]);
-    expect(payload.sourceClipAssetIds).toEqual([]);
   });
 
   it("disables an editing mode on a model that does not support it", async () => {
@@ -1149,11 +1025,7 @@ describe("VideoStudio Mac mode gating (sc-5716)", () => {
     "extend_clip",
     "video_bridge",
     "replace_person",
-    "video_to_video",
     "reference_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
     "animate_character",
   ];
 
@@ -1312,11 +1184,7 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
     "extend_clip",
     "video_bridge",
     "replace_person",
-    "video_to_video",
     "reference_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
     "animate_character",
   ];
 
@@ -1359,11 +1227,11 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
   // no off-Mac lane — `candleSupport.supported: false`, the case `candleAvailableModels` exists for
   // and which NOTHING imported before this.
   const VACE_FUN = model("wan_2_2_vace_fun_14b", "Wan 2.2 VACE-Fun 14B", ["replace_person"], []);
-  // Bernini keeps a served non-default mode on the board, so "the stranded tabs are gone" cannot be
-  // satisfied by a gate that simply disabled everything but the active tab.
-  const BERNINI = model("bernini", "Bernini", ["text_to_video", "video_to_video"], [
+  // A model that keeps a served non-default mode on the board, so "the stranded tabs are gone"
+  // cannot be satisfied by a gate that simply disabled everything but the active tab.
+  const ANIMATOR = model("animator_test", "Animator", ["text_to_video", "animate_character"], [
     "text_to_video",
-    "video_to_video",
+    "animate_character",
   ]);
 
   // Off-Mac: the platform-intrinsic switch the API derives from `!is_mac`. `macGatingActive` stays
@@ -1441,7 +1309,7 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
   it("does not offer an MLX-only mode tab off-Mac", async () => {
     await render(
       baseContext({
-        videoModels: [LTX23, BERNINI],
+        videoModels: [LTX23, ANIMATOR],
         assets: [clip],
         macCapabilities: OFF_MAC_CAPS,
       }),
@@ -1464,13 +1332,13 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
     }
     // The served modes are untouched, so the gate narrowed the tab list rather than the board.
     expect(reachable).toContain("Text → Video");
-    expect(reachable).toContain("Video → Video");
+    expect(reachable).toContain("Animate character");
   });
 
   it("does not list a model with no off-Mac lane at all in the picker", async () => {
     await render(
       baseContext({
-        videoModels: [BERNINI, VACE_FUN],
+        videoModels: [ANIMATOR, VACE_FUN],
         assets: [clip],
         macCapabilities: OFF_MAC_CAPS,
       }),
@@ -1530,7 +1398,7 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
   it("leaves every tab and model reachable when off-Mac gating is inert", async () => {
     await render(
       baseContext({
-        videoModels: [LTX23, BERNINI, VACE_FUN],
+        videoModels: [LTX23, ANIMATOR, VACE_FUN],
         assets: [clip],
         macCapabilities: INERT_CAPS,
       }),
@@ -1540,7 +1408,7 @@ describe("VideoStudio off-Mac mode gating (sc-19570)", () => {
     // leg the assertions above would be satisfied by a screen that hid these unconditionally — on a
     // Mac, where every one of them renders.
     const reachable = await reachableModeTabs();
-    for (const label of [...STRANDED_TABS, "Text → Video", "Video → Video"]) {
+    for (const label of [...STRANDED_TABS, "Text → Video", "Animate character"]) {
       expect(reachable, `${label} must stay reachable when gating is inert`).toContain(label);
     }
     await selectMode(container, "Replace person");
@@ -1563,11 +1431,11 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
   };
 
   const tieredVideoModel = (installed, quantization = {}) => ({
-    id: "bernini",
-    name: "Bernini",
+    id: "tiered_video",
+    name: "Tiered Video",
     type: "video",
-    family: "bernini",
-    adapter: "bernini",
+    family: "test-video",
+    adapter: "test_video",
     capabilities: ["text_to_video"],
     defaults: { duration: 5, resolution: "832x480", fps: 16 },
     limits: { durations: [5], fps: [16], resolutions: ["832x480"] },
@@ -1657,8 +1525,8 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     );
 
     // Quant tier is an everyday Model & output knob, not a Sampling one (sc-15374) — that tab is
-    // open by default, so nothing needs opening. Quality is not in that panel, and on a Bernini
-    // (non-SVD) adapter it is not under Sampling either (sc-15398) — nothing reads the key there.
+    // open by default, so nothing needs opening. Quality is not in that panel, and it is not under
+    // Sampling either (sc-15398, SW-7541) — no shipped video engine reads the key.
     expect(container.querySelector('.studio-settings-panel[data-panel="model"] label.quant-tier-picker')).toBeTruthy();
     expect(container.querySelector('.studio-settings-panel[data-panel="model"] .quality-segment')).toBeNull();
     await openSettingsTab(container, "Sampling");
@@ -1867,14 +1735,14 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
   });
 
   it("keeps replay blocked when capability refresh removes its model and reapplies it on return", async () => {
-    const bernini = tieredVideoModel(["q4", "q8"]);
+    const tiered = tieredVideoModel(["q4", "q8"]);
     const fallback = {
       ...tieredVideoModel(["q4"]),
       id: "fallback_video",
       name: "Fallback Video",
     };
     const createVideoJob = vi.fn();
-    const studioLaunch = tierReplay("bernini", 8, "refresh-removes-bernini-q8");
+    const studioLaunch = tierReplay("tiered_video", 8, "refresh-removes-tiered-q8");
     const contextFor = (videoModels) =>
       baseContext({
         videoModels,
@@ -1882,7 +1750,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
         macCapabilities: MAC_CAPS,
         studioLaunch,
     });
-    await render(contextFor([bernini, fallback]));
+    await render(contextFor([tiered, fallback]));
     expect(tierPicker().value).toBe("q8");
 
     // The capability response and a native form submit can land in the same turn. The stale target
@@ -1906,7 +1774,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
         expect(tierPicker().value).toBe("q4");
       });
     });
-    expect(container.textContent).toContain("requires Bernini at Q8");
+    expect(container.textContent).toContain("requires Tiered Video at Q8");
     expect(container.textContent).toContain("not available on the current backend");
     expect(buttonWithText(container, "Render clip").disabled).toBe(true);
     await act(async () => {
@@ -1918,26 +1786,26 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
 
     // No retirement occurred. When the authoritative catalog returns, the exact target and tier
     // return too; replay does not silently become a new Fallback Video Q4 generation.
-    await render(contextFor([bernini, fallback]));
-    expect(container.querySelector(".settings-field-model select").value).toBe("bernini");
+    await render(contextFor([tiered, fallback]));
+    expect(container.querySelector(".settings-field-model select").value).toBe("tiered_video");
     expect(tierPicker().value).toBe("q8");
     expect(buttonWithText(container, "Render clip").disabled).toBe(false);
     await click(buttonWithText(container, "Render clip"));
     expect(createVideoJob.mock.calls[0][0]).toMatchObject({
-      model: "bernini",
+      model: "tiered_video",
       advanced: { mlxQuantize: 8 },
     });
   });
 
   it("withholds catalog-removal recovery until fallback model state and its shared tier align", async () => {
-    const bernini = tieredVideoModel(["q8"]);
+    const tiered = tieredVideoModel(["q8"]);
     const fallback = {
       ...tieredVideoModel(["q8"]),
       id: "fallback_video",
       name: "Fallback Video",
     };
     const createVideoJob = vi.fn();
-    const studioLaunch = tierReplay("bernini", 8, "shared-q8-catalog-removal");
+    const studioLaunch = tierReplay("tiered_video", 8, "shared-q8-catalog-removal");
     const contextFor = (videoModels) =>
       baseContext({
         videoModels,
@@ -1945,7 +1813,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
         macCapabilities: MAC_CAPS,
         studioLaunch,
       });
-    await render(contextFor([bernini, fallback]));
+    await render(contextFor([tiered, fallback]));
     expect(tierPicker().value).toBe("q8");
 
     flushSync(() => {
@@ -1957,7 +1825,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     });
 
     // The derived catalog model and tier happen to look ready, but payload `model` state still
-    // names removed Bernini until the passive snap. No recovery action may retire replay here.
+    // names removed Tiered Video until the passive snap. No recovery action may retire replay here.
     expect(
       [...container.querySelectorAll("button")].some((button) =>
         button.textContent.includes("Start new generation with Fallback Video"),
@@ -1985,7 +1853,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
   });
 
   it("blocks a mode fallback until an explicit action starts a new exact-tier generation", async () => {
-    const bernini = tieredVideoModel(["q4", "q8"]);
+    const tiered = tieredVideoModel(["q4", "q8"]);
     const imageVideo = {
       ...tieredVideoModel(["q4"]),
       id: "image_video",
@@ -2003,10 +1871,10 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
       displayName: "Source Image",
     };
     const createVideoJob = vi.fn();
-    const replay = tierReplay("bernini", 8, "mode-fallback-bernini-q8");
+    const replay = tierReplay("tiered_video", 8, "mode-fallback-tiered-q8");
     replay.recipe.normalizedSettings = { sourceAssetId: source.id };
     const context = baseContext({
-      videoModels: [bernini, imageVideo],
+      videoModels: [tiered, imageVideo],
       assets: [source],
       createVideoJob,
       macCapabilities: MAC_CAPS,
@@ -2017,7 +1885,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     await selectMode(container, "Image → Video");
     expect(container.querySelector(".settings-field-model select").value).toBe("image_video");
     expect(tierPicker().value).toBe("q4");
-    expect(container.textContent).toContain("requires Bernini at Q8");
+    expect(container.textContent).toContain("requires Tiered Video at Q8");
     expect(container.textContent).toContain("Image Video is active for the current mode");
     const renderButton = buttonWithText(container, "Render clip");
     expect(renderButton.disabled).toBe(true);
@@ -2034,7 +1902,7 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     );
     expect(startNew).toBeTruthy();
     await click(startNew);
-    expect(container.textContent).not.toContain("requires Bernini at Q8");
+    expect(container.textContent).not.toContain("requires Tiered Video at Q8");
     expect(renderButton.disabled).toBe(false);
     await click(renderButton);
     expect(createVideoJob.mock.calls[0][0]).toMatchObject({
@@ -2167,18 +2035,18 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
   }
 
   it("refuses any recorded native tier that is unavailable for its active model", async () => {
-    const bernini = tieredVideoModel(["q4"]);
+    const tiered = tieredVideoModel(["q4"]);
     const context = baseContext({
-      videoModels: [bernini],
+      videoModels: [tiered],
       macCapabilities: MAC_CAPS,
-      studioLaunch: tierReplay("bernini", 8, "bernini-missing-q8"),
+      studioLaunch: tierReplay("tiered_video", 8, "tiered-missing-q8"),
     });
     await render(context);
 
     expect(tierPicker().value).toBe("q4");
     expect(buttonWithText(container, "Render clip").disabled).toBe(true);
     expect(container.textContent).toContain("recorded at Q8");
-    expect(container.textContent).toContain("not installed and available for Bernini on MLX");
+    expect(container.textContent).toContain("not installed and available for Tiered Video on MLX");
     expect(context.createVideoJob).not.toHaveBeenCalled();
   });
 
@@ -3119,134 +2987,44 @@ describe("VideoStudio runtime text-encoder selector (sc-13800)", () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-// Krea Realtime 14B — the Video Studio surface (sc-8445, epic 8431 S12).
-//
-// The catalog entry (sc-8444) drives most of this screen generically, so these tests exist to
-// PIN that the generic path actually lands the model's real numbers, and to guard the one place
-// the generic path is not enough: the `video_to_video` clip-strength knob.
-//
-// Krea's three capabilities split three ways on `advanced.videoConditioningStrength`:
-//   * text_to_video  — no conditioning media, no strength.
-//   * image_to_video — the reference still only warms the AR KV cache; the engine reads the image
-//                      and never `strength` (`krea_realtime_conditioning` emits `strength: None`).
-//                      A documented NO-OP, so the control must stay hidden there.
-//   * video_to_video — the source clip drives a strength-controlled AR init, so the worker DOES
-//                      read the key (default 1.0). Before this story the control rendered only for
-//                      extend_clip/video_bridge, so the knob was unreachable and every Krea v2v ran
-//                      at 1.0 whatever the user wanted.
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
+// CFG-free video axes (sc-8445): a model's manifest `video` block can declare the guidance and
+// negative-prompt axes absent, and the studio then neither shows nor sends them.
+describe("VideoStudio CFG-free video axes (sc-8445)", () => {
   let container;
   let root;
 
-  const ALL_VIDEO_MODES = [
-    "image_to_video",
-    "text_to_video",
-    "first_last_frame",
-    "extend_clip",
-    "video_bridge",
-    "replace_person",
-    "video_to_video",
-    "reference_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
-    "animate_character",
-  ];
-
-  const KREA_CAPABILITIES = ["text_to_video", "image_to_video", "video_to_video"];
-
-  // Transcribed from `config/manifests/builtin.models.jsonc`. The first test below holds every
-  // field of this fixture to the SHIPPED entry, so the behavioural tests cannot pass against a
-  // fixture that has drifted away from what a user's catalog actually serves.
-  const KREA = {
-    id: "krea_realtime_14b",
-    name: "Krea Realtime 14B",
+  // A CFG-free engine declares BOTH axes absent in its manifest `video` block. Every model that
+  // declares no `video` block at all keeps them (absent means TRUE — see the supportsGuidance
+  // derivation). Synthetic fixtures: the rule is driven off the manifest block, not an id check.
+  const CFG_FREE = {
+    id: "cfg_free_video",
+    name: "CFG-free video",
     type: "video",
-    family: "krea-realtime",
-    adapter: "krea_realtime",
-    capabilities: KREA_CAPABILITIES,
-    // Krea Realtime is CFG-free, so it declares BOTH axes absent (sc-8445). Every other video model
-    // declares no `video` block at all, and absent means TRUE — see the supportsGuidance derivation.
+    family: "test-video",
+    adapter: "test_video",
+    capabilities: ["text_to_video"],
     video: { supportsGuidance: false, supportsNegativePrompt: false, supportsSchedulerShift: false },
-    defaults: {
-      duration: 4,
-      fps: 24,
-      resolution: "832x480",
-      quality: "balanced",
-      steps: 6,
-      sampler: "default",
-      scheduler: "default",
-    },
-    limits: {
-      durations: [2, 3, 4, 5],
-      recommendedMaxDuration: 5,
-      hardMaxDuration: 5,
-      fps: [24],
-      requiresDimensionsMultipleOf: 16,
-      resolutions: ["832x480", "480x832", "1280x720", "720x1280"],
-      samplers: ["default"],
-      schedulers: ["default"],
-    },
+    defaults: { duration: 4, resolution: "832x480", fps: 24 },
+    limits: { durations: [2, 3, 4, 5], fps: [24], resolutions: ["832x480", "480x832"] },
     quantization: {},
-    loraCompatibility: { sizeClass: "14b", imageConditionedBackbone: false, families: ["krea-realtime"], types: ["style", "motion", "character", "enhance"] },
+    loraCompatibility: {},
     ui: {},
-    macSupport: {
-      supported: true,
-      features: {
-        videoModes: Object.fromEntries(
-          ALL_VIDEO_MODES.map((value) => [value, KREA_CAPABILITIES.includes(value)]),
-        ),
-      },
-    },
   };
-
-  // Bernini also serves `video_to_video`, but its worker route never reads
-  // `videoConditioningStrength` — the discriminator that proves the new control is gated on the
-  // ENGINE and not merely on the mode.
-  const BERNINI_V2V = {
-    id: "bernini",
-    name: "Bernini",
+  // Declares no `video` block, and is not a Wan A14B engine: Wan ships the Lightning package, which
+  // defaults ON and suppresses guidance itself, so it would prove nothing about the `video` gate.
+  const GUIDED = {
+    id: "guided_video",
+    name: "Guided video",
     type: "video",
-    family: "bernini",
-    adapter: "bernini",
-    capabilities: ["text_to_video", "video_to_video"],
+    family: "test-video",
+    adapter: "test_video",
+    capabilities: ["text_to_video"],
     defaults: { duration: 5, resolution: "848x480", fps: 16 },
     limits: { durations: [3, 4, 5], fps: [16], resolutions: ["848x480", "480x848"] },
     quantization: {},
     loraCompatibility: {},
     ui: {},
   };
-
-  // The Wan A14B engine that DOES carry the Lightning toggle — the discriminator for "Krea has no
-  // lightning LoRA", so the assertion cannot pass just because the toggle never renders anywhere.
-  const WAN_A14B = {
-    id: "wan_2_2_t2v_14b",
-    name: "Wan 2.2 T2V A14B",
-    type: "video",
-    family: "wan-video",
-    adapter: "wan_video",
-    capabilities: ["text_to_video"],
-    video: { supportsLightning: true },
-    downloads: [],
-    defaults: { duration: 5, resolution: "832x480", fps: 16 },
-    limits: { durations: [3, 4, 5], fps: [16], resolutions: ["832x480"] },
-    quantization: {},
-    loraCompatibility: {},
-    ui: {},
-  };
-
-  const MAC_CAPS = {
-    macGatingActive: true,
-    platform: "darwin",
-    notAvailableLabel: "Not available on Mac (MLX only)",
-    features: {},
-    training: { supportedKernels: [], lokrOnWanSupported: false },
-  };
-
-  const still = { id: "img_still", type: "image", projectId: "project_1", displayName: "Opening Still" };
-  const clip = { id: "vid_src", type: "video", projectId: "project_1", displayName: "Source Clip" };
 
   beforeEach(() => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -3270,266 +3048,19 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     await act(async () => {});
   }
 
-  const modeButton = (label) => modeTab(container, label);
   const labelStartingWith = (text) =>
     [...container.querySelectorAll("label")].find((el) => el.textContent.trim().startsWith(text));
   const selectLabelled = (text) => labelStartingWith(text)?.querySelector("select");
-  const optionValues = (select) => [...select.options].map((option) => option.value);
-  const clipStrengthInput = () => labelStartingWith("Clip strength")?.querySelector("input");
-  // Guidance, negative prompt, steps and clip strength live in the Sampling tab. A second click on
-  // the open tab closes it, so open only when it is not already the open one.
+  // Guidance, negative prompt and steps live in the Sampling tab. A second click on the open tab
+  // closes it, so open only when it is not already the open one.
   const openSampling = () => openSettingsTab(container, "Sampling");
 
-  it("keeps the fixture identical to the shipped krea_realtime_14b manifest entry", () => {
-    const manifestPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../../../../config/manifests/builtin.models.jsonc",
-    );
-    const manifest = JSON5.parse(readFileSync(manifestPath, "utf8"));
-    const models = Array.isArray(manifest) ? manifest : manifest.models;
-    const shipped = models.find((entry) => entry.id === "krea_realtime_14b");
-
-    expect(shipped, "krea_realtime_14b must be in builtin.models.jsonc").toBeTruthy();
-    expect(shipped.adapter).toBe(KREA.adapter);
-    expect(shipped.family).toBe(KREA.family);
-    expect(shipped.type).toBe("video");
-    expect(shipped.capabilities).toEqual(KREA.capabilities);
-    expect(shipped.defaults).toEqual(KREA.defaults);
-    expect(shipped.limits).toEqual(KREA.limits);
-    expect(shipped.video).toEqual(KREA.video);
-    // sc-15017: the LoRA tests below ride this block, so hold it to the shipped entry too —
-    // otherwise they could pass against a fixture that had drifted away from the real catalog.
-    expect(shipped.loraCompatibility).toEqual(KREA.loraCompatibility);
-  });
-
-  // sc-15017 — Wan-family LoRA selection for Krea Realtime. No bespoke krea control: this is the
-  // generic `generationStudio` picker, and the only thing that lights it up is family
-  // compatibility. Krea declares its OWN `krea-realtime` family, so a Wan LoRA is offered only
-  // because `loraMatchesModel` mirrors the backend's one-directional extra-compatible registry.
-  describe("Wan-family LoRA selection", () => {
-    const ORIGAMI = {
-      id: "origami_wan",
-      name: "Origami Wan Style",
-      family: "wan-video",
-      scope: "global",
-      installState: "installed",
-    };
-    const KREA_NATIVE_LORA = {
-      id: "krea_native",
-      name: "Krea Native Style",
-      family: "krea-realtime",
-      scope: "global",
-      installState: "installed",
-    };
-    const loraPicker = () => container.querySelector(".lora-picker");
-    const openPicker = async () => {
-      await openSettingsTab(container, "LoRAs");
-      const add = loraPicker().querySelector(".lora-add");
-      await act(async () => add.click());
-    };
-
-    it("offers a Wan-family LoRA when Krea Realtime is the selected model", async () => {
-      await render(
-        baseContext({
-          videoModels: [KREA],
-          macCapabilities: MAC_CAPS,
-          loras: [ORIGAMI, KREA_NATIVE_LORA],
-        }),
-      );
-      await openPicker();
-      expect(loraPicker().textContent).toContain("Origami Wan Style");
-      // Its own family is still offered — the extra is additive, not a swap.
-      expect(loraPicker().textContent).toContain("Krea Native Style");
-    });
-
-    it("does NOT offer a Krea-Realtime LoRA on a Wan model (the registry is one-directional)", async () => {
-      await render(
-        baseContext({
-          videoModels: [{ ...WAN_A14B, loraCompatibility: { families: ["wan-video"] } }],
-          macCapabilities: MAC_CAPS,
-          loras: [ORIGAMI, KREA_NATIVE_LORA],
-        }),
-      );
-      await openPicker();
-      // The control: the Wan model DOES offer its own family, so the absence below is the
-      // direction of the relation and not an empty / broken picker.
-      expect(loraPicker().textContent).toContain("Origami Wan Style");
-      expect(loraPicker().textContent).not.toContain("Krea Native Style");
-    });
-  });
-
-  it("offers Krea Realtime in the picker with exactly its three capability tabs enabled", async () => {
-    await render(baseContext({ videoModels: [KREA], macCapabilities: MAC_CAPS }));
-
-    const picker = selectLabelled("Model");
-    expect(optionValues(picker)).toEqual(["krea_realtime_14b"]);
-    expect(picker.value).toBe("krea_realtime_14b");
-
-    // Mode tabs are gated at the MODE level under Mac gating, so a tab is enabled exactly when
-    // some available model serves it. With Krea the only model, that is exactly its capabilities.
-    // A tab is reachable through its group switch; a group with no served mode is disabled.
-    const enabled = [];
-    for (const value of ALL_VIDEO_MODES) {
-      const label = {
-        text_to_video: "Text → Video",
-        image_to_video: "Image → Video",
-        first_last_frame: "First → Last",
-        extend_clip: "Extend",
-        video_bridge: "Bridge",
-        replace_person: "Replace person",
-        video_to_video: "Video → Video",
-        reference_to_video: "Reference → Video",
-        reference_video_to_video: "Reference + Video",
-        multi_video_to_video: "Multi-Clip → Video",
-        ads2v: "Clip + Ref Video",
-        animate_character: "Animate character",
-      }[value];
-      const group = modeGroupButton(container, VIDEO_MODE_GROUP[label]);
-      if (group.disabled) continue;
-      if (group.getAttribute("aria-pressed") !== "true") await click(group);
-      if (!modeButton(label).disabled) enabled.push(value);
-    }
-    expect(enabled.sort()).toEqual([...KREA_CAPABILITIES].sort());
-  });
-
-  it("surfaces the manifest's own duration / fps / resolution / steps, not the screen's fallbacks", async () => {
-    await render(baseContext({ videoModels: [KREA], macCapabilities: MAC_CAPS }));
-
-    // Duration, frame rate and resolution are under Model & output (open by default).
-    const durations = selectLabelled("Duration");
-    // `limits.durations[0]` is 2 and the DEFAULT is 4 — asserting the selected value is 4 is
-    // therefore a real discriminator, not the "first entry is the default" tautology.
-    expect(optionValues(durations)).toEqual(["2", "3", "4", "5"]);
-    expect(durations.value).toBe("4");
-    expect(durations.value).not.toBe(String(KREA.limits.durations[0]));
-    // The screen falls back to [4, 6, 8, 10] when a model declares no durations; Krea's lattice
-    // shares none of its endpoints, so a broken wiring shows up here rather than passing silently.
-    expect(optionValues(durations)).not.toEqual(["4", "6", "8", "10"]);
-
-    const fps = selectLabelled("Frames");
-    // The screen's fallback fps menu is [24, 25, 30] and Krea's is the single 24 — same trap:
-    // the VALUE 24 alone would pass under the fallback, the one-entry MENU would not.
-    expect(optionValues(fps)).toEqual(["24"]);
-    expect(fps.value).toBe("24");
-
-    const resolutions = selectLabelled("Resolution");
-    expect(optionValues(resolutions)).toEqual(["832x480", "480x832", "1280x720", "720x1280"]);
-    expect(resolutions.value).toBe("832x480");
-
-    // The Sampling steps control reflects the model's own few-step recipe as its placeholder.
-    await openSampling();
-    const steps = labelStartingWith("Steps").querySelector("input");
-    expect(steps.placeholder).toBe("6");
-    expect(steps.disabled).toBe(false);
-  });
-
-  it("shows no Lightning toggle for Krea while still showing it for a Wan A14B engine", async () => {
-    await render(baseContext({ videoModels: [KREA], macCapabilities: MAC_CAPS }));
-    await openSampling();
-    expect(container.textContent).not.toContain("Lightning");
-
-    // Same screen, same disclosure, a model that DOES carry the toggle — so the assertion above
-    // cannot be passing merely because the control was removed or renamed.
-    await render(baseContext({ videoModels: [WAN_A14B] }));
-    await openSampling();
-    expect(container.textContent).toContain("Lightning");
-  });
-
-  it("offers the clip strength for Krea video_to_video and sends it", async () => {
-    const context = baseContext({
-      videoModels: [KREA],
-      macCapabilities: MAC_CAPS,
-      assets: [clip],
-      selectedAsset: clip,
-    });
-    await render(context);
-    await selectMode(container, "Video → Video");
-    await openSampling();
-
-    const strength = clipStrengthInput();
-    expect(strength, "Krea v2v must expose the clip strength the worker reads").toBeTruthy();
-    await act(async () => setInput(strength, "0.65"));
-    await click(buttonWithText(container, "Render clip"));
-
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload).toMatchObject({ mode: "video_to_video", model: "krea_realtime_14b", sourceClipAssetId: "vid_src" });
-    expect(payload.advanced.videoConditioningStrength).toBe(0.65);
-  });
-
-  it("hides the clip strength on a v2v model whose worker route ignores it", async () => {
-    const context = baseContext({ videoModels: [BERNINI_V2V], assets: [clip], selectedAsset: clip });
-    await render(context);
-    await selectMode(container, "Video → Video");
-    await openSampling();
-
-    // Same mode, different engine: Bernini's v2v never reads `videoConditioningStrength`, so the
-    // control must not appear — the gate is the adapter, not the tab.
-    expect(clipStrengthInput()).toBeFalsy();
-
-    await click(buttonWithText(container, "Render clip"));
-    expect(context.createVideoJob.mock.calls[0][0].advanced.videoConditioningStrength).toBeUndefined();
-  });
-
-  it("hides the clip strength for Krea image_to_video, whose strength is a documented no-op", async () => {
-    const context = baseContext({
-      videoModels: [KREA],
-      macCapabilities: MAC_CAPS,
-      assets: [still],
-      selectedAsset: still,
-    });
-    await render(context);
-    await selectMode(container, "Image → Video");
-    await openSampling();
-
-    // The i2v reference still only warms the AR KV cache — the engine reads the image and never
-    // `strength`. Offering the knob here would be a control that silently does nothing.
-    expect(clipStrengthInput()).toBeFalsy();
-
-    await click(buttonWithText(container, "Render clip"));
-    const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload).toMatchObject({ mode: "image_to_video", model: "krea_realtime_14b", sourceAssetId: "img_still" });
-    expect(payload.advanced.videoConditioningStrength).toBeUndefined();
-  });
-
-  // acceptance item 1's install-state half. `videoModels` is what App.jsx has ALREADY filtered
-  // through `generationModelsForType` (installState complete), so a krea that is still `missing`
-  // reaches this screen as an empty picker list plus a catalog entry to offer — exactly the shape
-  // reproduced here. Without this the only evidence for the krea-specific gate was a browser
-  // session nobody can re-run.
-  it("gates the studio and offers Krea for download when it is not installed", async () => {
-    const missingKrea = { ...KREA, installState: "missing", downloadSizeLabel: "18.9 GB" };
-    const context = baseContext({
-      videoModels: [],
-      models: [missingKrea],
-      macCapabilities: MAC_CAPS,
-    });
-    await render(context);
-
-    const gate = container.querySelector(".model-availability-gate");
-    expect(gate, "an empty video picker must render the availability gate").toBeTruthy();
-    expect(gate.textContent).toContain("Video Studio needs a video model");
-    // The studio body is replaced, not merely annotated.
-    expect(container.querySelector(".video-mode-picker")).toBeFalsy();
-
-    // Krea is offered specifically — `videoModelUsable` accepts it (video type, Mac-supported,
-    // serves >=1 mode), so the gate names it rather than falling back to "nothing supports this".
-    const offers = [...gate.querySelectorAll(".model-availability-offer")].map((el) => el.textContent);
-    expect(offers.length).toBe(1);
-    expect(offers[0]).toContain("Krea Realtime 14B");
-    expect(offers[0]).toContain("18.9 GB");
-  });
-
-  // sc-8445 major: Krea is CFG-free — `generate_krea_realtime` sets `negative_prompt: None` and
-  // never forwards a guidance scale — so offering either control would be a knob that silently does
-  // nothing. Driven off the manifest `video` block, not an id check.
-  //
   // ⚠️ The payload half is asserted after the values have actually been SET on another model and
   // carried across the model switch. Both fields persist in studio state (and restore from a
-  // recipe), so a user who sets guidance on Bernini and switches to Krea really does arrive here
-  // with a non-empty override — which is the leak the gate has to plug. Asserting on a freshly
-  // mounted Krea would assert the empty default and pass against no implementation at all.
+  // recipe), so a user who sets guidance on one model and switches to a CFG-free one really does
+  // arrive here with a non-empty override — which is the leak the gate has to plug.
   it("hides Guidance and Negative prompt for a CFG-free engine and sends neither", async () => {
-    const context = baseContext({ videoModels: [BERNINI_V2V, KREA] });
+    const context = baseContext({ videoModels: [GUIDED, CFG_FREE] });
     await render(context);
     await openSampling();
 
@@ -3544,7 +3075,7 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
 
     // Switch to the CFG-free engine (the model picker is under Model & output). Both controls go away…
     await openSettingsTab(container, "Model");
-    await act(async () => setSelect(selectLabelled("Model"), "krea_realtime_14b"));
+    await act(async () => setSelect(selectLabelled("Model"), CFG_FREE.id));
     await openSampling();
     expect(labelStartingWith("Guidance")).toBeFalsy();
     expect(labelStartingWith("Negative prompt")).toBeFalsy();
@@ -3552,21 +3083,16 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     // …and neither retained value reaches the worker.
     await click(buttonWithText(container, "Render clip"));
     const payload = context.createVideoJob.mock.calls[0][0];
-    expect(payload.model).toBe("krea_realtime_14b");
+    expect(payload.model).toBe(CFG_FREE.id);
     expect(payload.negativePrompt).toBe("");
     expect(payload.advanced.guidanceScale).toBeUndefined();
   });
 
   // The other half of the same rule, and the reason `!== false` rather than `=== true`: a video
-  // model that declares NO `video` block keeps both controls, so this change is behaviour-neutral
-  // for Wan / LTX / SCAIL-2 / Bernini. Without this leg the test above would also pass against an
-  // implementation that hid the pair for every model.
-  //
-  // Bernini rather than the Wan A14B fixture on purpose: Wan ships the Lightning package,
-  // and Lightning defaults ON and suppresses guidance itself — so it
-  // would have proved nothing about the new `video` gate.
+  // model that declares NO `video` block keeps both controls. Without this leg the test above would
+  // also pass against an implementation that hid the pair for every model.
   it("keeps Guidance and Negative prompt for a model that declares no video axes", async () => {
-    const context = baseContext({ videoModels: [BERNINI_V2V] });
+    const context = baseContext({ videoModels: [GUIDED] });
     await render(context);
     await openSampling();
 
@@ -3587,61 +3113,30 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     expect(payload.advanced.guidanceScale).toBe(6.5);
   });
 
-  // SVD is the OTHER video engine with no guidance / negative axis: `generate_svd`
-  // (video_jobs/svd.rs) hard-sets `negative_prompt: None` and `guidance: None` because it drives
-  // its own frame-wise CFG ramp. `promptless` already hid its prompt field; these two controls
-  // stayed visible and permanently dead until sc-8445. Same `video` block, no new machinery.
-  const SVD = {
-    id: "svd",
-    name: "Stable Video Diffusion",
-    type: "video",
-    family: "svd",
-    adapter: "svd_video",
-    capabilities: ["image_to_video"],
-    promptless: true,
-    video: { supportsGuidance: false, supportsNegativePrompt: false, supportsSchedulerShift: false },
-    defaults: { duration: 4, resolution: "1024x576", fps: 7 },
-    limits: {},
-    quantization: {},
-    loraCompatibility: {},
-    ui: {},
-  };
-
-  it("hides both axes for SVD too, and the manifest says so", async () => {
+  // The polarity claim the manifest/schema comments make is checked against the real population
+  // rather than trusted: exactly these entries declare the block, every other video model declares
+  // nothing and therefore keeps both controls.
+  //
+  // Both MiniMax-H3 partitions joined in sc-17158: the sc-17242 spike enumerated the reference
+  // pipeline's complete 19-parameter input surface and neither `guidance_scale` nor
+  // `negative_prompt` is on it. LTX-2.5 declares both absent for its default distilled surface;
+  // Video Studio reopens only negative conditioning when dev is explicitly selected. LTX-2.3 and
+  // 10Eros joined in SW-7506. Krea Realtime and SVD declared it too until they were retired
+  // (SW-7541). A block that declares only another fact (Wan A14B's `supportsLightning`) keeps both
+  // axes.
+  it("matches the shipped manifest's CFG-free population", () => {
     const manifestPath = resolve(
       dirname(fileURLToPath(import.meta.url)),
       "../../../../config/manifests/builtin.models.jsonc",
     );
     const manifest = JSON5.parse(readFileSync(manifestPath, "utf8"));
     const models = Array.isArray(manifest) ? manifest : manifest.models;
-
-    // The fixture is honest about the shipped entry…
-    const shippedSvd = models.find((entry) => entry.id === "svd");
-    expect(shippedSvd?.video).toEqual(SVD.video);
-
-    // …and the polarity claim the manifest/schema comments make is checked against the real
-    // population rather than trusted: exactly these entries declare the block, every other video
-    // model declares nothing and therefore keeps both controls.
-    //
-    // Both MiniMax-H3 partitions joined in sc-17158: the sc-17242 spike enumerated the reference
-    // pipeline's complete 19-parameter input surface and neither `guidance_scale` nor
-    // `negative_prompt` is on it, so the axes genuinely do not exist. The non-declaring count is
-    // deliberately asserted separately. LTX-2.5 declares both absent for its default distilled
-    // surface; Video Studio reopens only negative conditioning when dev is explicitly selected.
-    // LTX-2.3 and 10Eros joined in SW-7506: their distilled engines declare neither axis.
-    // A block that declares only another fact (Wan A14B's `supportsLightning`) keeps both axes.
     const videoEntries = models.filter((entry) => entry.type === "video");
     const declaring = videoEntries
       .filter((entry) => entry.video && ("supportsGuidance" in entry.video || "supportsNegativePrompt" in entry.video))
       .map((entry) => entry.id).sort();
-    expect(declaring).toEqual(["krea_realtime_14b", "ltx_2_3", "ltx_2_3_eros", "ltx_2_5", "minimax_h3", "minimax_h3_ref", "svd"]);
-    expect(videoEntries.length - declaring.length).toBe(6);
-
-    const context = baseContext({ videoModels: [SVD] });
-    await render(context);
-    await openSampling();
-    expect(labelStartingWith("Guidance")).toBeFalsy();
-    expect(labelStartingWith("Negative prompt")).toBeFalsy();
+    expect(declaring).toEqual(["ltx_2_3", "ltx_2_3_eros", "ltx_2_5", "minimax_h3", "minimax_h3_ref"]);
+    expect(videoEntries.length - declaring.length).toBe(5);
   });
 
   // SW-7506: LTX-2.3 and 10Eros run distilled engines that declare no guidance axis and no
@@ -3695,11 +3190,11 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     }
   });
 
-  // ⚠️ Regression guard for a bug this PR introduced. `PresetStackPreview` is captioned
-  // "Prompt sent" and exists so the user sees exactly what will be generated. Once submit started
-  // sending `negativePrompt: ""` for a CFG-free engine, the preview's `Negative:` line became a
-  // claim about something that is NOT sent. General presets are filtered on `kind === "general"`
-  // alone, so a preset carrying `defaults.negativePrompt` reaches Krea.
+  // ⚠️ Regression guard. `PresetStackPreview` is captioned "Prompt sent" and exists so the user
+  // sees exactly what will be generated. Once submit started sending `negativePrompt: ""` for a
+  // CFG-free engine, the preview's `Negative:` line became a claim about something that is NOT
+  // sent. General presets are filtered on `kind === "general"` alone, so a preset carrying
+  // `defaults.negativePrompt` reaches a CFG-free engine.
   it("drops the stack preview's Negative line on a CFG-free engine but keeps it otherwise", async () => {
     const stackPreset = {
       id: "film_look",
@@ -3708,7 +3203,7 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
       prompt: { suffix: "Kodak Portra 400" },
       defaults: { negativePrompt: "blurry, low quality" },
     };
-    const context = baseContext({ videoModels: [BERNINI_V2V, KREA], presets: [stackPreset] });
+    const context = baseContext({ videoModels: [GUIDED, CFG_FREE], presets: [stackPreset] });
     await render(context);
 
     // The general stack and its preview are under Style & look.
@@ -3719,7 +3214,7 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     expect(chip, "the general preset must be offered").toBeTruthy();
     await click(chip);
 
-    // Bernini takes a negative prompt, so the preview states it AND the run sends it.
+    // The guided model takes a negative prompt, so the preview states it AND the run sends it.
     let preview = container.querySelector(".preset-stack-preview");
     expect(preview.textContent).toContain("Kodak Portra 400");
     expect(preview.textContent).toContain("Negative: blurry, low quality");
@@ -3729,7 +3224,7 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     // Same stack, CFG-free engine: the composed PROMPT is still shown (it is still sent), but the
     // Negative line is gone — because the payload no longer carries it.
     await openSettingsTab(container, "Model");
-    await act(async () => setSelect(selectLabelled("Model"), "krea_realtime_14b"));
+    await act(async () => setSelect(selectLabelled("Model"), CFG_FREE.id));
     await openSettingsTab(container, "Style");
     preview = container.querySelector(".preset-stack-preview");
     expect(preview.textContent).toContain("Kodak Portra 400");
@@ -3737,40 +3232,8 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
 
     await click(buttonWithText(container, "Render clip"));
     const payload = context.createVideoJob.mock.calls[1][0];
-    expect(payload.model).toBe("krea_realtime_14b");
+    expect(payload.model).toBe(CFG_FREE.id);
     expect(payload.negativePrompt).toBe("");
-  });
-
-  it("submits Krea in each of its three advertised modes", async () => {
-    const context = baseContext({
-      videoModels: [KREA],
-      macCapabilities: MAC_CAPS,
-      assets: [still, clip],
-    });
-    await render(context);
-
-    // text_to_video — the default tab, no conditioning media.
-    await click(buttonWithText(container, "Render clip"));
-
-    await selectMode(container, "Image → Video");
-    await click(buttonWithText(container, "Select image"));
-    let modal = document.querySelector(".asset-picker-modal");
-    await click([...modal.querySelectorAll('[role="option"]')].find((el) => el.textContent.includes("Opening Still")));
-    await click(buttonWithText(modal, "Use Selection"));
-    await click(buttonWithText(container, "Render clip"));
-
-    await selectMode(container, "Video → Video");
-    await click(buttonWithText(container, "Select clip"));
-    modal = document.querySelector(".asset-picker-modal");
-    await click([...modal.querySelectorAll('[role="option"]')].find((el) => el.textContent.includes("Source Clip")));
-    await click(buttonWithText(modal, "Use Selection"));
-    await click(buttonWithText(container, "Render clip"));
-
-    const modes = context.createVideoJob.mock.calls.map(([payload]) => payload.mode);
-    expect(modes).toEqual(["text_to_video", "image_to_video", "video_to_video"]);
-    for (const [payload] of context.createVideoJob.mock.calls) {
-      expect(payload.model).toBe("krea_realtime_14b");
-    }
   });
 });
 

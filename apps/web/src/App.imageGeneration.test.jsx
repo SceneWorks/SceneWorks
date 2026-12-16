@@ -1256,12 +1256,66 @@ describe("SceneWorks app shell", () => {
       }),
     );
 
-    // AuraSR is dropped as an offered engine (sc-3668 / sc-5499) and SeedVR2 needs its platform
-    // capability flag, so under the default capabilities the picker offers only Real-ESRGAN — there
-    // is no `aura-sr` option to select.
+    // AuraSR is retired (SW-7541) and SeedVR2 needs its platform capability flag, so under the
+    // default capabilities the picker offers only Real-ESRGAN — there is no `aura-sr` option.
     expect([...field(container, "Engine").querySelectorAll("option")].map((option) => option.value)).toEqual([
       "real-esrgan",
     ]);
+  });
+
+  // SW-7541: a saved AuraSR upscale selection is not swapped for Real-ESRGAN behind the user's back.
+  // The picker names the retired engine, Generate refuses, and an explicit pick releases it.
+  it("keeps a saved retired AuraSR upscale engine until the user picks a supported one", async () => {
+    window.localStorage.setItem(
+      "sceneworks-studio-image-project-1",
+      JSON.stringify({ upscaleEnabled: true, upscaleEngine: "aura-sr", upscaleFactor: 4 }),
+    );
+    const createImageJob = vi.fn();
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withImageStudioContext({
+          activeProject: { id: "project-1", name: "Noir" },
+          assets: [],
+          characters: [],
+          createImageJob,
+          deleteAsset: () => {},
+          gpuOptions: ["auto"],
+          imageModels: [{ id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" }],
+          latestAssets: [],
+          loras: [],
+          onPreview: () => {},
+          purgeAsset: () => {},
+          presets: [],
+          requestedGpu: "auto",
+          selectedAsset: null,
+          setRequestedGpu: () => {},
+          updateAssetStatus: () => {},
+        }),
+      );
+    });
+    await settle();
+
+    await openSettingsTab("Upscale & finish");
+    const engine = field(container, "Engine");
+    expect(engine.value).toBe("aura-sr");
+    const retired = [...engine.querySelectorAll("option")].find((option) => option.value === "aura-sr");
+    expect(retired.disabled).toBe(true);
+    expect(retired.textContent).toBe("Unavailable engine: aura-sr");
+    // The retired engine is never offered as a choice — only shown as the recorded selection.
+    expect([...engine.querySelectorAll("option")].filter((option) => !option.disabled).map((option) => option.value)).toEqual([
+      "real-esrgan",
+    ]);
+    expect(container.textContent).toContain("This saved upscale engine is no longer supported");
+    const generate = () => [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
+    expect(generate().disabled).toBe(true);
+
+    await changeField(field(container, "Engine"), "real-esrgan");
+    expect(generate().disabled).toBe(false);
+    await act(async () => generate().click());
+    expect(createImageJob).toHaveBeenCalledWith(
+      expect.objectContaining({ upscale: { enabled: true, factor: 4, engine: "real-esrgan" } }),
+    );
   });
 
   it("submits a Kolors character job with the approved reference and IP-Adapter scale", async () => {

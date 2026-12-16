@@ -60,11 +60,11 @@ export function GenerationRail({ gen, header, contextActions = [], onGenerate, g
       </div>
 
       <div className="ve-rail-body">
-        {/* Model + quality */}
+        {/* Model */}
         <div className="ve-section">
           <div className="ve-section-hd">
             <Icon.Model size={14} />
-            Model &amp; quality
+            Model
           </div>
           <label className="ve-field">
             <span className="ve-field-label">Video model</span>
@@ -78,22 +78,6 @@ export function GenerationRail({ gen, header, contextActions = [], onGenerate, g
             </select>
             <StudioUpdateNotice item={gen.selectedModel} onUpdate={gen.createModelDownloadJob} />
           </label>
-          {gen.showQualitySegment ? (
-            <div className="ve-seg" role="radiogroup" aria-label="Quality">
-              {gen.qualityChoices.map(([value, label]) => (
-                <button
-                  aria-checked={gen.quality === value}
-                  className={`ve-seg-btn${gen.quality === value ? " active" : ""}`}
-                  key={value}
-                  onClick={() => gen.setQuality(value)}
-                  role="radio"
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </div>
 
         {/* Preset */}
