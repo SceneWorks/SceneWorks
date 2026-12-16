@@ -470,6 +470,7 @@ pub(super) fn additional_cuda_host_bytes(
 mod tests {
     use super::*;
     use crate::generation_lane::staging::{shared_stager, AttemptOutputStager};
+    use crate::generation_lane::video_adapter::attach_staged_video_paths;
     use crate::video_jobs::wan::{take_video_request, VideoGenInput};
     use crate::video_jobs::{AudioTrack, RgbFrame};
     use gen_core::h3_continuity::{H3CarryBuffers, H3CarryGeometry, H3CarrySampling};
@@ -625,13 +626,24 @@ mod tests {
             "worker-h3",
             "final-h3",
         ));
+        let media = "assets/videos/genset/test.mp4";
+        let (staged_media_rel, staged_media_abs) =
+            stager.lock().unwrap().prepare_staged_target(media).unwrap();
+        std::fs::write(&staged_media_abs, b"test video").unwrap();
+        std::fs::write(
+            staged_media_abs.with_extension("poster.jpg"),
+            b"test poster",
+        )
+        .unwrap();
         let staged = captured.stage(&stager, "asset-h3").await.unwrap();
-        let mut fact = json!({
-            STAGED_COMPANIONS_KEY: [
-                {"stagedPath":"staged-poster", "targetPath":"poster"}
-            ]
-        });
+        let mut fact = json!({"assetId": "asset-h3", "mediaPath": media});
+        attach_staged_video_paths(&mut fact, media, staged_media_rel, &staged_media_abs).unwrap();
         staged.attach(&mut fact).unwrap();
+        stager
+            .lock()
+            .unwrap()
+            .verify_and_hash_manifest(std::slice::from_ref(&fact))
+            .unwrap();
         assert_eq!(fact[H3_CONTINUITY_SETTINGS_KEY], settings);
         let mut attachment: H3ContinuityAttachment =
             serde_json::from_value(fact[H3_CONTINUITY_ATTACHMENT_KEY].clone()).unwrap();
@@ -652,7 +664,16 @@ mod tests {
         verify_attachment(&reopened, &attachment).unwrap();
         attachment.tail_frames = 39;
         assert!(verify_attachment(&reopened, &attachment).is_err());
+        let continuation = H3CarryInput {
+            state: reopened,
+            overlap_frames: 39,
+            regenerate_frames: 17,
+            audio_hold_frames: 19,
+        };
+        let join = plan_join(&continuation, H3Checkpoint::Base, 192, 24).unwrap();
+        assert_eq!(join.net_added_frames, 153);
         drop(stager);
         assert!(!staged.exists());
+        assert!(!staged_media_abs.exists());
     }
 }
