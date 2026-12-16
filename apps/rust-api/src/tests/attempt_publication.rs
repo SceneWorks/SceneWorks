@@ -2813,6 +2813,7 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
         .unwrap();
     bind_inserted_test_job(&state, &job.id, test_route());
     let caps = [
+        "video_generate",
         "gpu",
         if cfg!(target_os = "macos") {
             "mlx"
