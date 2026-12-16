@@ -227,6 +227,15 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   } else if (replayMossEdit) {
     // Missing identities stay visible and block submission; never drop a slot or use the output.
     values.referenceAssetIds = recordedReferenceIds ?? [];
+  } else if (nextMode === "edit_image" && !recordedReferenceIds?.some(Boolean) &&
+      (launchRequest.sourceAssetId || settings.sourceAssetId)) {
+    // A one-image edit records its image as `sourceAssetId` beside an EMPTY reference list. A
+    // multi-reference model (MiniMax-H3-Image, FLUX.2-dev) edits from the reference list, not the
+    // single source picker, so replaying that empty list left its picker blank even though the
+    // viewer knew the original. The edit's source — the viewer's lineage source, else the one the
+    // recipe recorded — is its one reference. Never the edited output itself, and never a raw
+    // list the normalized empty one overrides.
+    values.referenceAssetIds = [launchRequest.sourceAssetId || settings.sourceAssetId];
   } else if (recordedReferenceIds) {
     values.referenceAssetIds = recordedReferenceIds.filter(Boolean);
   }

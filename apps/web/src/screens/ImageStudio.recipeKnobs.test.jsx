@@ -1339,6 +1339,25 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       expect(context.createImageJob).not.toHaveBeenCalled();
     });
   }
+  // A one-image edit on a multi-reference model (every MiniMax-H3-Image edit) records its image as
+  // `sourceAssetId` beside an EMPTY reference list. "Use this recipe" from the viewer must put that
+  // source in the reference picker — the viewer's lineage source first, else the recorded one.
+  for (const [label, launchExtra] of [["the viewer's lineage source", { assetId: "edited", sourceAssetId: "original" }], ["the recorded source", { assetId: "edited" }]]) {
+    it(`prefills a multi-reference edit's picker from ${label} when the recorded list is empty`, async () => {
+      const multi = { ...FLUX2_DEV, ui: { multiReference: true } };
+      const original = { id: "original", type: "image", projectId: "project_1", file: { path: "original.png" } };
+      const edited = { ...original, id: "edited", file: { path: "edited.png" } };
+      seedOpenDisclosures({ mode: "edit_image", model: multi.id, referenceAssetIds: ["stale"] });
+      const recipe = { ...everyKnobRecipe(), mode: "edit_image", model: multi.id,
+        normalizedSettings: { sourceAssetId: "original", referenceAssetIds: [] } };
+      const context = baseContext({ imageModels: [multi], assets: [original, edited], studioLaunch: launch(recipe, launchExtra) });
+      await render(context);
+      expect(persistedStudioSettings().referenceAssetIds).toEqual(["original"]);
+      await click(buttonByText("Generate"));
+      expect(context.createImageJob).toHaveBeenCalledOnce();
+      expect(context.createImageJob.mock.calls[0][0].referenceAssetIds).toEqual(["original"]);
+    });
+  }
   it("falls back to raw ordered references only when the normalized list is absent", async () => {
     const multi = { ...FLUX2_DEV, ui: { multiReference: true } };
     const refs = ["second", "first"].map(id => ({ id, type: "image", projectId: "project_1", file: { path: `${id}.png` } }));
