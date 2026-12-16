@@ -702,7 +702,7 @@ pub(super) fn mochi_preflight_with_replay_pin(
 /// Text-to-video only, true CFG (not distilled, so negative prompt + guidance are real), frames snap
 /// to `6k+1`, and the tier dir carries the quant. Progress/heartbeat bridging, cooperative cancel, the
 /// forward-progress stall watchdog and the completion metrics all come from the shared
-/// [`generate_video`] funnel — the same one Wan/LTX/SVD use — so Mochi inherits the "no background
+/// [`generate_video`] funnel — the same one Wan/LTX use — so Mochi inherits the "no background
 /// heartbeat during a job, the progress callback IS the keepalive" contract without re-implementing it.
 ///
 /// Deliberately thin: every pre-load decision lives in [`mochi_precheck`] (before the download) or

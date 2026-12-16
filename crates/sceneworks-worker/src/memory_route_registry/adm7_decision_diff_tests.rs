@@ -191,7 +191,7 @@ fn sga_supports_strategy(
             // Request-scoped Candle 3-stage image providers (e.g. Chroma, Ideogram 4, SD3.5, Anima,
             // Kolors, Sana) execute prompt_encode -> denoise -> decode phase staging without exposing
             // an OffloadPolicy::Sequential knob, so SGA reports staged_residency_availability =
-            // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, Bernini with
+            // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, or a route with
             // conditioning_encode) declare StagedResidency unsupported and must not match here.
             let candle_request_scoped = backend == MemoryBackend::Candle
                 && route.memory.has_memory_behavior

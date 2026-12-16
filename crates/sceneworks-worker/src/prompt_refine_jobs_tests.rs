@@ -966,7 +966,7 @@ fn minimax_h3_selects_a_tailored_system_prompt_per_family_partition() {
 
     // Control: another video model, the SAME guide text, keeps the generic rules and never sees
     // the tailored asset. An absent/blank id is the same generic path.
-    for other in [Some("ltx_2_3"), Some("bernini"), Some("  "), None] {
+    for other in [Some("ltx_2_3"), Some("wan_2_2"), Some("  "), None] {
         let system = build_rewrite_system_prompt(Some(&guide), Some("video"), other);
         assert!(
             !system.contains("H3 field block"),

@@ -14,7 +14,7 @@ pub(crate) use runtime_cuda::{
 };
 
 #[cfg(test)]
-pub(crate) use runtime_cuda::{vae_tiling, BACKEND, PLATFORM};
+pub(crate) use runtime_cuda::{BACKEND, PLATFORM};
 
 pub(crate) use gen_core::Image as MediaImage;
 pub(crate) use runtime_cuda::conservative_video_decode_memory_profile;

@@ -364,7 +364,6 @@ mod pid_tests {
         assert_eq!(pid_backbone_for("instantid_realvisxl"), Some("sdxl"));
         // No PiD backbone → silently ignored (SenseNova is autoregressive, no VAE latent).
         assert_eq!(pid_backbone_for("sensenova_u1_8b"), None);
-        assert_eq!(pid_backbone_for("bernini_image"), None);
     }
 
     #[test]

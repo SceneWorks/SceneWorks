@@ -33,10 +33,6 @@ fn pose_unsupported_message(model: &str, backend_label: &str, backend_key: &str)
         wired_pose_families(backend_key).join(", ")
     )
 }
-#[cfg(target_os = "macos")]
-use super::bernini::generate_bernini_image_stream;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::generate_candle_bernini_image_stream;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::candle::generate_candle_stream;
 use super::checkpoint_plan::generate_checkpoint_plan_stream;
@@ -444,20 +440,6 @@ pub(super) async fn execute_mlx_image_route(
                 )
                 .await?;
             }
-            ImageRoute::Bernini => {
-                // Bernini still-image companion (sc-5424): t2i / i2i on the `bernini_image` id,
-                // routed to the same `engine_id:"bernini"` planner+renderer with `frames:1`.
-                generate_bernini_image_stream(
-                    api,
-                    settings,
-                    job,
-                    plan,
-                    project_path,
-                    backend,
-                    asset_writes,
-                )
-                .await?;
-            }
             ImageRoute::FluxIpAdapterPoseReject => {
                 return Err(WorkerError::InvalidPayload(
                     flux_ip_adapter_pose_reject_message(),
@@ -682,23 +664,6 @@ pub(super) async fn execute_candle_image_route(
                             plan,
                             sources: *sources,
                         },
-                        project_path,
-                        backend,
-                        asset_writes,
-                    )
-                    .await?;
-                }
-                // Bernini still-image companion (sc-10996, epic 6562): `bernini_image` t2i / i2i on the
-                // `engine_id:"bernini"` planner+renderer with `frames:1` — the Windows/CUDA sibling of the
-                // macOS `ImageRoute::Bernini` arm. NOT `is_candle_engine` (its engine is `Modality::Video`),
-                // so it has its own bespoke stream that forces `frames:1` + the engine task string, exactly
-                // like the MLX `generate_bernini_image_stream`.
-                CandleImageRoute::Bernini => {
-                    generate_candle_bernini_image_stream(
-                        api,
-                        settings,
-                        job,
-                        plan,
                         project_path,
                         backend,
                         asset_writes,

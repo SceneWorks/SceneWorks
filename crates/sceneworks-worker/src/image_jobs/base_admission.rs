@@ -300,93 +300,6 @@ pub(super) async fn admit_candle_base(
     }
 }
 
-fn candle_base_floor_gb(paths: &[&Path], resident_overlay_bytes: u64) -> Option<f64> {
-    let bytes = distinct_weight_bytes(paths).saturating_add(resident_overlay_bytes);
-    (bytes > 0).then(|| bytes as f64 / BYTES_PER_GIB + crate::vram_gate::HEADROOM_GB)
-}
-
-/// Gate an uncataloged base on its on-disk weights plus any independently resident overlay bytes.
-/// This is intentionally a floor: it can reject only when that load-time surface alone cannot fit.
-pub(super) async fn admit_candle_base_floor_with_resident_overlay(
-    model: &str,
-    lane: &'static str,
-    settings: &Settings,
-    paths: &[&Path],
-    resident_overlay_bytes: u64,
-    minimum: Option<&crate::admission::ComputedMinimum>,
-    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
-) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
-    let needed = candle_base_floor_gb(paths, resident_overlay_bytes);
-    let Some(floor_gb) = needed else {
-        tracing::warn!(
-            model,
-            lane,
-            "candle base admission: explicitly un-gateable because the uncataloged load paths contain \
-             no countable weights; admitting without a floor (sc-16093)"
-        );
-        return Ok(None);
-    };
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
-        .await
-        .ok();
-    let ((plan, warning), budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
-        &settings.gpu_id,
-        raw_budget,
-        |budget| {
-            let live_budget_bytes = budget.map(|b| {
-                let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
-                let default_res = crate::admission::budget::candle_vram_reserve_bytes();
-                let res = minimum.map_or(default_res, |m| {
-                    m.reserve_rule.resolve_reserve_bytes(default_res)
-                });
-                free_b.saturating_sub(res)
-            });
-            let resolved = crate::admission::image::admit_candle_base_load_with_minimum(
-                model,
-                "floor",
-                needed,
-                None,
-                false,
-                budget.map(|b| b.free_gb),
-                live_budget_bytes,
-                crate::admission::EvidenceBasis::Floor,
-                minimum,
-                exact_replay,
-            );
-            let plan = match resolved.decision {
-                crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
-                _ => LoadPlan::Resident,
-            };
-            (plan, resolved.warning)
-        },
-        |(raw, _), (reclaimed, _)| raw != reclaimed,
-        crate::generator_cache::evict_cached_generator,
-    )
-    .await?;
-    match plan {
-        LoadPlan::Resident => {
-            tracing::info!(
-                model,
-                lane,
-                floor_gb,
-                "candle base admission: uncataloged load admitted on its on-disk weights floor; \
-                 activation peaks remain unmeasured (sc-16093)"
-            );
-            Ok(warning)
-        }
-        LoadPlan::Sequential => unreachable!("a floor-only route is never sequential-capable"),
-        LoadPlan::Reject => Err(reject_message(
-            model,
-            lane,
-            None,
-            floor_gb,
-            budget.map_or(0.0, |budget| budget.free_gb),
-            &settings.gpu_id,
-            false,
-        )),
-    }
-}
-
 /// A live-VRAM floor bound to a registered generator cache miss.
 ///
 /// The runtime handle is captured on the async route before the closure crosses to the dedicated
@@ -865,10 +778,10 @@ mod tests {
 
     #[test]
     fn cataloged_reject_message_is_the_full_grammatical_sentence() {
-        let error = reject_message("bernini_image", "candle", Some("q4"), 84.0, 77.0, "0", true);
+        let error = reject_message("qwen_image", "candle", Some("q4"), 84.0, 77.0, "0", true);
         assert_eq!(
             error.to_string(),
-            "bernini_image at the q4 tier cannot run through the candle lane: the per-tier catalog \
+            "qwen_image at the q4 tier cannot run through the candle lane: the per-tier catalog \
              peak (including headroom) needs ~84 GB of VRAM, but GPU 0 has ~77 GB available. Select \
              a smaller checkpoint/tier or use a GPU with more VRAM."
         );
@@ -876,10 +789,10 @@ mod tests {
 
     #[test]
     fn uncataloged_reject_message_is_the_full_grammatical_sentence() {
-        let error = reject_message("bernini_image", "candle", None, 84.0, 77.0, "0", false);
+        let error = reject_message("qwen_image", "candle", None, 84.0, 77.0, "0", false);
         assert_eq!(
             error.to_string(),
-            "bernini_image cannot run through the candle lane: a floor from the uncataloged load's \
+            "qwen_image cannot run through the candle lane: a floor from the uncataloged load's \
              on-disk weights plus headroom (activations are not measured) needs ~84 GB of VRAM, but \
              GPU 0 has ~77 GB available. Select a smaller checkpoint/tier or use a GPU with more \
              VRAM."
@@ -906,16 +819,6 @@ mod tests {
             "NVFP4 conservatively reuses the catalog q8 row, matching predicted_peak_gb"
         );
         assert!(!has_candle_tier_peak_row(&evidenced, "bf16"));
-    }
-
-    #[test]
-    fn uncataloged_floor_adds_independently_resident_overlay_bytes() {
-        let root = tempfile::tempdir().unwrap();
-        let base = root.path().join("base.safetensors");
-        std::fs::write(&base, vec![0_u8; 8192]).unwrap();
-        let plain = candle_base_floor_gb(&[base.as_path()], 0).unwrap();
-        let adapted = candle_base_floor_gb(&[base.as_path()], 4096).unwrap();
-        assert!((adapted - plain - 4096.0 / BYTES_PER_GIB).abs() < f64::EPSILON);
     }
 
     #[test]

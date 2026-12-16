@@ -225,31 +225,6 @@ fn resolved_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         "krea_2_turbo must resolve its weights-free memory contract through ProviderRegistry"
     );
 
-    // svd_xt now advertises selectable sequential offload (SW-F398), so requesting staged_residency
-    // selects OffloadPolicy::Sequential while preserving resolved_route.
-    if view.route_record("svd_xt").is_some() {
-        let svd_req = synthetic_plan_request(
-            "svd_xt",
-            "svd_xt",
-            "bf16",
-            "image_to_video",
-            "none",
-            576,
-            576,
-            14,
-            "staged_residency",
-            "eager_materialization",
-            "unit-test-fingerprint-v1",
-        );
-        let svd_plan = resolve_planned_route_with_env(&view, &svd_req, &empty_env).unwrap();
-        assert_eq!(svd_plan.load_spec.resolved_route.as_deref(), Some("svd_xt"));
-        assert_eq!(
-            svd_plan.load_spec.offload_policy,
-            OffloadPolicy::Sequential,
-            "svd_xt supports selectable sequential offload and must honor staged_residency"
-        );
-    }
-
     // Resident-only routes (e.g. sensenova_u1_8b, which does not support sequential offload) must
     // never be forced to OffloadPolicy::Sequential and must always carry resolved_route.
     if view.route_record("sensenova_u1_8b").is_some() {

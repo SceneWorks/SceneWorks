@@ -204,7 +204,6 @@ fn candle_image_adapter_labels_are_per_family() {
     assert_eq!(candle_adapter_label("sdxl"), "candle_sdxl");
     assert_eq!(candle_adapter_label("realvisxl"), "candle_sdxl");
     assert_eq!(candle_adapter_label("iris_3b"), "candle_iris");
-    assert_eq!(candle_adapter_label("bernini_image"), "candle_bernini");
     // Only the SDXL-engine ids may fall through to `candle_sdxl`; any other candle-routed model
     // landing there is missing from the map and would stamp the wrong provenance.
     const SDXL_ENGINE_IDS: &[&str] = &[
