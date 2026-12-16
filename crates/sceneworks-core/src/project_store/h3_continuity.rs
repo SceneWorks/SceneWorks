@@ -1,6 +1,8 @@
 //! Private, immutable H3 carry attached to a project video. Each state contains the inherited
 //! scene latent, so deleting an ancestor never removes data used by a surviving take.
 
+use std::io::{Seek, SeekFrom};
+
 use super::*;
 
 pub const H3_CONTINUITY_ATTACHMENT_KEY: &str = "h3Continuity";
@@ -177,10 +179,30 @@ impl ProjectStore {
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
             return Err(unavailable());
         }
-        let file = fs::File::open(path).map_err(|error| match error.kind() {
+        let mut file = fs::File::open(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => unavailable(),
             _ => ProjectStoreError::Io(error),
         })?;
+        // A cheap trailer check rejects a truncated or substituted file at enqueue. Reading all
+        // rows here would charge the request path twice. The native reader checks every byte once
+        // the worker has admitted the file's memory cost.
+        let corrupt = || {
+            ProjectStoreError::BadRequest(
+                "Linked H3 state is corrupt. Render the source again or use ordinary Extend."
+                    .to_owned(),
+            )
+        };
+        let mut trailer = [0; 32];
+        let stamp = file.metadata()?;
+        if !stamp.is_file() || stamp.len() <= trailer.len() as u64 {
+            return Err(corrupt());
+        }
+        file.seek(SeekFrom::End(-(trailer.len() as i64)))?;
+        file.read_exact(&mut trailer).map_err(|_| corrupt())?;
+        if crate::hashing::sha256_digest_from_hex(&attachment.digest) != Some(trailer) {
+            return Err(corrupt());
+        }
+        file.rewind()?;
         Ok((file, attachment, asset))
     }
 }
@@ -420,7 +442,21 @@ mod tests {
         assert!(!root.join(source_rel).exists());
         assert!(store.open_h3_continuity(&project.id, "child").is_ok());
 
-        fs::remove_file(root.join(h3_continuity_file_rel("child").unwrap())).unwrap();
+        let saved = root.join(h3_continuity_file_rel("child").unwrap());
+        let mut bytes = fs::read(&saved).unwrap();
+        // The header and trailer are unchanged. Native loading still checks the body.
+        let last_value = bytes.len() - 36;
+        bytes[last_value] ^= 1;
+        fs::write(&saved, &bytes).unwrap();
+        let (file, _) = store.open_h3_continuity(&project.id, "child").unwrap();
+        assert!(H3CarryState::read_from(file).is_err());
+        bytes.pop();
+        fs::write(&saved, bytes).unwrap();
+        let error = store.open_h3_continuity(&project.id, "child").unwrap_err();
+        assert!(error.to_string().contains("corrupt"));
+        assert!(error.to_string().contains("ordinary Extend"));
+
+        fs::remove_file(saved).unwrap();
         let error = store.open_h3_continuity(&project.id, "child").unwrap_err();
         assert!(error.to_string().contains("ordinary Extend"));
     }
