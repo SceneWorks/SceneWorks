@@ -1003,6 +1003,11 @@ pub(crate) fn video_request_is_mlx_eligible(
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return false;
     };
+    if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
+        model, payload,
+    ) {
+        return false;
+    }
     // **A DELIBERATE, TESTED NEGATIVE (sc-20651), with ONE entry-keyed exception (sc-26680).**
     // Every MLX Wan/LTX engine loads the builtin snapshot for its model id, so a plan-backed entry
     // (`importPlan.checkpointId`, epic 20398) that reached one would render BUILTIN weights under

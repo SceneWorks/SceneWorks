@@ -1153,6 +1153,47 @@ impl MinimumProvider for VideoMinimumProvider {
         let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
+        let carry_budget = if sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload)
+        {
+            use sceneworks_options::h3_continuity::{
+                h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
+            };
+            let resolved = (|| {
+                let options = h3_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
+                    .ok_or_else(|| "missing MiniMax-H3 continuity options".to_owned())?;
+                let source = ctx
+                    .payload
+                    .get(H3_CONTINUITY_SOURCE_KEY)
+                    .map(|value| serde_json::from_value::<H3ContinuitySource>(value.clone()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
+                if let (Some(overlap), Some(source)) = (options.overlap, source) {
+                    overlap.validate_source(
+                        source.tail_frames,
+                        source.window_frames,
+                        source.has_audio,
+                    )?;
+                }
+                super::h3_continuity::estimate_carry_with_geometry(
+                    width, height, frames, options, source,
+                )
+                .map_err(|error| error.to_string())
+            })();
+            match resolved {
+                Ok(allowance) => match domain {
+                    BudgetDomain::UnifiedMemory => allowance.combined_bytes(),
+                    _ => allowance.device_bytes,
+                },
+                Err(reason) => {
+                    return Some(MinimumResolution::None {
+                        job_kind: Some(MinimumJobKind::Video),
+                        reason,
+                    })
+                }
+            }
+        } else {
+            0
+        };
 
         if let Some(store) = ctx.store {
             let manifest_entry = ctx
@@ -1180,8 +1221,12 @@ impl MinimumProvider for VideoMinimumProvider {
                     tier,
                     backend: backend_key.to_owned(),
                     domain,
-                    minimum_bytes: resolved.minimum_bytes,
-                    basis: resolved.basis,
+                    minimum_bytes: resolved.minimum_bytes.saturating_add(carry_budget),
+                    basis: if carry_budget == 0 {
+                        resolved.basis
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    },
                     source_anchor_id: Some(resolved.source_anchor_id),
                     reserve_rule: MinimumReserveRule::BackendDefault,
                     exact_replay_pinned,
