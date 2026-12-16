@@ -255,6 +255,9 @@ pub fn mlx_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRouteF
     else {
         return false;
     };
+    if !video_model_supports_requested_h3_continuity(model, payload) {
+        return false;
+    }
     if checkpoint_id(payload).is_some() {
         return kind == VideoJobKind::Generate && imported_h3_eligible(model, payload, facts);
     }
@@ -460,6 +463,17 @@ pub fn h3_imported_partition_shape(route: &str, payload: &JsonObject) -> bool {
 /// composition rule at an unknown frame count (the API judges the frame-dependent half with the
 /// resolved duration), plus no single-reference or mask slot H3 never reads.
 pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
+    if crate::h3_continuity::h3_continuity_authored(payload) {
+        let empty = JsonObject::new();
+        let entry = imported_entry(payload).unwrap_or(&empty);
+        let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+            crate::video_request::resolve_duration(payload.get("duration"), entry),
+        );
+        if crate::h3_continuity::h3_continuity_options(payload, model, mode, Some(frames)).is_err()
+        {
+            return false;
+        }
+    }
     let mut composed = payload.clone();
     composed.insert("model".into(), Value::String(model.to_owned()));
     composed.insert("mode".into(), Value::String(mode.to_owned()));
@@ -469,6 +483,13 @@ pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
     .is_none()
         && !nonempty(payload, "referenceAssetId")
         && !nonempty(payload, "maskAssetId")
+}
+
+/// Only catalog H3 routes implement carry. The catalog shape check owns per-mode validation.
+pub fn video_model_supports_requested_h3_continuity(model: &str, payload: &JsonObject) -> bool {
+    !crate::h3_continuity::h3_continuity_authored(payload)
+        || (crate::h3_composition::is_minimax_h3_catalog_model(model)
+            && checkpoint_id(payload).is_none())
 }
 
 /// The routes that consume MiniMax-H3 RefMods: both catalog entries (SW-6060). A RefMod is a
@@ -759,6 +780,9 @@ pub fn candle_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRou
         return false;
     };
     if torch_quant_requested(payload) {
+        return false;
+    }
+    if !video_model_supports_requested_h3_continuity(model, payload) {
         return false;
     }
     if checkpoint_id(payload).is_some() {

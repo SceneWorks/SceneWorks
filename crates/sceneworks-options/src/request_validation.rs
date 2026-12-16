@@ -329,6 +329,27 @@ pub fn resolve(
     if matches!(kind, "image" | "video" | "vqa" | "interleave") {
         crate::effective_values::resolve_advanced(&mut resolved, entry);
     }
+    if kind == "video" && crate::h3_continuity::h3_continuity_authored(payload) {
+        let mut canonical = resolved.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+            crate::video_request::resolve_duration(payload.get("duration"), entry),
+        );
+        if let Some(options) = crate::h3_continuity::h3_continuity_options(
+            &canonical,
+            &request.model,
+            &request.mode,
+            Some(frames),
+        )
+        .map_err(|error| ValidationRefusal::new("advanced.h3Continuity", error))?
+        {
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::h3_continuity::H3_CONTINUITY_KEY] =
+                json!(options);
+        }
+    }
     if matches!(kind, "imageDetail" | "utility") {
         crate::effective_values::resolve_present_advanced(&mut resolved, entry);
     }
@@ -633,29 +654,32 @@ pub fn validate(
                     request.ref_mod_composition.as_ref(),
                     entry,
                 )?;
+                let mut canonical = payload.clone();
+                canonical.insert("model".into(), json!(model));
+                canonical.insert("mode".into(), json!(request.mode));
+                canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+                let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+                    crate::video_request::resolve_duration(payload.get("duration"), entry),
+                );
+                crate::h3_continuity::h3_continuity_options(
+                    &canonical, model, &request.mode, Some(frames),
+                )
+                .map_err(|error| ValidationRefusal::new("advanced.h3Continuity", error))?;
                 // SW-6060: the MiniMax-H3 composition rule (keyframes, continuation guide, native
                 // references, RefMods) on the entry's own checkpoint, at the frame count this
                 // request renders — the same rule the claim predicates, MCP and worker run.
                 if crate::h3_composition::is_minimax_h3_catalog_model(model) {
-                    let mut composed = payload.clone();
-                    composed.insert("model".into(), json!(model));
-                    composed.insert("mode".into(), json!(request.mode));
-                    let frames = crate::h3_composition::minimax_h3_frames_for_duration(
-                        crate::video_request::resolve_duration(payload.get("duration"), entry),
-                    );
                     check(
                         "mode",
                         crate::h3_composition::minimax_h3_composition_error(
                             &crate::h3_composition::MinimaxH3Composition::from_payload(
-                                &composed,
+                                &canonical,
                                 Some(frames),
                             ),
                         ),
                     )?;
                 }
-                let mut canonical = payload.clone();
                 canonical.insert("model".into(), json!(request.model));
-                canonical.insert("mode".into(), json!(request.mode));
                 if !crate::video_eligibility::any_eligible(
                     crate::video_eligibility::VideoJobKind::for_mode(&request.mode).as_str(),
                     &canonical,
