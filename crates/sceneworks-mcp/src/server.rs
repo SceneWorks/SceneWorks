@@ -829,7 +829,7 @@ pub struct SubmitVideoJobArgs {
     #[schemars(description = "The video prompt (1-4000 characters).")]
     pub prompt: String,
     #[schemars(
-        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds — on MiniMax-H3 References (minimax_h3_ref) the references are optional and sourceAssetId/lastFrameAssetId keyframes may ride along), \"extend\" (continue a clip; needs sourceClipAssetId — on MiniMax-H3 its last motionAnchorFrames frames and soundtrack guide the continuation), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), \"video_to_video\" (edit a clip; needs sourceClipAssetId), \"reference_video_to_video\" (edit a clip guided by reference images; needs sourceClipAssetId + referenceAssetIds), \"multi_video_to_video\" (blend several clips; needs 2+ sourceClipAssetIds), \"ads2v\" (edit a clip using a reference video + reference images; needs sourceClipAssetId + referenceClipAssetId + referenceAssetIds), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
+        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds — on MiniMax-H3 References (minimax_h3_ref) the references are optional and sourceAssetId/lastFrameAssetId keyframes may ride along), \"extend\" (continue a clip; needs sourceClipAssetId — on MiniMax-H3 its last motionAnchorFrames frames and soundtrack guide the continuation), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
     )]
     pub mode: Option<String>,
     #[schemars(description = "Things to avoid in the video.")]
@@ -884,17 +884,8 @@ pub struct SubmitVideoJobArgs {
     pub source_clip_asset_id: Option<String>,
     #[schemars(description = "RIGHT video clip asset id for bridge mode.")]
     pub bridge_right_clip_asset_id: Option<String>,
-    /// sc-19576. The `ads2v` reference-VIDEO slot — a second source video, distinct from
-    /// `sourceClipAssetId` (the clip being edited) and from `sourceClipAssetIds` (the reference
-    /// clips of `reference` mode). Without this field `ads2v` was unreachable at the FIELD level,
-    /// not merely the mode level: `validate_video_job` hard-requires `referenceClipAssetId` for it,
-    /// so no combination of the existing arguments could have produced a valid payload.
-    #[schemars(
-        description = "Reference video clip asset id for \"ads2v\" mode — the video whose look/motion guides the edit, distinct from sourceClipAssetId (the clip being edited)."
-    )]
-    pub reference_clip_asset_id: Option<String>,
     /// sc-17161. `reference` mode's subject images. The API's `reference_to_video` arm takes them
-    /// as a LIST (Bernini encodes each as a subject reference; MiniMax-H3 Ref2VA labels them
+    /// as a LIST (MiniMax-H3 Ref2VA labels them
     /// `<Picture 1>`, `<Picture 2>` … IN THE ORDER GIVEN, so the order is part of the request).
     #[schemars(
         description = "Reference image asset ids for \"reference\" mode (subjects, characters, wardrobe, locations). Order is meaningful for models that label references in the prompt."
@@ -2025,7 +2016,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "Submit a video generation job WITHOUT waiting for it (video renders for minutes). Modes: \"generate\" (text-to-video; add sourceAssetId for image-to-video, plus lastFrameAssetId for first/last-frame), \"reference\" (render from reference media — images and/or video clips, optionally with audio clips), \"extend\" (continue a clip), \"bridge\" (fill between two clips), \"person_replace\" (swap a tracked person for a Character), \"video_to_video\" (edit a clip), \"reference_video_to_video\" (edit a clip guided by reference images), \"multi_video_to_video\" (blend two or more clips), \"ads2v\" (edit a clip using a reference video plus reference images), \"animate_character\" (animate a reference character with a driving video). Check list_models first: each model serves only some of these, its fps menu is exhaustive (an off-menu fps is refused, never rounded), its durations menu lists the exactly renderable clip lengths (out-of-bounds durations are refused; an in-range off-menu value is silently snapped onto the model's frame lattice — MiniMax-H3 rounds UP to the next rung — so send a menu value), and its resolutions menu lists the geometry buckets it renders at. Returns the job id + initial snapshot; poll get_job_status, then fetch links with get_job_result once completed."
+        description = "Submit a video generation job WITHOUT waiting for it (video renders for minutes). Modes: \"generate\" (text-to-video; add sourceAssetId for image-to-video, plus lastFrameAssetId for first/last-frame), \"reference\" (render from reference media — images and/or video clips, optionally with audio clips), \"extend\" (continue a clip), \"bridge\" (fill between two clips), \"person_replace\" (swap a tracked person for a Character), \"animate_character\" (animate a reference character with a driving video). Check list_models first: each model serves only some of these, its fps menu is exhaustive (an off-menu fps is refused, never rounded), its durations menu lists the exactly renderable clip lengths (out-of-bounds durations are refused; an in-range off-menu value is silently snapped onto the model's frame lattice — MiniMax-H3 rounds UP to the next rung — so send a menu value), and its resolutions menu lists the geometry buckets it renders at. Returns the job id + initial snapshot; poll get_job_status, then fetch links with get_job_result once completed."
     )]
     async fn submit_video_job(
         &self,
@@ -2803,16 +2794,11 @@ pub(crate) const VIDEO_TOOL_MODES: &[&str] = &[
     "extend",
     "bridge",
     "person_replace",
-    // sc-19576: the five wire modes `VIDEO_JOB_MODES` admitted and this tool could not reach. They
-    // take their WIRE names rather than new task-level aliases — `generate` / `reference` /
-    // `extend` / `bridge` / `person_replace` earned their aliases by being the shapes an agent asks
-    // for in plain language, while these five have no shorter honest name than the mode itself, and
-    // inventing one would put a second vocabulary between the agent and the `capabilities` array
-    // `list_models` reports.
-    "video_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
+    // sc-19576: a wire mode `VIDEO_JOB_MODES` admitted and this tool could not reach. It takes its
+    // WIRE name rather than a task-level alias: it has no shorter honest name than the mode itself.
+    // The four editing modes added alongside it (`video_to_video`, `reference_video_to_video`,
+    // `multi_video_to_video`, `ads2v`) were retired with the only models that served them (SW-7541)
+    // and are refused by `video_job_body` with the retired-model error.
     "animate_character",
 ];
 
@@ -2828,7 +2814,21 @@ pub(crate) const VIDEO_TOOL_MODES: &[&str] = &[
 /// per-model half (which media a given model actually takes, and how many) stays on the model's
 /// declared caps at enqueue.
 pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String> {
-    let mode = match args.mode.as_deref().map(str::trim).unwrap_or("generate") {
+    // SW-7541: a retired model, or a mode only retired models served, fails fast with the same
+    // retired-model detail the API returns — before any request — and is never remapped onto a
+    // supported family.
+    let requested_mode = args.mode.as_deref().map(str::trim).unwrap_or("generate");
+    if let Some(detail) = sceneworks_core::model_family::retired_video_mode_detail(requested_mode) {
+        return Err(detail);
+    }
+    if let Some(detail) = args
+        .model
+        .as_deref()
+        .and_then(|model| sceneworks_core::model_family::retired_model_detail(model.trim()))
+    {
+        return Err(detail);
+    }
+    let mode = match requested_mode {
         "" | "generate" => {
             if args.last_frame_asset_id.is_some() {
                 if args.source_asset_id.is_none() {
@@ -2933,73 +2933,9 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
             }
             "replace_person"
         }
-        // ---- sc-19576: the five modes `VIDEO_JOB_MODES` admitted and this tool could not reach.
-        // Each carries the required-asset check from its own `validate_video_job` arm, so the tool
-        // keeps its fail-fast contract instead of shipping a name whose every payload 400s — a
-        // mode you can NAME but cannot submit a valid payload for is not reachable.
-        "video_to_video" => {
-            if args.source_clip_asset_id.is_none() {
-                return Err(
-                    "video_to_video mode requires a sourceClipAssetId (the clip to edit)"
-                        .to_owned(),
-                );
-            }
-            "video_to_video"
-        }
-        "reference_video_to_video" => {
-            if args.source_clip_asset_id.is_none() {
-                return Err(
-                    "reference_video_to_video mode requires a sourceClipAssetId (the clip to edit)"
-                        .to_owned(),
-                );
-            }
-            if args
-                .reference_asset_ids
-                .as_deref()
-                .is_none_or(<[String]>::is_empty)
-            {
-                return Err(
-                    "reference_video_to_video mode requires at least one referenceAssetIds entry"
-                        .to_owned(),
-                );
-            }
-            "reference_video_to_video"
-        }
-        // mv2v blends the PLURAL `sourceClipAssetIds`, not the singular slot the edit modes use —
-        // two fields with confusingly similar names, and the API counts the plural one.
-        "multi_video_to_video" => {
-            if args
-                .source_clip_asset_ids
-                .as_deref()
-                .map_or(0, <[String]>::len)
-                < 2
-            {
-                return Err(
-                    "multi_video_to_video mode requires at least two sourceClipAssetIds entries \
-                     (the clips to blend)"
-                        .to_owned(),
-                );
-            }
-            "multi_video_to_video"
-        }
-        "ads2v" => {
-            if args.source_clip_asset_id.is_none() {
-                return Err("ads2v mode requires a sourceClipAssetId (the clip to edit)".to_owned());
-            }
-            if args.reference_clip_asset_id.is_none() {
-                return Err(
-                    "ads2v mode requires a referenceClipAssetId (the reference video)".to_owned(),
-                );
-            }
-            if args
-                .reference_asset_ids
-                .as_deref()
-                .is_none_or(<[String]>::is_empty)
-            {
-                return Err("ads2v mode requires at least one referenceAssetIds entry".to_owned());
-            }
-            "ads2v"
-        }
+        // ---- sc-19576: a mode `VIDEO_JOB_MODES` admitted and this tool could not reach. It carries
+        // the required-asset check from its own `validate_video_job` arm, so the tool keeps its
+        // fail-fast contract.
         // The character is `referenceAssetIds[0]` (preferred) or the i2v `sourceAssetId`; the
         // motion is `sourceClipAssetId`. Both halves are hard engine inputs.
         "animate_character" => {
@@ -3092,10 +3028,6 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
         (
             "refModComposition",
             args.ref_mod_composition.clone().map(Value::Object),
-        ),
-        (
-            "referenceClipAssetId",
-            args.reference_clip_asset_id.as_ref().map(|v| json!(v)),
         ),
         (
             "personTrackId",
@@ -5486,8 +5418,7 @@ mod tests {
         assert_eq!(entry["samplers"], json!(["default"]), "{entry}");
 
         // A model that declares none of it gains no keys — this is per-model, not a shape change.
-        let bare =
-            json!([{ "id": "svd", "type": "video", "limits": { "resolutions": ["1024x576"] } }]);
+        let bare = json!([{ "id": "bare_video", "type": "video", "limits": { "resolutions": ["1024x576"] } }]);
         let entry = &compact_models(&bare)[0];
         assert_eq!(entry["resolutions"], json!(["1024x576"]));
         for key in [
@@ -5504,6 +5435,43 @@ mod tests {
                 "{key} must not be invented: {entry}"
             );
         }
+    }
+
+    /// SW-7541: retired models (and their engine aliases) and the modes only they served fail
+    /// fast with the retired-model detail; nothing is remapped onto a supported family.
+    #[test]
+    fn video_job_body_refuses_retired_models_and_modes() {
+        for model in [
+            "bernini",
+            "bernini_image",
+            "candle_bernini",
+            "krea_realtime_14b",
+            "krea-realtime",
+            "svd",
+        ] {
+            let args = video_args_from(json!({ "projectId": "p1", "prompt": "x", "model": model }));
+            let error = video_job_body(&args).expect_err("retired model refused");
+            assert!(error.contains("no longer supported"), "{model}: {error}");
+            assert!(error.contains(model), "{model}: {error}");
+        }
+        for mode in sceneworks_core::model_family::RETIRED_VIDEO_MODES {
+            let args = video_args_from(json!({
+                "projectId": "p1", "prompt": "x", "model": "wan_2_2", "mode": mode,
+                "sourceClipAssetId": "clip_1", "referenceAssetIds": ["img_1"]
+            }));
+            let error = video_job_body(&args).expect_err("retired mode refused");
+            assert!(error.contains("no longer supported"), "{mode}: {error}");
+            assert!(
+                !VIDEO_TOOL_MODES.contains(mode),
+                "{mode} must not be offered"
+            );
+        }
+        let body = video_job_body(&video_args_from(
+            json!({ "projectId": "p1", "prompt": "x", "model": "wan_2_2" }),
+        ))
+        .expect("a retained model still builds a body");
+        assert_eq!(body["model"], "wan_2_2");
+        assert_eq!(body["mode"], "text_to_video");
     }
 
     #[test]
@@ -5546,23 +5514,6 @@ mod tests {
                 "person_replace",
                 json!({ "sourceClipAssetId": "clip_1", "personTrackId": "track_1", "characterId": "char_1" }),
             ),
-            ("video_to_video", json!({ "sourceClipAssetId": "clip_1" })),
-            (
-                "reference_video_to_video",
-                json!({ "sourceClipAssetId": "clip_1", "referenceAssetIds": ["img_1"] }),
-            ),
-            (
-                "multi_video_to_video",
-                json!({ "sourceClipAssetIds": ["clip_1", "clip_2"] }),
-            ),
-            (
-                "ads2v",
-                json!({
-                    "sourceClipAssetId": "clip_1",
-                    "referenceClipAssetId": "clip_2",
-                    "referenceAssetIds": ["img_1"]
-                }),
-            ),
             (
                 "animate_character",
                 json!({ "sourceClipAssetId": "clip_1", "referenceAssetIds": ["img_1"] }),
@@ -5589,9 +5540,15 @@ mod tests {
             .map(|mode| (*mode).to_owned())
             .collect();
         assert!(
-            admitted.len() >= 12,
+            admitted.len() >= 8,
             "the admitted mode contract must retain every shipped mode: {admitted:?}"
         );
+        for retired in sceneworks_core::model_family::RETIRED_VIDEO_MODES {
+            assert!(
+                !admitted.contains(*retired),
+                "retired mode `{retired}` must not be admitted (SW-7541): {admitted:?}"
+            );
+        }
         assert_eq!(
             admitted.len(),
             sceneworks_core::video_request::VIDEO_JOB_MODES.len(),
@@ -5636,44 +5593,13 @@ mod tests {
         );
     }
 
-    /// Each of the five modes sc-19576 added carries its own required-asset check, and each names
-    /// the field it is missing. Asserted per-refusal rather than with `is_err()`: these calls each
+    /// The mode sc-19576 added carries its own required-asset check, and names the field it is
+    /// missing. Asserted per-refusal rather than with `is_err()`: these calls each
     /// omit ONE field, so a coarse assertion would be satisfied by the wrong arm rejecting for the
     /// wrong reason — the exact false green this epic has already shipped once.
     #[test]
-    fn the_five_added_modes_each_refuse_their_own_missing_media() {
+    fn the_added_animate_mode_refuses_its_own_missing_media() {
         let cases: &[(&str, Value, &str)] = &[
-            ("video_to_video", json!({}), "sourceClipAssetId"),
-            (
-                "reference_video_to_video",
-                json!({ "referenceAssetIds": ["img_1"] }),
-                "sourceClipAssetId",
-            ),
-            (
-                "reference_video_to_video",
-                json!({ "sourceClipAssetId": "clip_1" }),
-                "referenceAssetIds",
-            ),
-            (
-                "multi_video_to_video",
-                json!({ "sourceClipAssetIds": ["clip_1"] }),
-                "sourceClipAssetIds",
-            ),
-            (
-                "ads2v",
-                json!({ "referenceClipAssetId": "clip_2", "referenceAssetIds": ["img_1"] }),
-                "sourceClipAssetId",
-            ),
-            (
-                "ads2v",
-                json!({ "sourceClipAssetId": "clip_1", "referenceAssetIds": ["img_1"] }),
-                "referenceClipAssetId",
-            ),
-            (
-                "ads2v",
-                json!({ "sourceClipAssetId": "clip_1", "referenceClipAssetId": "clip_2" }),
-                "referenceAssetIds",
-            ),
             (
                 "animate_character",
                 json!({ "referenceAssetIds": ["img_1"] }),

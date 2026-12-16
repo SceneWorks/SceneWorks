@@ -380,94 +380,34 @@ async fn submit_video_job_reference_mode_refuses_an_audio_only_set_and_an_empty_
     let _ = harness.client.cancel().await;
 }
 
-/// **THE WIRE-BODY PROOF (sc-19576).** Each of the five modes this tool could not reach is driven
-/// through the REAL MCP client to the recorded body the API would have received.
+/// **THE WIRE-BODY PROOF (sc-19576).** The mode this tool could not reach is driven through the
+/// REAL MCP client to the recorded body the API would have received.
 ///
 /// The unit tests pin the mapper; this pins the whole path an agent takes — `tools/call` →
 /// `Parameters<SubmitVideoJobArgs>` deserialization → the mapper → `POST /api/v1/video/jobs`. That
-/// middle step is where a field that exists on the struct but is unreachable over the wire hides,
-/// and `ads2v` needed exactly such a field: `referenceClipAssetId` did not exist on the args at
-/// all, so no combination of the old arguments could have produced a payload
-/// `validate_video_job` accepts. "The tool names the mode" is not reachability; `submitted[0]` is.
+/// middle step is where a field that exists on the struct but is unreachable over the wire hides.
+/// "The tool names the mode" is not reachability; `submitted[0]` is. (The four editing modes
+/// sc-19576 also added were retired with Bernini — SW-7541 — and are refused below.)
 #[tokio::test]
-async fn submit_video_job_round_trips_the_five_modes_that_had_no_mcp_surface() {
+async fn submit_video_job_round_trips_the_mode_that_had_no_mcp_surface() {
     let harness = harness(vec![]).await;
 
     // (wire mode, tool arguments, the body keys that must survive the trip).
-    let cases: Vec<(&str, Value, Value)> = vec![
-        (
-            "video_to_video",
-            json!({
-                "projectId": "p1",
-                "prompt": "the same street at night",
-                "mode": "video_to_video",
-                "model": "bernini",
-                "sourceClipAssetId": "clip_1"
-            }),
-            json!({ "sourceClipAssetId": "clip_1" }),
-        ),
-        (
-            "reference_video_to_video",
-            json!({
-                "projectId": "p1",
-                "prompt": "the woman from <Picture 1> in this clip",
-                "mode": "reference_video_to_video",
-                "model": "bernini",
-                "sourceClipAssetId": "clip_1",
-                "referenceAssetIds": ["img_1", "img_2"]
-            }),
-            json!({
-                "sourceClipAssetId": "clip_1",
-                "referenceAssetIds": ["img_1", "img_2"]
-            }),
-        ),
-        (
-            "multi_video_to_video",
-            json!({
-                "projectId": "p1",
-                "prompt": "blend these",
-                "mode": "multi_video_to_video",
-                "model": "bernini",
-                "sourceClipAssetIds": ["clip_1", "clip_2", "clip_3"]
-            }),
-            json!({ "sourceClipAssetIds": ["clip_1", "clip_2", "clip_3"] }),
-        ),
-        (
-            "ads2v",
-            json!({
-                "projectId": "p1",
-                "prompt": "restyle the ad",
-                "mode": "ads2v",
-                "model": "bernini",
-                "sourceClipAssetId": "clip_1",
-                "referenceClipAssetId": "clip_ref",
-                "referenceAssetIds": ["img_1"]
-            }),
-            // `referenceClipAssetId` is THE FIELD THAT DID NOT EXIST. If it is dropped anywhere
-            // between the JSON schema and the body, `validate_video_job` 400s with "requires a
-            // reference video" and the mode is named-but-unreachable.
-            json!({
-                "sourceClipAssetId": "clip_1",
-                "referenceClipAssetId": "clip_ref",
-                "referenceAssetIds": ["img_1"]
-            }),
-        ),
-        (
-            "animate_character",
-            json!({
-                "projectId": "p1",
-                "prompt": "the character dances",
-                "mode": "animate_character",
-                "model": "scail2_14b",
-                "sourceClipAssetId": "clip_drive",
-                "referenceAssetIds": ["img_character"]
-            }),
-            json!({
-                "sourceClipAssetId": "clip_drive",
-                "referenceAssetIds": ["img_character"]
-            }),
-        ),
-    ];
+    let cases: Vec<(&str, Value, Value)> = vec![(
+        "animate_character",
+        json!({
+            "projectId": "p1",
+            "prompt": "the character dances",
+            "mode": "animate_character",
+            "model": "scail2_14b",
+            "sourceClipAssetId": "clip_drive",
+            "referenceAssetIds": ["img_character"]
+        }),
+        json!({
+            "sourceClipAssetId": "clip_drive",
+            "referenceAssetIds": ["img_character"]
+        }),
+    )];
 
     for (index, (mode, arguments, expected)) in cases.into_iter().enumerate() {
         let result = harness
@@ -499,6 +439,88 @@ async fn submit_video_job_round_trips_the_five_modes_that_had_no_mcp_surface() {
             );
         }
     }
+
+    let _ = harness.client.cancel().await;
+}
+
+/// SW-7541: a retired video model (any alias) or a mode only retired models served is refused by
+/// the tool with the retired-model detail, and NOTHING reaches the API — no substitution onto a
+/// supported family. A retained model still submits, so the refusal is not "every call fails".
+#[tokio::test]
+async fn submit_video_job_refuses_retired_models_and_modes_before_the_api() {
+    let harness = harness(vec![]).await;
+    let mut refusals: Vec<Value> = [
+        "bernini",
+        "krea_realtime_14b",
+        "krea-realtime",
+        "svd",
+        "mlx_bernini",
+    ]
+    .into_iter()
+    .map(|model| json!({ "projectId": "p1", "prompt": "x", "model": model }))
+    .collect();
+    refusals.extend(
+        [
+            "video_to_video",
+            "reference_video_to_video",
+            "multi_video_to_video",
+            "ads2v",
+        ]
+        .into_iter()
+        .map(|mode| {
+            json!({
+                "projectId": "p1",
+                "prompt": "x",
+                "model": "wan_2_2",
+                "mode": mode,
+                "sourceClipAssetId": "clip_1",
+                "sourceClipAssetIds": ["clip_1", "clip_2"],
+                "referenceAssetIds": ["img_1"]
+            })
+        }),
+    );
+    for arguments in refusals {
+        let outcome = harness
+            .client
+            .call_tool(
+                CallToolRequestParams::new("submit_video_job")
+                    .with_arguments(arguments.as_object().unwrap().clone()),
+            )
+            .await;
+        let message = match outcome {
+            Err(error) => error.to_string(),
+            Ok(result) => {
+                assert_eq!(result.is_error, Some(true), "{arguments}: {result:?}");
+                error_text(&result)
+            }
+        };
+        assert!(
+            message.contains("no longer supported"),
+            "{arguments} must carry the retired-model detail: {message}"
+        );
+    }
+    assert!(
+        harness.submitted.lock().unwrap().is_empty(),
+        "a retired model or mode must never reach the API"
+    );
+
+    let result = harness
+        .client
+        .call_tool(
+            CallToolRequestParams::new("submit_video_job").with_arguments(
+                json!({ "projectId": "p1", "prompt": "a calm lake", "model": "wan_2_2" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("a retained video model submits");
+    assert_ne!(result.is_error, Some(true), "unexpected error: {result:?}");
+    let submitted = harness.submitted.lock().unwrap().clone();
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0]["model"], "wan_2_2");
+    assert_eq!(submitted[0]["mode"], "text_to_video");
 
     let _ = harness.client.cancel().await;
 }

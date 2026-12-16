@@ -844,8 +844,8 @@ async fn whole_model_delete_on_an_exclusive_repo_still_removes_the_repo_cache() 
     );
 }
 
-/// A shared-repo entry that declares NO `files` scope keeps the blanket removal (`SceneWorks/bernini`
-/// is the shipping example — both entries claim the whole repo with `files: []`). There is no
+/// A shared-repo entry that declares NO `files` scope keeps the blanket removal (two entries that
+/// both claim the whole repo with `files: []`). There is no
 /// honest narrower scope for a whole-repo claim, so the documented behavior is preserved rather
 /// than quietly reclaiming nothing.
 #[tokio::test]
@@ -900,11 +900,11 @@ fn repo_file_scopes_union_tiers_and_reject_a_whole_repo_claim() {
     assert_eq!(model_repo_file_scopes(&model, "Org/unrelated"), None);
     // One unscoped row poisons the whole repo's scope: it is a claim on everything.
     let unscoped = json!({
-        "id": "bernini",
-        "downloads": [{ "repo": "SceneWorks/bernini", "files": [] }],
+        "id": "whole_repo_claim",
+        "downloads": [{ "repo": "SceneWorks/whole-repo-pair", "files": [] }],
     });
     assert_eq!(
-        model_repo_file_scopes(&unscoped, "SceneWorks/bernini"),
+        model_repo_file_scopes(&unscoped, "SceneWorks/whole-repo-pair"),
         None
     );
     // …and it poisons it even when a SCOPED sibling row is present in the same repo. This is the

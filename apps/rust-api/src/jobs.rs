@@ -217,6 +217,14 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    // SW-7541: a raw payload naming a retired model, engine or video mode gets the retired-model
+    // refusal first — before the typed-route redirect below, so a raw caller learns the model is
+    // gone rather than being sent to a route that would refuse it anyway.
+    sceneworks_core::request_validation::reject_retired_model_job(
+        &payload.job_type,
+        &payload.payload,
+    )
+    .map_err(retired_model_error)?;
     if payload
         .payload
         .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
@@ -637,7 +645,7 @@ async fn upgrade_historical_carrier(
     state: &AppState,
     original: &JobSnapshot,
 ) -> Result<bool, ApiError> {
-    if let Err(error) = sceneworks_core::request_validation::reject_retired_image_job(
+    if let Err(error) = sceneworks_core::request_validation::reject_retired_model_job(
         &original.job_type,
         &original.payload,
     ) {
@@ -1894,6 +1902,10 @@ async fn validate_and_canonicalize_merged_generation_payload(
             )
         })
     };
+    // SW-7541: a retry/duplicate that still names a retired model, engine or video mode gets the
+    // retired-model refusal before its carrier is upgraded. The recorded identity is never
+    // remapped; only an explicit supported replacement in the patch clears it.
+    reject_retired_replay_identity(&job_type, &job.payload, payload_changes)?;
     // Each source must be internally consistent. A patch is allowed to override a stored
     // value using either spelling, so normalize before merging rather than treating the two
     // sources as conflicting authorship in one document.
@@ -2969,7 +2981,7 @@ async fn canonicalize_image_model_payload_with_replay_changes(
         return Ok(None);
     };
     validate_model_id(&model_id)?;
-    sceneworks_core::request_validation::reject_retired_image_identity("model", &model_id)
+    sceneworks_core::request_validation::reject_retired_model_identity("model", &model_id)
         .map_err(retired_model_error)?;
 
     // A retried/duplicated request for a trained checkpoint was aliased onto its engine model at
@@ -3326,7 +3338,34 @@ fn is_license_gated_fetching_job(job_type: &JobType) -> bool {
     )
 }
 
-/// Jobs created through the raw queue route do not pass a typed request validator. Keep this
+/// Refuse a retry/duplicate whose effective model, engine or video mode is retired. The patch wins
+/// over the recorded payload, so a caller who explicitly picks a supported replacement is admitted
+/// (and then validated like any fresh request); the server-derived carriers of the recorded model
+/// are not consulted once the patch names a different model.
+fn reject_retired_replay_identity(
+    job_type: &JobType,
+    recorded: &JsonObject,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
+    let mut requested = recorded.clone();
+    if changes
+        .get("model")
+        .is_some_and(|model| Some(model) != recorded.get("model"))
+    {
+        for key in [
+            "modelManifestEntry",
+            "baseModelManifestEntry",
+            "modelManifestEntries",
+            "checkpointModelId",
+        ] {
+            requested.remove(key);
+        }
+    }
+    requested.extend(changes.clone());
+    sceneworks_core::request_validation::reject_retired_model_job(job_type, &requested)
+        .map_err(retired_model_error)
+}
+
 pub(crate) fn retired_model_error(
     error: sceneworks_core::request_validation::ValidationRefusal,
 ) -> ApiError {
@@ -3338,6 +3377,7 @@ pub(crate) fn retired_model_error(
     )
 }
 
+/// Jobs created through the raw queue route do not pass a typed request validator. Keep this
 /// inventory aligned with worker payload fields that reach filesystem model resolution:
 /// `image_upscale`, `image_detail`, and `prompt_refine` consume `model`; the model-management jobs
 /// consume `modelId`, and `model_convert.outputDir` selects its final install location. Other raw
@@ -3352,7 +3392,7 @@ async fn validate_raw_job_payload(
     payload: &mut JsonObject,
     license_validation: FetchingLicenseValidation,
 ) -> Result<(), ApiError> {
-    sceneworks_core::request_validation::reject_retired_image_job(job_type, payload)
+    sceneworks_core::request_validation::reject_retired_model_job(job_type, payload)
         .map_err(retired_model_error)?;
     if matches!(
         job_type,
@@ -5124,8 +5164,8 @@ pub(crate) async fn register_trained_base_checkpoint(
         .and_then(Value::as_str)
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| ApiError::internal("Training plan requires a base model identity"))?;
-    if sceneworks_core::model_family::retired_image_family(source_model_id).is_some()
-        || sceneworks_core::model_family::retired_image_entry(&manifest_entry).is_some()
+    if sceneworks_core::model_family::retired_model_family(source_model_id).is_some()
+        || sceneworks_core::model_family::retired_model_entry(&manifest_entry).is_some()
     {
         return Ok(None);
     }
@@ -6754,44 +6794,47 @@ mod submit_minimum_warning_tests {
         .expect("fitting video submit succeeds");
         assert!(fitting_job.memory_warning.is_none());
 
-        // 2. SVD Candle on 16 GiB card warns at submit (never refuses at API, E4 / D8) and fits on 24 GiB.
-        let svd_payload: JsonObject = serde_json::from_value(json!({
-            "model": "svd",
+        // 2. A Candle video request on a small card warns at submit (never refuses at API, E4 / D8)
+        //    and fits on a large one. (SVD drove this leg until SW-7541 retired it.)
+        let ltx_q8_payload: JsonObject = serde_json::from_value(json!({
+            "model": "ltx_2_3",
             "mode": "image_to_video",
-            "width": 1024,
-            "height": 576
+            "sourceAssetId": "img-1",
+            "width": 768,
+            "height": 512,
+            "frames": 97,
+            "variant": "q8"
         }))
         .unwrap();
-        let gpu_16gb = Some(HostCapacity::new(
+        let gpu_4gb = Some(HostCapacity::new(
             BudgetDomain::DeviceVram,
-            16 * GIB,
+            4 * GIB,
             2 * GIB,
         ));
-        let svd_warn = evaluate_submit_memory_warning_with_capacity(
+        let ltx_q8_warn = evaluate_submit_memory_warning_with_capacity(
             &JobType::VideoGenerate,
-            &svd_payload,
+            &ltx_q8_payload,
             "candle",
-            gpu_16gb,
+            gpu_4gb,
         )
-        .expect("16 GiB GPU must emit submit warning for SVD");
-        assert_eq!(svd_warn.phase, MemoryWarningPhase::Submit);
-        assert_eq!(svd_warn.basis, EvidenceBasis::Floor);
-        assert_eq!(svd_warn.minimum_bytes, 18 * GIB);
+        .expect("4 GiB GPU must emit submit warning for LTX-2.3 q8");
+        assert_eq!(ltx_q8_warn.phase, MemoryWarningPhase::Submit);
+        assert!(ltx_q8_warn.minimum_bytes > 2 * GIB, "{ltx_q8_warn:?}");
 
-        let gpu_24gb = Some(HostCapacity::new(
+        let gpu_96gb = Some(HostCapacity::new(
             BudgetDomain::DeviceVram,
-            24 * GIB,
+            96 * GIB,
             2 * GIB,
         ));
         assert!(
             evaluate_submit_memory_warning_with_capacity(
                 &JobType::VideoGenerate,
-                &svd_payload,
+                &ltx_q8_payload,
                 "candle",
-                gpu_24gb,
+                gpu_96gb,
             )
             .is_none(),
-            "24 GiB GPU covers 18 GiB SVD floor and must not warn"
+            "a 96 GiB GPU covers LTX-2.3 q8 and must not warn"
         );
     }
 

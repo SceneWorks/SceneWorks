@@ -2823,7 +2823,7 @@ fn validate_training_submission(
     // dry-run resolves and validates the plan without producing weights; a real
     // run hands the same plan to the worker's Z-Image LoRA kernel.
     //
-    sceneworks_core::request_validation::reject_retired_image_identity(
+    sceneworks_core::request_validation::reject_retired_model_identity(
         "targetId",
         &payload.target_id,
     )
