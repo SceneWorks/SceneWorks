@@ -52,6 +52,8 @@ export function useVideoSubmission({
   h3Keyframes = false,
   h3Continuing = false,
   h3ContinuationAdvanced = null,
+  h3Continuity = null,
+  h3ContinuityBlocked = false,
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -215,6 +217,7 @@ export function useVideoSubmission({
         // Keep the portable Veda object visible to workflow-share coverage. The helper call hid
         // its emitted key from the source scanner; this is the same enabled-only wire shape.
         ...(veda?.enabled ? { veda } : {}),
+        ...(h3Continuity ? { h3Continuity } : {}),
         // SW-6060: the MiniMax-H3 continuation guide (`motionAnchorFrames`, `trimOverlap`).
         ...(h3ContinuationAdvanced
           ? {
@@ -325,10 +328,8 @@ export function useVideoSubmission({
 
   async function submit(event) {
     event.preventDefault();
-    // The button and validation summary already expose this refusal. Keep the submit boundary exact
-    // as well so a direct/stale form submit cannot enqueue a SCAIL-2 Candle request that no product
-    // tier is allowed to claim.
-    if (submitting || executionTierBlockMessage) {
+    // Also gate direct form submission on the native tier and linked source checks.
+    if (submitting || executionTierBlockMessage || h3ContinuityBlocked) {
       return;
     }
     setSubmitting(true);

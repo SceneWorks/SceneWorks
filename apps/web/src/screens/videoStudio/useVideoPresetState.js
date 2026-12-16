@@ -110,6 +110,7 @@ export function useVideoPresetState({
   setReplayReferenceResize,
   h3AnchorFrames,
   h3TrimOverlap,
+  h3Continuity,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -279,6 +280,7 @@ export function useVideoPresetState({
     // SW-6060: the MiniMax-H3 continuation guide settings.
     h3MotionAnchorFrames: h3AnchorFrames,
     h3TrimOverlap,
+    h3Continuity,
     sourceClipAssetIds,
     referenceClipAssetId,
     characterId,

@@ -2,6 +2,7 @@ import { MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoTierHelpers.js";
 import React from "react";
 import { AssetPickerField, ImageEditSourcePickerField, VideoSourcePickerField } from "../../components/AssetPicker.jsx";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
+import { H3ContinuityControls } from "./H3ContinuityControls.jsx";
 import { ReplacePersonPanel } from "../ReplacePersonPanel.jsx";
 
 export function VideoSourcePanel({
@@ -45,6 +46,7 @@ export function VideoSourcePanel({
   h3EndFrame = false,
   showReferenceImages = false,
   h3Continuation = null,
+  h3Continuity = null,
   scail2MultiReferenceEnabled,
   scail2ReferenceOverflow,
   createPersonDetectionJob,
@@ -145,6 +147,8 @@ export function VideoSourcePanel({
                 value={sourceClipAssetId}
               />
             ) : null}
+
+            {h3Continuity?.kind === "linked" ? <H3ContinuityControls {...h3Continuity} /> : null}
 
             {/* SW-6060: a MiniMax-H3 continuation guides the new clip with the source clip's last
                 frames and their soundtrack, and by default trims that overlap from the output so
@@ -383,6 +387,11 @@ export function VideoSourcePanel({
                 setModel={setUserModel}
               />
             ) : null}
+          </div>
+        ) : null}
+        {h3Continuity?.kind === "capture" ? (
+          <div className="studio-grid video-inputs">
+            <H3ContinuityControls {...h3Continuity} />
           </div>
         ) : null}
 </>

@@ -50,6 +50,7 @@ export function videoGenerateValidation({
   // SW-6056: more RefMods selected than the model declares (`limits.maxRefMods`), e.g. after a
   // restore or a model switch. Refused with a reason rather than silently truncated.
   refModBlockMessage = null,
+  h3LinkedSourceMessage = null,
   modelName,
   // sc-13136: the COMPOSED outgoing prompt (Subject:/Style: wrap + preset fold) and whether a
   // Style Catalog entry is active. `composedPrompt` is the exact string that will be sent — the same
@@ -107,6 +108,9 @@ export function videoGenerateValidation({
   }
   if (refModBlockMessage) {
     issues.push(issue.error(null, refModBlockMessage));
+  }
+  if (h3LinkedSourceMessage) {
+    issues.push(issue.error(null, h3LinkedSourceMessage));
   }
   if (executionTierBlockMessage) {
     issues.push(issue.error(null, executionTierBlockMessage));

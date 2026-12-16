@@ -37,7 +37,7 @@ import { WorkPanel } from "../components/WorkPanel.jsx";
 
 import { findStyleById, styleTextForId } from "../data/styleCatalog.js";
 import { composeStyledPrompt } from "../styleComposer.js";
-import { sourcePrecisionLabel, tierLabel } from "../quantTier.js";
+import { quantizeTier, sourcePrecisionLabel, tierLabel } from "../quantTier.js";
 
 import { finiteNumberOrUndefined, composePreset } from "../presetUtils.js";
 import { useGenerationStudio } from "../components/generationStudio.jsx";
@@ -85,8 +85,11 @@ import {
   minimaxH3ContinuationModel,
   minimaxH3FramesForDuration,
   minimaxH3GuideAspectError,
+  minimaxH3InitialLinkedSettings,
+  minimaxH3LinkedSourceError,
+  minimaxH3SavedContinuity,
 } from "../minimaxH3Composition.js";
-import { pickClosestResolution } from "../resolutionMatch.js";
+import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
@@ -459,6 +462,7 @@ export function VideoStudio() {
       : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
   );
   const [h3TrimOverlap, setH3TrimOverlap] = useState(saved.h3TrimOverlap !== false);
+  const [h3Continuity, setH3Continuity] = useState(saved.h3Continuity ?? null);
   // SW-6060 review: the geometry "Continue clip" picked to match the source clip, shown beside the
   // continuation controls so the change is the user's to see (and to override).
   const [h3ContinuationNotice, setH3ContinuationNotice] = useState("");
@@ -776,6 +780,7 @@ export function VideoStudio() {
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
+  setH3Continuity,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -890,6 +895,7 @@ export function VideoStudio() {
   setReplayReferenceResize,
   h3AnchorFrames,
   h3TrimOverlap,
+  h3Continuity,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -991,6 +997,14 @@ export function VideoStudio() {
   const takesReferences = mode === "reference_to_video" || (h3ReferenceEntry && mode === "extend_clip");
   const h3Keyframes = h3ReferenceEntry && mode === "reference_to_video";
   const h3Continuing = h3Catalog && mode === "extend_clip";
+  const h3ContinuityKind = mode === "extend_clip" ? "linked" : "capture";
+  const activeH3Continuity = h3Continuity?.kind === h3ContinuityKind
+    ? h3Continuity.settings
+    : null;
+  const outgoingH3Continuity = h3Catalog ? activeH3Continuity : null;
+  const h3UnavailableMessage = recipeModelNotice && activeH3Continuity
+    ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.`
+    : null;
   const showAudioReferences = takesReferences && refCaps.audio > 0;
   const showReferenceClips = takesReferences && refCaps.clipsDeclared && refCaps.clips > 0;
   // The reference media this mode will actually SEND. The gate counts these rather than the raw
@@ -1041,7 +1055,7 @@ export function VideoStudio() {
     mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") || h3Keyframes || h3Continuing
       ? lastFrameAssetId
       : "";
-  const h3ContinuationAdvanced = h3Continuing
+  const h3ContinuationAdvanced = h3Continuing && !outgoingH3Continuity
     ? { motionAnchorFrames: Number(h3AnchorFrames), trimOverlap: h3TrimOverlap }
     : null;
   // SW-6060: the shared MiniMax-H3 composition rule, at the frame count this request renders —
@@ -1049,9 +1063,11 @@ export function VideoStudio() {
   // enabled for a request they would refuse.
   // The source clip's recorded size, judged against the canvas by the same aspect rule the API and
   // the worker apply (the engine cover-crops the guide, so a mismatch would reframe at the seam).
-  const continuedClip = h3Continuing ? assets.find((item) => item.id === sourceClipAssetId) : null;
+  const continuedClip = h3Continuing ? videoAssets.find((item) => item.id === sourceClipAssetId) : null;
+  const savedContinuity = minimaxH3SavedContinuity(continuedClip);
+  const h3RenderFrames = minimaxH3FramesForDuration(duration);
   const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
-  const h3AspectMessage = continuedClip
+  const h3AspectMessage = continuedClip && !outgoingH3Continuity
     ? minimaxH3GuideAspectError(model, continuedClip.file?.width, continuedClip.file?.height, canvasWidth, canvasHeight)
     : null;
   const h3CompositionMessage = h3Catalog
@@ -1059,6 +1075,7 @@ export function VideoStudio() {
         {
           model,
           mode,
+          fps,
           sourceAssetId: outgoingFirstFrame,
           lastFrameAssetId: outgoingLastFrame,
           sourceClipAssetId: mode === "extend_clip" ? sourceClipAssetId : "",
@@ -1070,8 +1087,8 @@ export function VideoStudio() {
           // on the axes and retention, so the rule sees the composition that is sent.
           refModComposition: outgoingRefModComposition,
         },
-        minimaxH3FramesForDuration(duration),
-        h3ContinuationAdvanced ?? {},
+        h3RenderFrames,
+        outgoingH3Continuity ? { h3Continuity: outgoingH3Continuity } : h3ContinuationAdvanced ?? {},
       )
     : null;
   // SW-6059: the engine refusal of the draft composition, if any — set from the preview below
@@ -1102,7 +1119,7 @@ export function VideoStudio() {
   );
   // SW-6060: "Continue clip" on a clip a MiniMax-H3 entry rendered — Extend on that same entry
   // (and therefore the same checkpoint), with the clip as the source.
-  const continueH3Clip = useCallback((asset) => {
+  const continueH3Clip = useCallback((asset, linked = false) => {
     const continuationModel = minimaxH3ContinuationModel(asset);
     if (!continuationModel) {
       return;
@@ -1110,8 +1127,19 @@ export function VideoStudio() {
     setUserModel(continuationModel);
     setMode("extend_clip");
     setSourceClipAssetId(asset.id);
+    const state = minimaxH3SavedContinuity(asset);
+    setH3Continuity(linked && state
+      ? { kind: "linked", settings: minimaxH3InitialLinkedSettings(state) }
+      : null);
     // Render at the supported geometry closest to the clip's own, so the guide is not cropped.
     const target = videoModels.find((item) => item.id === continuationModel);
+    if (linked && state && !sourcePrecisionLabel(target)) {
+      const sourceRecipe = asset.recipe ?? asset.generationSet?.recipe;
+      const sourceTier = quantizeTier(sourceRecipe?.rawAdapterSettings?.mlxQuantize);
+      if (sourceTier) {
+        setRecipeTierRequest({ modelId: continuationModel, modelName: target?.name, tier: sourceTier });
+      }
+    }
     const match = pickClosestResolution(asset.file?.width, asset.file?.height, target?.limits?.resolutions);
     if (match) {
       setResolution(match);
@@ -1201,6 +1229,20 @@ export function VideoStudio() {
     [selectedPreset, generalStack, prompt, negativePrompt, resolutionOptions],
   );
   const stackActive = generalStack.length > 0;
+  const stackedCanvas = stackActive && composedStack.resolution
+    ? parseResolution(composedStack.resolution)
+    : null;
+  const h3LinkedSourceMessage = h3UnavailableMessage ?? (h3Continuing && outgoingH3Continuity
+    ? (!continuedClip && assetCatalogComplete === false
+        ? "Loading the linked source clip."
+        : minimaxH3LinkedSourceError({
+            source: continuedClip,
+            model,
+            width: stackedCanvas?.width ?? width,
+            height: stackedCanvas?.height ?? height,
+            settings: outgoingH3Continuity,
+          }))
+    : null);
 
   // Style Catalog axis (sc-13136): mirror the Image Studio's Style picker into the Video Studio.
   // composeStyledPrompt wraps the outgoing prompt LAST — AFTER the general-preset stack fold above —
@@ -1262,6 +1304,7 @@ export function VideoStudio() {
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
       refModBlockMessage,
+      h3LinkedSourceMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -1281,6 +1324,7 @@ export function VideoStudio() {
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
       refModBlockMessage,
+      h3LinkedSourceMessage,
       selectedModel,
       presetValidationResult,
       selectedLoraValidationResult,
@@ -1349,6 +1393,8 @@ export function VideoStudio() {
   h3Keyframes,
   h3Continuing,
   h3ContinuationAdvanced,
+  h3Continuity: outgoingH3Continuity,
+  h3ContinuityBlocked: Boolean(activeH3Continuity && (h3LinkedSourceMessage || h3CompositionMessage)),
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -1620,8 +1666,33 @@ export function VideoStudio() {
             h3Keyframes={h3Keyframes}
             h3EndFrame={h3Continuing}
             showReferenceImages={takesReferences}
+            h3Continuity={
+              h3Catalog || h3UnavailableMessage
+                ? {
+                    kind: h3ContinuityKind,
+                    settings: activeH3Continuity,
+                    setSettings: (settings) => {
+                      setH3Continuity(settings ? { kind: h3ContinuityKind, settings } : null);
+                      if (!settings && h3ContinuityKind === "linked") setRecipeTierRequest(null);
+                    },
+                    frames: h3RenderFrames,
+                    source: continuedClip,
+                    sceneOrigin: assets.find((asset) => asset.id === savedContinuity?.sceneOriginAssetId),
+                    ready: !h3LinkedSourceMessage && !h3CompositionMessage,
+                    onStartNewScene: h3Continuing ? () => {
+                      setSourceAssetOrigin("none");
+                      setSourceAssetId("");
+                      setLastFrameAssetId("");
+                      setSourceClipAssetId("");
+                      setRecipeTierRequest(null);
+                      setMode(h3ReferenceEntry ? "reference_to_video" : "text_to_video");
+                      setH3Continuity({ kind: "capture", settings: {} });
+                    } : null,
+                  }
+                : null
+            }
             h3Continuation={
-              h3Continuing
+              h3Continuing && !outgoingH3Continuity
                 ? {
                     anchorFrames: h3AnchorFrames,
                     setAnchorFrames: setH3AnchorFrames,
