@@ -6,6 +6,18 @@
     "expected": null
   },
   {
+    "name": "ordinary Extend can place the result on the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8}}},
+    "renderFrames": 192,
+    "expected": null
+  },
+  {
+    "name": "linked Extend cannot append raw media to the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8},"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "Generate the linked take in Video Studio"
+  },
+  {
     "name": "capture a fresh scene",
     "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{}}},
     "renderFrames": 192,
@@ -25,7 +37,7 @@
   },
   {
     "name": "carry motion without holding audio",
-    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"silent-take","advanced":{"h3Continuity":{"audioHoldFrames":0}}},
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"audioHoldFrames":0}}},
     "renderFrames": 192,
     "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":0}
   },

@@ -74,9 +74,9 @@ impl H3ContinuityOverlap {
                 self.overlap_frames
             ));
         }
-        if self.audio_hold_frames > 0 && !has_audio {
+        if !has_audio {
             return Err(
-                "The linked take has no saved audio. Set audio hold to zero or use ordinary Extend."
+                "The linked take has no saved audio latents. Choose a compatible linked take or use ordinary Extend."
                     .to_owned(),
             );
         }
@@ -118,12 +118,20 @@ pub fn h3_continuity_options(
     mode: &str,
     render_frames: Option<u32>,
 ) -> Result<Option<H3ContinuityOptions>, String> {
-    let Some(value) = payload
-        .get("advanced")
-        .and_then(|advanced| advanced.get(H3_CONTINUITY_KEY))
-    else {
+    let Some(advanced) = payload.get("advanced").and_then(Value::as_object) else {
         return Ok(None);
     };
+    let Some(value) = advanced.get(H3_CONTINUITY_KEY) else {
+        return Ok(None);
+    };
+    if mode == "extend_clip"
+        && advanced.get("timelineAction").and_then(Value::as_str) == Some("extend")
+    {
+        return Err(
+            "Generate the linked take in Video Studio or use ordinary Extend for automatic timeline placement."
+                .to_owned(),
+        );
+    }
     let empty = JsonObject::new();
     let entry = payload
         .get("modelManifestEntry")
@@ -263,12 +271,12 @@ mod tests {
         assert!(overlap.validate_source(22, 192, true).is_err());
         assert!(overlap.validate_source(39, 39, true).is_err());
         assert!(overlap.validate_source(39, 192, false).is_err());
-        assert!(H3ContinuityOverlap {
+        let no_audio_hold = H3ContinuityOverlap {
             audio_hold_frames: 0,
             ..overlap
-        }
-        .validate_source(39, 192, false)
-        .is_ok());
+        };
+        assert!(no_audio_hold.validate_source(39, 192, true).is_ok());
+        assert!(no_audio_hold.validate_source(39, 192, false).is_err());
     }
 
     #[test]
