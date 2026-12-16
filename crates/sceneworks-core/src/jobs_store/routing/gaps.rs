@@ -399,8 +399,8 @@ impl UnsupportedReason {
     }
 }
 
-fn retired_image_reason(model: &str) -> Option<UnsupportedReason> {
-    crate::model_family::retired_image_detail(model)
+fn retired_model_reason(model: &str) -> Option<UnsupportedReason> {
+    crate::model_family::retired_model_detail(model)
         .map(|detail| UnsupportedReason::new(Some(model), "retired model", &detail, None))
 }
 
@@ -441,7 +441,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
     let model = job.payload.get("model").and_then(Value::as_str);
     if let Some(reason) = model
         .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
-        .and_then(retired_image_reason)
+        .and_then(retired_model_reason)
     {
         return Err(reason);
     }
@@ -598,20 +598,17 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
 
         // Real-ESRGAN image upscaling is ported to the Rust worker (sc-3489) and SeedVR2 (the
         // native-MLX one-step diffusion upscaler, epic 4811 / sc-4815) runs in-process via
-        // `mlx-gen-seedvr2`, so the upscale tool runs Python-free. The AuraSR engine (`aura-sr`,
-        // a 617M-param legacy GigaGAN) was DROPPED on Mac after the sc-3668 port-or-drop
-        // spike (no viable Rust path; only a marginal, ~35-50x-slower quality difference vs
-        // Real-ESRGAN x4) and is now dropped as an offered engine off-Mac too (sc-5499 — the
-        // historical Python backend that served it has been retired). The UI hides the AuraSR
-        // engine option on every platform, so this Err is a defensive submit-time guard.
+        // `mlx-gen-seedvr2`, so the upscale tool runs Python-free. Any other engine is unknown
+        // (a retired one is refused before enqueue by the shared retirement guard), so this Err is
+        // a defensive submit-time guard.
         JobType::ImageUpscale => {
             if upscale_job_is_mlx_eligible(job) {
                 Ok(())
             } else {
                 Err(UnsupportedReason::new(
                     model,
-                    "image_upscale (AuraSR)",
-                    "the upscaler runs Real-ESRGAN (+ SeedVR2); the AuraSR engine is dropped as an offered engine (sc-3668 / sc-5499).",
+                    "image_upscale (unsupported engine)",
+                    "the upscaler runs Real-ESRGAN (+ SeedVR2 and Iris); this engine has no native path.",
                     Some("sc-5499"),
                 ))
             }
@@ -713,13 +710,13 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
             Some("epic 5481"),
         )),
 
-        // image_upscale eligible engines (Real-ESRGAN + SeedVR2) early-return `Ok`; this arm is the
-        // dropped AuraSR engine (sc-3668 / sc-5499 — a defensive submit-time guard, the UI hides it).
+        // image_upscale eligible engines (Real-ESRGAN + SeedVR2 + Iris) early-return `Ok`; this arm
+        // is a defensive submit-time guard for any other engine.
         JobType::ImageUpscale => Err(UnsupportedReason::new(
             model,
-            "image_upscale (AuraSR)",
-            "the candle upscaler runs Real-ESRGAN (+ SeedVR2); the AuraSR engine is dropped as an \
-             offered engine (sc-3668 / sc-5499).",
+            "image_upscale (unsupported engine)",
+            "the candle upscaler runs Real-ESRGAN (+ SeedVR2 and Iris); this engine has no candle \
+             path.",
             Some("sc-5499"),
         )),
 
@@ -829,7 +826,7 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
-    if let Some(reason) = retired_image_reason(model) {
+    if let Some(reason) = retired_model_reason(model) {
         return reason;
     }
     let refusals = candle_image_refusals(model, payload);
@@ -1218,7 +1215,7 @@ pub(crate) fn classify_candle_video_gap(payload: &Map<String, Value>) -> Unsuppo
         Some(model),
         "advanced / conditioned video mode",
         "this video_generate mode is not candle-eligible on this model (candle serves base \
-         text-to-video, LTX + Wan-14B user LoRAs, the 14B I2V + SVD image-to-video, and Wan-VACE \
+         text-to-video, LTX + Wan-14B user LoRAs, the 14B I2V image-to-video, and Wan-VACE \
          extend/bridge/replace); other conditioned modes and provider-incompatible LoRAs have no \
          candle path off-Mac.",
         Some("epic 5481"),
@@ -1232,7 +1229,7 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
-    if let Some(reason) = retired_image_reason(model) {
+    if let Some(reason) = retired_model_reason(model) {
         return reason;
     }
     if !MLX_ROUTED_MODELS.contains(&model) {
@@ -1358,7 +1355,7 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     }
 }
 
-/// Name the precise gap for an ineligible `video_generate` job: an unsupported model (incl. SVD) or
+/// Name the precise gap for an ineligible `video_generate` job: an unsupported model or
 /// an advanced mode. Mirrors `video_job_is_mlx_eligible`. (Third-party LyCORIS and LoKr-on-Wan now
 /// apply on the MLX Wan/LTX paths — epic 3641 sc-3671 — so neither is a video gap anymore.)
 pub(crate) fn classify_video_gap(payload: &Map<String, Value>) -> UnsupportedReason {

@@ -39,9 +39,10 @@ pub const KOLORS: &str = "kolors";
 pub const SVD: &str = "svd";
 pub const BERNINI: &str = "bernini";
 
-/// Exact catalog IDs of the retired built-ins. A family or adapter alias may instead be
-/// the ID of a persisted user checkpoint whose files still need a cleanup action.
-pub const RETIRED_BUILTIN_IMAGE_IDS: &[&str] = &[
+/// Exact catalog IDs of the retired built-ins (image, video and utility). A family, engine or
+/// adapter alias may instead be the ID of a persisted user checkpoint whose files still need a
+/// cleanup action, so only these exact IDs are dropped from the catalog outright.
+pub const RETIRED_BUILTIN_MODEL_IDS: &[&str] = &[
     "boogu_image",
     "boogu_image_turbo",
     "boogu_image_edit",
@@ -53,10 +54,22 @@ pub const RETIRED_BUILTIN_IMAGE_IDS: &[&str] = &[
     "mage_flow_edit_base",
     "mage_flow_edit",
     "mage_flow_edit_turbo",
+    "bernini",
+    "bernini_image",
+    "krea_realtime_14b",
+    "svd",
+    "aura_sr_v2",
 ];
 
-/// Retired image identities are recognized only to refuse execution and new imports.
-pub fn retired_image_family(identity: &str) -> Option<&'static str> {
+/// Video Studio modes whose only serving models are retired. The list and its refusal text live
+/// with the portable video request shape so the shape gate and this guard cannot disagree.
+pub use sceneworks_options::video_request::{
+    retired_video_mode, retired_video_mode_detail, RETIRED_VIDEO_MODES,
+};
+
+/// Retired model identities (catalog IDs, families, engine IDs and adapter labels) are recognized
+/// only to refuse execution and new imports. Never map one onto a retained model.
+pub fn retired_model_family(identity: &str) -> Option<&'static str> {
     match identity
         .trim()
         .to_ascii_lowercase()
@@ -83,18 +96,32 @@ pub fn retired_image_family(identity: &str) -> Option<&'static str> {
         | "mlx_mage_finetuned"
         | "candle_mage_finetuned"
         | "mage_finetuned" => Some("Mage-Flow"),
+        "bernini" | "bernini_image" | "bernini_renderer" | "mlx_bernini" | "candle_bernini" => {
+            Some("Bernini")
+        }
+        "krea_realtime" | "krea_realtime_14b" | "mlx_krea_realtime" | "candle_krea_realtime" => {
+            Some("Krea Realtime")
+        }
+        "svd"
+        | "svd_xt"
+        | "svd_video"
+        | "video_svd"
+        | "mlx_svd"
+        | "candle_svd"
+        | "stable_video_diffusion" => Some("Stable Video Diffusion"),
+        "aura_sr" | "aura_sr_v2" | "aurasr" | "aurasr_v2" => Some("AuraSR"),
         _ => None,
     }
 }
 
-pub fn retired_image_detail(identity: &str) -> Option<String> {
-    let family = retired_image_family(identity)?;
+pub fn retired_model_detail(identity: &str) -> Option<String> {
+    let family = retired_model_family(identity)?;
     Some(format!(
         "'{identity}' uses {family}, which is no longer supported. Choose a supported model from the catalog."
     ))
 }
 
-pub fn retired_image_entry(entry: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+pub fn retired_model_entry(entry: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     [
         "id",
         "family",
@@ -106,7 +133,7 @@ pub fn retired_image_entry(entry: &serde_json::Map<String, serde_json::Value>) -
     ]
     .into_iter()
     .filter_map(|key| entry.get(key).and_then(serde_json::Value::as_str))
-    .find(|identity| retired_image_family(identity).is_some())
+    .find(|identity| retired_model_family(identity).is_some())
 }
 pub const SCAIL2: &str = "scail2";
 pub const SENSENOVA_U1: &str = "sensenova-u1";

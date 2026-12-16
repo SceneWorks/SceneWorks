@@ -289,29 +289,23 @@ fn flash_attention_is_accepted_but_never_injected_into_effective_options() {
     }
 }
 
+/// The only promptless video model (SVD) was retired (SW-7541), so every shipped video model
+/// requires a prompt — and neither a forged payload flag nor forged entry facts can waive it.
 #[test]
-fn shared_promptless_video_requires_authoritative_svd_facts() {
+fn shared_video_prompt_is_required_and_cannot_be_waived() {
     use sceneworks_core::{options_context, registry::builtin_model_spec, request_validation};
     let model = options_context::for_model(
-        builtin_model_spec("svd").unwrap(),
+        builtin_model_spec("ltx_2_5").unwrap(),
         "candle",
-        "image_to_video",
+        "text_to_video",
         None,
     )
     .model;
-    assert_eq!(model["promptless"], true);
-    let payload = serde_json::json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image"});
-    let resolved = request_validation::resolve(
-        "video",
-        payload.as_object().unwrap(),
-        model.as_object().unwrap(),
-    )
-    .unwrap();
-    assert_eq!(resolved["prompt"], "");
-    for mut facts in [model.clone(), serde_json::json!({})] {
-        if facts.get("id").is_some() {
-            facts["promptless"] = serde_json::json!(false);
-        }
+    let payload =
+        serde_json::json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":""});
+    let mut forged_facts = model.clone();
+    forged_facts["promptless"] = serde_json::json!(true);
+    for facts in [model.clone(), forged_facts, serde_json::json!({})] {
         let error = request_validation::resolve(
             "video",
             payload.as_object().unwrap(),
@@ -321,7 +315,6 @@ fn shared_promptless_video_requires_authoritative_svd_facts() {
         assert_eq!(error.field, "prompt");
     }
     let mut forged = payload.clone();
-    forged["model"] = serde_json::json!("ltx_2_5");
     forged["promptless"] = serde_json::json!(true);
     assert_eq!(
         request_validation::resolve(

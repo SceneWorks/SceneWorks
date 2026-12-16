@@ -564,7 +564,7 @@ mod tests {
         );
         shape("minimax_h3_ref", zero.clone(), json!([]))
             .expect("text-only on the reference checkpoint is admitted");
-        assert!(shape("bernini", zero, json!([])).is_err());
+        assert!(shape("wan_2_2", zero, json!([])).is_err());
     }
 
     #[test]

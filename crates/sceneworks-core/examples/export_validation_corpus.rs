@@ -13,7 +13,6 @@ fn main() {
         ("starvector_1b", "image_to_svg"),
         ("sensenova_u1_8b", "text_to_image"),
         ("scail2_14b", "animate_character"),
-        ("svd", "image_to_video"),
         ("moss_image_base", "text_to_image"),
         ("moss_image_sft", "text_to_image"),
         ("supra2_img", "text_to_image"),
@@ -113,19 +112,9 @@ fn main() {
     );
     add("video model defaults", "video", video.clone());
     add(
-        "SVD promptless image animation",
-        "video",
-        json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image"}),
-    );
-    add(
         "ordinary video blank prompt",
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":""}),
-    );
-    add(
-        "SVD promptless unsupported mode",
-        "video",
-        json!({"projectId":"p","model":"svd","mode":"text_to_video","prompt":""}),
     );
 
     add(

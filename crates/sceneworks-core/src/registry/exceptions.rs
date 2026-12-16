@@ -303,13 +303,14 @@ mod tests {
     #[test]
     fn approved_product_decisions_keep_the_exact_reviewed_surface() {
         let records = approved_backend_exceptions();
-        assert_eq!(records.len(), 10);
+        // Six after SW-7541 removed the four epic-8433 Krea Realtime sequencing records.
+        assert_eq!(records.len(), 6);
         assert_eq!(
             records
                 .iter()
                 .map(|record| record.cells.len())
                 .sum::<usize>(),
-            42
+            32
         );
         assert_eq!(
             records
@@ -336,16 +337,13 @@ mod tests {
             .all(|cell| cell.ends_with("/guidanceMethod/cfg_pp")));
     }
 
-    /// Every residual cell is owned by its live specialist authority: Krea Realtime by epic-8433,
-    /// the Eros Candle withdrawal by epic-18803, CFG++ by epic-7434 (tracked as sc-8257), and the
+    /// Every residual cell is owned by its live specialist authority: the Eros Candle withdrawal by epic-18803, CFG++ by epic-7434 (tracked as sc-8257), and the
     /// remaining precision sequencing by epic-9083.
     #[test]
     fn residual_cells_are_owned_by_their_live_specialist_authority() {
         for record in approved_backend_exceptions() {
             for cell in &record.cells {
-                let expected = if cell.starts_with("models/krea_realtime_14b/") {
-                    "epic-8433"
-                } else if cell.starts_with("models/ltx_2_3_eros/") {
+                let expected = if cell.starts_with("models/ltx_2_3_eros/") {
                     "epic-18803"
                 } else {
                     match record.category.as_str() {
@@ -565,6 +563,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 42);
+        assert_eq!(checked, 32);
     }
 }
