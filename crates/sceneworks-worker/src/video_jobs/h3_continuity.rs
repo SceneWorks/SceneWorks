@@ -12,7 +12,9 @@ use sceneworks_core::admission::{
     h3_continuity::h3_capture_state_bytes, BudgetDomain, DomainBudget,
 };
 use sceneworks_core::attempt_staging::{StagedCompanionFile, STAGED_COMPANIONS_KEY};
-use sceneworks_core::options::h3_continuity::H3_CONTINUITY_KEY;
+use sceneworks_core::options::h3_continuity::{
+    H3ContinuitySource, H3_CONTINUITY_KEY, H3_CONTINUITY_SOURCE_KEY,
+};
 use sceneworks_core::project_store::{
     h3_continuity_file_rel, H3ContinuityAttachment, H3ContinuityJoin, ProjectStore,
     H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY,
@@ -20,7 +22,7 @@ use sceneworks_core::project_store::{
 use serde_json::Value;
 
 use super::minimax_h3::{minimax_h3_catalog_checkpoint, MINIMAX_H3_AUDIO_SAMPLE_RATE};
-use super::{DecodedVideo, Settings, VideoRequest, WorkerError, WorkerResult};
+use super::{DecodedVideo, JobSnapshot, Settings, VideoRequest, WorkerError, WorkerResult};
 use crate::generation_lane::staging::SharedAttemptStager;
 
 pub(super) fn native_route_required() -> WorkerError {
@@ -70,6 +72,7 @@ pub(super) struct PreparedH3Take {
 impl PreparedH3Take {
     pub(super) async fn resolve(
         settings: &Settings,
+        job: &JobSnapshot,
         request: &VideoRequest,
         project_path: &Path,
         frames: u32,
@@ -102,16 +105,35 @@ impl PreparedH3Take {
                 .source_clip_asset_id
                 .clone()
                 .ok_or_else(|| source_error("requires a source clip"))?;
+            let project_id = job
+                .project_id
+                .as_deref()
+                .filter(|project| *project == request.project_id)
+                .ok_or_else(|| source_error("does not belong to this job's project"))?;
+            let queued_source: H3ContinuitySource = job
+                .payload
+                .get(H3_CONTINUITY_SOURCE_KEY)
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .ok_or_else(|| source_error("was not verified when this job was queued"))?;
             let data_dir = settings.data_dir.clone();
-            let project_id = request.project_id.clone();
+            let source_project_id = project_id.to_owned();
             let source_id = parent_asset_id.clone();
             let (file, attachment) = crate::load_progress::spawn_blocking(move || {
                 ProjectStore::new(data_dir, "worker")
-                    .open_h3_continuity(&project_id, &source_id)
+                    .open_h3_continuity(&source_project_id, &source_id)
                     .map_err(|_| source_error("is unavailable in this project"))
             })
             .await
             .map_err(|error| crate::task_join_error("open H3 continuity", error))??;
+            let state_bytes = file.metadata()?.len();
+            verify_queued_attachment(
+                &queued_source,
+                project_id,
+                &parent_asset_id,
+                &attachment,
+                state_bytes,
+            )?;
             let available = crate::admission::budget::probe_host_ram_pre_guard_snapshot()
                 .await
                 .ok()
@@ -120,7 +142,7 @@ impl PreparedH3Take {
                         .domain(BudgetDomain::HostRam)
                         .map(DomainBudget::free_bytes)
                 });
-            crate::video_admission::admit_h3_host_bytes(file.metadata()?.len(), available)?;
+            crate::video_admission::admit_h3_host_bytes(state_bytes, available)?;
             let state = crate::load_progress::spawn_blocking(move || {
                 H3CarryState::read_from(file).map_err(|_| source_error("is unreadable or corrupt"))
             })
@@ -180,6 +202,27 @@ fn digest_string(state: &H3CarryState) -> String {
         "{:x}",
         sha2::digest::Output::<sha2::Sha256>::from(state.digest())
     )
+}
+
+/// Bind the reopened attachment to the source admitted for this job, before reading its rows.
+fn verify_queued_attachment(
+    queued: &H3ContinuitySource,
+    project_id: &str,
+    asset_id: &str,
+    attachment: &H3ContinuityAttachment,
+    state_bytes: u64,
+) -> WorkerResult<()> {
+    if !queued.matches_parent(project_id, asset_id, &attachment.digest)
+        || queued.state_bytes != state_bytes
+        || queued.tail_frames as usize != attachment.tail_frames
+        || queued.window_frames as usize != attachment.window_frames
+        || queued.has_audio != attachment.has_audio
+    {
+        return Err(source_error(
+            "changed or no longer matches the source verified for this job",
+        ));
+    }
+    Ok(())
 }
 
 fn verify_attachment(
@@ -478,6 +521,10 @@ mod tests {
     use serde_json::json;
 
     fn state(with_audio: bool) -> H3CarryState {
+        state_with_tail(with_audio, 1.0)
+    }
+
+    fn state_with_tail(with_audio: bool, tail_value: f32) -> H3CarryState {
         let metadata = H3CarryMetadata {
             geometry: H3CarryGeometry {
                 width: 32,
@@ -508,7 +555,7 @@ mod tests {
             metadata,
             H3CarryBuffers {
                 origin: Arc::new(vec![0.5; origin]),
-                video_tail: vec![1.0; video],
+                video_tail: vec![tail_value; video],
                 audio_tail: with_audio.then(|| vec![0.25; audio]),
                 video_head: None,
                 audio_head: None,
@@ -547,6 +594,74 @@ mod tests {
         assert_eq!(join.previous_audio_samples, None);
         assert_eq!(join.incoming_audio_samples, None);
         assert_eq!(join.net_added_frames, 153);
+    }
+
+    #[test]
+    fn h3_queued_source_rejects_a_valid_replacement_and_foreign_project() {
+        let original = state(true);
+        let replacement = state_with_tail(true, 0.0);
+        let mut bytes = Vec::new();
+        let mut replacement_bytes = Vec::new();
+        original.write_to(&mut bytes).unwrap();
+        replacement.write_to(&mut replacement_bytes).unwrap();
+        assert_eq!(bytes.len(), replacement_bytes.len());
+
+        let mut attachment = H3ContinuityAttachment {
+            version: 1,
+            digest: digest_string(&original),
+            scene_origin_asset_id: "asset-h3".to_owned(),
+            parent_asset_id: None,
+            tail_frames: 56,
+            head_frames: None,
+            window_frames: 175,
+            has_audio: true,
+            join: None,
+        };
+        let queued = H3ContinuitySource {
+            project_id: "project-h3".to_owned(),
+            asset_id: "asset-h3".to_owned(),
+            digest: attachment.digest.clone(),
+            tail_frames: 56,
+            window_frames: 175,
+            has_audio: true,
+            state_bytes: bytes.len() as u64,
+        };
+        verify_queued_attachment(
+            &queued,
+            "project-h3",
+            "asset-h3",
+            &attachment,
+            bytes.len() as u64,
+        )
+        .unwrap();
+        assert!(verify_queued_attachment(
+            &queued,
+            "foreign-project",
+            "asset-h3",
+            &attachment,
+            bytes.len() as u64
+        )
+        .is_err());
+        assert!(verify_queued_attachment(
+            &queued,
+            "project-h3",
+            "foreign-asset",
+            &attachment,
+            bytes.len() as u64
+        )
+        .is_err());
+
+        let reopened = H3CarryState::read_from(replacement_bytes.as_slice()).unwrap();
+        attachment.digest = digest_string(&reopened);
+        verify_attachment(&reopened, &attachment).unwrap();
+        assert!(verify_queued_attachment(
+            &queued,
+            "project-h3",
+            "asset-h3",
+            &attachment,
+            replacement_bytes.len() as u64
+        )
+        .is_err());
     }
 
     #[tokio::test]
