@@ -143,8 +143,8 @@ handles on the canvas. **Reset transform** undoes the change and **Done** return
 ### Upscale
 
 **Upscale** increases resolution with AI. Choose an **Engine**: Real-ESRGAN (fast and faithful,
-a good default), SeedVR2 (restores detail in degraded sources), Iris restore (restoration at any scale)
-or AuraSR (sharpest, slower). Which engines appear depends on what is installed.
+a good default), SeedVR2 (restores detail in degraded sources) or Iris restore (restoration at any
+scale). Which engines appear depends on what is installed.
 
 - **Scale factor** picks the enlargement, and **Output size** shows the result size.
 - SeedVR2 adds **Detail recovery**: higher restores more texture, 0 stays faithful to the

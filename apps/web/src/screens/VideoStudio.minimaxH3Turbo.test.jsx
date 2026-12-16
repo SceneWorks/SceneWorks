@@ -69,10 +69,10 @@ const withInstalledH3Tiers = (model, installed = ["q4", "q8", "bf16"]) => ({
 });
 const MINIMAX = withInstalledH3Tiers(shippedModel("minimax_h3"));
 const MINIMAX_REF = withInstalledH3Tiers(shippedModel("minimax_h3_ref"));
-// The control leg for every "only where it does something" gate below. Bernini is a video model
-// with no accelerator adapter at all, so a change that showed the turbo control globally rather
-// than per-family fails here.
-const BERNINI = shippedModel("bernini");
+// The control leg for every "only where it does something" gate below. LTX-2.3 is a video model
+// with no accelerator adapter at all (no turbo LoRA, no Lightning package), so a change that showed
+// the turbo control globally rather than per-family fails here.
+const CONTROL = shippedModel("ltx_2_3");
 
 const TURBO_768P = shippedLora("minimax_h3_turbo_4step_768p");
 const TURBO_8STEP = shippedLora("minimax_h3_turbo_8step");
@@ -413,7 +413,7 @@ describe("MiniMax-H3 turbo control (sc-18726 / sc-18727)", () => {
   });
 
   it("is absent on a model with no accelerator", async () => {
-    const context = baseContext({ videoModels: [BERNINI], loras: ALL_TURBO });
+    const context = baseContext({ videoModels: [CONTROL], loras: ALL_TURBO });
     await render(context);
     await openSampling();
     expect(turboSelect()).toBeNull();
@@ -598,7 +598,7 @@ describe("MiniMax-H3 turbo control (sc-18726 / sc-18727)", () => {
       rawAdapterSettings: { minimaxH3Tier: "bf16", ...rawAdapterSettings },
     });
     const context = baseContext({
-      videoModels: [MINIMAX, BERNINI],
+      videoModels: [MINIMAX, CONTROL],
       studioLaunch: {
         view: "Video",
         id: "resize-replay",
@@ -621,16 +621,19 @@ describe("MiniMax-H3 turbo control (sc-18726 / sc-18727)", () => {
 
     // Picking another family retires the replay-only knobs (that family refuses the key).
     await render({ ...context, studioLaunch: { view: "Video", id: "switch", recipe: recipe({}) } });
-    await act(async () => setSelect(container.querySelector(".settings-field-model select"), BERNINI.id));
+    await act(async () => setSelect(container.querySelector(".settings-field-model select"), CONTROL.id));
     await generate();
     expect(lastJob(context).advanced).not.toHaveProperty("referenceImageResizeMode");
   });
 
   it("Veda remains answerable after an incompatible model change", async () => {
-    const context = baseContext({ videoModels: [MINIMAX, BERNINI] });
-    await render(context); await openSampling(); await click(vedaToggle());
+    const context = baseContext({ videoModels: [MINIMAX, CONTROL] });
+    await render(context);
+    // LTX-2.3 is the studio's preferred default, so start the run on MiniMax-H3 explicitly.
+    await act(async () => setSelect(container.querySelector(".settings-field-model select"), MINIMAX.id));
+    await openSampling(); await click(vedaToggle());
     await openSettingsTab("Model");
-    await act(async () => setSelect(container.querySelector(".settings-field-model select"), BERNINI.id));
+    await act(async () => setSelect(container.querySelector(".settings-field-model select"), CONTROL.id));
     await openSampling();
     expect(vedaToggle().checked).toBe(true);
     await generate(); expect(context.createVideoJob).not.toHaveBeenCalled();

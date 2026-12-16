@@ -26,7 +26,7 @@ const MODELS = [
 const CHARACTER = { id: "character", name: "Mira", type: "person", description: "", looks: [], loras: [], approvedReferences: [] };
 
 // A promptless model: it has no prompt box, so no launch point offers the builder for it.
-const PROMPTLESS = { id: "svd_xt", name: "SVD XT", type: "video", capabilities: ["image_to_video"], limits: VIDEO_LIMITS, promptless: true };
+const PROMPTLESS = { id: "image_conditioned_video", name: "Image-conditioned video", type: "video", capabilities: ["image_to_video"], limits: VIDEO_LIMITS, promptless: true };
 
 function mockFetch({ models = MODELS, characters = [CHARACTER], activeView, failModels = false } = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -214,12 +214,12 @@ describe("Prompt Builder launch points (SW-7473)", () => {
 
   it("hides the Simple Video Studio button for a promptless model, as the Advanced studio does", async () => {
     mockFetch({ models: [...MODELS, PROMPTLESS] });
-    localStorage.setItem("sceneworks-simple-studio", JSON.stringify({ "project-1": { video: { mode: "image_to_video", model: "svd_xt" } } }));
+    localStorage.setItem("sceneworks-simple-studio", JSON.stringify({ "project-1": { video: { mode: "image_to_video", model: "image_conditioned_video" } } }));
     await renderApp();
     await switchToSimple();
     await simpleNavigate("Video");
     // The studio is on the promptless model (its settings row names it) and offers no button.
-    expect(container.querySelector(".su-root").textContent).toContain("SVD XT");
+    expect(container.querySelector(".su-root").textContent).toContain("Image-conditioned video");
     expect(builderButton()).toBeNull();
     // The main-navigation entry leaves it out of Video Studio's models too.
     await openNavEntry([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === "Prompt Builder"));

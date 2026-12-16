@@ -63,7 +63,7 @@ const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect: VideoSheetSe
 // Variations, one full-width reference-image tile, and a single 16:9 result.
 //
 // Only the two headline modes are exposed — Text → Video and Image → Video. The other
-// ten video modes the full studio offers (extend, bridge, replace-person, ads2v, …)
+// video modes the full studio offers (extend, bridge, replace-person, …)
 // stay in the advanced workspace by design; this is the "reduced surface", and the
 // switch to Advanced is one click away in the sidebar.
 

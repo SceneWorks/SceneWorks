@@ -568,25 +568,6 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_guidance: 1.0,
         adapter_label: "mlx_sensenova",
     },
-    // Bernini still-image companion (epic 4699 / sc-5424) — the image-typed catalog id maps to the
-    // SAME engine registry id (`bernini`) the video `bernini` id uses (`Modality::Both`), mirroring
-    // the `z_image_edit → z_image_turbo` two-id/one-engine row above. The dedicated
-    // `generate_bernini_image_stream` path (image_jobs/bernini.rs) builds the engine request itself
-    // — forcing `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns a single still — so it
-    // does NOT ride the generic `generate_stream`; this row supplies the `mlx_model` join the worker
-    // uses for `adapter_id` / `mlx_weights_gap` / the descriptor-capability lookup. Engine defaults:
-    // 40 steps, guidance (omega_txt) 4.0 (mlx-gen-bernini `FullDefaults`). The MLX descriptor has
-    // no adapter surface; the separate native Candle descriptor supports LoRA/LoKr. `default_repo`
-    // is the turnkey snapshot, but the dedicated path
-    // resolves the dir via `resolve_bernini_model_dir` (env / app-managed / download), not this repo.
-    ModelRow {
-        sceneworks_id: "bernini_image",
-        engine_id: "bernini",
-        default_repo: "SceneWorks/bernini-mlx",
-        default_steps: 40,
-        default_guidance: 4.0,
-        adapter_label: "mlx_bernini",
-    },
     // Krea 2 Turbo (epic 7565) — native MLX, CFG-free rectified-flow few-step T2I (Qwen3-VL-4B TE +
     // 28-block single-stream DiT + Qwen-Image VAE). 8 steps; guidance is INERT (the `krea_2_turbo`
     // descriptor advertises supports_guidance=false, so `resolve_guidance` returns None and never
@@ -734,7 +715,7 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
 ];
 
 /// The mlx-gen registry ids of the video generators this worker serves (the engine ids
-/// `wan_engine_id` / `ltx_engine_id` / `svd_engine_id` map TO). All-targets so the
+/// `wan_engine_id` / `ltx_engine_id` map TO). All-targets so the
 /// registry-derived advertisement ([`registry_capabilities`]) can classify a `Video`
 /// descriptor without the macOS-only video dispatch in scope.
 pub(crate) const VIDEO_ENGINE_IDS: &[&str] = &[
@@ -748,7 +729,6 @@ pub(crate) const VIDEO_ENGINE_IDS: &[&str] = &[
     "ltx_2_3_distilled",
     "ltx_2_5",
     "ltx_2_5_distilled",
-    "svd_xt",
     // Mochi 1 (epic 1788 / sc-11991). ONE id covers BOTH backends — unlike LTX above, `mlx-gen-mochi`
     // and `candle-gen-mochi` both register `MODEL_ID = "mochi_1"`, so a single row is correct and a
     // `_distilled`-style sibling would resolve to nothing.
@@ -1429,7 +1409,7 @@ mod tests {
     }
 
     /// The engine registry id(s) a video manifest model resolves to, across backends — the union of
-    /// the mlx maps (`wan_engine_id` / `ltx_engine_id` / `svd_engine_id` + the native VACE-Fun
+    /// the mlx maps (`wan_engine_id` / `ltx_engine_id` + the native VACE-Fun
     /// dispatch) and the candle map (`candle_video_engine_id`) in `video_jobs`. LTX is backend-split
     /// (`ltx_2_3` on mlx, `ltx_2_3_distilled` on candle). `ltx_2_3_eros` is MLX-only after its
     /// undistilled Candle route failed exact-head CUDA acceptance (sc-18902), so it resolves only the
@@ -1442,7 +1422,6 @@ mod tests {
             "wan_2_2_t2v_14b" => &["wan2_2_t2v_14b"],
             "wan_2_2_i2v_14b" => &["wan2_2_i2v_14b"],
             "wan_2_2_vace_fun_14b" => &["wan2_2_vace_fun_14b"],
-            "svd" => &["svd_xt"],
             "ltx_2_3" => &["ltx_2_3", "ltx_2_3_distilled"],
             "ltx_2_5" => &["ltx_2_5", "ltx_2_5_distilled"],
             "ltx_2_3_eros" => &["ltx_2_3"],
@@ -1827,8 +1806,6 @@ mod tests {
             // carries no lattice.
             "minimax_h3_image" => 1,
             "z_image" | "z_image_turbo" => s::Z_IMAGE,
-            // bernini_image renders on a Wan2.2-A14B snapshot; its stride is wan's, not a bernini const.
-            "bernini" => s::WAN_14B,
             _ => return None,
         })
     }
@@ -1882,7 +1859,7 @@ mod tests {
     /// geometry — each `limits.resolutions` bucket AND the shipped `defaults.resolution` — must be
     /// LEGAL on the engine that actually ships, the one pinned by `Cargo.toml`'s `runtime-*` tag.
     ///
-    /// The bug this closes: `bernini_image`'s own 1024² default was engine-rejected on candle and
+    /// The bug this closes: an image model's own 1024² default was engine-rejected on candle and
     /// nothing caught it, because `limits.maxPixels` / `requiresDimensionsMultipleOf` are read only
     /// on the VIDEO request path (`video_request.rs`) — an image model's manifest buckets were an
     /// unchecked claim. This asserts them against the PINNED descriptor's `[min_size, max_size]`
@@ -2126,7 +2103,6 @@ mod tests {
             ("supra2_img", 256),
             ("minimax_h3_image", 1),
             ("z_image_turbo", 16),
-            ("bernini", 16),
         ];
         for (engine_id, want) in expected {
             assert_eq!(
@@ -2805,7 +2781,7 @@ mod tests {
     // we can prove the unknown-id stub contributes nothing: with mlx enabled the unknown Image
     // stub (id not in MODEL_TABLE) must not derive image_generate by itself, and since no
     // video stub exists, video_generate is absent entirely — absence, not a runtime failure. On
-    // macOS the real Wan/LTX/SVD engines are linked, so video_generate legitimately exists and
+    // macOS the real Wan/LTX engines are linked, so video_generate legitimately exists and
     // this isolation no longer holds.
     #[cfg(not(target_os = "macos"))]
     #[test]

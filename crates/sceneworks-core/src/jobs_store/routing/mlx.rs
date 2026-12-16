@@ -147,7 +147,6 @@ fn image_request_mlx_eligible_with_context(
             sensenova_mlx_eligible_with_facts(payload, context.options)
         }
         "kolors" => kolors_mlx_eligible(payload),
-        "bernini_image" => bernini_image_mlx_eligible(payload),
         "ideogram_4" | "ideogram_4_turbo" => ideogram_mlx_eligible(payload),
         "krea_2_turbo" | "krea_2_raw" => krea_mlx_eligible_with_facts(payload, context.options),
         "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => sd3_5_mlx_eligible(payload),
@@ -831,26 +830,6 @@ pub(crate) fn kolors_mlx_eligible(_payload: &Map<String, Value>) -> bool {
     true
 }
 
-/// Bernini still-image companion (epic 4699 / sc-5424) MLX-routing conditions. The image-typed
-/// `bernini_image` id serves two still tasks on the same `engine_id:"bernini"` planner+renderer the
-/// video `bernini` id uses: plain text-to-image (t2i, the base path) and `edit_image` img2img (i2i —
-/// the source image is VAE/ViT-encoded as the engine's `Conditioning::Reference`, with the worker
-/// forcing `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns a single still). An
-/// `edit_image` mode without a `sourceAssetId` has nothing to edit, so it stays off MLX (mirrors
-/// [`z_image_mlx_eligible`]); plain t2i is always eligible. There is no reference/character/pose
-/// still surface (the renderer's reference path is video-only — `reference_to_video`), and the
-/// engine reports `supports_lora: false`, so no LoRA gate is needed. macOS-only (the engine is
-/// `mac_only`); on Windows/Linux no `mlx` worker is registered, so nothing defers.
-pub(crate) fn bernini_image_mlx_eligible(payload: &Map<String, Value>) -> bool {
-    if payload.get("mode").and_then(Value::as_str) == Some("edit_image") {
-        return payload
-            .get("sourceAssetId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty());
-    }
-    true
-}
-
 /// Ideogram 4 (epic 4725) MLX-routing conditions — shared by `ideogram_4` and `ideogram_4_turbo`
 /// (the same base model + the bundled TurboTime LoRA). The native `mlx-gen-ideogram` engine serves
 /// **text-to-image** and, since sc-6303, **img2img / mask-inpaint edit** (`mode == "edit_image"` with
@@ -959,8 +938,7 @@ pub(crate) fn anima_mlx_eligible(payload: &Map<String, Value>) -> bool {
 /// expressed by whether an `mlx` worker is registered and idle (see
 /// [`should_defer_video_to_mlx_worker`]).
 ///
-/// MLX covers `text_to_video` + `image_to_video` on Wan/LTX, `image_to_video` on SVD
-/// (`svd`→`svd_xt`, image-conditioned only — sc-3523), `first_last_frame` on the FLF-capable
+/// MLX covers `text_to_video` + `image_to_video` on Wan/LTX, `first_last_frame` on the FLF-capable
 /// engines (LTX + Wan TI2V-5B `wan_2_2`; sc-3520), the clip-conditioning modes `extend_clip` /
 /// `video_bridge` on the LTX IC-LoRA path **and Wan TI2V-5B** (sc-3522 / sc-3357, the `VideoExtend`
 /// / `VideoBridge` job types — Wan via single-frame boundary keyframe conditioning), and
@@ -1089,8 +1067,7 @@ pub(crate) fn video_request_is_mlx_eligible(
 /// additionally MLX on the FLF-capable engines — LTX (`ltx_2_3`/`ltx_2_3_eros`, the
 /// reference-grounded `Keyframe` path, sc-3052) and Wan TI2V-5B (`wan_2_2`, the mask-blend
 /// multi-keyframe path, sc-3357). The 14B Wan MoE engines have no `Keyframe` path, so FLF on
-/// them is refused. **SVD (`svd`) is image-conditioned only** — it serves `image_to_video`
-/// exclusively (no text→video, sc-3523). The clip-conditioning modes `extend_clip` /
+/// them is refused. The clip-conditioning modes `extend_clip` /
 /// `video_bridge` are MLX on the **LTX** engines (`ltx_2_3`/`ltx_2_3_eros`, the IC-LoRA
 /// multi-frame keyframe-append path — sc-3522, engine `build_clips` sc-3052/3053) **and Wan
 /// TI2V-5B** (`wan_2_2`, single-frame boundary `Keyframe` conditioning — sc-3357: extend pins the
@@ -1099,9 +1076,6 @@ pub(crate) fn video_request_is_mlx_eligible(
 /// engines have no `Keyframe` path, so those requests are refused. `replace_person` is MLX on the
 /// replace-capable models (→ native Wan-VACE, sc-3521).
 pub(crate) fn video_mode_is_mlx_eligible(model: &str, mode: &str) -> bool {
-    if model == "svd" {
-        return mode == "image_to_video";
-    }
     // The two Wan2.2 14B MoE registrations are specialized descriptors, not interchangeable aliases:
     // the T2V engine advertises no conditioning, while the I2V engine advertises Reference. Keeping
     // this split in routing prevents a source image from reaching the text-only engine (or an empty
@@ -1118,26 +1092,6 @@ pub(crate) fn video_mode_is_mlx_eligible(model: &str, mode: &str) -> bool {
     if model == "wan_2_2_vace_fun_14b" {
         return mode == "replace_person";
     }
-    // Bernini's renderer is Wan2.2-T2V (text-conditioned) — it has no classic
-    // still-image-to-video. Beyond `text_to_video` (sc-4707) it serves the planner's
-    // editing + reference-driven video tasks (sc-4703): `video_to_video` (v2v — a
-    // source-clip edit, `Conditioning::VideoClip`), `reference_to_video` (r2v —
-    // subject reference images, `MultiReference`), and `reference_video_to_video`
-    // (rv2v — source clip + reference images); plus the multi-source modes (sc-5425):
-    // `multi_video_to_video` (mv2v — several source clips) and `ads2v` (source video +
-    // reference video + reference images). The engine selects the matching guidance
-    // mode from `video_mode` + the supplied conditioning.
-    if model == "bernini" {
-        return matches!(
-            mode,
-            "text_to_video"
-                | "video_to_video"
-                | "reference_to_video"
-                | "reference_video_to_video"
-                | "multi_video_to_video"
-                | "ads2v"
-        );
-    }
     // SCAIL-2 (epic 5439) is a Wan2.1-14B I2V character-animation engine: a reference character
     // image + a driving video → an animated clip. It serves the standalone `animate_character` mode
     // (sc-5448, the worker paints the color-coded masks from native SAM3) AND cross-identity
@@ -1150,23 +1104,9 @@ pub(crate) fn video_mode_is_mlx_eligible(model: &str, mode: &str) -> bool {
     // Mochi 1 (epic 1788 / sc-11991) is TEXT-conditioned only: both descriptors declare
     // `conditioning: []`, so the engine has no image/keyframe/clip path at all — not even the classic
     // still-image-to-video the generic arm below would otherwise grant it. Anything but
-    // `text_to_video` is a gap, so it needs its own arm rather than the `svd`-style inversion.
+    // `text_to_video` is a gap, so it needs its own arm.
     if model == "mochi_1" {
         return mode == "text_to_video";
-    }
-    // Krea Realtime 14B (epic 8431 / sc-8444) needs its own arm because the generic arm below grants
-    // exactly `text_to_video | image_to_video`, so its `video_to_video` would fall to `_ => false` and
-    // be silently DROPPED — a capability the manifest advertises (in both `capabilities` and
-    // `ui.recommendedFor`), the engine implements (`conditioning: [Reference, VideoClip]`; a
-    // `VideoClip` source drives the strength-controlled AR init), and the worker already maps
-    // (`krea_realtime_video_task` → `"v2v"`, via `krea_realtime_conditioning`'s clip branch). Serving
-    // fewer modes than the catalog advertises is exactly the failure this arm exists to prevent.
-    //
-    // These three and NO more: the descriptor exposes no first/last-frame, clip-extend, bridge,
-    // person-replace or character-animation surface, so those correctly stay false (the generic arm's
-    // `first_last_frame` / `extend_clip` / `replace_person` lists never name it either).
-    if model == "krea_realtime_14b" {
-        return matches!(mode, "text_to_video" | "image_to_video" | "video_to_video");
     }
     // Wan2.2 VACE-Fun A14B (epic 3456 / sc-3458), added by sc-17159 together with its missing
     // `VIDEO_MODEL_CAPS` row. It needs its OWN arm in BOTH directions: the generic arm below would
@@ -1191,6 +1131,11 @@ pub(crate) fn video_mode_is_mlx_eligible(model: &str, mode: &str) -> bool {
     // equal to each entry's declared `capabilities`.
     if sceneworks_options::h3_composition::is_minimax_h3_catalog_model(model) {
         return sceneworks_options::h3_composition::minimax_h3_catalog_modes(model).contains(&mode);
+    }
+    // A retired family (SW-7541) has no engine path, so the generic arm below must not grant it
+    // the base modes it hands every other id.
+    if crate::model_family::retired_model_family(model).is_some() {
+        return false;
     }
     match mode {
         "text_to_video" | "image_to_video" => true,
@@ -1333,8 +1278,7 @@ pub(crate) fn caption_job_is_mlx_eligible(job: &JobSnapshot) -> bool {
 /// Whether an `image_upscale` job runs on the Rust/MLX path (epic 3482, sc-3489): the
 /// Real-ESRGAN (RRDBNet) engine — the default — is ported to the Rust worker, and `seedvr2`
 /// (the native-MLX one-step diffusion upscaler, epic 4811 / sc-4815) runs in-process via
-/// `mlx-gen-seedvr2`. `aura-sr` (a 617M-param historical GigaGAN backend) was dropped on Mac after
-/// the sc-3668 port-or-drop spike, so the mlx worker refuses it and it remains queued.
+/// `mlx-gen-seedvr2`. A retired engine is refused before enqueue by the shared retirement guard.
 /// Engine defaults to `real-esrgan` when absent (mirrors `run_image_upscale`).
 /// SeedVR2 runs here through MLX on Mac and through the native Candle/CUDA backend on Windows/Linux
 /// (sc-5928 / sc-5160). The platform capability mirrors those two production lanes.
@@ -1376,8 +1320,7 @@ pub(crate) fn video_upscale_job_is_mlx_eligible(job: &JobSnapshot) -> bool {
 
 /// Whether an `image_upscale` job explicitly requests a NATIVE-ONLY engine: SeedVR2 (`engine=seedvr2`)
 /// or the Iris-3B restoration transform (`engine=iris`, sc-25683). Both run on MLX (Mac) or candle
-/// (Windows/Linux) only, so this drives every generic worker descriptor's refusal (the inverse of the
-/// AuraSR gate). The image default engine is Real-ESRGAN, so an absent engine is neither.
+/// (Windows/Linux) only, so this drives every generic worker descriptor's refusal. The image default engine is Real-ESRGAN, so an absent engine is neither.
 ///
 /// The persisted claim fact keeps its historical `claim_seedvr2_upscale` column name; what it means
 /// is "a native-only upscale engine was requested".

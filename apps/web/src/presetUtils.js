@@ -136,11 +136,10 @@ export function modelLoraFamilies(model) {
 // which is the failure this table exists to close (sc-15017).
 //
 // ⚠️ Keyed by the MODEL's family and read in ONE direction only, exactly like the backend:
-// `krea-realtime` accepts `wan-video` LoRAs (Krea Realtime 14B's DiT is Wan 2.1 T2V 14B
-// weight-for-weight), but a `wan-video` model is NOT thereby given `krea-realtime` LoRAs —
-// there is no entry under `wan-video`, so the relation cannot run backwards. Same shape for
-// Chroma (FLUX.1-derived) and the FLUX.2 klein/dev variants, whose LoRAs are detected and
-// declared as the base `flux2`.
+// `scail2` accepts `wan-video` LoRAs (SCAIL-2's DiT is Wan2.1-I2V-14B-derived), but a `wan-video`
+// model is NOT thereby given `scail2` LoRAs — there is no entry under `wan-video`, so the relation
+// cannot run backwards. Same shape for Chroma (FLUX.1-derived) and the FLUX.2 klein/dev variants,
+// whose LoRAs are detected and declared as the base `flux2`.
 //
 // Exported so `presetUtils.test.jsx` can parse the Rust registry's own match arms off disk and
 // assert the two tables are EQUAL — "keep in lockstep" as a gate, not a comment. Each entry's two
@@ -149,7 +148,6 @@ export const EXTRA_COMPATIBLE_LORA_FAMILIES = {
   chroma: ["flux"],
   "flux2-klein": ["flux2"],
   "flux2-dev": ["flux2"],
-  "krea-realtime": ["wan-video"],
   // sc-18200: SCAIL-2's DiT is Wan2.1-I2V-14B-derived and ships the raw I2V module names, so Wan
   // LoRAs resolve against it — the bundled `scail2_lightning` speed toggle IS a lightx2v Wan2.1-I2V
   // adapter. Mirrored here for the same reason as the entries above: without it the picker would be
@@ -240,9 +238,9 @@ export function loraMatchesModel(lora, model) {
     return false;
   }
   // The model's DECLARED families plus its extra-compatible ones, so the picker matches the
-  // backend's `accepted_lora_families` rather than being stricter than it (sc-15017 — Krea
-  // Realtime 14B declares `krea-realtime` and additionally loads `wan-video` LoRAs). The
-  // relation is one-directional: nothing here gives a Wan model Krea-Realtime LoRAs.
+  // backend's `accepted_lora_families` rather than being stricter than it (sc-15017 — SCAIL-2
+  // declares `scail2` and additionally loads `wan-video` LoRAs). The relation is
+  // one-directional: nothing here gives a Wan model SCAIL-2 LoRAs.
   const modelFamilies = acceptedLoraFamilies(model);
   const families = loraFamilies(lora);
   // Model side stays permissive: when no model is selected yet, or a model

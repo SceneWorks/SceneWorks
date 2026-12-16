@@ -44,6 +44,9 @@ rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
 # Studio, this tool and the worker came to hold three different opinions about the same request.
 # sc-22988 adds one pure CONSTANT on the same terms: `yue2_score::REGENERATION_NOTICE`, the sentence
 # every YuE2 render answer must carry, read from its one home rather than copied.
+# SW-7541 adds the pure retirement predicates (`model_family::retired_model_detail` /
+# `retired_video_mode_detail`) on the same terms, so the tool refuses a retired model or mode with
+# the API's own wording before any request.
 sceneworks-core = { path = "../sceneworks-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }

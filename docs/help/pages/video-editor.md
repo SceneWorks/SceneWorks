@@ -290,8 +290,7 @@ The panel on the right acts on the selection. Its heading says what is selected 
 
 The generation settings below the actions apply to these renders:
 
-- **Video model**, and, for Stable Video Diffusion only, **Quality** (**Draft**, **Balanced**,
-  **Final**), which sets its step count. Other models do not read it, so the rail hides it.
+- **Video model**.
 - **Preset** applies a [saved preset](help:how-presets-work); **Save current settings as a preset** stores the current
   ones under a **Preset name**.
 - **Resolution**, **Frame rate** and **Duration (s)**. Describe camera moves in the **Prompt**.

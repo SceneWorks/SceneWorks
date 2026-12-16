@@ -867,16 +867,6 @@ SCENEWORKS_KREA_RAW_REPOSITORY=SceneWorks/krea-2-raw-mlx     # fixed; validated 
 SCENEWORKS_KREA_RAW_REVISION=<exact base artifact revision>
 SCENEWORKS_KREA_RAW_ROOT=/abs/path/.../snapshots/<rev>/<tier>  # bf16 | q4 | q8, derived from the plan target
 
-# memory-mlx-adapter — krea_realtime_14b (text-to-video, sc-22735; MLX-ONLY)
-# The autoregressive VIDEO member of the family. There is no candle-gen-krea-realtime at all, the
-# worker refuses the job off macOS by name (video_jobs/mod.rs), and every shipped download is
-# platforms:["macos"] — so this family is never exported for a candle capture. Each <tier>/ subdir
-# is a COMPLETE self-contained tree (the Krea DiT at that tier plus the stock Wan 2.1 z16 VAE, UMT5
-# encoder and tokenizer), so this is three vars, not four: there is no separate co-requisite root.
-SCENEWORKS_KREA_REALTIME_REPOSITORY=SceneWorks/krea-realtime-14b-mlx  # validated against KREA_REALTIME_REPOSITORY
-SCENEWORKS_KREA_REALTIME_REVISION=<exact artifact revision>
-SCENEWORKS_KREA_REALTIME_ROOT=/abs/path/.../snapshots/<rev>/<tier>    # bf16 | q4 | q8, derived from the plan target
-
 # memory-mlx-adapter — sdxl (plain text-to-image)
 SCENEWORKS_SDXL_REPOSITORY=SceneWorks/sdxl-base-mlx          # fixed; validated against SDXL_REPOSITORY
 SCENEWORKS_SDXL_REVISION=<exact base artifact revision>
@@ -1398,9 +1388,8 @@ determinism envelope (`quality`), the clean-warm allocator bounds (`lifecycleCle
 packed tier dequantizes per step and is slower than dense). The lane is a property of the plan row
 (`sceneworks_memory_adapter::capture_policy`: `geometry.frames > 1` is video, the same derivation
 the runner budgets by), never a per-model choice: every MLX video arm — LTX-2.3 (ordinary capture;
-the SC-20318 campaign entries keep their lifecycle proofs), LTX-2.5, MiniMax-H3, Bernini's video
-member, Krea Realtime, Wan 2.2 / SCAIL-2 — reads it before it renders, and the still `bernini_image`
-member served by the same arm keeps its three renders. The candle video arms already captured one
+the SC-20318 campaign entries keep their lifecycle proofs), LTX-2.5, MiniMax-H3, Wan 2.2 / SCAIL-2 —
+reads it before it renders. The candle video arms already captured one
 render. The receipt states what was NOT measured instead of writing zeros: `warm_repeat` is
 `not_run` with the reason, `quality` carries `warmPasses: 0` with `result: not_run` and the
 thresholds only (no comparison figure, no `identicalInputs`, no typed `audio` block — an LTX-2.5
@@ -1528,11 +1517,11 @@ same `--stamp-anchors` walk): the claim is narrower — the closure diff cannot 
 stop was reached at — and, as for an anchor, it moves what the campaign schedules and nothing in the
 runtime.
 
-To record a stop by hand from a retained event log (what seeded the Bernini row):
+To record a stop by hand from a retained event log (how the first exceeded-bound rows were seeded):
 
 ```bash
 node scripts/memory-calibration-harness.mjs record-exceeded \
-  --plan config/memory-calibration-plan.json --anchor bernini:bf16:mlx \
+  --plan config/memory-calibration-plan.json --anchor <model>:<tier>:mlx \
   --provider-command '["/abs/path/to/target/release/memory-mlx-adapter"]' \
   --sceneworks-repo /abs/path/to/SceneWorks --inference-repo /abs/path/to/inference \
   --watchdog-events /abs/path/to/<anchor>-watchdog.jsonl \
@@ -1925,7 +1914,7 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   the member's side artifact), and each repository's revision and file globs come from the manifest
   download rows for that model, tier and platform. `--revision` is **always** the pinned revision —
   never `main`, which pinning a manifest download removes from the mirror anyway — so a repository
-  the manifest ships unpinned (the upstream Wan 2.2 / SVD Diffusers checkpoints) is reported as not
+  the manifest ships unpinned (the upstream Wan 2.2 Diffusers checkpoints) is reported as not
   fetchable instead of being resolved off a branch. So are the hand-staged roots (PuLID's identity
   bundle, the InstantID stack): they are operator env vars, not hub repositories.
 - **Destination: the FIRST `--hf-cache` root**, i.e. the first line of `hf_cache_roots` above —

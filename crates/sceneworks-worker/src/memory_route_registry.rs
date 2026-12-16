@@ -438,13 +438,6 @@ const TEXT_AND_STYLE: &[MemoryRouteMode] = &[
     MemoryRouteMode::StyleVariations,
 ];
 const EDIT_MODES: &[MemoryRouteMode] = &[MemoryRouteMode::EditImage, MemoryRouteMode::ImageToImage];
-/// SC-20799: the two still modes candle-gen-bernini's `route_ok` admits — its still arm matches the
-/// mode keys "text_to_image" (0 references) and "edit" (exactly 1), the latter reached through
-/// `MemoryRouteMode::EditImage`. Deliberately NOT `MemoryRouteMode::ImageToImage`: that spelling maps
-/// to `MemoryMode::ImageToImage`, whose key the still arm does not match, and it is not in the
-/// `bernini_image` entry's `capabilities` either.
-const BERNINI_STILL_MODES: &[MemoryRouteMode] =
-    &[MemoryRouteMode::TextToImage, MemoryRouteMode::EditImage];
 /// SC-24114: Qwen-Image 2.1 serves ONE upstream call — an empty ordered reference list is
 /// text-to-image, a non-empty one is the edit — under four public modes.
 /// The provider's `MAX_REFERENCE_IMAGES` — this module compiles on every target, so it is restated
@@ -644,25 +637,6 @@ const LEGACY_RULES: &[MemoryRouteRule] = &[
         tiers: Q4_Q8,
         modes: KOLORS_MODES,
         load_profiles: PLAIN_LORA_IP,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    // sc-21609: the MLX twin, enabling the deferred shape Michael's coverage decision turned on.
-    // mlx-gen-bernini implements rung 4 at every tier behind `structurally_streamable` (Dir +
-    // DeferredMaterialization + no adapters); until this row existed no MLX bernini load was ever
-    // shaped deferred, so the whole surface was unreachable. `PLAIN` and not `PLAIN_LORA`: the MLX
-    // still lane builds its spec with no adapters at all (`image_jobs/bernini.rs`), so a Lora
-    // witness here would be fiction — and the block stream refuses adapters regardless. The MLX
-    // consult site passes `TextToImage` for every cold load, so plain VIDEO loads shape through
-    // this row too (adapted video loads keep their Wan adapters and stay off the stream at the
-    // engine gate); the registry's image-mode vocabulary cannot witness the video modes — that
-    // residue is recorded on the rung-4 survey.
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "bernini",
-        tiers: BF16_Q4_Q8,
-        modes: BERNINI_STILL_MODES,
-        load_profiles: PLAIN,
         requires_sequential_selection: false,
         legacy_shaping: true,
     },

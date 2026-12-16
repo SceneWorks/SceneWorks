@@ -429,7 +429,7 @@ pub enum AdmissionRouteFamily {
     CandleBespokeSharedLadder,
     /// Candle bespoke base-floor routes (e.g. Qwen edit, FLUX.2 edit).
     CandleBespokeBaseFloor,
-    /// Candle conditioning / control / IP-Adapter / PuLID / Bernini routes.
+    /// Candle conditioning / control / IP-Adapter / PuLID routes.
     CandleConditioningGate,
     /// Candle Krea control (`krea_control_candle`: preserves `FloorFirst` order per `ADM-7`).
     CandleKreaControl,
@@ -444,7 +444,7 @@ pub enum AdmissionRouteFamily {
     /// SenseNova-U1 direct (MLX admits unpriced & probe-unavailable; Candle refuses unpriced,
     /// admits probe-unavailable).
     SenseNovaDirect,
-    /// Standard video Plan/Run routes (Wan, LTX, Mochi, SVD, ComfyUI Wan).
+    /// Standard video Plan/Run routes (Wan, LTX, Mochi, ComfyUI Wan).
     VideoStandard,
     /// Fail-closed video families (MiniMax-H3, SCAIL-2, Wan2.2 VACE-Fun).
     VideoFailClosed,

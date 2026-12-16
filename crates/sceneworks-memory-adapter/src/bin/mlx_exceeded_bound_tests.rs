@@ -4,7 +4,7 @@ use super::*;
 // Measured lower bounds, capture side (sc-22738, epic 22723)
 // ------------------------------------------------------------------------------------------
 
-/// The digest the test declarations carry for `bernini:mlx` — the bound below is CURRENT when
+/// The digest the test declarations carry for `scail2_14b:mlx` — the bound below is CURRENT when
 /// its own key equals this and STALE otherwise.
 const DECLARED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// A key no declaration carries: the closure moved under a pin bump.
@@ -39,13 +39,13 @@ fn closures_declaring(
     }
 }
 
-/// Declarations under which the Bernini bound below is CURRENT.
+/// Declarations under which the synthetic bound below is CURRENT.
 fn current_closures() -> sceneworks_core::memory_anchor::AnchorLoaderClosures {
-    closures_declaring(&[("bernini:mlx", DECLARED)])
+    closures_declaring(&[("scail2_14b:mlx", DECLARED)])
 }
 
-/// One Bernini stop at `frames`, keyed at `digest`, observed at `footprint` bytes.
-fn bernini_bound(
+/// One synthetic SCAIL-2 stop at `frames`, keyed at `digest`, observed at `footprint` bytes.
+fn synthetic_bound(
     id: &str,
     frames: u32,
     footprint: u64,
@@ -54,10 +54,10 @@ fn bernini_bound(
     use sceneworks_core::memory_anchor as anchor;
     anchor::ExceededBound {
         id: id.to_owned(),
-        model_id: "bernini".to_owned(),
-        model_family: "bernini".to_owned(),
-        route: "bernini".to_owned(),
-        provider: "bernini".to_owned(),
+        model_id: "scail2_14b".to_owned(),
+        model_family: "scail2".to_owned(),
+        route: "scail2_14b".to_owned(),
+        provider: "scail2_14b".to_owned(),
         backend: anchor::AnchorBackend::Mlx,
         tier: "bf16".to_owned(),
         transformer_variant: None,
@@ -78,7 +78,7 @@ fn bernini_bound(
         host_memory_bytes: 137_438_953_472,
         reason: format!("physical_footprint_at_or_above_94822600832:observed_{footprint}"),
         source: anchor::AnchorSource {
-            path: "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json".to_owned(),
+            path: "docs/calibration/fixture/scail2-bf16-mlx-exceeded-evidence.json".to_owned(),
             sha256: "0".repeat(64),
             record_id: "exc-0".to_owned(),
             calibration_fingerprint: "fp".to_owned(),
@@ -106,9 +106,9 @@ fn store_of(
     }
 }
 
-/// A store carrying the Bernini stop, keyed CURRENT against [`current_closures`]: the
+/// A store carrying the synthetic stop, keyed CURRENT against [`current_closures`]: the
 /// currency comparison the lookup makes is the real one, over stated declarations.
-fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
+fn synthetic_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
     use sceneworks_core::memory_anchor as anchor;
     anchor::MemoryAnchorStore {
         schema_version: anchor::MEMORY_ANCHOR_SCHEMA_VERSION,
@@ -121,11 +121,11 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         llm_vlm_anchors: Vec::new(),
         audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
-            id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-0".to_owned(),
-            model_id: "bernini".to_owned(),
-            model_family: "bernini".to_owned(),
-            route: "bernini".to_owned(),
-            provider: "bernini".to_owned(),
+            id: "exceeded:scail2_14b:mlx:bf16:base:base:fp:exc-0".to_owned(),
+            model_id: "scail2_14b".to_owned(),
+            model_family: "scail2".to_owned(),
+            route: "scail2_14b".to_owned(),
+            provider: "scail2_14b".to_owned(),
             backend: anchor::AnchorBackend::Mlx,
             tier: "bf16".to_owned(),
             transformer_variant: None,
@@ -146,8 +146,7 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
             host_memory_bytes: 137_438_953_472,
             reason: "physical_footprint_at_or_above_94822600832:observed_97147294328".to_owned(),
             source: anchor::AnchorSource {
-                path: "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json"
-                    .to_owned(),
+                path: "docs/calibration/fixture/scail2-bf16-mlx-exceeded-evidence.json".to_owned(),
                 sha256: "0".repeat(64),
                 record_id: "exc-0".to_owned(),
                 calibration_fingerprint: "fp".to_owned(),
@@ -161,7 +160,7 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
     }
 }
 
-fn bernini_capture_request(tier: &str, frames: u64, memory_bytes: u64) -> Value {
+fn synthetic_capture_request(tier: &str, frames: u64, memory_bytes: u64) -> Value {
     json!({
         "action": "run",
         "hardware": { "probe": "test", "memoryBytes": memory_bytes },
@@ -169,8 +168,8 @@ fn bernini_capture_request(tier: &str, frames: u64, memory_bytes: u64) -> Value 
             "backend": "mlx",
             "loadShape": "eager_materialization",
             "target": {
-                "provider": "bernini",
-                "modelId": "bernini",
+                "provider": "scail2_14b",
+                "modelId": "scail2_14b",
                 "tier": tier,
                 "mode": "text_to_video",
                 "overlay": "none",
@@ -180,16 +179,17 @@ fn bernini_capture_request(tier: &str, frames: u64, memory_bytes: u64) -> Value 
     })
 }
 
-/// sc-22738: the capture side refuses the render production refuses. The `bernini:bf16:mlx`
-/// anchor spent 72 minutes reaching a footprint this host could not carry and was killed; with
-/// the stop on file, the next campaign is told so in milliseconds instead of repeating it.
+/// sc-22738: the capture side refuses the render production refuses. The original stop (on the
+/// since-retired Bernini route, SW-7541) spent 72 minutes reaching a footprint this host could not
+/// carry and was killed; with a stop on file, the next campaign is told so in milliseconds instead
+/// of repeating it. The fixture is synthetic and keyed to a retained route.
 #[test]
 fn a_bounded_capture_is_refused_before_the_load_on_a_host_that_cannot_carry_it() {
-    let store = bernini_bound_store();
+    let store = synthetic_bound_store();
     let refusal = exceeded_bound_capture_refusal_in(
         &store,
         &current_closures(),
-        &bernini_capture_request("bf16", 49, 137_438_953_472),
+        &synthetic_capture_request("bf16", 49, 137_438_953_472),
     )
     .expect("the predicate reads the request")
     .expect("the same 128 GiB Mac that could not finish this render must not be given it again");
@@ -214,12 +214,18 @@ fn a_bounded_capture_is_refused_before_the_load_on_a_host_that_cannot_carry_it()
 /// complete is to run it — under the watchdog — and let the outcome supersede the bound. Before
 /// this conjunct the seam refused on `refuses_host` alone: the runner listed the cell runnable,
 /// the adapter exited 1, the runner logged `capture_failed`, and no engine fix could ever lift a
-/// bound (`bernini_image:bf16:mlx` at e16c6a55e). MUTATION: drop the currency conjunct from the
-/// lookup (consult `store` instead of the current-only view) and this test reds.
+/// bound (originally seen on a since-retired Bernini still lane at e16c6a55e). MUTATION: drop the
+/// currency conjunct from the lookup (consult `store` instead of the current-only view) and this
+/// test reds.
 #[test]
 fn a_stale_bound_does_not_refuse_the_capture() {
-    let request = bernini_capture_request("bf16", 49, 137_438_953_472);
-    let stale = store_of(vec![bernini_bound("exc-stale", 49, 97_147_294_328, MOVED)]);
+    let request = synthetic_capture_request("bf16", 49, 137_438_953_472);
+    let stale = store_of(vec![synthetic_bound(
+        "exc-stale",
+        49,
+        97_147_294_328,
+        MOVED,
+    )]);
     assert_eq!(
         exceeded_bound_capture_refusal_in(&stale, &current_closures(), &request)
             .expect("the predicate reads it"),
@@ -228,7 +234,7 @@ fn a_stale_bound_does_not_refuse_the_capture() {
     );
     // The SAME bound, keyed to the declaration, refuses — so the only thing that flipped the
     // answer is currency.
-    let current = store_of(vec![bernini_bound(
+    let current = store_of(vec![synthetic_bound(
         "exc-current",
         49,
         97_147_294_328,
@@ -247,12 +253,12 @@ fn a_stale_bound_does_not_refuse_the_capture() {
 /// declaration as a match.
 #[test]
 fn a_bound_on_an_undeclared_lane_is_stale_not_current() {
-    let request = bernini_capture_request("bf16", 49, 137_438_953_472);
-    let store = bernini_bound_store();
+    let request = synthetic_capture_request("bf16", 49, 137_438_953_472);
+    let store = synthetic_bound_store();
     assert_eq!(
         exceeded_bound_capture_refusal_in(
             &store,
-            &closures_declaring(&[("bernini:candle", DECLARED)]),
+            &closures_declaring(&[("scail2_14b:candle", DECLARED)]),
             &request
         )
         .expect("the predicate reads it"),
@@ -272,13 +278,13 @@ fn a_bound_on_an_undeclared_lane_is_stale_not_current() {
 /// the cell `exceeded_current`. MUTATION: grade currency after the lookup and this reds.
 #[test]
 fn a_stale_wider_bound_does_not_shadow_a_current_narrower_one() {
-    let request = bernini_capture_request("bf16", 49, 137_438_953_472);
+    let request = synthetic_capture_request("bf16", 49, 137_438_953_472);
     let store = store_of(vec![
         // Stale, at the request's own geometry, the larger footprint: the lookup's favourite.
-        bernini_bound("exc-stale-wide", 49, 97_147_294_328, MOVED),
+        synthetic_bound("exc-stale-wide", 49, 97_147_294_328, MOVED),
         // Current, measured at 25 frames (covers 49), smaller footprint — still refuses this
         // 128 GiB host outright on `refuses_host`'s first disjunct.
-        bernini_bound("exc-current-narrow", 25, 90_000_000_000, DECLARED),
+        synthetic_bound("exc-current-narrow", 25, 90_000_000_000, DECLARED),
     ]);
     let refusal = exceeded_bound_capture_refusal_in(&store, &current_closures(), &request)
         .expect("the predicate reads it")
@@ -295,19 +301,19 @@ fn a_stale_wider_bound_does_not_shadow_a_current_narrower_one() {
 /// 22723's E5 forbids.
 #[test]
 fn an_unbounded_capture_is_untouched_by_the_bound() {
-    let store = bernini_bound_store();
+    let store = synthetic_bound_store();
     for (label, request) in [
         (
             "a host large enough to carry it",
-            bernini_capture_request("bf16", 49, 549_755_813_888),
+            synthetic_capture_request("bf16", 49, 549_755_813_888),
         ),
         (
             "a clip below the measured point",
-            bernini_capture_request("bf16", 25, 137_438_953_472),
+            synthetic_capture_request("bf16", 25, 137_438_953_472),
         ),
         (
             "another tier of the same model",
-            bernini_capture_request("q4", 49, 137_438_953_472),
+            synthetic_capture_request("q4", 49, 137_438_953_472),
         ),
     ] {
         assert_eq!(
@@ -321,13 +327,13 @@ fn an_unbounded_capture_is_untouched_by_the_bound() {
     // ever bounded, which is all of them until one is.
     let empty = sceneworks_core::memory_anchor::MemoryAnchorStore {
         exceeded_bounds: Vec::new(),
-        ..bernini_bound_store()
+        ..synthetic_bound_store()
     };
     assert_eq!(
         exceeded_bound_capture_refusal_in(
             &empty,
             &current_closures(),
-            &bernini_capture_request("bf16", 49, 137_438_953_472)
+            &synthetic_capture_request("bf16", 49, 137_438_953_472)
         )
         .expect("the predicate reads it"),
         None,
@@ -355,15 +361,14 @@ fn the_capture_side_allowance_is_the_workers_video_admission_headroom() {
 /// in this module green, because they all drive the predicate directly. This test drives the
 /// entry point with a CURRENT bound and a request it covers, and asserts the refusal comes out
 /// of the ENTRY POINT — before any provider is dispatched, any weight is opened, or any
-/// 72-minute render begins. Driven through `run_with` with a stated store: the packaged
-/// Bernini bound is stale on every pin after the one it was measured at, so `run` over the
-/// packaged store would prove nothing here (see the sibling test for what it proves instead).
+/// 72-minute render begins. Driven through `run_with` with a stated store, so the test does not
+/// couple to whatever the packaged store carries at the current pin.
 #[test]
 fn the_capture_refusal_is_wired_into_the_run_entry_point() {
     let error = run_with(
-        Some(&bernini_bound_store()),
+        Some(&synthetic_bound_store()),
         &current_closures(),
-        &bernini_capture_request("bf16", 49, 137_438_953_472),
+        &synthetic_capture_request("bf16", 49, 137_438_953_472),
     )
     .expect_err("a bounded request must not reach a provider arm at all");
     assert!(
@@ -375,78 +380,24 @@ fn the_capture_refusal_is_wired_into_the_run_entry_point() {
 /// The other half of the wiring: a STALE bound lets the request THROUGH the seam into the
 /// provider arm. The arm then fails on the test request's missing plan fields — which is the
 /// point: the failure is the arm's, not the bound's, so the render would have been attempted.
-/// (No weight is opened: `run_bernini` refuses a plan without a selection before any load.)
+/// (No weight is opened: the registered-route arm refuses a plan without a selection before any
+/// load.)
 #[test]
 fn a_stale_bound_lets_the_capture_through_the_run_entry_point() {
-    let stale = store_of(vec![bernini_bound("exc-stale", 49, 97_147_294_328, MOVED)]);
+    let stale = store_of(vec![synthetic_bound(
+        "exc-stale",
+        49,
+        97_147_294_328,
+        MOVED,
+    )]);
     let error = run_with(
         Some(&stale),
         &current_closures(),
-        &bernini_capture_request("bf16", 49, 137_438_953_472),
+        &synthetic_capture_request("bf16", 49, 137_438_953_472),
     )
-    .expect_err("the bare test request cannot complete a Bernini plan");
+    .expect_err("the bare test request cannot complete a SCAIL-2 plan");
     assert!(
         !error.contains("measured lower bound"),
         "a stale bound must not be the reason the capture stops: {error}",
     );
-}
-
-/// The packaged store's own Bernini stop, through `run`: it was measured at inference
-/// 3b922bac6 and the pin has moved since, so under the packaged declarations it is STALE and
-/// `run` lets the request through to the arm. This is the shipped behaviour the story fixes —
-/// a re-measurement can now lift the bound. If a later pin re-declares the closure at the
-/// bound's digest (an attestation, or the loader returning to that source), the bound becomes
-/// current again and this test's expectation flips with it: read the assertion message.
-#[test]
-fn the_packaged_bernini_bound_refuses_through_run_exactly_when_it_is_current() {
-    let store = sceneworks_core::memory_anchor::packaged_memory_anchors()
-        .expect("the packaged anchor store loads");
-    let closures = packaged_anchor_loader_closures().expect("the packaged closures parse");
-    let bound = store
-        .exceeded_bounds
-        .iter()
-        .find(|bound| {
-            bound.model_id == "bernini"
-                && bound.tier == "bf16"
-                && bound.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
-        })
-        .expect("the bernini:bf16:mlx footprint hard stop is on file");
-    let current = exceeded_bound_is_current(bound, &closures);
-    let error = run(&bernini_capture_request("bf16", 49, 137_438_953_472))
-        .expect_err("either the bound refuses or the bare plan fails in the arm");
-    assert_eq!(
-        error.contains("measured lower bound"),
-        current,
-        "packaged bernini:bf16:mlx bound current={current} at this pin; run said: {error}",
-    );
-}
-
-/// The shipped store carries the stop this story recorded. A SHAPE assertion, not a count: the
-/// claim is that `bernini:bf16:mlx` at 848x480x49 has a measured lower bound on file, which is
-/// what makes both refusals above reachable at all.
-#[test]
-fn the_packaged_store_carries_the_bernini_bf16_mlx_stop() {
-    let store = sceneworks_core::memory_anchor::packaged_memory_anchors()
-        .expect("the packaged anchor store loads");
-    let bound = store
-        .exceeded_bounds
-        .iter()
-        .find(|bound| {
-            bound.model_id == "bernini"
-                && bound.tier == "bf16"
-                && bound.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
-        })
-        .expect("the bernini:bf16:mlx footprint hard stop is on file");
-    assert_eq!(bound.mode, "text_to_video");
-    assert_eq!(
-        (
-            bound.geometry.width,
-            bound.geometry.height,
-            bound.geometry.frames
-        ),
-        (848, 480, 49)
-    );
-    assert_eq!(bound.observed_footprint_bytes, 97_147_294_328);
-    assert_eq!(bound.host_memory_bytes, 137_438_953_472);
-    assert!(bound.observed_footprint_bytes >= bound.ceiling_bytes);
 }

@@ -97,7 +97,7 @@ conditional/partial.
 | `audio_generate` | ⚠️ native candle audio registry on Mac / CUDA when linked | `run_utility_job` → `run_audio_generate_job`; `inference_runtime::audio`; `mlx_gpu`; `with_candle_capabilities` |
 | `pose_detect` | ✅ MLX/CoreML on Mac / candle/CUDA off-Mac | `run_utility_job` → `run_pose_detect_job`; `mlx_gpu`; `with_candle_capabilities` |
 | `kps_extract` | ✅ MLX SCRFD on Mac / candle SCRFD off-Mac | `run_utility_job` → `run_kps_extract_job`; `mlx_gpu`; `with_candle_capabilities` |
-| `image_upscale` | ⚠️ MLX / candle Real-ESRGAN or SeedVR2; AuraSR dropped | `run_utility_job` → `run_image_upscale_job`; `upscale_job_is_mlx_eligible`; `upscale_job_is_candle_eligible` |
+| `image_upscale` | ⚠️ MLX / candle Real-ESRGAN or SeedVR2; AuraSR retired (SW-7541) | `run_utility_job` → `run_image_upscale_job`; `upscale_job_is_mlx_eligible`; `upscale_job_is_candle_eligible` |
 | `image_detail` | ✅ MLX + Candle, SDXL/RealVisXL detail models only | `run_utility_job` → `run_image_detail_job`; native route predicates; GPU capabilities |
 | `image_segment` | ✅ MLX + Candle SAM3 box segmentation | `run_utility_job` → `run_image_segment_job`; native route predicates; GPU capabilities |
 | `image_depth` | ✅ MLX + Candle Iris-3B depth (raw `.npy` + preview asset) | `run_utility_job` → `depth_jobs::run_image_depth_job`; GPU capabilities |

@@ -2786,48 +2786,6 @@ fn builtin_krea_bf16_curves_conservatively_cover_every_measured_phase_sample() {
     }
 }
 
-/// sc-14625: the complete default tuple passed on a real 32 GB RTX PRO 4500. Admit exactly that
-/// measured boundary without generalizing any one setting or retaining the old 48 GB guess.
-#[test]
-fn svd_cuda_preflight_admits_the_complete_validated_32gb_recipe() {
-    let card_32 = apply_vram_cap(None, Some(32.0));
-    assert!(
-        svd_fit_error(25, 8, 25, 1024, 576, "0", card_32).is_none(),
-        "the real-hardware-validated default profile must be admitted on 32 GB"
-    );
-    let too_small = svd_fit_error(25, 8, 25, 1024, 576, "0", apply_vram_cap(None, Some(16.0)))
-        .expect("the 17.521 GiB measured peak cannot be admitted on a 16 GB card");
-    assert!(
-        too_small.to_string().contains("at least an 18 GB"),
-        "the rejection must explain the measured minimum: {too_small}"
-    );
-    let over = svd_fit_error(26, 8, 25, 1024, 576, "0", card_32)
-        .expect("a recipe beyond the measured frame boundary must still reject on 32 GB");
-    let message = over.to_string();
-    assert!(
-        !message.contains("48 GB")
-            && message.contains("1024x576")
-            && message.contains("25 frames")
-            && message.contains("decodeChunkSize=8")
-            && message.contains("25 steps"),
-        "rejection must report only the complete measured 32 GB boundary: {message}"
-    );
-    assert!(
-        svd_fit_error(25, 9, 25, 1024, 576, "0", card_32).is_some()
-            && svd_fit_error(25, 8, 26, 1024, 576, "0", card_32).is_some()
-            && svd_fit_error(25, 8, 25, 1025, 576, "0", card_32).is_some(),
-        "changing any unproven setting must reject instead of extrapolating the measured tuple"
-    );
-    assert!(
-        svd_fit_error(26, 9, 26, 1025, 577, "0", apply_vram_cap(None, Some(48.0))).is_none(),
-        "larger cards remain admitted without claiming an unmeasured minimum"
-    );
-    assert!(
-        svd_fit_error(26, 9, 26, 1025, 577, "0", None).is_none(),
-        "missing telemetry must preserve the fit-gate convention: admit without invented evidence"
-    );
-}
-
 #[test]
 fn requested_tier_key_mirrors_the_subdir_resolvers() {
     let empty = obj(json!({}));
@@ -3696,9 +3654,9 @@ fn vace_fun_floor_uses_shared_or_one_expert_and_fails_closed_when_incomplete() {
 
 /// The EXEMPTIONS and the tier-ROOT fallback both read `0` ⇒ no signal ⇒ admit.
 ///
-/// This is the sc-12179 guard. `ltx`/`svd` are exempt because their on-disk bytes are not their
-/// loaded set (LTX dense is a ~146 GiB repo that loads ONE root file; SVD ships both dtype variants
-/// per component) — a floor built from a dir sum would refuse cards that render fine. And when NO wan
+/// This is the sc-12179 guard. `ltx` is exempt because its on-disk bytes are not its loaded set
+/// (LTX dense is a ~146 GiB repo that loads ONE root file) — a floor built from a dir sum would
+/// refuse cards that render fine. And when NO wan
 /// tier subdir resolved, `model_dir` is a ROOT holding `q4/`+`q8/`: there is no top-level
 /// `transformer/`, so this reads 0 and admits rather than summing two tiers at once.
 #[test]
@@ -3735,7 +3693,6 @@ fn wan_weight_bytes_is_zero_for_exempt_engines_and_a_tier_root() {
     // The exempt engines read 0 even pointed at a fully-populated component tree.
     let populated = root.join("q4");
     assert_eq!(wan_weight_bytes("ltx_2_3_distilled", &populated), 0);
-    assert_eq!(wan_weight_bytes("svd_xt", &populated), 0);
     // Mochi has its own frame-dependent gate; it must not also ride this one.
     assert_eq!(wan_weight_bytes("mochi_1", &populated), 0);
     // …and the wan engines DO read that same tree, so the zeros above are the exemption, not a

@@ -1376,14 +1376,12 @@ describe("upscale job", () => {
   it("constrains factors per engine", () => {
     expect(upscaleFactorsForEngine("real-esrgan")).toEqual([2, 4]);
     expect(upscaleFactorsForEngine("seedvr2")).toEqual([2, 4]);
-    expect(upscaleFactorsForEngine("aura-sr")).toEqual([4]);
     expect(upscaleFactorsForEngine("unknown")).toEqual([2, 4]);
   });
 
   it("exposes the softness control only for seedvr2 (sc-4815)", () => {
     expect(upscaleEngineHasSoftness("seedvr2")).toBe(true);
     expect(upscaleEngineHasSoftness("real-esrgan")).toBe(false);
-    expect(upscaleEngineHasSoftness("aura-sr")).toBe(false);
   });
 
   it("builds the image_upscale job body the worker expects (sourceAssetId/factor/engine)", () => {

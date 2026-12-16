@@ -2083,9 +2083,6 @@
           },
           {
             "capability": "video_bridge"
-          },
-          {
-            "capability": "video_to_video"
           }
         ]
       },
@@ -2201,9 +2198,6 @@
           },
           {
             "capability": "video_bridge"
-          },
-          {
-            "capability": "video_to_video"
           }
         ]
       },
@@ -2303,77 +2297,6 @@
       "ui": {
         "label": "referenceImageResizeMode",
         "renderer": "select"
-      }
-    },
-    {
-      "id": "advanced.conditioningFps",
-      "shape": "integer",
-      "default": {
-        "model": "condFps"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "conditioningFps",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.numFrames",
-      "shape": "integer",
-      "default": {
-        "model": "numFrames"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "numFrames",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.motionBucketId",
-      "shape": "integer",
-      "default": {
-        "model": "motionBucketId"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "motionBucketId",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.noiseAugStrength",
-      "shape": "number",
-      "default": {
-        "model": "noiseAugStrength"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "noiseAugStrength",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.decodeChunkSize",
-      "shape": "integer",
-      "default": {
-        "model": "decodeChunkSize"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "intent": "machineBudget",
-      "ui": {
-        "label": "decodeChunkSize",
-        "renderer": "number"
       }
     },
     {
@@ -2619,20 +2542,6 @@
       "ui": {
         "label": "Height",
         "renderer": "number"
-      }
-    },
-    {
-      "id": "video.quality",
-      "shape": "text",
-      "default": {
-        "literal": "\"balanced\""
-      },
-      "appliesWhen": {
-        "modality": "video"
-      },
-      "ui": {
-        "label": "Quality",
-        "renderer": "text"
       }
     },
     {

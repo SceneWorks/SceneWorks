@@ -1958,13 +1958,13 @@ fn model_lora_families(model: &Value) -> Vec<String> {
 /// `accepted_lora_families`). Normalized and de-duplicated, declared entries first.
 ///
 /// 🔴 The generate-time gate must use this, not [`model_lora_families`]. Keying the gate on the
-/// declared set alone made the API stricter than the registry it shares with the worker: Krea
-/// Realtime 14B declares only `krea-realtime` and additionally accepts `wan-video`, so a Wan style
-/// LoRA the engine installs happily was rejected at submit with "appears to be a wan-video LoRA,
-/// which is not compatible" (sc-15017 — caught by running it, not by a test). The same divergence
-/// applied to `chroma`←`flux` and `flux2-klein`/`flux2-dev`←`flux2`.
+/// declared set alone made the API stricter than the registry it shares with the worker: a model
+/// that declares only its own family but additionally accepts a donor family's LoRAs refused one
+/// the engine installs happily, with "appears to be a <family> LoRA, which is not compatible"
+/// (sc-15017 — caught by running it, not by a test). The divergence applied to `chroma`←`flux`,
+/// `scail2`←`wan-video` and `flux2-klein`/`flux2-dev`←`flux2`.
 ///
-/// One-directional, like the registry: nothing here gives a Wan model Krea-Realtime LoRAs.
+/// One-directional, like the registry: nothing here gives a donor family the accepting model's LoRAs.
 ///
 /// ⚠️ Every family that comes back is re-normalized through [`normalize_lora_family`] (the API's
 /// CANONICAL spelling — `krea_2`, underscore) because `accepted_lora_families` returns core's
@@ -2257,7 +2257,7 @@ fn validate_source_url(source_url: &str) -> Result<(), ApiError> {
 }
 
 fn validate_lora_family(models: &[Value], family: &str) -> Result<String, ApiError> {
-    sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+    sceneworks_core::request_validation::reject_retired_model_identity("family", family)
         .map_err(crate::jobs::retired_model_error)?;
     let normalized = normalize_lora_family(family);
     if normalized.is_empty() {

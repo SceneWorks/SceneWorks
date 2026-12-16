@@ -116,7 +116,7 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     ],
     groups: { model: "Model & output", sampling: "Sampling", simpleVideo: "Simple UI settings", upscale: "Upscale" },
     otherGroup: "Model-specific editors",
-    sectionOf: (id) => (["video.seed", "video.quality"].includes(id) ? "sampling" : id.startsWith("videoUpscale.") ? "upscale" : undefined),
+    sectionOf: (id) => (id === "video.seed" ? "sampling" : id.startsWith("videoUpscale.") ? "upscale" : undefined),
     population: (model) => model.type === "video" && !model.componentOnly && !model.hidden,
     keywords: ["video settings", "sampling", "steps", "guidance", "duration", "frames"],
     order: 140,

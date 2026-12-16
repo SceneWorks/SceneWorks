@@ -1653,7 +1653,7 @@ fn sw7062_lane2_video_route_resolver_resolves_new_registered_provider_without_sw
     assert_eq!(upscale_plan.route.route_name, "VideoUpscale(seedvr2_3b)");
 
     let mut refused = VideoRouteResolutionInput::for_class(
-        "krea_realtime_14b",
+        "minimax_h3",
         "candle",
         "text_to_video",
         VideoRouteClass::Refusal,
@@ -1662,7 +1662,7 @@ fn sw7062_lane2_video_route_resolver_resolves_new_registered_provider_without_sw
     let refusal_err = GenerationLane::plan(
         "job-sw7062-vid-refused",
         JobType::VideoGenerate,
-        "krea_realtime_14b",
+        "minimax_h3",
         &refused,
         &resolver,
         fast_watchdog(),

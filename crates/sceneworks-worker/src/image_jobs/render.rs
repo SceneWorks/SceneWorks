@@ -614,7 +614,7 @@ fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
 }
 
 /// Non-`ENG-2` routes (`ENG-4` multi-phase Krea, `ENG-5` SANA-Sprint, `ENG-6` FLUX.3 flow-map,
-/// `ENG-7` Ideogram / Bernini) that own specialized planning/pricing contracts outside the `ENG-2`
+/// `ENG-7` Ideogram) that own specialized planning/pricing contracts outside the `ENG-2`
 /// shared single/two-pass Hires.fix cohort even when they register their own
 /// [`gen_core::RenderPlanRegistration`].
 fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
@@ -631,7 +631,6 @@ fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
             | "ideogram_4"
             | "ideogram_4_turbo"
             | "ideogram_4_6_dev"
-            | "bernini"
     )
 }
 
@@ -2786,7 +2785,6 @@ mod hires_report_tests {
             "krea_2_turbo",
             "flux3_klein",
             "ideogram_4",
-            "bernini",
         ] {
             assert!(
                 !is_eng2_preload_planned_engine(excluded_route),

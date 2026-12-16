@@ -445,7 +445,7 @@ test("the lane oracle reads the routing tables, not the manifest's per-backend b
 
   // And the oracle must still say NO where there is genuinely no lane — otherwise "resolves both for
   // everything" would satisfy every assertion above without discriminating anything.
-  assert.deepEqual([...(lanes.get("krea_realtime_14b") ?? [])], ["mlx"]);
+  assert.deepEqual([...(lanes.get("wan_2_2_vace_fun_14b") ?? [])], ["mlx"]);
 });
 
 test("mlx.rs contributes no bespoke lane — and this fails if it ever does", async () => {

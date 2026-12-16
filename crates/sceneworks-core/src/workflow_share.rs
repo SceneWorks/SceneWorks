@@ -186,8 +186,9 @@ pub const INPUT_KIND_CONTROL: &str = "control";
 /// "this recipe needs a still to start from" and "this recipe needs a clip to continue" are
 /// different missing-input panels and different asks of the person replaying it.
 pub const INPUT_KIND_SOURCE_CLIP: &str = "sourceClip";
-/// A reference CLIP a video run conditions on (`referenceClipAssetId`, Bernini's ads2v) —
-/// sc-15956. The moving counterpart of [`INPUT_KIND_REFERENCE`].
+/// A reference CLIP a video run conditions on (`referenceClipAssetId`, the ads2v mode retired with
+/// Bernini in SW-7541) — sc-15956. The moving counterpart of [`INPUT_KIND_REFERENCE`]; kept so a
+/// historical recipe still names every input it was made from.
 pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// A reference AUDIO clip a video run conditions on (`referenceAudioAssetIds`, MiniMax-H3's
 /// Ref2VA) — sc-17160. The audible counterpart of [`INPUT_KIND_REFERENCE`], and a separate kind

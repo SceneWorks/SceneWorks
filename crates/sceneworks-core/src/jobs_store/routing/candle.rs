@@ -25,9 +25,8 @@ use crate::jobs_store::routing::{
 /// Candle video models whose provider descriptor advertises user-LoRA inference, so a video job
 /// carrying `request.loras` stays on the candle lane instead of being refused. Wan-14B applies
 /// adapters per MoE expert, while base LTX installs additive residuals on its video-attention
-/// projections. Wan-5B now applies dense/packed LoRA and LoKr, and Bernini exposes its provider
-/// slot. 10Eros remains MLX-only after SC-18902's failed Candle acceptance; SVD and Mochi advertise
-/// no adapter slot. Membership is projected from each Candle-routed typed video spec's native
+/// projections. Wan-5B now applies dense/packed LoRA and LoKr. 10Eros remains MLX-only after
+/// SC-18902's failed Candle acceptance; Mochi advertises no adapter slot. Membership is projected from each Candle-routed typed video spec's native
 /// adapter capability; the request-shape gate below still owns carrier validation.
 pub(crate) static CANDLE_VIDEO_LORA_MODELS: std::sync::LazyLock<Vec<&'static str>> =
     std::sync::LazyLock::new(|| {
@@ -88,7 +87,6 @@ pub(crate) enum CandleImageLane {
     /// FLUX.3's ordered AE-only conditioning, served by the generic registered generator.
     Flux3Reference,
     KreaEdit,
-    BerniniEdit,
     SdxlIpAdapter,
     KolorsIpAdapter,
     FluxIpAdapter,
@@ -291,11 +289,6 @@ const CANDLE_IMAGE_ROUTES: &[CandleImageRoute] = &[
                     context.options,
                 )
         },
-    },
-    CandleImageRoute {
-        lane: CandleImageLane::BerniniEdit,
-        models: ModelMatch::Any(&["bernini_image"]),
-        shape: |context| bernini_image_edit_candle_eligible(context.payload),
     },
     CandleImageRoute {
         lane: CandleImageLane::SdxlIpAdapter,
@@ -974,18 +967,14 @@ fn candle_request_wants_torch_quantization_with_facts(
 }
 
 /// Does this video job belong on the candle video lane? The candle wan/ltx providers drive plain
-/// text-to-video, the 14B I2V's single source-image conditioning (sc-5175), SVD image→video (sc-5493),
-/// **and** the Wan-VACE advanced modes — replace_person / extend / bridge (sc-5494, the `PersonReplace`
+/// text-to-video, the 14B I2V's single source-image conditioning (sc-5175), **and** the Wan-VACE advanced modes — replace_person / extend / bridge (sc-5494, the `PersonReplace`
 /// / `VideoExtend` / `VideoBridge` job types → the candle `wan_vace` engine). Model-advertised user
 /// LoRAs remain on the compatible base lane; unsupported conditioning, or an adapter on a provider
 /// with no adapter slot, is refused here and remains queued for a capable native worker. SCAIL-2
 /// (`scail2_14b`) adds a DISTINCT candle engine off-Mac —
 /// `animate_character` + `replace_person` (sc-6837, epic 6563) — gated separately (it is not a VACE
-/// model). Bernini (`bernini`) adds another DISTINCT candle engine off-Mac — t2v + the editing/
-/// reference/multi-source video modes (sc-10997, epic 6562) — also gated separately. The per-model
-/// shape gates are [`video_request_candle_eligible`] (base),
-/// [`video_request_candle_vace_eligible`] (VACE modes), [`bernini_video_candle_eligible`] (Bernini),
-/// and [`scail2_animate_candle_eligible`] / [`scail2_replace_candle_eligible`].
+/// model). The per-model shape gates are [`video_request_candle_eligible`] (base),
+/// [`video_request_candle_vace_eligible`] (VACE modes), and [`scail2_animate_candle_eligible`] / [`scail2_replace_candle_eligible`].
 pub(crate) fn video_job_is_candle_eligible(job: &JobSnapshot) -> bool {
     video_request_is_candle_eligible(&job.job_type, &job.payload)
 }
@@ -1042,14 +1031,11 @@ fn video_request_is_candle_eligible_with_context(
                 ));
     }
     match job_type {
-        // The base txt2video / image→video lane (sc-5097 / sc-5175 / sc-5493), plus SCAIL-2 standalone
+        // The base txt2video / image→video lane (sc-5097 / sc-5175), plus SCAIL-2 standalone
         // character animation (`animate_character`, sc-6837 — a distinct candle engine, not VACE).
         JobType::VideoGenerate => {
             video_request_candle_eligible_with_facts(model, payload, context.options)
                 || scail2_animate_candle_eligible_with_facts(model, payload, context.options)
-                // Bernini (sc-10997, epic 6562): t2v + the editing/reference/multi-source modes on the
-                // distinct candle `bernini` engine — its own gate (not the generic txt2video path).
-                || bernini_video_candle_eligible(model, payload)
             // Plan-backed entries (epic 20398's Wan T2V lane, sc-26680's imported H3 DiT) were
             // decided above, before any id-keyed arm.
         }
@@ -1121,7 +1107,7 @@ pub(crate) fn plan_backed_wan_video_candle_eligible(payload: &Map<String, Value>
 /// ([`super::catalog::video_mode_probe_payload`]) and asks the REAL claim predicate
 /// [`video_request_is_candle_eligible`] — the same function `worker_supports_job`'s candle arm
 /// consults. A second, hand-maintained mode list here would answer with its own copy and stay green
-/// while the four underlying gates (base / VACE / SCAIL-2 / Bernini) moved, which is the shape that
+/// while the three underlying gates (base / VACE / SCAIL-2) moved, which is the shape that
 /// let the pairs sc-19570 measured ship undetected.
 ///
 /// The mode is carried BOTH as the payload `mode` and through the job type
@@ -1284,7 +1270,7 @@ fn video_request_candle_eligible_with_facts(
         return false;
     }
     // User LoRAs on the candle video lane are gated by the provider descriptor. Wan-5B/14B and LTX
-    // apply each `request.loras` entry from its file path. SVD and Mochi still reject rather than
+    // apply each `request.loras` entry from its file path. Mochi still rejects rather than
     // silently dropping an adapter.
     if !CANDLE_VIDEO_LORA_MODELS.contains(&model)
         && payload
@@ -1588,37 +1574,6 @@ fn scail2_replace_candle_eligible_with_facts(
     }
     scail2_candle_source_tier_eligible_with_facts(payload, facts)
         && scail2_candle_product_tier_eligible(model, "replace_person", facts)
-}
-
-/// Candle Bernini VIDEO eligibility (sc-10997, epic 6562). Bernini is a DISTINCT candle engine (the
-/// full Qwen planner + Wan2.2-T2V-A14B renderer, `gen_core::load("bernini")`), so it has its own gate
-/// rather than routing through the generic [`video_request_candle_eligible`] txt2video path — that
-/// path only admits `text_to_video`, but Bernini also serves the editing/reference/multi-source modes.
-/// Mirrors the MLX `video_mode_is_mlx_eligible(bernini, mode)` shape (mode-only, `bernini` id + the six
-/// served modes), expressed as a candle-claim gate: `text_to_video` (base), `video_to_video` (v2v edit),
-/// `reference_to_video` (r2v), `reference_video_to_video` (rv2v), `multi_video_to_video` (mv2v), and
-/// `ads2v`. Routed on the model id + mode, not weight availability — the worker's dedicated
-/// `CandleVideoRoute::Bernini` dispatch resolves-or-errors loudly if the `SceneWorks/bernini`
-/// snapshot is unprovisioned (sc-11003), and validates the per-mode source media when it assembles the
-/// conditioning. User LoRA/LoKr applies to the renderer's high/low experts; an explicit `mlxQuantize` remains
-/// on Candle because the worker resolves the published bf16/q8/q4 tier subdirectories (sc-11003) —
-/// there is no torch Bernini to fall back to. Factored out so
-/// the routing tests can probe it with synthetic payloads (parity with [`video_request_candle_eligible`]).
-pub(crate) fn bernini_video_candle_eligible(model: &str, payload: &Map<String, Value>) -> bool {
-    if model != "bernini" {
-        return false;
-    }
-    matches!(
-        payload.get("mode").and_then(Value::as_str),
-        Some(
-            "text_to_video"
-                | "video_to_video"
-                | "reference_to_video"
-                | "reference_video_to_video"
-                | "multi_video_to_video"
-                | "ads2v"
-        )
-    )
 }
 
 /// InstantID candle-routing conditions (sc-5491, epic 5480). The candle `candle-gen-instantid`
@@ -2002,22 +1957,6 @@ pub(crate) fn minimax_h3_image_edit_candle_eligible(payload: &Map<String, Value>
     minimax_h3_image_mlx_eligible(payload)
         && crate::jobs_store::routing::qwen_image_2_1_reference_ids(payload)
             .is_some_and(|ids| !ids.is_empty())
-}
-
-/// Bernini still-image i2i candle-routing conditions (sc-10996, epic 6562). The candle
-/// `candle-gen-bernini` still lane serves `edit_image` mode with a `sourceAssetId` — the source is fed
-/// to the engine as `Conditioning::Reference` (the planner ViT/VAE-encodes it into a structural
-/// re-render; the reference strength is ignored). Same payload predicate as the other edit gates (a
-/// `sourceAssetId` is required — an `edit_image` job with nothing to edit stays off candle), gated to
-/// `bernini_image` by the caller. Unlike Ideogram/Boogu (which edit on their SAME txt2img engine in the
-/// generic stream), Bernini has a DEDICATED worker stream (`generate_candle_bernini_image_stream`,
-/// `frames:1`) — but the routing predicate is identical. The exact candle twin of the MLX
-/// `bernini_image_mlx_eligible` (mlx.rs).
-pub(crate) fn bernini_image_edit_candle_eligible(payload: &Map<String, Value>) -> bool {
-    if payload.get("mode").and_then(Value::as_str) != Some("edit_image") {
-        return false;
-    }
-    has_nonempty_string(payload, "sourceAssetId")
 }
 
 /// SDXL IP-Adapter-Plus candle-routing conditions (sc-5488, epic 5480). The candle `IpAdapterSdxl`
@@ -2436,9 +2375,8 @@ pub(crate) fn training_job_is_candle_eligible_with_facts(
 /// Whether an `image_upscale` job is candle-eligible (sc-5928 SeedVR2 + sc-5499 Real-ESRGAN, epic
 /// 4811 / epic 5482): the candle worker serves **Real-ESRGAN** (`ort`/CUDA, the off-Mac sibling of
 /// the Mac CoreML path — sc-5499) AND **SeedVR2** (`candle-gen-seedvr2`, sc-5928) off-Mac. This now
-/// mirrors `upscale_job_is_mlx_eligible` exactly (the default `real-esrgan` engine + `seedvr2`);
-/// `aura-sr` was dropped as an offered engine (sc-3668 Mac / sc-5499 off-Mac) so it has no candle
-/// path — a candle worker refuses it, so it remains queued. Real-ESRGAN is candle-eligible, while
+/// mirrors `upscale_job_is_mlx_eligible` exactly (the default `real-esrgan` engine + `seedvr2`); a
+/// retired engine is refused before enqueue by the shared retirement guard. Real-ESRGAN is candle-eligible, while
 /// SeedVR2 is admitted only by its explicit native lanes.
 pub(crate) fn upscale_job_is_candle_eligible(job: &JobSnapshot) -> bool {
     upscale_job_is_mlx_eligible(job)

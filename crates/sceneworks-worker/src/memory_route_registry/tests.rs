@@ -3835,38 +3835,6 @@ fn qwen_tier_mode_and_overlay_axes_are_semantic() {
 
 #[test]
 fn sc21609_enabled_lanes_shape_deferred_and_unrouted_coordinates_stay_eager() {
-    // Bernini: plain loads defer at every tier (the consult site passes TextToImage for every
-    // MLX cold load, video included); a load carrying adapters maps to the Lora profile, which
-    // this provider's row deliberately omits — the MLX still lane never builds one and the
-    // block stream refuses adapters.
-    for tier in [
-        MemoryRouteTier::Bf16,
-        MemoryRouteTier::Q4,
-        MemoryRouteTier::Q8,
-    ] {
-        assert_eq!(
-            apply_registered_load_shape(
-                MemoryRouteBackend::Mlx,
-                "bernini",
-                MemoryRouteMode::TextToImage,
-                spec(tier, MemoryRouteLoadProfile::Plain),
-                false
-            )
-            .load_shape,
-            LoadShape::DeferredMaterialization
-        );
-    }
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "bernini",
-            MemoryRouteMode::TextToImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Lora),
-            false
-        )
-        .load_shape,
-        LoadShape::EagerMaterialization
-    );
     // Z-Image control lanes consult under the `_control` engine ids; the single-control
     // profile now defers there, and the base provider's id no longer carries control profiles
     // at all — a control consult against the base id stays eager in both directions.
@@ -5033,90 +5001,6 @@ fn shipped_anima_candle_declarations_keep_lora_resident_only_and_bf16_only() {
                 .is_some_and(|evidence| !evidence.is_empty()),
             "{provider}: a structural exemption must cite provider evidence"
         );
-    }
-}
-
-/// SC-20799 gap 1. The Candle Bernini STILL lane. The declaration hangs off the `bernini_image`
-/// catalog entry but names the ENGINE id `bernini`, because that is the provider
-/// `evaluate_shared_image` looks up. candle-gen-bernini implements Resident and BoundedDecode and
-/// deliberately leaves StagedResidency, BoundedAttention and BoundedTransformerResidency Missing
-/// rather than inheriting the MLX claims, so bounded decode engages straight on top of resident.
-#[test]
-fn shipped_bernini_still_candle_declaration_is_resident_and_bounded_decode_only() {
-    let manifest = shipped_model("bernini_image");
-    let candle = &manifest["candle"]["memoryStrategyContract"];
-    assert_eq!(
-        candle["provider"], "bernini",
-        "the still declaration is keyed on the engine id the MODEL_TABLE row maps onto"
-    );
-    let rows = candle["implementations"].as_array().unwrap();
-
-    let rungs = rows
-        .iter()
-        .map(|row| row["rung"].as_str().unwrap())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        rungs,
-        ["bounded_decode", "resident"].into(),
-        "Bernini Candle stills declare no staged, attention or transformer rung"
-    );
-
-    for row in rows {
-        assert_eq!(row["tiers"], serde_json::json!(["bf16", "q4", "q8"]));
-        assert_eq!(
-            row["modes"],
-            serde_json::json!(["text_to_image", "edit_image"])
-        );
-        // Staged residency is Missing on this provider, so bounded decode must engage directly
-        // on resident. An engagedRungs list that inserted staged_residency here would claim a
-        // rung the provider does not implement.
-        let engaged = row["engagedRungs"].as_array().unwrap();
-        assert!(
-            !engaged.iter().any(|rung| rung == "staged_residency"),
-            "Bernini bounded decode must not engage a staged rung the provider leaves Missing"
-        );
-        if row["rung"] == "bounded_decode" {
-            assert_eq!(
-                engaged,
-                &vec![
-                    serde_json::json!("resident"),
-                    serde_json::json!("bounded_decode")
-                ]
-            );
-            // DECODE_TILE_EDGES / DECODE_OVERLAP, verbatim from the provider.
-            assert_eq!(
-                row["parameterRanges"]["decodeTileEdges"],
-                serde_json::json!([512, 448, 384, 320, 256, 192])
-            );
-            assert_eq!(
-                row["parameterRanges"]["decodeOverlaps"],
-                serde_json::json!([64])
-            );
-        }
-        // The still route admits exactly 0 references for text_to_image and exactly 1 for edit.
-        for context in row["requestContexts"].as_array().unwrap() {
-            let mode = context["mode"].as_str().unwrap();
-            let expected_references = if mode == "edit_image" { 1 } else { 0 };
-            assert_eq!(
-                context["referenceCounts"],
-                serde_json::json!([expected_references]),
-                "Bernini still {mode} admits exactly {expected_references} references"
-            );
-            let route_mode = MemoryRouteMode::from_request(mode).expect("known public mode");
-            assert_eq!(
-                context["providerMode"].as_str().unwrap(),
-                expected_provider_mode(
-                    "bernini",
-                    MemoryRouteRequestContext {
-                        mode: route_mode,
-                        reference_count: expected_references,
-                        use_pid: false,
-                        has_phases: false,
-                    },
-                ),
-                "Bernini {mode} providerMode must match the registry mapping"
-            );
-        }
     }
 }
 

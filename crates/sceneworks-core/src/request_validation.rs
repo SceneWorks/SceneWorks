@@ -9,31 +9,49 @@ pub use sceneworks_options::request_validation::{
 };
 
 /// The same refusal is used for current requests and stored carriers from older releases.
-pub fn reject_retired_image_identity(field: &str, identity: &str) -> Result<(), ValidationRefusal> {
-    let Some(detail) = crate::model_family::retired_image_detail(identity) else {
+pub fn reject_retired_model_identity(field: &str, identity: &str) -> Result<(), ValidationRefusal> {
+    let Some(detail) = crate::model_family::retired_model_detail(identity) else {
         return Ok(());
     };
+    Err(retired_refusal(field, identity, detail))
+}
+
+/// A request in a Video Studio mode only retired models served gets the retired-model refusal.
+pub fn reject_retired_video_mode(mode: &str) -> Result<(), ValidationRefusal> {
+    let Some(detail) = crate::model_family::retired_video_mode_detail(mode) else {
+        return Ok(());
+    };
+    Err(retired_refusal("mode", mode, detail))
+}
+
+fn retired_refusal(field: &str, identity: &str, detail: String) -> ValidationRefusal {
     let mut refusal = ValidationRefusal::new(field, detail);
     refusal.code = "retired_model";
     refusal.context = Box::new(serde_json::json!({ "identity": identity, "field": field }));
-    Err(refusal)
+    refusal
 }
 
-pub fn reject_retired_image_entry(entry: &JsonObject) -> Result<(), ValidationRefusal> {
-    if let Some(identity) = crate::model_family::retired_image_entry(entry) {
-        reject_retired_image_identity("model", identity)?;
+pub fn reject_retired_model_entry(entry: &JsonObject) -> Result<(), ValidationRefusal> {
+    if let Some(identity) = crate::model_family::retired_model_entry(entry) {
+        reject_retired_model_identity("model", identity)?;
     }
     Ok(())
 }
 
-pub fn reject_retired_image_job(
+/// Refuse a new, retried, replayed, duplicated or recovered job that names a retired model, engine,
+/// adapter, LoRA family or video mode. Every enqueue and recovery path shares this one check.
+pub fn reject_retired_model_job(
     job_type: &crate::contracts::JobType,
     payload: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
     use crate::contracts::JobType::*;
     use serde_json::Value;
     let fields: &[&str] = match job_type {
-        ImageGenerate | ImageEdit | ImageDetail | ImageUpscale | ImageInterleave | PromptRefine => {
+        ImageGenerate | ImageEdit | ImageDetail | ImageInterleave | PromptRefine => {
+            &["model", "checkpointModelId"]
+        }
+        ImageUpscale | VideoUpscale => &["model", "engine"],
+        VideoGenerate | VideoExtend | VideoBridge | PersonReplace => {
             &["model", "checkpointModelId"]
         }
         VectorGenerate => &["model", "rasterModel"],
@@ -43,20 +61,39 @@ pub fn reject_retired_image_job(
         LoraTrain | ControlTraining => &["baseModel", "targetId", "kernel"],
         _ => return Ok(()),
     };
+    if matches!(
+        job_type,
+        VideoGenerate | VideoExtend | VideoBridge | PersonReplace
+    ) {
+        if let Some(mode) = payload.get("mode").and_then(Value::as_str) {
+            reject_retired_video_mode(mode)?;
+        }
+    }
+    // An image job can carry an inline finish upscale (`upscale.engine`); a retired engine there
+    // (AuraSR) is refused here too, so it never reaches the worker or another engine.
+    if matches!(job_type, ImageGenerate | ImageEdit | ImageDetail) {
+        if let Some(engine) = payload
+            .get("upscale")
+            .and_then(|upscale| upscale.get("engine"))
+            .and_then(Value::as_str)
+        {
+            reject_retired_model_identity("upscale.engine", engine)?;
+        }
+    }
     for field in fields {
         if let Some(identity) = payload.get(*field).and_then(Value::as_str) {
-            reject_retired_image_identity(field, identity)?;
+            reject_retired_model_identity(field, identity)?;
         }
         if let Some(plan) = payload.get("plan") {
             let identity = plan.get(*field).or_else(|| plan.get("target")?.get(*field));
             if let Some(identity) = identity.and_then(Value::as_str) {
-                reject_retired_image_identity(field, identity)?;
+                reject_retired_model_identity(field, identity)?;
             }
         }
     }
     for key in ["modelManifestEntry", "baseModelManifestEntry"] {
         if let Some(entry) = payload.get(key).and_then(Value::as_object) {
-            reject_retired_image_entry(entry)?;
+            reject_retired_model_entry(entry)?;
         }
     }
     if let Some(entries) = payload
@@ -64,13 +101,13 @@ pub fn reject_retired_image_job(
         .and_then(Value::as_array)
     {
         for entry in entries.iter().filter_map(Value::as_object) {
-            reject_retired_image_entry(entry)?;
+            reject_retired_model_entry(entry)?;
         }
     }
     if let Some(loras) = payload.get("loras").and_then(Value::as_array) {
         for lora in loras {
             if let Some(identity) = crate::lora_family::retired_lora_identity(lora) {
-                reject_retired_image_identity("loras", &identity)?;
+                reject_retired_model_identity("loras", &identity)?;
             }
         }
     }
@@ -237,7 +274,7 @@ mod retirement_tests {
             "modelManifestEntries": [{"id": "old-checkpoint", "family": "mage-flow"}],
         });
         let refused =
-            reject_retired_image_job(&JobType::VectorGenerate, payload.as_object().unwrap())
+            reject_retired_model_job(&JobType::VectorGenerate, payload.as_object().unwrap())
                 .unwrap_err();
         assert_eq!(refused.code, "retired_model");
         assert_eq!(refused.context["identity"], "mage-flow");
@@ -247,8 +284,168 @@ mod retirement_tests {
             "modelManifestEntries": [{"id": "flux_dev", "family": "flux"}],
         });
         assert!(
-            reject_retired_image_job(&JobType::VectorGenerate, retained.as_object().unwrap())
+            reject_retired_model_job(&JobType::VectorGenerate, retained.as_object().unwrap())
                 .is_ok()
         );
+    }
+
+    fn refusal(job_type: JobType, payload: serde_json::Value) -> Option<ValidationRefusal> {
+        reject_retired_model_job(&job_type, payload.as_object().unwrap()).err()
+    }
+
+    /// SW-7541: every retired video and utility identity — catalog id, engine id and adapter alias —
+    /// is refused with the retired-model code before enqueue, on every job type that can name it.
+    #[test]
+    fn retired_video_and_utility_identities_are_refused() {
+        for model in [
+            "bernini",
+            "bernini_image",
+            "mlx_bernini",
+            "candle_bernini",
+            "krea_realtime_14b",
+            "krea-realtime",
+            "svd",
+            "svd_xt",
+            "aura_sr_v2",
+        ] {
+            for (job_type, payload) in [
+                (
+                    JobType::VideoGenerate,
+                    serde_json::json!({"model": model, "mode": "text_to_video", "prompt": "p"}),
+                ),
+                (
+                    JobType::ImageGenerate,
+                    serde_json::json!({"model": model, "prompt": "p"}),
+                ),
+                (
+                    JobType::ModelDownload,
+                    serde_json::json!({"modelId": model}),
+                ),
+            ] {
+                let refused = refusal(job_type.clone(), payload)
+                    .unwrap_or_else(|| panic!("{model} must be refused on {job_type:?}"));
+                assert_eq!(refused.code, "retired_model", "{model} {job_type:?}");
+                assert!(
+                    refused.detail.contains("no longer supported"),
+                    "{model}: {}",
+                    refused.detail
+                );
+            }
+        }
+        // AuraSR's engine id on an image upscale, and on its catalog id.
+        for engine in ["aura-sr", "aura_sr_v2"] {
+            let refused = refusal(
+                JobType::ImageUpscale,
+                serde_json::json!({"sourceAssetId": "a", "engine": engine}),
+            )
+            .unwrap_or_else(|| panic!("{engine} must be refused"));
+            assert_eq!(refused.code, "retired_model");
+            assert_eq!(refused.field, "engine");
+        }
+        // An inline finish upscale on an image job is refused the same way.
+        for job_type in [JobType::ImageGenerate, JobType::ImageEdit] {
+            let refused = refusal(
+                job_type.clone(),
+                serde_json::json!({"model": "flux_dev", "prompt": "p", "upscale": {"engine": "aura-sr"}}),
+            )
+            .unwrap_or_else(|| panic!("inline aura-sr must be refused on {job_type:?}"));
+            assert_eq!(refused.code, "retired_model");
+            assert_eq!(refused.field, "upscale.engine");
+        }
+        assert!(refusal(
+            JobType::ImageGenerate,
+            serde_json::json!({"model": "flux_dev", "prompt": "p", "upscale": {"engine": "real-esrgan"}}),
+        )
+        .is_none());
+        // A saved recipe or replay that carries the retired manifest entry is refused too.
+        let replay = refusal(
+            JobType::VideoGenerate,
+            serde_json::json!({
+                "model": "custom",
+                "mode": "text_to_video",
+                "modelManifestEntry": {"id": "custom", "family": "bernini"},
+            }),
+        )
+        .expect("a replayed retired manifest entry is refused");
+        assert_eq!(replay.code, "retired_model");
+    }
+
+    /// SW-7541: the four Video Studio modes only retired models served are refused on every video
+    /// job type, whatever model is named — never remapped onto a retained one.
+    #[test]
+    fn retired_video_modes_are_refused_without_substitution() {
+        for mode in [
+            "video_to_video",
+            "reference_video_to_video",
+            "multi_video_to_video",
+            "ads2v",
+        ] {
+            for job_type in [
+                JobType::VideoGenerate,
+                JobType::VideoExtend,
+                JobType::VideoBridge,
+                JobType::PersonReplace,
+            ] {
+                let refused = refusal(
+                    job_type.clone(),
+                    serde_json::json!({"model": "wan_2_2", "mode": mode, "prompt": "p"}),
+                )
+                .unwrap_or_else(|| panic!("{mode} must be refused on {job_type:?}"));
+                assert_eq!(refused.code, "retired_model");
+                assert_eq!(refused.field, "mode");
+                assert_eq!(refused.context["identity"], mode);
+            }
+            // The portable shape gate gives the same refusal, not "Unsupported video mode".
+            let shape = validate_shape(
+                "video",
+                serde_json::json!({"projectId": "p", "model": "wan_2_2", "mode": mode, "prompt": "p"})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap_err();
+            assert_eq!(shape.code, "retired_model", "{mode}: {shape:?}");
+            assert_eq!(shape.field, "mode");
+        }
+    }
+
+    /// The guard is not a blanket refusal: retained video and image models pass it.
+    #[test]
+    fn retained_video_and_image_models_are_still_admitted() {
+        for (model, mode) in [
+            ("wan_2_2", "text_to_video"),
+            ("ltx_2_3", "image_to_video"),
+            ("minimax_h3_ref", "reference_to_video"),
+        ] {
+            assert!(
+                refusal(
+                    JobType::VideoGenerate,
+                    serde_json::json!({"model": model, "mode": mode, "prompt": "p"}),
+                )
+                .is_none(),
+                "{model} {mode}"
+            );
+        }
+        for model in ["flux_dev", "z_image_turbo", "krea_2_raw"] {
+            assert!(
+                refusal(
+                    JobType::ImageGenerate,
+                    serde_json::json!({"model": model, "prompt": "p"}),
+                )
+                .is_none(),
+                "{model}"
+            );
+        }
+        assert!(refusal(
+            JobType::ImageUpscale,
+            serde_json::json!({"sourceAssetId": "a", "engine": "real-esrgan"}),
+        )
+        .is_none());
+        assert!(validate_shape(
+            "video",
+            serde_json::json!({"projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p"})
+                .as_object()
+                .unwrap(),
+        )
+        .is_ok());
     }
 }

@@ -4,7 +4,6 @@ export const UPSCALE_ENGINE_DESC = {
   "real-esrgan": "Fast, faithful general-purpose upscaler. Great default.",
   seedvr2: "Detail-restoring diffusion upscaler for degraded sources.",
   iris: "Iris-3B restoration: any scale (1× restores only), tiled.",
-  "aura-sr": "Sharpest output, best for print. Slower.",
 };
 
 export const MIN_SCALE = 0.05;

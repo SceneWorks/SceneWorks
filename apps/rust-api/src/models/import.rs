@@ -687,7 +687,7 @@ pub(crate) async fn queue_model_import_job(
     // Local bytes reconcile below; deferred remote/linked inspection must carry this same
     // constraint into the worker instead of treating it as descriptive catalog metadata.
     for identity in payload.family.iter().chain(payload.base_model.iter()) {
-        sceneworks_core::request_validation::reject_retired_image_identity("family", identity)
+        sceneworks_core::request_validation::reject_retired_model_identity("family", identity)
             .map_err(crate::jobs::retired_model_error)?;
     }
     validate_minimax_h3_import_declaration(&payload)?;
@@ -728,7 +728,7 @@ pub(crate) async fn queue_model_import_job(
         .model_id
         .clone()
         .unwrap_or_else(|| slugify_lora_id(&name));
-    sceneworks_core::request_validation::reject_retired_image_identity("modelId", &model_id)
+    sceneworks_core::request_validation::reject_retired_model_identity("modelId", &model_id)
         .map_err(crate::jobs::retired_model_error)?;
     // Retired user checkpoints still own their manifest ids until they are removed.
     let existing_ids = model_catalog_for_cleanup(&state)
@@ -1293,7 +1293,7 @@ pub(crate) fn reconcile_model_family(
     _context: &str,
 ) -> Result<Option<String>, ApiError> {
     for family in supplied.iter().chain(detected.iter()) {
-        sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+        sceneworks_core::request_validation::reject_retired_model_identity("family", family)
             .map_err(crate::jobs::retired_model_error)?;
     }
     reconcile_detected_family(supplied, detected).map_err(|mismatch| {

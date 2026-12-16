@@ -1,6 +1,6 @@
 import React from "react";
 import { showTransparencyToggle, transparencyPromptSuggestion, TRANSPARENCY_PROMPT_HINT } from "../../qwenAlpha.js";
-import { upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../upscaleEngines.js";
+import { isOfferedUpscaleEngine, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../upscaleEngines.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
@@ -113,10 +113,22 @@ export function ImageFinishSettings({
         disabled: !upscaleEnabled || usePid,
         value: upscaleEngine,
         onChange: handleUpscaleEngineChange,
-        options: availableUpscaleEngines.map((engine) => ({
-          value: engine.key,
-          label: engine.label,
-        })),
+        // A saved engine SceneWorks no longer ships (the retired `aura-sr`) stays selected as an
+        // unavailable choice rather than silently becoming another upscaler (SW-7541).
+        options: [
+          ...(upscaleEngine && !isOfferedUpscaleEngine(upscaleEngine)
+            ? [{ value: upscaleEngine, label: `Unavailable engine: ${upscaleEngine}`, disabled: true }]
+            : []),
+          ...availableUpscaleEngines.map((engine) => ({
+            value: engine.key,
+            label: engine.label,
+          })),
+        ],
+        hint: upscaleEnabled && upscaleEngine && !isOfferedUpscaleEngine(upscaleEngine) ? (
+          <span className="field-hint" role="status">
+            This saved upscale engine is no longer supported. Choose a supported engine to generate again.
+          </span>
+        ) : undefined,
       },
     },
     {

@@ -244,7 +244,7 @@ export function ImageEditor() {
   const screenActive = useScreenActive();
   // Mac UI gating (sc-3486): the upscale tool itself runs in-process on Rust (Real-ESRGAN,
   // sc-3489), so it is available on a gated Mac — this block is a defensive guard that stays
-  // null. The second engine (AuraSR) is dropped on Mac (sc-3668) and gated per-engine below.
+  // null. Platform-intrinsic engines (SeedVR2, Iris) are gated per-engine below.
   const macUpscaleBlock = featureBlock(macCapabilities, "imageUpscale");
   // Smart-select is cache-only at job time: backend capability and a complete
   // Model-Manager SAM3 install are both required before the UI offers a run.
@@ -334,13 +334,13 @@ export function ImageEditor() {
   const [upscaleFactor, setUpscaleFactor] = useState(2);
   // SeedVR2 detail/softness knob (0..1, sc-4815) — only meaningful for the seedvr2 engine.
   const [upscaleSoftness, setUpscaleSoftness] = useState(0);
-  // Engines offered in the picker; AuraSR is dropped on every platform (sc-3668 / sc-5499).
+  // Engines offered in the picker on this platform.
   // Iris restoration (sc-25683) joins only once its own task entry is installed (`models`).
   const availableUpscaleEngines = upscaleEnginesForPlatform(macCapabilities, models);
   // Iris restoration controls + the planner preview's status (a refused plan blocks the run).
   const [irisRestore, setIrisRestore] = useState(IRIS_RESTORE_DEFAULTS);
   const [irisPlanStatus, setIrisPlanStatus] = useState({ ready: false, blocked: false, error: null });
-  // If the selected engine got gated out (e.g. a stale saved AuraSR selection), fall back to the
+  // If the selected engine got gated out (e.g. SeedVR2 without its platform lane), fall back to the
   // default real-esrgan engine (the guaranteed-available cross-platform upscaler) so the tool stays
   // usable. Shared with ImageStudio via the single fallback hook (sc-8853).
   useUpscaleEngineFallback({

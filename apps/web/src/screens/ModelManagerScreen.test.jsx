@@ -1328,26 +1328,25 @@ describe("ModelManagerScreen type-grouped layout", () => {
     expect(chips).toEqual(["Text to Image"]);
   });
 
-  // sc-8445: Krea Realtime is the first catalog model to advertise all three video generation
-  // capabilities on one card, and `video_to_video` had no CAPABILITY_LABELS row — so its third
-  // chip fell to the humanized fallback and read "video to video" beside two title-cased siblings.
-  // Asserting the whole array (not just the new entry) keeps the three reading as one set.
-  it("title-cases the video_to_video chip alongside its siblings", async () => {
+  // SW-7541: the video-edit modes retired with Bernini and Krea Realtime have no serving model left.
+  // An installed record of a retired model (shown only for cleanup) or a stale import may still
+  // carry the tokens; they must not reappear as chips.
+  it("suppresses the retired video-edit mode chips on a stale record", async () => {
     await render({
       models: [
         {
-          id: "krea_realtime_14b",
-          name: "Krea Realtime 14B",
+          id: "stale_video_record",
+          name: "Stale video record",
           type: "video",
-          family: "krea-realtime",
-          capabilities: ["text_to_video", "image_to_video", "video_to_video"],
+          family: "wan-video",
+          capabilities: ["text_to_video", "video_to_video", "reference_video_to_video", "multi_video_to_video", "ads2v"],
           installState: "missing",
         },
       ],
     });
     await selectTab(container, "Video Models");
     const chips = [...container.querySelectorAll(".model-capabilities .chip")].map((c) => c.textContent);
-    expect(chips).toEqual(["Text to Video", "Image to Video", "Video to Video"]);
+    expect(chips).toEqual(["Text to Video"]);
   });
 
   it("offers a Fix action when a cached model is incomplete", async () => {

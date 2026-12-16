@@ -2727,15 +2727,16 @@ fn the_shared_allowances_convert_to_the_bytes_the_worker_presents() {
     assert_eq!(gib_to_bytes(1.5), 1_610_612_736);
 }
 
-/// The Bernini stop, as a fixture: `bernini:bf16:mlx` text_to_video at 848x480x49, stopped at
-/// 97,147,294,328 bytes of physical footprint on a 128 GiB host (sc-22738, measured 2026-09-06).
-fn bernini_bound() -> ExceededBound {
+/// A hard-stop fixture shaped on the sc-22738 MLX stop (848x480x49, stopped at 97,147,294,328
+/// bytes of physical footprint on a 128 GiB host), carried on a retained Wan-14B identity whose
+/// retained evidence file is compiled in. Its digest is deliberately synthetic.
+fn stop_bound() -> ExceededBound {
     ExceededBound {
-        id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-0".to_owned(),
-        model_id: "bernini".to_owned(),
-        model_family: "bernini".to_owned(),
-        route: "bernini".to_owned(),
-        provider: "bernini".to_owned(),
+        id: "exceeded:wan_2_2_t2v_14b:mlx:bf16:base:base:fp:exc-0".to_owned(),
+        model_id: "wan_2_2_t2v_14b".to_owned(),
+        model_family: "wan-video".to_owned(),
+        route: "wan2_2_t2v_14b".to_owned(),
+        provider: "wan2_2_t2v_14b".to_owned(),
         backend: AnchorBackend::Mlx,
         tier: "bf16".to_owned(),
         transformer_variant: None,
@@ -2756,7 +2757,8 @@ fn bernini_bound() -> ExceededBound {
         host_memory_bytes: 137_438_953_472,
         reason: "physical_footprint_at_or_above_94822600832:observed_97147294328".to_owned(),
         source: AnchorSource {
-            path: "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json".to_owned(),
+            path: "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json"
+                .to_owned(),
             sha256: "0".repeat(64),
             record_id: "exc-0".to_owned(),
             calibration_fingerprint: "fp".to_owned(),
@@ -2781,12 +2783,12 @@ fn bound_store(bounds: Vec<ExceededBound>) -> MemoryAnchorStore {
     }
 }
 
-fn bernini_query(width: u32, height: u32, frames: u32) -> ExceededBoundQuery<'static> {
+fn stop_query(width: u32, height: u32, frames: u32) -> ExceededBoundQuery<'static> {
     ExceededBoundQuery {
-        model_id: "bernini",
-        model_family: Some("bernini"),
-        route: Some("bernini"),
-        provider: "bernini",
+        model_id: "wan_2_2_t2v_14b",
+        model_family: Some("wan-video"),
+        route: Some("wan2_2_t2v_14b"),
+        provider: "wan2_2_t2v_14b",
         backend: AnchorBackend::Mlx,
         tier: "bf16",
         transformer_variant: None,
@@ -2805,55 +2807,55 @@ fn bernini_query(width: u32, height: u32, frames: u32) -> ExceededBoundQuery<'st
 /// closures (see `a_bound_whose_loader_closure_moved_still_binds`).
 #[test]
 fn a_measured_lower_bound_binds_at_and_above_its_geometry_on_its_own_identity() {
-    let store = bound_store(vec![bernini_bound()]);
+    let store = bound_store(vec![stop_bound()]);
     let bind = |query| {
         store
             .binding_exceeded_bound(query)
             .map(|bound| bound.observed_footprint_bytes)
     };
     // The measured point itself, and every request at or above it on all three axes.
-    assert_eq!(bind(bernini_query(848, 480, 49)), Some(97_147_294_328));
-    assert_eq!(bind(bernini_query(848, 480, 97)), Some(97_147_294_328));
-    assert_eq!(bind(bernini_query(1280, 720, 49)), Some(97_147_294_328));
+    assert_eq!(bind(stop_query(848, 480, 49)), Some(97_147_294_328));
+    assert_eq!(bind(stop_query(848, 480, 97)), Some(97_147_294_328));
+    assert_eq!(bind(stop_query(1280, 720, 49)), Some(97_147_294_328));
     // SMALLER on any single axis is outside the claim: the inequality was measured at one
     // geometry and monotonicity only runs upwards.
-    assert_eq!(bind(bernini_query(848, 480, 25)), None);
-    assert_eq!(bind(bernini_query(640, 480, 49)), None);
-    assert_eq!(bind(bernini_query(848, 256, 49)), None);
+    assert_eq!(bind(stop_query(848, 480, 25)), None);
+    assert_eq!(bind(stop_query(640, 480, 49)), None);
+    assert_eq!(bind(stop_query(848, 256, 49)), None);
     // Every identity axis is a conjunct — a foreign tier, mode, provider, lane, overlay or
     // reference surface must not borrow this cell's measurement.
     for foreign in [
         ExceededBoundQuery {
             tier: "q4",
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             mode: "image_to_video",
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
-            provider: "bernini_image",
-            ..bernini_query(848, 480, 49)
+            provider: "wan2_2_i2v_14b",
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             backend: AnchorBackend::Candle,
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             overlay: Some("control"),
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             reference_count: 1,
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             model_family: Some("wan"),
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
         ExceededBoundQuery {
             route: Some("wan_2_2_t2v_a14b"),
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         },
     ] {
         assert_eq!(bind(foreign), None, "a foreign identity borrowed the bound");
@@ -2864,7 +2866,7 @@ fn a_measured_lower_bound_binds_at_and_above_its_geometry_on_its_own_identity() 
         bind(ExceededBoundQuery {
             model_family: None,
             route: None,
-            ..bernini_query(848, 480, 49)
+            ..stop_query(848, 480, 49)
         }),
         Some(97_147_294_328),
     );
@@ -2878,12 +2880,12 @@ fn a_measured_lower_bound_binds_at_and_above_its_geometry_on_its_own_identity() 
 /// `let closures = closures?;`) turns every assertion below red.
 #[test]
 fn a_bound_whose_loader_closure_moved_still_binds() {
-    let store = bound_store(vec![bernini_bound()]);
+    let store = bound_store(vec![stop_bound()]);
     // The store's bound is stamped at "b"*64; the packaged ledger declares something else for
-    // bernini:mlx (or nothing at all — the lookup does not care which).
+    // wan_2_2_t2v_14b:mlx (or nothing at all — the lookup does not care which).
     let declared = load_anchor_loader_closures(PACKAGED_ANCHOR_LOADER_CLOSURES)
         .expect("packaged closures parse")
-        .digest_for("bernini", AnchorBackend::Mlx)
+        .digest_for("wan_2_2_t2v_14b", AnchorBackend::Mlx)
         .map(str::to_owned);
     assert_ne!(
         declared.as_deref(),
@@ -2897,17 +2899,17 @@ fn a_bound_whose_loader_closure_moved_still_binds() {
     );
     assert_eq!(
         store
-            .binding_exceeded_bound(bernini_query(848, 480, 49))
+            .binding_exceeded_bound(stop_query(848, 480, 49))
             .map(|bound| bound.observed_footprint_bytes),
         Some(97_147_294_328),
     );
     // And a bound at a digest no ledger has ever declared binds too: currency is not a term.
-    let mut undeclared = bernini_bound();
+    let mut undeclared = stop_bound();
     undeclared.source.loader_closure_digest = "f".repeat(64);
     let store = bound_store(vec![undeclared]);
     assert_eq!(
         store
-            .binding_exceeded_bound(bernini_query(1280, 720, 97))
+            .binding_exceeded_bound(stop_query(1280, 720, 97))
             .map(|bound| bound.observed_footprint_bytes),
         Some(97_147_294_328),
     );
@@ -2918,7 +2920,7 @@ fn a_bound_whose_loader_closure_moved_still_binds() {
 #[test]
 fn the_largest_covering_bound_wins() {
     let smaller = ExceededBound {
-        id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-small".to_owned(),
+        id: "exceeded:wan_2_2_t2v_14b:mlx:bf16:base:base:fp:exc-small".to_owned(),
         observed_footprint_bytes: 80_000_000_000,
         geometry: AnchorGeometry {
             width: 848,
@@ -2926,19 +2928,19 @@ fn the_largest_covering_bound_wins() {
             frames: 25,
             fps: None,
         },
-        ..bernini_bound()
+        ..stop_bound()
     };
-    let store = bound_store(vec![smaller, bernini_bound()]);
+    let store = bound_store(vec![smaller, stop_bound()]);
     assert_eq!(
         store
-            .binding_exceeded_bound(bernini_query(848, 480, 49))
+            .binding_exceeded_bound(stop_query(848, 480, 49))
             .map(|bound| bound.observed_footprint_bytes),
         Some(97_147_294_328),
     );
     // At a geometry only the smaller bound covers, the smaller one is the whole claim.
     assert_eq!(
         store
-            .binding_exceeded_bound(bernini_query(848, 480, 25))
+            .binding_exceeded_bound(stop_query(848, 480, 25))
             .map(|bound| bound.observed_footprint_bytes),
         Some(80_000_000_000),
     );
@@ -2948,7 +2950,7 @@ fn the_largest_covering_bound_wins() {
 /// activation allowance — never the bare reading, which was taken mid-climb.
 #[test]
 fn the_requirement_is_the_measured_footprint_plus_the_lanes_headroom() {
-    let bound = bernini_bound();
+    let bound = stop_bound();
     assert_eq!(bound.required_bytes(0), 97_147_294_328);
     assert_eq!(
         bound.required_bytes(gib_to_bytes(16.0)),
@@ -2961,7 +2963,7 @@ fn the_requirement_is_the_measured_footprint_plus_the_lanes_headroom() {
     );
 }
 
-/// sc-22738: THE predicate, and the disjunct that makes the Bernini fix bite.
+/// sc-22738: THE predicate, and the disjunct that makes the hard-stop fix bite.
 ///
 /// A host no larger than the one the render failed on is refused outright. Grading such a host
 /// on footprint-versus-budget alone would re-admit it — 90.5 GiB plus the lane's 16 GiB
@@ -2969,7 +2971,7 @@ fn the_requirement_is_the_measured_footprint_plus_the_lanes_headroom() {
 /// re-admission this story exists to stop.
 #[test]
 fn a_host_no_larger_than_the_one_that_failed_is_refused_outright() {
-    let bound = bernini_bound();
+    let bound = stop_bound();
     let headroom = gib_to_bytes(16.0);
     let host = 137_438_953_472_u64;
     assert!(
@@ -3013,21 +3015,21 @@ fn a_bound_that_is_not_a_hard_stops_reading_fails_the_load() {
     refuse(
         ExceededBound {
             observed_footprint_bytes: 94_822_600_831,
-            ..bernini_bound()
+            ..stop_bound()
         },
         "under its own hard-stop ceiling",
     );
     refuse(
         ExceededBound {
             host_memory_bytes: 97_147_294_327,
-            ..bernini_bound()
+            ..stop_bound()
         },
         "larger than the whole capture host",
     );
     refuse(
         ExceededBound {
             reason: "  ".to_owned(),
-            ..bernini_bound()
+            ..stop_bound()
         },
         "states no hard-stop reason",
     );
@@ -3035,9 +3037,9 @@ fn a_bound_that_is_not_a_hard_stops_reading_fails_the_load() {
         ExceededBound {
             geometry: AnchorGeometry {
                 frames: 0,
-                ..bernini_bound().geometry
+                ..stop_bound().geometry
             },
-            ..bernini_bound()
+            ..stop_bound()
         },
         "degenerate geometry",
     );
@@ -3045,9 +3047,9 @@ fn a_bound_that_is_not_a_hard_stops_reading_fails_the_load() {
         ExceededBound {
             source: AnchorSource {
                 loader_closure_digest: "not-a-digest".to_owned(),
-                ..bernini_bound().source
+                ..stop_bound().source
             },
-            ..bernini_bound()
+            ..stop_bound()
         },
         "is not a sha256",
     );
@@ -3058,30 +3060,30 @@ fn a_bound_that_is_not_a_hard_stops_reading_fails_the_load() {
         ExceededBound {
             source: AnchorSource {
                 path: "docs/calibration/sc-22738/not-compiled-in.json".to_owned(),
-                ..bernini_bound().source
+                ..stop_bound().source
             },
-            ..bernini_bound()
+            ..stop_bound()
         },
         "not a compiled retained-evidence file",
     );
-    refuse(bernini_bound(), "source digest mismatch");
+    refuse(stop_bound(), "source digest mismatch");
 }
 
-/// sc-22738: the packaged Bernini bound is bound BYTE-EXACTLY to the corpus it cites — this is
-/// the row a production refusal is drawn from, so a store that drifted from its evidence would
-/// refuse renders on a number nothing measured.
+/// sc-22738: a packaged bound is bound BYTE-EXACTLY to the corpus it cites — this is the row a
+/// production refusal is drawn from, so a store that drifted from its evidence would refuse
+/// renders on a number nothing measured.
 #[test]
-fn the_packaged_bernini_bound_agrees_with_its_retained_evidence() {
+fn the_packaged_wan_t2v_bound_agrees_with_its_retained_evidence() {
     let store = packaged_memory_anchors().expect("the packaged anchor store must load");
     let bound = store
         .exceeded_bounds
         .iter()
-        .find(|bound| bound.model_id == "bernini" && bound.tier == "bf16")
-        .expect("the bernini:bf16:mlx footprint hard stop is retained");
+        .find(|bound| bound.model_id == "wan_2_2_t2v_14b" && bound.tier == "bf16")
+        .expect("the wan_2_2_t2v_14b:bf16:mlx footprint hard stop is retained");
     assert_eq!(bound.backend, AnchorBackend::Mlx);
     assert_eq!(bound.mode, "text_to_video");
-    assert_eq!(bound.geometry.frames, 49);
-    assert_eq!(bound.observed_footprint_bytes, 97_147_294_328);
+    assert_eq!(bound.geometry.frames, 77);
+    assert_eq!(bound.observed_footprint_bytes, 100_284_772_856);
     assert_eq!(bound.host_memory_bytes, 137_438_953_472);
     // `validate_exceeded_bounds` re-derived every one of those figures from the compiled-in
     // bundle at load; asserting the load succeeded plus the row's own content is the whole of
@@ -5222,7 +5224,7 @@ fn regime_anchors_are_filed_apart_named_unique_and_bound_to_their_record() {
 
 /// SW-F363: a stop on a REGIME row bounds that regime's composition, so the runtime never consults
 /// it — it is carried only so the probe tooling stops re-booking the regime row — and it is bound
-/// to its source entry's `target.anchorRegime` (the packaged bernini entry names none).
+/// to its source entry's `target.anchorRegime` (the packaged entry names none).
 ///
 /// *Mutations this kills:* drop the `regime.is_none()` conjunct from `binding_exceeded_bound`, or
 /// the `anchorRegime` conjunct from `validate_exceeded_bounds`.
@@ -5230,14 +5232,14 @@ fn regime_anchors_are_filed_apart_named_unique_and_bound_to_their_record() {
 fn a_regime_rows_stop_binds_nothing_and_is_bound_to_its_entry() {
     let tagged = ExceededBound {
         regime: Some(AnchorRegime::Lora),
-        ..bernini_bound()
+        ..stop_bound()
     };
     assert_eq!(
-        bound_store(vec![tagged]).binding_exceeded_bound(bernini_query(848, 480, 49)),
+        bound_store(vec![tagged]).binding_exceeded_bound(stop_query(848, 480, 49)),
         None
     );
-    assert!(bound_store(vec![bernini_bound()])
-        .binding_exceeded_bound(bernini_query(848, 480, 49))
+    assert!(bound_store(vec![stop_bound()])
+        .binding_exceeded_bound(stop_query(848, 480, 49))
         .is_some());
     let mut store = store().clone();
     let packaged = store
