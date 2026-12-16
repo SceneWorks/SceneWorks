@@ -15,7 +15,7 @@ export const MINIMAX_H3_REFERENCE_MODEL = "minimax_h3_ref";
 
 // The guide frames a continuation keeps when the request names none (one 17k + 5 clip).
 export const MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES = 22;
-const MINIMAX_H3_FPS = 24;
+export const MINIMAX_H3_FPS = 24;
 const MINIMAX_H3_LEGAL_FRAME_COUNTS = [
   124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294, 311, 328, 345, 362, 379, 396, 413, 430,
   447, 464, 481,
@@ -143,12 +143,135 @@ function continuationError(model, advanced) {
   return { anchor };
 }
 
+export const MINIMAX_H3_DEFAULT_OVERLAP = 22;
+const MINIMAX_H3_DEFAULT_CAPTURE_TAIL = 56;
+const H3_CONTINUITY_KEYS = new Set(["captureTailFrames", "overlapFrames", "regenerateFrames", "audioHoldFrames"]);
+
+// Native carry starts on a whole temporal block. Ordinary Extend also allows a one-frame guide.
+export function minimaxH3CarryLengths(frames, tailLimit = Infinity) {
+  return MINIMAX_H3_GUIDE_LENGTHS.filter((length) => length >= 5 && length < frames && length <= tailLimit);
+}
+
+export function minimaxH3ContinuitySummary(settings, frames) {
+  const overlap = settings.overlapFrames ?? MINIMAX_H3_DEFAULT_OVERLAP;
+  const regenerate = settings.regenerateFrames ?? 0;
+  const retained = overlap - regenerate;
+  return {
+    overlap,
+    regenerate,
+    retained,
+    netAdded: frames - overlap,
+    audioHold: settings.audioHoldFrames ?? retained,
+    captureTail: settings.captureTailFrames ??
+      minimaxH3CarryLengths(frames, MINIMAX_H3_DEFAULT_CAPTURE_TAIL).at(-1),
+  };
+}
+
+export function resolveMinimaxH3Continuity(payload, frames, advanced = payload?.advanced) {
+  if (!advanced || !Object.hasOwn(advanced, "h3Continuity")) return { settings: null };
+  const { model, mode, modelManifestEntry: entry } = payload;
+  const settings = advanced.h3Continuity;
+  const windowFrames = frames ?? MINIMAX_H3_LEGAL_FRAME_COUNTS.at(-1);
+  const fail = (message) => ({ error: `${model}: ${message}` });
+  if (!isMinimaxH3CatalogModel(model) || present(entry?.importPlan?.checkpointId)) {
+    return fail("Saved continuity requires a catalog MiniMax-H3 video model.");
+  }
+  if (!CATALOG_MODES[model].includes(mode)) {
+    return fail("Saved continuity is unavailable in this mode.");
+  }
+  // Studio supplies a numeric FPS. The shared fixtures can also exercise worker payload defaults.
+  const rawFps = payload.fps;
+  const parsedFps = typeof rawFps === "string" && /^\+?\d+$/.test(rawFps.trim()) ? Number(rawFps) : rawFps;
+  const defaultFps = entry && Object.keys(entry).length
+    ? entry.defaults?.fps ?? 25
+    : (Object.hasOwn(payload, "fps") ? 25 : MINIMAX_H3_FPS);
+  const fps = Number.isInteger(parsedFps) && parsedFps >= 0 && parsedFps <= 0xffffffff ? parsedFps : defaultFps;
+  if (fps !== MINIMAX_H3_FPS) {
+    return fail("Saved continuity requires 24 fps.");
+  }
+  if (settings == null || typeof settings !== "object" || Array.isArray(settings)) {
+    return fail("advanced.h3Continuity must be an object.");
+  }
+  if (Object.keys(settings).some((key) => !H3_CONTINUITY_KEYS.has(key))) {
+    return fail("h3Continuity contains an unknown setting.");
+  }
+  const resolved = minimaxH3ContinuitySummary(settings, windowFrames);
+  const fits = (value) => Number.isInteger(value) && value >= 5 && (value - 5) % 17 === 0 && value < windowFrames;
+  if (!fits(resolved.captureTail)) {
+    return fail("Choose a saved motion length of 5, 22, 39, … frames shorter than the render.");
+  }
+  const capture = { captureTailFrames: resolved.captureTail };
+  if (mode !== "extend_clip") {
+    if (["overlapFrames", "regenerateFrames", "audioHoldFrames"].some((key) => settings[key] != null)) {
+      return fail("Overlap, regeneration and audio hold apply only to a linked continuation.");
+    }
+    return { settings: capture };
+  }
+  if (!present(payload.sourceClipAssetId)) {
+    return fail("Linked continuation needs a source clip. Choose a saved linked take or use ordinary Extend.");
+  }
+  if (!fits(resolved.overlap)) {
+    return fail("Choose an overlap of 5, 22, 39, … frames shorter than the render.");
+  }
+  if (!Number.isInteger(resolved.regenerate) || resolved.regenerate < 0 ||
+      resolved.regenerate % 17 !== 0 || resolved.regenerate >= resolved.overlap) {
+    return fail("Regenerated frames must be a multiple of 17 shorter than the overlap.");
+  }
+  if (!Number.isInteger(resolved.audioHold) || resolved.audioHold < 0 || resolved.audioHold > resolved.overlap) {
+    return fail("Audio hold must be a whole number of frames from zero through the overlap.");
+  }
+  return {
+    settings: {
+      ...capture,
+      overlapFrames: resolved.overlap,
+      regenerateFrames: resolved.regenerate,
+      audioHoldFrames: resolved.audioHold,
+    },
+  };
+}
+
+export function minimaxH3InitialLinkedSettings(state) {
+  return {
+    overlapFrames: Math.min(MINIMAX_H3_DEFAULT_OVERLAP, state.tailFrames),
+    ...(state.hasAudio === false ? { audioHoldFrames: 0 } : {}),
+  };
+}
+
+export function minimaxH3SavedContinuity(asset) {
+  const state = asset?.h3Continuity;
+  return state?.version === 1 && Number.isInteger(state.tailFrames) && state.tailFrames >= 5 ? state : null;
+}
+
+export function minimaxH3LinkedSourceError({ source, model, width, height, settings }) {
+  const state = minimaxH3SavedContinuity(source);
+  if (!state) {
+    return "The source clip has no available saved continuity. Choose a linked take or use ordinary Extend.";
+  }
+  if (minimaxH3ContinuationModel(source) !== model) {
+    return "Choose the same MiniMax-H3 model as the source clip, or use ordinary Extend.";
+  }
+  if (source.file?.width > 0 && source.file?.height > 0 &&
+      (source.file.width !== width || source.file.height !== height)) {
+    return `Linked continuation needs the source resolution (${source.file.width}x${source.file.height}). Match the resolution or use ordinary Extend.`;
+  }
+  const { overlap, audioHold } = minimaxH3ContinuitySummary(settings, state.windowFrames);
+  if (overlap > state.tailFrames || overlap >= state.windowFrames) {
+    return `The source saved ${state.tailFrames} motion frames. Reduce the overlap or choose another linked take.`;
+  }
+  if (state.hasAudio === false && audioHold > 0) {
+    return "The source has no saved audio. Set audio hold to zero.";
+  }
+  return null;
+}
+
 // The actionable refusal for a catalog H3 request, or null to admit. `frames` is the rendered
 // frame count when known; null judges the frame-independent half only. `guide` carries the
 // continuation knobs (`motionAnchorFrames`, `trimOverlap`) — the request's `advanced` map unless
 // the caller passes them separately.
 export function minimaxH3CompositionError(payload, frames = null, guide = payload?.advanced) {
   const model = payload?.model;
+  const continuity = resolveMinimaxH3Continuity(payload, frames, guide);
+  if (continuity.error) return continuity.error;
   if (!isMinimaxH3CatalogModel(model)) return null;
   const mode = payload.mode ?? "";
   const referenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
@@ -190,6 +313,7 @@ export function minimaxH3CompositionError(payload, frames = null, guide = payloa
   if (first) {
     return `${model}: a continuation's opening frames come from the source clip, so it takes no sourceAssetId (first frame). A lastFrameAssetId end frame is allowed.`;
   }
+  if (continuity.settings) return null;
   const { error, anchor } = continuationError(model, guide);
   if (error) return error;
   if (frames !== null && frames !== undefined && anchor + (last ? 1 : 0) >= frames) {
