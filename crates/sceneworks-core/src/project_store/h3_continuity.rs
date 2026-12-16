@@ -63,7 +63,7 @@ pub(crate) fn confine_h3_continuity_file(root: &Path, relative: &str) -> std::io
     super::confined_deletion_target(root, relative, "Linked H3 state").map_err(
         |error| match error {
             ProjectStoreError::Io(error) => error,
-            other => std::io::Error::new(std::io::ErrorKind::PermissionDenied, other),
+            other => std::io::Error::new(std::io::ErrorKind::InvalidInput, other),
         },
     )
 }
@@ -276,7 +276,7 @@ impl ProjectStore {
             match confine_h3_continuity_file(&root, &staged) {
                 Ok(path) if path.is_file() => continue,
                 Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
                     tracing::warn!(
                         job_id,
                         "Refused to remove output from an aliased H3 staging path"
@@ -288,7 +288,7 @@ impl ProjectStore {
             match confine_h3_continuity_file(&root, &relative) {
                 Ok(path) if path.is_file() => fs::remove_file(path)?,
                 Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
                     tracing::warn!(job_id, "Refused to remove an aliased H3 output");
                 }
                 Err(error) => return Err(error.into()),
