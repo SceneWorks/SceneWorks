@@ -3845,7 +3845,7 @@ fn admit_veda_host_workspace(
     admit_h3_host_bytes(needed, available)
 }
 
-#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+#[cfg(any(native_lane, test))]
 pub(crate) fn admit_h3_host_bytes(needed: u64, available: Option<u64>) -> crate::WorkerResult<()> {
     let decision = crate::admission::with_refusal_message(
         crate::admission::video::admit_video_host_ram(

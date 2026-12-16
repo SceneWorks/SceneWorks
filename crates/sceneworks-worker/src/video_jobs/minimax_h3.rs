@@ -1836,7 +1836,15 @@ pub(super) async fn resolve_minimax_h3_conditioning(
         resolve_minimax_h3_clip_conditioning(api, settings, job, request, project_path, frames)
             .await?;
     // SW-6060: a continuation's guide clip (the source clip's tail and soundtrack).
-    let guide = resolve_minimax_h3_continuation(api, settings, job, request, project_path).await?;
+    let guide = if request
+        .h3_continuity(frames)
+        .map_err(WorkerError::InvalidPayload)?
+        .is_some()
+    {
+        None
+    } else {
+        resolve_minimax_h3_continuation(api, settings, job, request, project_path).await?
+    };
     let mut conditioning = minimax_h3_conditioning(
         frames,
         first_frame,
@@ -1989,6 +1997,9 @@ pub(super) async fn generate_minimax_h3_using(
     // it twice from `request` would be one edit away from conditioning a 145-frame render on a
     // 209-frame reference.
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
+    let mut carry =
+        super::h3_continuity::PreparedH3Take::resolve(settings, request, project_path, frames)
+            .await?;
     let conditioning =
         resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)
             .await?;
@@ -2087,6 +2098,7 @@ pub(super) async fn generate_minimax_h3_using(
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
+        h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -2098,8 +2110,9 @@ pub(super) async fn generate_minimax_h3_using(
         input,
         load_generator,
     )
-    .await?;
-    Ok((decoded, raw_settings))
+    .await
+    .map_err(|error| super::h3_continuity::explain_native_refusal(carry.as_ref(), error))?;
+    super::h3_continuity::finish_capture(carry, decoded, raw_settings)
 }
 
 /// The exact tier selected by the product's shared `mlxQuantize` request field. MiniMax-H3's
@@ -2257,6 +2270,9 @@ pub(super) async fn generate_candle_minimax_h3_using(
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
+    let mut carry =
+        super::h3_continuity::PreparedH3Take::resolve(settings, request, project_path, frames)
+            .await?;
     let conditioning =
         resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)
             .await?;
@@ -2341,6 +2357,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
+        h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };
@@ -2353,8 +2370,9 @@ pub(super) async fn generate_candle_minimax_h3_using(
         input,
         load_generator,
     )
-    .await?;
-    Ok((decoded, raw_settings))
+    .await
+    .map_err(|error| super::h3_continuity::explain_native_refusal(carry.as_ref(), error))?;
+    super::h3_continuity::finish_capture(carry, decoded, raw_settings)
 }
 
 // ---------------------------------------------------------------------------

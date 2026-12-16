@@ -163,6 +163,8 @@ struct DecodedVideo {
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
+    #[cfg(native_lane)]
+    h3_carry: Option<h3_continuity::CapturedH3Take>,
 }
 
 /// One RGB8 frame, row-major, `pixels.len() == width * height * 3` (the engine's
@@ -702,6 +704,16 @@ pub(crate) async fn run_video_generate_job(
         })?;
     request.portable_aux = portable_aux.clone();
     video_preflight(&request)?;
+    let linked_h3 = request
+        .h3_continuity(request.frame_count())
+        .map_err(WorkerError::InvalidPayload)?
+        .is_some();
+    #[cfg(not(native_lane))]
+    if linked_h3 {
+        return Err(WorkerError::InvalidPayload(
+            "Linked MiniMax-H3 takes require the native MLX or CUDA worker.".to_owned(),
+        ));
+    }
     // MLX route discovery may fetch the fallback snapshot. Reject missing physical
     // evidence before either backend resolves a project, source media, tier or SAM3.
     #[cfg(native_lane)]
@@ -838,6 +850,9 @@ pub(crate) async fn run_video_generate_job(
     let resolved_mlx_route = resolve_video_route(&request, settings);
     #[cfg(target_os = "macos")]
     {
+        if linked_h3 && !matches!(resolved_mlx_route, VideoRoute::MiniMaxH3(_)) {
+            return Err(h3_continuity::native_route_required());
+        }
         route_input.route_name_override = Some(format!("{resolved_mlx_route:?}"));
         if let VideoRoute::Stub = resolved_mlx_route {
             route_input.uses_shared_generator_cache_override = Some(false);
@@ -847,6 +862,9 @@ pub(crate) async fn run_video_generate_job(
     let resolved_candle_route = resolve_candle_video_route(&request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
+        if linked_h3 && !matches!(resolved_candle_route, CandleVideoRoute::MiniMaxH3(_)) {
+            return Err(h3_continuity::native_route_required());
+        }
         route_input.route_name_override = Some(format!("{resolved_candle_route:?}"));
         if let CandleVideoRoute::Stub = resolved_candle_route {
             route_input.uses_shared_generator_cache_override = Some(false);
@@ -912,6 +930,12 @@ pub(crate) async fn run_video_generate_job(
         raw_settings,
         replacement_status,
     } = outcome;
+    #[cfg(native_lane)]
+    let (decoded, h3_carry) = {
+        let mut decoded = decoded;
+        let h3_carry = decoded.h3_carry.take();
+        (decoded, h3_carry)
+    };
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
 
     check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
@@ -975,6 +999,11 @@ pub(crate) async fn run_video_generate_job(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .prepare_staged_target(&plan.media_rel)?;
+    #[cfg(native_lane)]
+    let h3_carry = match h3_carry {
+        Some(capture) => Some(capture.stage(&attempt_stager, &plan.asset_id).await?),
+        None => None,
+    };
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
     // sc-15956: the sanitized workflow, written beside the staged clip as an `ffmetadata` document
     // for the encoder to read. Cleaned up on every exit path before propagating `encoded?`.
@@ -1020,6 +1049,10 @@ pub(crate) async fn run_video_generate_job(
         staged_media_rel,
         &staged_media_abs,
     )?;
+    #[cfg(native_lane)]
+    if let Some(capture) = h3_carry {
+        capture.attach(&mut fact)?;
+    }
     // PIPE-16 (§6.9): route the completed batch whole-clip artifact through the shared terminal
     // chunk contract (`sequence = 0, is_final = true`, `TerminalWholeClip`) with zero extra copy.
     let terminal_chunk = crate::generation_lane::video_adapter::deliver_terminal_chunk(
@@ -1296,6 +1329,8 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     }
 }
@@ -1711,6 +1746,8 @@ pub use ltx::{text_encoder_options_for_adapter, TextEncoderOption};
 mod mochi;
 #[cfg(target_os = "macos")]
 use mochi::{generate_mochi, mochi_available, mochi_engine_id, MOCHI_ADAPTER};
+#[cfg(native_lane)]
+mod h3_continuity;
 pub(crate) mod media;
 pub(crate) mod minimax_h3;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
