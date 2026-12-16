@@ -1616,6 +1616,7 @@ pub(super) struct VideoGenInput {
     /// `H3Extension::refmods` unchanged. `None` = the identity composition. Per-RefMod options ride
     /// on each `Conditioning::RefModLatent` in `conditioning`.
     pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
+    pub(super) h3_continuity: Option<gen_core::h3_continuity::H3Continuity>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1757,6 +1758,7 @@ impl Default for VideoGenInput {
             reference_image_resize_mode: None,
             h3_checkpoint: None,
             h3_ref_mod_composition: None,
+            h3_continuity: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2534,11 +2536,13 @@ pub(super) fn take_video_request(
     };
     let veda = input.veda.take();
     let ref_mod_composition = input.h3_ref_mod_composition.take();
+    let continuity = input.h3_continuity.take();
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
         || input.h3_checkpoint.is_some()
         || ref_mod_composition.is_some()
+        || continuity.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2552,6 +2556,7 @@ pub(super) fn take_video_request(
         h3.checkpoint = input.h3_checkpoint;
         // SW-6059: the request-level RefMod composition, exactly as the job authored it.
         h3.refmods = ref_mod_composition;
+        h3.continuity = continuity;
     }
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
@@ -2700,6 +2705,7 @@ fn run_prepared_video_generation_with_receipts(
             veda_execution,
             step_cache,
             execution_report: Some(completed.execution),
+            h3_carry: None,
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
                 strategy: ctx.selection.strategy,
                 backend: if cfg!(target_os = "macos") {
@@ -3860,8 +3866,15 @@ pub(super) async fn generate_video_using(
                                 WorkerError::InvalidPayload(error.to_string())
                             })
                         })?;
+                    let carry_bytes = super::h3_continuity::additional_cuda_host_bytes(&request)
+                        .map_err(|error| {
+                            crate::classify_engine_error(
+                                "H3 continuity host planning failed",
+                                error,
+                            )
+                        })?;
                     crate::video_admission::admit_h3_host_bytes(
-                        host_bytes,
+                        host_bytes.saturating_add(carry_bytes),
                         host_probe_runtime
                             .block_on(crate::admission::budget::probe_host_available_bytes()),
                     )?;
