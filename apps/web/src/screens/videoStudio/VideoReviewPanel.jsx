@@ -69,7 +69,7 @@ export function VideoReviewPanel({
                                 Adds {h3FrameDuration(asset.h3Continuity.join.netAddedFrames)} when joined.
                               </p>
                             ) : null}
-                            {minimaxH3SavedContinuity(asset) ? (
+                            {minimaxH3SavedContinuity(asset)?.hasAudio ? (
                               <button
                                 onClick={() => onContinueClip(asset, true)}
                                 title="Reuse this clip's saved motion, audio and scene origin"

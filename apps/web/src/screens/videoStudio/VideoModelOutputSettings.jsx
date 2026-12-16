@@ -28,6 +28,7 @@ export function VideoModelOutputSettings({
   setResolution,
   resolution,
   resolutionOptions,
+  resolutionLocked = false,
   setDuration,
   setAutoDuration,
   duration,
@@ -120,6 +121,7 @@ export function VideoModelOutputSettings({
         renderer: "select",
         className: "settings-field-aspect",
         value: resolution,
+        disabled: resolutionLocked,
         onChange: setResolution,
         options: resolutionOptions.map((value) => ({
           value,

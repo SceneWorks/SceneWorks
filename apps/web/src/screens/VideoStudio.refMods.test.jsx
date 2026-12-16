@@ -527,8 +527,16 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       });
     });
 
+    const tieredH3 = {
+      ...MINIMAX,
+      hasVariantMatrix: true,
+      variants: ["q4", "q8"].map((variant) => ({ variant, installState: "installed" })),
+    };
     const linkedAsset = (id, sceneOriginAssetId = id) => ({
       ...videoAsset(id, MINIMAX.id),
+      displayName: id,
+      listView: "summary",
+      recipe: { model: MINIMAX.id, mode: "text_to_video", rawAdapterSettings: { minimaxH3Tier: "q8" } },
       h3Continuity: { version: 1, sceneOriginAssetId, tailFrames: 56, hasAudio: true, windowFrames: 192 },
     });
     const linkedRecipe = {
@@ -546,7 +554,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     )?.querySelector("input");
 
     it("opts in to saving continuity only after the user requests it", async () => {
-      const context = baseContext({ videoModels: [MINIMAX] });
+      const context = baseContext({ videoModels: [tieredH3] });
       await render(context);
       await click(generate());
       expect(context.createVideoJob.mock.calls.at(-1)[0].advanced).not.toHaveProperty("h3Continuity");
@@ -560,7 +568,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     it("continues from a linked take after reopening Studio and can start a new scene", async () => {
       const source = linkedAsset("parent_take", "scene_take");
       const origin = { ...linkedAsset("scene_take"), displayName: "Opening shot" };
-      const context = baseContext({ videoModels: [MINIMAX], assets: [source, origin], recentVideoAssets: [source] });
+      const context = baseContext({ videoModels: [tieredH3], assets: [source, origin], recentVideoAssets: [source] });
       await render(context);
       const continueLinked = [...container.querySelectorAll("button")].find((button) => button.textContent === "Continue linked clip");
       await click(continueLinked);
@@ -584,9 +592,112 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       });
     });
 
+    it("locks a Recent Assets link to the actual tier and exact source resolution across hydration", async () => {
+      const parent = { ...linkedAsset("parent_take"), file: { width: 640, height: 384 } };
+      const other = {
+        ...linkedAsset("other_take"),
+        recipe: { ...parent.recipe, rawAdapterSettings: { minimaxH3Tier: "q4" } },
+      };
+      window.localStorage.setItem("sceneworks-last-tier", JSON.stringify({ video: { [MINIMAX.id]: "q4" } }));
+      const context = baseContext({
+        videoModels: [tieredH3],
+        assets: [parent, other],
+        recentVideoAssets: [parent],
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Continue linked clip"));
+      expect(container.textContent).toContain("Model tier: Q8");
+      const resolution = container.querySelector(".settings-field-aspect select");
+      expect(resolution?.value).toBe("640x384");
+      expect(resolution?.disabled).toBe(true);
+
+      await unmountRoot(root, container);
+      ({ container, root } = mountRoot());
+      await render({ ...context, assets: [], assetCatalogComplete: false, preferencesHydrated: false }, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      await render(context, { openTab: false });
+      await render({ ...context, selectedAsset: other, selectedAssetId: other.id }, { openTab: false });
+      expect(container.textContent).toContain("Source take: parent_take");
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: parent.id, width: 640, height: 384,
+        advanced: { mlxQuantize: 8, h3Continuity: { overlapFrames: 22 } },
+      });
+
+      await click(continuityCheckbox());
+      expect(container.querySelector('select[aria-label="Quant tier"]')?.value).toBe("q4");
+      await render({ ...context, selectedAsset: parent, selectedAssetId: parent.id }, { openTab: false });
+      await render({ ...context, selectedAsset: other, selectedAssetId: other.id }, { openTab: false });
+      expect(generate().disabled).toBe(false);
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0].sourceClipAssetId).toBe(other.id);
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced).toMatchObject({ mlxQuantize: 4, trimOverlap: true });
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced).not.toHaveProperty("h3Continuity");
+    });
+
+    it("uses the newly picked source's effective tier while linked", async () => {
+      const parent = linkedAsset("parent_take");
+      const effectiveQ4 = {
+        ...linkedAsset("other_take"),
+        recipe: { ...parent.recipe, rawAdapterSettings: { minimaxH3Tier: "q4", mlxQuantize: 8 } },
+      };
+      const context = baseContext({
+        videoModels: [tieredH3],
+        assets: [parent, effectiveQ4],
+        studioLaunch: { id: "pick-new-parent", view: "Video", recipe: linkedRecipe },
+      });
+      await render(context, { openTab: false });
+      const clipPicker = [...container.querySelectorAll(".asset-picker-field")].find(
+        (field) => field.querySelector(".asset-picker-label")?.textContent === "Clip to continue",
+      );
+      await click(clipPicker.querySelector("button"));
+      const other = [...document.querySelectorAll(".asset-picker-modal [role=option]")].find(
+        (option) => option.textContent.includes("other_take"),
+      );
+      await click(other);
+      await click([...document.querySelectorAll(".asset-picker-modal button")].find(
+        (button) => button.textContent === "Use Selection",
+      ));
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: effectiveQ4.id, advanced: { mlxQuantize: 4, h3Continuity: { overlapFrames: 39 } },
+      });
+    });
+
+    it("blocks instead of substituting an installed tier when the source tier is unavailable", async () => {
+      const parent = linkedAsset("parent_take");
+      const context = baseContext({
+        videoModels: [{ ...tieredH3, variants: [{ variant: "q4", installState: "installed" }] }],
+        assets: [parent],
+        studioLaunch: { id: "missing-source-tier", view: "Video", recipe: linkedRecipe },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("This linked take requires Q8");
+      expect(context.createVideoJob).not.toHaveBeenCalled();
+    });
+
+    it("keeps a linked draft active and blocked if its model is missing", async () => {
+      const parent = linkedAsset("parent_take");
+      const context = baseContext({
+        videoModels: [shipped("ltx_2_3")],
+        assets: [parent],
+        recentVideoAssets: [parent],
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Continue linked clip"));
+      expect(modeTab("Extend")?.getAttribute("aria-selected")).toBe("true");
+      expect(continuityCheckbox().checked).toBe(true);
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Install MiniMax-H3 to continue this take");
+      expect(context.createVideoJob).not.toHaveBeenCalled();
+      await click(continuityCheckbox());
+      expect(container.textContent).not.toContain("Install MiniMax-H3 to continue this take");
+    });
+
     it("replays effective settings and reports exact net duration and independent audio hold", async () => {
       const context = baseContext({
-        videoModels: [MINIMAX],
+        videoModels: [tieredH3],
         assets: [linkedAsset("parent_take")],
         studioLaunch: { id: "linked-replay", view: "Video", recipe: linkedRecipe },
       });
@@ -604,7 +715,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
 
     it("keeps a missing-state replay blocked until the user explicitly chooses ordinary Extend", async () => {
       const context = baseContext({
-        videoModels: [MINIMAX],
+        videoModels: [tieredH3],
         assets: [videoAsset("parent_take", MINIMAX.id)],
         studioLaunch: { id: "missing-continuity", view: "Video", recipe: linkedRecipe },
       });
