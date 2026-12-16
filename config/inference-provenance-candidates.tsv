@@ -499,7 +499,7 @@ crates/media/mlx-gen/mlx-gen-iris/src/dit.rs	5562aa8d4b7b231ae45733c96ff00eca17d
 crates/media/mlx-gen/mlx-gen-iris/src/lib.rs	48c131b75dad634b2923c88678cab51a5e9580b1	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-iris
 crates/media/mlx-gen/mlx-gen-iris/src/nn.rs	563e2e81d99f18f3f2e91a109ee10d0eb6729ac4	4fef4f2f7b0a30255c93470cd1b02a7642010608966a627fcea34b24d4ce4110	architecture:crates/media/mlx-gen/mlx-gen-iris
 crates/media/mlx-gen/mlx-gen-iris/src/text_encoder.rs	6edaff527ce61410a582a5dd97bdb7069274ea61	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-iris
-crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/transformer.rs	c871a5a7f874a9b850ab3454fe5aa2491f0b144d	44facdb6c51824f01b920910b8dbd44026b90d014a0ca001b11ba9d0d76febd6	architecture:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr
+crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/transformer.rs	e18ce885550bbbdc49962f593d1ef9b5108c7a95	44facdb6c51824f01b920910b8dbd44026b90d014a0ca001b11ba9d0d76febd6	architecture:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr
 crates/media/mlx-gen/mlx-gen-kolors/src/chatglm3.rs	f7c673ee6bc6bf1f8f35cc3eb34ba5781c718997	9e5b1dac32e4de284db8dd1011b437e65137b9a329a35ad4697e66316b76aaec	architecture:crates/media/mlx-gen/mlx-gen-kolors
 crates/media/mlx-gen/mlx-gen-kolors/src/model.rs	c7c86d3173fc5851d65b33dd5fa737604fd55f79	e0fa50a9e66c18860c03a6333c969746bc1b81e1cb87d8ac0c4051320ca01cba	architecture:crates/media/mlx-gen/mlx-gen-kolors
 crates/media/mlx-gen/mlx-gen-kolors/src/registry.rs	1e441bbb150da89bdbf625c0f199df893c305efa	308aac8b6e301d0570a943105b1d0fba850c91964f0ffae0b59a3d240f4d06cb	architecture:crates/media/mlx-gen/mlx-gen-kolors

@@ -1773,4 +1773,580 @@ pub(crate) mod tests {
         .expect_err("missing install must fail");
         assert!(err.to_string().contains("not installed"), "got: {err}");
     }
+
+    /// Minimal 5x7 crisp bitmap glyphs for text-preservation / hallucination acceptance checks.
+    #[cfg(native_lane)]
+    fn glyph_5x7(ch: char) -> [u8; 7] {
+        match ch {
+            'A' => [
+                0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+            'B' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+            ],
+            'C' => [
+                0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+            ],
+            'D' => [
+                0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
+            ],
+            'E' => [
+                0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+            ],
+            'F' => [
+                0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+            ],
+            'G' => [
+                0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
+            ],
+            'H' => [
+                0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+            'K' => [
+                0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+            ],
+            'N' => [
+                0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+            ],
+            'O' => [
+                0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+            'R' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+            ],
+            'S' => [
+                0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+            ],
+            'W' => [
+                0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
+            ],
+            '0' => [
+                0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+            ],
+            '1' => [
+                0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+            ],
+            '2' => [
+                0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+            ],
+            '3' => [
+                0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+            ],
+            '4' => [
+                0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+            ],
+            '5' => [
+                0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+            ],
+            '6' => [
+                0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+            '7' => [
+                0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+            ],
+            '8' => [
+                0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+            ],
+            '9' => [
+                0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+            ],
+            '.' => [
+                0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+            ],
+            _ => [0; 7],
+        }
+    }
+
+    #[cfg(native_lane)]
+    fn make_text_and_repeating_detail_card(width: u32, height: u32) -> image::RgbImage {
+        let mut img = image::RgbImage::from_pixel(width, height, image::Rgb([244, 242, 236]));
+
+        // Bottom half: high-frequency repeating detail regions (louver bars, 2px checkerboard,
+        // diagonal weave, and concentric rings) spanning tile boundaries.
+        let mid_y = height / 2;
+        for y in mid_y..height {
+            for x in 0..width {
+                let px = if x < width / 3 {
+                    // Fine vertical + horizontal architectural louver bars.
+                    if x % 4 == 0 || y % 12 == 0 {
+                        image::Rgb([32, 36, 44])
+                    } else {
+                        image::Rgb([224, 226, 230])
+                    }
+                } else if x < (2 * width) / 3 {
+                    // High-frequency 2px checkerboard + diagonal weave accent.
+                    if ((x / 2) + (y / 2)) % 2 == 0 {
+                        image::Rgb([28, 48, 86])
+                    } else {
+                        image::Rgb([236, 232, 220])
+                    }
+                } else {
+                    // Concentric fine rings around quadrant center.
+                    let cx = (5 * width) / 6;
+                    let cy = (mid_y + height) / 2;
+                    let dx = x as f32 - cx as f32;
+                    let dy = y as f32 - cy as f32;
+                    let r = (dx * dx + dy * dy).sqrt();
+                    if (r as u32 / 3).is_multiple_of(2) {
+                        image::Rgb([168, 44, 40])
+                    } else {
+                        image::Rgb([242, 240, 234])
+                    }
+                };
+                img.put_pixel(x, y, px);
+            }
+        }
+
+        // Top half: crisp typography at large (4x), medium (2x), and fine (1x) pixel scales.
+        let mut draw_text = |text: &str, x0: u32, y0: u32, scale: u32, color: image::Rgb<u8>| {
+            for (ci, ch) in text.chars().enumerate() {
+                let rows = glyph_5x7(ch);
+                for (ry, &bits) in rows.iter().enumerate() {
+                    for rx in 0..5u32 {
+                        if (bits >> (4 - rx)) & 1 == 1 {
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    let px = x0 + (ci as u32) * 6 * scale + rx * scale + sx;
+                                    let py = y0 + (ry as u32) * scale + sy;
+                                    if px < width && py < height {
+                                        img.put_pixel(px, py, color);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        draw_text("SCENEWORKS 2.0", 20, 18, 4, image::Rgb([18, 22, 28]));
+        draw_text("0123456789 ABCDEFGH", 20, 70, 3, image::Rgb([24, 62, 118]));
+        draw_text(
+            "SCENEWORKS 0123456789 ABCDEFGH",
+            20,
+            118,
+            2,
+            image::Rgb([130, 30, 30]),
+        );
+        draw_text(
+            "0123456789 ABCDEFGH SCENEWORKS 2.0",
+            20,
+            152,
+            1,
+            image::Rgb([20, 20, 20]),
+        );
+        img
+    }
+
+    /// Installed macOS MLX and Windows/CUDA product acceptance smoke (`SW-7282`): exercises the
+    /// REAL `sceneworks-worker` standalone (`run_image_upscale_job`) and inline Image Studio
+    /// (`apply_inline_kandinsky_upscale`) paths against the locally cached
+    /// `kandinskylab/Kandinsky-ImageSR-2.0@124c46dec91d01085e2f13cb791bb8ca04ff5722` snapshot.
+    ///
+    /// Covers real photo, real illustration (small input), crisp text + fine repeating detail at
+    /// odd rectangular multi-tile geometry (`513x385`), factors 2x & 4x, creativity boundaries
+    /// 0 / 4 / 8, real tile progress posts, embedded `sceneworks:workflow` chunk round-trip, and
+    /// distinct base-output index + child execution report.
+    #[cfg(native_lane)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "real weights; explicit GPU smoke"]
+    async fn kandinsky_worker_gpu_smoke() {
+        use crate::iris_restore::tests as harness;
+        use sceneworks_core::project_store::ProjectStore;
+
+        let hf_hub_cache = PathBuf::from(
+            std::env::var("HF_HUB_CACHE").expect("set $HF_HUB_CACHE to the real-weights hub"),
+        );
+        assert!(hf_hub_cache.is_dir(), "HF_HUB_CACHE is not a directory");
+
+        let out_dir = std::env::var("KANDINSKY_SMOKE_OUT_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+        if let Some(dir) = &out_dir {
+            std::fs::create_dir_all(dir).expect("create KANDINSKY_SMOKE_OUT_DIR");
+        }
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let photo_src = image::open(
+            repo_root.join("apps/web/public/prompt-builder/appearance/film-kodak-portra-400.webp"),
+        )
+        .expect("repo real photo sample opens")
+        .to_rgb8();
+        let illus_src =
+            image::open(repo_root.join("apps/web/public/style-thumbs/adventure-illustration.png"))
+                .expect("repo real illustration sample opens")
+                .to_rgb8();
+        let text_detail_src = make_text_and_repeating_detail_card(513, 385);
+
+        let temp = tempfile::tempdir().expect("smoke tempdir");
+        let data_dir = temp.path().join("data");
+        let mut settings = Settings::for_test(data_dir.clone());
+        settings.config_dir = temp.path().join("config");
+        settings.worker_id = "kandinsky-smoke-worker".to_owned();
+        #[cfg(not(target_os = "macos"))]
+        {
+            settings.gpu_id = "cuda".to_owned();
+            settings.backend_candle_enabled = true;
+        }
+        settings.heartbeat_seconds = 30;
+        let resolved = resolve_kandinsky_imagesr_dir(&settings)
+            .expect("HF_HUB_CACHE must hold kandinskylab/Kandinsky-ImageSR-2.0@124c46dec91d01085e2f13cb791bb8ca04ff5722");
+        let backend = if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        };
+
+        let store = ProjectStore::new(data_dir.clone(), "kandinsky-smoke");
+        let project = store
+            .create_project("Kandinsky ImageSR 2.0 Acceptance")
+            .expect("smoke project");
+        let project_path = PathBuf::from(&project.path);
+
+        let import_img = |name: &str, img: &image::RgbImage| -> String {
+            let p = temp.path().join(format!("{name}.png"));
+            img.save(&p).expect("save source png");
+            if let Some(dir) = &out_dir {
+                img.save(dir.join(format!("input_{name}.png")))
+                    .expect("save scratch input png");
+            }
+            let asset = store
+                .import_asset(
+                    &project.id,
+                    sceneworks_core::project_store::UploadAsset {
+                        filename: format!("{name}.png"),
+                        content_type: Some("image/png".to_owned()),
+                        source_path: p,
+                        source_asset_id: None,
+                        provenance: None,
+                    },
+                )
+                .expect("import source asset");
+            asset["id"].as_str().expect("asset id").to_owned()
+        };
+
+        let photo_id = import_img("photo_256x256", &photo_src);
+        let illus_id = import_img("illustration_128x128", &illus_src);
+        let text_id = import_img("text_detail_513x385", &text_detail_src);
+
+        struct SmokeCase<'a> {
+            label: &'a str,
+            source_id: &'a str,
+            factor: u32,
+            creativity: u8,
+            expected_dims: (u32, u32),
+            expected_tiles: usize,
+        }
+
+        let cases = [
+            SmokeCase {
+                label: "photo_2x_c0",
+                source_id: &photo_id,
+                factor: 2,
+                creativity: 0,
+                expected_dims: (512, 512),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "photo_2x_c4",
+                source_id: &photo_id,
+                factor: 2,
+                creativity: 4,
+                expected_dims: (512, 512),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "photo_2x_c8",
+                source_id: &photo_id,
+                factor: 2,
+                creativity: 8,
+                expected_dims: (512, 512),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "photo_4x_c4",
+                source_id: &photo_id,
+                factor: 4,
+                creativity: 4,
+                expected_dims: (1024, 1024),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "illustration_2x_c4",
+                source_id: &illus_id,
+                factor: 2,
+                creativity: 4,
+                expected_dims: (256, 256),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "illustration_4x_c4",
+                source_id: &illus_id,
+                factor: 4,
+                creativity: 4,
+                expected_dims: (512, 512),
+                expected_tiles: 1,
+            },
+            SmokeCase {
+                label: "text_detail_odd_2x_c0",
+                source_id: &text_id,
+                factor: 2,
+                creativity: 0,
+                expected_dims: (1026, 770),
+                expected_tiles: 2,
+            },
+            SmokeCase {
+                label: "text_detail_odd_2x_c8",
+                source_id: &text_id,
+                factor: 2,
+                creativity: 8,
+                expected_dims: (1026, 770),
+                expected_tiles: 2,
+            },
+            SmokeCase {
+                label: "text_detail_odd_4x_c4",
+                source_id: &text_id,
+                factor: 4,
+                creativity: 4,
+                expected_dims: (2052, 1540),
+                expected_tiles: 6,
+            },
+        ];
+
+        let mut photo_c0_pixels: Option<Vec<u8>> = None;
+        let mut photo_c8_pixels: Option<Vec<u8>> = None;
+
+        for SmokeCase {
+            label,
+            source_id,
+            factor,
+            creativity,
+            expected_dims,
+            expected_tiles,
+        } in cases
+        {
+            let job_val = harness::job_json(
+                &format!("job-kandinsky-{label}"),
+                json!({
+                    "projectId": project.id,
+                    "sourceAssetId": source_id,
+                    "engine": "kandinsky-imagesr",
+                    "factor": factor,
+                    "creativity": creativity,
+                    "overlap": 0.25,
+                    "tileBatchSize": 1,
+                    "tileSize": 1024,
+                    "displayName": label,
+                }),
+            );
+            let (api_url, posts) = harness::spawn_job_api(job_val.clone()).await;
+            let mut case_settings = settings.clone();
+            case_settings.api_url = api_url;
+            let api = crate::ApiClient::new(&case_settings);
+            let job: sceneworks_core::contracts::JobSnapshot =
+                serde_json::from_value(job_val).expect("job snapshot");
+
+            let started = std::time::Instant::now();
+            crate::upscale_jobs::run_image_upscale_job(&api, &case_settings, &job)
+                .await
+                .unwrap_or_else(|e| panic!("Kandinsky standalone case {label} failed: {e}"));
+            let elapsed = started.elapsed();
+
+            let recorded = posts.lock().unwrap().clone();
+            let tile_posts = recorded
+                .iter()
+                .filter(|p| {
+                    p.get("message")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.starts_with("Upscaling tile"))
+                })
+                .count();
+            assert_eq!(
+                tile_posts, expected_tiles,
+                "{label}: expected {expected_tiles} tile progress posts, got {tile_posts}"
+            );
+            let completed = recorded
+                .iter()
+                .rev()
+                .find(|p| p["status"] == "completed")
+                .expect("completed post");
+            let asset = &completed["result"]["assetWrites"][0];
+            assert_eq!(asset["workerExecutionReport"]["state"], json!("resolved"));
+            assert_eq!(asset["sourceAssetId"], json!(source_id));
+            assert_eq!(asset["parents"], json!([source_id]));
+            assert_eq!(
+                asset["rawAdapterSettings"]["upscale"]["creativity"],
+                json!(creativity)
+            );
+            assert_eq!(
+                asset["rawAdapterSettings"]["upscale"]["tileSize"],
+                json!(1024)
+            );
+
+            let out_rel = asset
+                .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+                .or_else(|| asset.get("mediaPath"))
+                .and_then(Value::as_str)
+                .expect("media path");
+            let out_abs = project_path.join(out_rel);
+            let decoded = image::open(&out_abs).expect("open upscaled png").to_rgb8();
+            assert_eq!(
+                decoded.dimensions(),
+                expected_dims,
+                "{label}: exact scaled dimensions"
+            );
+            let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&out_abs)
+                .expect("read workflow chunk")
+                .expect("embedded sceneworks:workflow chunk");
+            let up = share.upscale.expect("workflow upscale");
+            assert_eq!(up.engine.as_deref(), Some("kandinsky-imagesr"));
+            assert_eq!(up.factor, Some(factor));
+            assert_eq!(up.creativity, Some(creativity));
+            assert_eq!(up.tile_size, Some(1024));
+
+            if let Some(dir) = &out_dir {
+                std::fs::copy(&out_abs, dir.join(format!("output_{label}.png")))
+                    .expect("copy output png to scratch");
+            }
+            let raw = decoded.into_raw();
+            let std = crate::smoke_support::image_std(&gen_core::Image {
+                width: expected_dims.0,
+                height: expected_dims.1,
+                pixels: raw.clone(),
+            });
+            assert!(
+                std > crate::smoke_support::DEGENERATE_STD_FLOOR_DEFAULT,
+                "{label}: degenerate output std={std:.3}"
+            );
+            if label == "photo_2x_c0" {
+                photo_c0_pixels = Some(raw);
+            } else if label == "photo_2x_c8" {
+                photo_c8_pixels = Some(raw);
+            }
+            eprintln!(
+                "RESULT status=pass model=kandinsky_imagesr_2 flow=standalone backend={backend} \
+                 case={label} factor={factor} creativity={creativity} dims={}x{} \
+                 tiles={expected_tiles} elapsed_s={:.2} rgb_std={std:.3} snapshot={}",
+                expected_dims.0,
+                expected_dims.1,
+                elapsed.as_secs_f64(),
+                resolved.snapshot_dir.display()
+            );
+        }
+
+        // Verify creativity 0 vs creativity 8 produces meaningfully different detail on the same photo.
+        let c0 = photo_c0_pixels.expect("c0 pixels");
+        let c8 = photo_c8_pixels.expect("c8 pixels");
+        let mae_c0_c8: f64 = c0
+            .iter()
+            .zip(c8.iter())
+            .map(|(&a, &b)| f64::from(a.abs_diff(b)))
+            .sum::<f64>()
+            / c0.len() as f64;
+        assert!(
+            mae_c0_c8 > 0.5,
+            "expected creativity 0 vs 8 to differ meaningfully, got MAE={mae_c0_c8:.3}/255"
+        );
+        eprintln!("RESULT creativity_delta case=photo_2x_c0_vs_c8 mae_255={mae_c0_c8:.3}");
+
+        // Exercise real inline Image Studio post-generation upscale flow (`apply_inline_kandinsky_upscale`)
+        // using the real native `registry_transform_loader`.
+        let inline_payload: sceneworks_core::contracts::JsonObject =
+            serde_json::from_value(json!({
+                "projectId": project.id,
+                "model": "z_image_turbo",
+                "mode": "text_to_image",
+                "prompt": "Portrait in warm Kodak Portra light",
+                "count": 1,
+                "width": 256,
+                "height": 256,
+                "seed": 42,
+                "upscale": {
+                    "enabled": true,
+                    "engine": "kandinsky-imagesr",
+                    "factor": 2,
+                    "creativity": 4,
+                    "overlap": 0.25,
+                    "tileBatchSize": 1,
+                    "tileSize": 1024
+                },
+                "modelManifestEntry": { "family": "z-image" }
+            }))
+            .unwrap();
+        let req = sceneworks_core::image_request::ImageRequest::from_resolved(
+            &inline_payload,
+            &inline_payload,
+        )
+        .expect("inline ImageRequest");
+        let plan = crate::image_jobs::ImagePlan::with_count(
+            &req,
+            1,
+            Some(std::sync::Arc::new(inline_payload)),
+        );
+        let base_fact = crate::image_jobs::write_image_asset(
+            &plan,
+            0,
+            42,
+            256,
+            256,
+            photo_src.into_raw(),
+            "test_inline_base",
+            serde_json::Map::new(),
+            &project_path,
+        )
+        .expect("write base image asset");
+        let base_id = base_fact["assetId"].as_str().unwrap().to_owned();
+        let inline_job_val =
+            harness::job_json("job-kandinsky-inline", json!({ "projectId": project.id }));
+        let (inline_api_url, _inline_posts) = harness::spawn_job_api(inline_job_val.clone()).await;
+        let mut inline_settings = settings.clone();
+        inline_settings.api_url = inline_api_url;
+        let inline_api = crate::ApiClient::new(&inline_settings);
+        let inline_job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(inline_job_val).unwrap();
+
+        let mut asset_writes = vec![Value::Object(base_fact)];
+        let started = std::time::Instant::now();
+        crate::image_jobs::apply_inline_kandinsky_upscale(
+            &inline_api,
+            &inline_settings,
+            &inline_job,
+            &plan,
+            &project_path,
+            backend,
+            &mut asset_writes,
+            crate::iris_restore::registry_transform_loader,
+        )
+        .await
+        .expect("real inline Kandinsky upscale succeeds");
+        let inline_elapsed = started.elapsed();
+
+        assert_eq!(asset_writes.len(), 2, "base + inline upscaled variant");
+        let variant = asset_writes[1].as_object().unwrap();
+        assert_eq!(variant["index"], json!(0));
+        assert_ne!(variant["assetId"], json!(base_id));
+        assert_eq!(variant["sourceAssetId"], json!(base_id));
+        assert_eq!(variant["parents"], json!([base_id]));
+        assert_eq!(variant["width"], json!(512));
+        assert_eq!(variant["height"], json!(512));
+        assert_eq!(
+            variant["workerChildExecutionReport"]["state"],
+            json!("resolved")
+        );
+        let variant_abs = project_path.join(variant["mediaPath"].as_str().unwrap());
+        let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&variant_abs)
+            .unwrap()
+            .expect("inline variant embeds sceneworks:workflow");
+        assert_eq!(
+            share.upscale.as_ref().and_then(|u| u.engine.as_deref()),
+            Some("kandinsky-imagesr")
+        );
+        eprintln!(
+            "RESULT status=pass model=kandinsky_imagesr_2 flow=inline backend={backend} \
+             dims=512x512 elapsed_s={:.2}",
+            inline_elapsed.as_secs_f64()
+        );
+    }
 }
