@@ -17069,6 +17069,75 @@
       }
     },
     {
+      "id": "wan_2_2_t2v_14b:candle:q8:base:base:sc-22736-wan2-2-t2v-a14b-candle-q8-v1:imc-e4552b255b78e3447244",
+      "modelQuantId": "wan_2_2_t2v_14b:candle:q8",
+      "modelId": "wan_2_2_t2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-t2v-14b-q8-candle-evidence.json",
+        "sha256": "51ae1d669a2da1be5be05cc6830c58a4d2e714255db8d8c20c126d605976aee5",
+        "recordId": "imc-e4552b255b78e3447244",
+        "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-candle-q8-v1",
+        "loaderClosureDigest": "1ef0f1d9c35486d351a587b6a05fefe90373a975ffbc9232c650673bff2f4a75"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12069109760,
+        "denoise": 33711718400,
+        "decode": 16231956480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12069109760,
+        "denoise": 33711718400,
+        "decode": 16231956480
+      },
+      "overallAllocatorEnvelopeBytes": 33711718400,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 14622430346,
+        "transformer": 27155942072,
+        "decoder": 508000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "wan_2_2_t2v_14b:mlx:q4:base:base:sc-22736-wan2-2-t2v-a14b-mlx-q4-v1:imc-2df263050386a8cc8516",
       "modelQuantId": "wan_2_2_t2v_14b:mlx:q4",
       "modelId": "wan_2_2_t2v_14b",
@@ -19417,27 +19486,6 @@
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_t2v_14b:candle:q8",
-      "modelId": "wan_2_2_t2v_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_t2v_14b",
-      "backend": "candle",
-      "tier": "q8",
-      "basis": "manifest_tier_declaration",
-      "reason": "no retained render for this cell; the catalog manifest declares a measured per-tier envelope, which is a whole-render figure with no phase decomposition",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "config/manifests/registry/evidence.json#wan_2_2_t2v_14b/candle",
-        "sha256": "c6501206c1abcffddc669ef9f3ce8afb78f24a4560d1d6606609371d929799de",
-        "recordId": null,
-        "envelopeBytes": null,
-        "values": {
-          "vramGbByTier": "27.95"
-        }
-      }
     },
     {
       "id": "analytic:wan_2_2_t2v_14b:mlx:bf16",
