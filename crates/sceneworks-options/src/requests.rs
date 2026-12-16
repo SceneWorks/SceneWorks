@@ -3159,7 +3159,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "KandinskyImageSrParams.overlap",
     )
     .limits(&[
-        "crates/sceneworks-options/src/kandinsky_imagesr.rs: finite overlap fraction in [0, 1)",
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: finite overlap fraction in [0, 0.5]",
     ])
     .applies(Predicate::Family("kandinsky-imagesr"))
     .internal(),
@@ -3174,6 +3174,20 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     )
     .limits(&[
         "crates/sceneworks-options/src/kandinsky_imagesr.rs: integer >= 1",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .internal(),
+    OptionSpec::new(
+        "image.upscale.tileSize",
+        "image.upscale",
+        "tileSize",
+        Shape::Integer,
+        DefaultRule::Literal("1024"),
+        IntentClass::MachineBudget,
+        "KandinskyImageSrParams.tile_size",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: integer 1024 (baked checkpoint tile size)",
     ])
     .applies(Predicate::Family("kandinsky-imagesr"))
     .internal(),

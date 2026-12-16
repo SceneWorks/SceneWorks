@@ -167,6 +167,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["upscale.oneStepT", L_UPSCALE],
   ["upscale.overlap", L_UPSCALE],
   ["upscale.tileBatchSize", L_UPSCALE],
+  ["upscale.tileSize", L_UPSCALE],
   ["loras[].name", L_LORAS],
   ["loras[].weight", L_LORAS],
   ["loras[].repo", L_LORAS],

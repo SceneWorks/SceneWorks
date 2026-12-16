@@ -1102,17 +1102,65 @@ pub(crate) async fn restore_with_progress(
         crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
     }
 
-    // Per-tile progress streams directly through the shared `StreamSupervisor`-backed consumer
-    // (`SW-7062` / `LANE-4`). Every tile progress reply inspects `snapshot.cancel_requested` so a
-    // user cancel stops the restore before the next tile without a separate detached forwarder task.
-    struct IrisTileSink<'a, F> {
+    run_tiled_transform_with_progress(
+        api,
+        settings,
+        job_id,
+        "Iris restore",
+        "Canceling Iris restoration after the current tile.",
+        IRIS_CANCEL_MESSAGE,
+        "Iris restoration task produced no output",
+        progress_for,
+        move |task_cancel, on_tile| async move {
+            restore_image_using(
+                loader,
+                export_dir,
+                plan,
+                source,
+                params,
+                task_cancel,
+                on_tile,
+            )
+            .await
+        },
+    )
+    .await
+}
+
+/// Shared `StreamSupervisor`-backed tiled transform runner for Iris restoration and Kandinsky
+/// ImageSR 2.0 (`SW-7062` / `LANE-4` / `SW-7281`).
+///
+/// Every tile progress reply inspects `snapshot.cancel_requested` so a user cancel stops the
+/// transform before the next tile without a separate detached forwarder task, and a cancel
+/// observed after the engine's last checkpoint still posts terminal `Canceled` with no image.
+#[allow(clippy::too_many_arguments)]
+async fn run_tiled_transform_with_progress<T, F, Run, Fut>(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    sink_label: &'static str,
+    canceling_message: &'static str,
+    cancel_message: &'static str,
+    empty_output_message: &'static str,
+    progress_for: F,
+    run_transform: Run,
+) -> WorkerResult<T>
+where
+    T: Send + 'static,
+    F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
+    Run: FnOnce(CancelFlag, Box<dyn FnMut(u32, u32) + Send + 'static>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = WorkerResult<T>> + Send + 'static,
+{
+    struct TileProgressSink<'a, F> {
         api: &'a ApiClient,
         job_id: &'a str,
         cancel: CancelFlag,
+        sink_label: &'static str,
+        canceling_message: &'static str,
         progress_for: F,
     }
 
-    impl<F> crate::generation_lane::OutputSink for IrisTileSink<'_, F>
+    impl<F> crate::generation_lane::OutputSink for TileProgressSink<'_, F>
     where
         F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
     {
@@ -1121,8 +1169,6 @@ pub(crate) async fn restore_with_progress(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                // `StageProgress` encodes `(current, total)` inside `update.message` as `"current/total"`
-                // when forwarded from `restore_image_using` so `progress_for` builds the exact payload.
                 let payload = if let Some((c, t)) = update
                     .message
                     .split_once('/')
@@ -1140,7 +1186,7 @@ pub(crate) async fn restore_with_progress(
                         None,
                     )
                 };
-                // A failed progress post must not abort the restore; heartbeat owns liveness.
+                // A failed progress post must not abort the transform; heartbeat owns liveness.
                 if let Ok(snapshot) = update_job(self.api, self.job_id, payload).await {
                     if snapshot.cancel_requested {
                         self.cancel.cancel();
@@ -1157,14 +1203,16 @@ pub(crate) async fn restore_with_progress(
             '_,
             WorkerResult<crate::generation_lane::StagedOutputArtifact>,
         > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "Iris restore tile sink does not stage inline outputs".to_owned(),
-                ))
+            let label = self.sink_label;
+            Box::pin(async move {
+                Err(WorkerError::InvalidPayload(format!(
+                    "{label} tile sink does not stage inline outputs"
+                )))
             })
         }
 
         fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            let message = self.canceling_message;
             Box::pin(async move {
                 let _ = crate::progress::update_job_cancelling(
                     self.api,
@@ -1173,7 +1221,7 @@ pub(crate) async fn restore_with_progress(
                         JobStatus::Running,
                         ProgressStage::Running,
                         0.45,
-                        "Canceling Iris restoration after the current tile.",
+                        message,
                         None,
                         None,
                         None,
@@ -1217,30 +1265,21 @@ pub(crate) async fn restore_with_progress(
     let cancel = CancelFlag::new();
     let task_cancel = cancel.clone();
     let observed_cancel = cancel.clone();
-    let outcome_slot: std::sync::Arc<Mutex<Option<crate::iris_restore::RestoreOutcome>>> =
-        std::sync::Arc::new(Mutex::new(None));
+    let outcome_slot: std::sync::Arc<Mutex<Option<T>>> = std::sync::Arc::new(Mutex::new(None));
     let slot_for_task = outcome_slot.clone();
     let producer = crate::load_progress::spawn(async move {
-        let result = restore_image_using(
-            loader,
-            export_dir,
-            plan,
-            source,
-            params,
-            task_cancel,
-            move |current, total| {
-                let _ = tile_tx.try_send(
-                    crate::generation_lane::consumer::StreamEvent::StageProgress {
-                        index: 0,
-                        status: JobStatus::Running,
-                        stage: ProgressStage::Running,
-                        progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
-                        message: format!("{current}/{total}"),
-                    },
-                );
-            },
-        )
-        .await?;
+        let on_tile: Box<dyn FnMut(u32, u32) + Send + 'static> = Box::new(move |current, total| {
+            let _ = tile_tx.try_send(
+                crate::generation_lane::consumer::StreamEvent::StageProgress {
+                    index: 0,
+                    status: JobStatus::Running,
+                    stage: ProgressStage::Running,
+                    progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
+                    message: format!("{current}/{total}"),
+                },
+            );
+        });
+        let result = run_transform(task_cancel, on_tile).await?;
         *slot_for_task
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(result);
@@ -1249,13 +1288,15 @@ pub(crate) async fn restore_with_progress(
     let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
         1,
         crate::generation_lane::WatchdogPolicy::for_settings(settings),
-        IRIS_CANCEL_MESSAGE,
+        cancel_message,
     );
     let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = IrisTileSink {
+    let mut sink = TileProgressSink {
         api,
         job_id,
         cancel: cancel.clone(),
+        sink_label,
+        canceling_message,
         progress_for,
     };
     let outcome = match crate::generation_lane::consumer::consume_stream_events(
@@ -1276,12 +1317,8 @@ pub(crate) async fn restore_with_progress(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
-            .ok_or_else(|| {
-                WorkerError::Engine("Iris restoration task produced no output".to_owned())
-            }),
+            .ok_or_else(|| WorkerError::Engine(empty_output_message.to_owned())),
     };
-    // A cancel recorded by a tile progress reply after the engine's last checkpoint still means
-    // the user canceled: return no image and post terminal Canceled.
     if outcome.is_ok() && observed_cancel.is_cancelled() {
         crate::progress::update_job_terminal_with_redelivery(
             api,
@@ -1290,14 +1327,14 @@ pub(crate) async fn restore_with_progress(
                 JobStatus::Canceled,
                 ProgressStage::Canceled,
                 1.0,
-                IRIS_CANCEL_MESSAGE,
+                cancel_message,
                 None,
                 None,
                 None,
             ),
         )
         .await?;
-        return Err(WorkerError::Canceled(IRIS_CANCEL_MESSAGE.to_owned()));
+        return Err(WorkerError::Canceled(cancel_message.to_owned()));
     }
     outcome
 }
@@ -1624,6 +1661,9 @@ pub(crate) async fn kandinsky_upscale_with_progress(
     let tile_batch_size = params
         .tile_batch_size
         .unwrap_or(gen_core_kandinsky_imagesr::DEFAULT_TILE_BATCH_SIZE);
+    // Anchor-backed minimum lookup (activates automatically once measured anchors are published;
+    // until then `admission_with_minimum` enforces the explicit 18/14 GiB floors mirrored in
+    // `evidence.json`).
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         KANDINSKY_IMAGESR_MODEL_ID,
         &JsonObject::new(),
@@ -1650,199 +1690,32 @@ pub(crate) async fn kandinsky_upscale_with_progress(
         crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
     }
 
-    struct KandinskyTileSink<'a, F> {
-        api: &'a ApiClient,
-        job_id: &'a str,
-        cancel: CancelFlag,
-        progress_for: F,
-    }
-
-    impl<F> crate::generation_lane::OutputSink for KandinskyTileSink<'_, F>
-    where
-        F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
-    {
-        fn on_progress(
-            &mut self,
-            update: crate::generation_lane::ProgressUpdate,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            Box::pin(async move {
-                let payload = if let Some((c, t)) = update
-                    .message
-                    .split_once('/')
-                    .and_then(|(c, t)| Some((c.parse::<u32>().ok()?, t.parse::<u32>().ok()?)))
-                {
-                    (self.progress_for)(c, t)
-                } else {
-                    progress_payload(
-                        update.status,
-                        update.stage,
-                        update.progress,
-                        &update.message,
-                        None,
-                        None,
-                        None,
-                    )
-                };
-                if let Ok(snapshot) = update_job(self.api, self.job_id, payload).await {
-                    if snapshot.cancel_requested {
-                        self.cancel.cancel();
-                    }
-                }
-                Ok(())
-            })
-        }
-
-        fn stage_output(
-            &mut self,
-            _input: crate::generation_lane::StagedOutputInput,
-        ) -> crate::generation_lane::BoxFuture<
-            '_,
-            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
-        > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "Kandinsky ImageSR tile sink does not stage inline outputs".to_owned(),
-                ))
-            })
-        }
-
-        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
-            Box::pin(async move {
-                let _ = crate::progress::update_job_cancelling(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Running,
-                        ProgressStage::Running,
-                        0.45,
-                        "Canceling Kandinsky ImageSR 2.0 after the current tile.",
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await;
-            })
-        }
-
-        fn on_canceled(
-            &mut self,
-            message: &str,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            let message = message.to_owned();
-            Box::pin(async move {
-                crate::progress::update_job_terminal_with_redelivery(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Canceled,
-                        ProgressStage::Canceled,
-                        1.0,
-                        &message,
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await?;
-                Ok(())
-            })
-        }
-
-        fn asset_writes(&self) -> &[Value] {
-            &[]
-        }
-    }
-
-    let (tile_tx, tile_rx) =
-        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(256);
-    let cancel = CancelFlag::new();
-    let task_cancel = cancel.clone();
-    let observed_cancel = cancel.clone();
-    let outcome_slot: std::sync::Arc<Mutex<Option<crate::kandinsky_imagesr::KandinskyOutcome>>> =
-        std::sync::Arc::new(Mutex::new(None));
-    let slot_for_task = outcome_slot.clone();
     let load_spec = resolved.load_spec;
     let resources = resolved.resources;
-    let producer = crate::load_progress::spawn(async move {
-        let result = upscale_image_using(
-            loader,
-            load_spec,
-            &resources,
-            factor,
-            params,
-            source,
-            task_cancel,
-            move |current, total| {
-                let _ = tile_tx.try_send(
-                    crate::generation_lane::consumer::StreamEvent::StageProgress {
-                        index: 0,
-                        status: JobStatus::Running,
-                        stage: ProgressStage::Running,
-                        progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
-                        message: format!("{current}/{total}"),
-                    },
-                );
-            },
-        )
-        .await?;
-        *slot_for_task
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(result);
-        Ok(())
-    });
-    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
-        1,
-        crate::generation_lane::WatchdogPolicy::for_settings(settings),
-        KANDINSKY_CANCEL_MESSAGE,
-    );
-    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = KandinskyTileSink {
+    run_tiled_transform_with_progress(
         api,
+        settings,
         job_id,
-        cancel: cancel.clone(),
+        "Kandinsky ImageSR",
+        "Canceling Kandinsky ImageSR 2.0 after the current tile.",
+        KANDINSKY_CANCEL_MESSAGE,
+        "Kandinsky ImageSR 2.0 task produced no output",
         progress_for,
-    };
-    let outcome = match crate::generation_lane::consumer::consume_stream_events(
-        config,
-        tile_rx,
-        cancel,
-        producer,
-        &mut control,
-        &mut sink,
-        crate::mlx_worker_recovery::global(),
+        move |task_cancel, on_tile| async move {
+            upscale_image_using(
+                loader,
+                load_spec,
+                &resources,
+                factor,
+                params,
+                source,
+                task_cancel,
+                on_tile,
+            )
+            .await
+        },
     )
-    .await?
-    {
-        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
-            return Err(WorkerError::Canceled(message));
-        }
-        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => outcome_slot
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-            .ok_or_else(|| {
-                WorkerError::Engine("Kandinsky ImageSR 2.0 task produced no output".to_owned())
-            }),
-    };
-    if outcome.is_ok() && observed_cancel.is_cancelled() {
-        crate::progress::update_job_terminal_with_redelivery(
-            api,
-            job_id,
-            progress_payload(
-                JobStatus::Canceled,
-                ProgressStage::Canceled,
-                1.0,
-                KANDINSKY_CANCEL_MESSAGE,
-                None,
-                None,
-                None,
-            ),
-        )
-        .await?;
-        return Err(WorkerError::Canceled(KANDINSKY_CANCEL_MESSAGE.to_owned()));
-    }
-    outcome
+    .await
 }
 
 /// Standalone `image_upscale` job with `engine: "kandinsky-imagesr"` (`SW-7281`).
@@ -1869,8 +1742,13 @@ pub(crate) async fn run_kandinsky_imagesr_job_using(
     }
     sceneworks_core::image_restoration::reject_iris_only_keys(payload, KANDINSKY_IMAGESR_ENGINE)
         .map_err(WorkerError::InvalidPayload)?;
-    let factor =
-        resolve_image_upscale_factor(payload.get("factor").and_then(Value::as_u64).unwrap_or(2))?;
+    let raw_factor = match payload.get("factor") {
+        None | Some(Value::Null) => 2,
+        Some(value) => value.as_u64().ok_or_else(|| {
+            WorkerError::InvalidPayload("Image upscale supports only factor 2 or 4.".to_owned())
+        })?,
+    };
+    let factor = resolve_image_upscale_factor(raw_factor)?;
     let params = parse_kandinsky_imagesr_params(payload).map_err(WorkerError::InvalidPayload)?;
     let backend = crate::backend_label(&settings.gpu_id);
     let lane_plan = crate::generation_lane::GenerationLane::plan(

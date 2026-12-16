@@ -115,6 +115,11 @@ impl KandinskyLane {
 pub const MLX_FLOOR_GB: f64 = 16.0;
 pub const CANDLE_FLOOR_GB: f64 = 12.0;
 
+/// Conservative extra GPU VRAM (GiB) reserved per additional concurrent tile when
+/// `tile_batch_size > 1` on Candle/CUDA, where batched VAE encode/decode and DiT activations
+/// scale linearly with batch size.
+pub const CANDLE_EXTRA_BATCH_TILE_GB: f64 = 3.0;
+
 /// Reserve each lane's memory gate keeps free on top of the floor (2 GiB in this worker).
 pub const MLX_RESERVE_GB: f64 = crate::fit_gate::LEGACY_UNIFIED_FALLBACK_RESERVE_GB;
 pub const CANDLE_RESERVE_GB: f64 = crate::fit_gate::dedicated_vram_reserve().gb;
@@ -162,8 +167,9 @@ pub fn check_output_bounds(out_w: u32, out_h: u32) -> WorkerResult<u64> {
 /// * On unified memory (`Mlx`), host accumulation canvas and tile batch buffers beyond the
 ///   single-tile `1024x1024` reference baseline draw from the same pool as weights and are added
 ///   to [`MLX_FLOOR_GB`].
-/// * On dedicated VRAM (`Candle`), the host accumulation canvas lives in system RAM and the GPU
-///   working set is per-tile bounded at [`CANDLE_FLOOR_GB`].
+/// * On dedicated VRAM (`Candle`), the host accumulation canvas lives in system RAM; the GPU
+///   working set starts at [`CANDLE_FLOOR_GB`] for a single tile and scales by
+///   [`CANDLE_EXTRA_BATCH_TILE_GB`] for each additional concurrent tile in `tile_batch_size > 1`.
 pub fn needed_gb(
     lane: KandinskyLane,
     out_w: u32,
@@ -197,7 +203,10 @@ pub fn needed_gb(
             let extra = working.saturating_sub(reference);
             MLX_FLOOR_GB + extra as f64 / BYTES_PER_GIB
         }
-        KandinskyLane::Candle => CANDLE_FLOOR_GB,
+        KandinskyLane::Candle => {
+            let extra_tiles = f64::from(tile_batch_size.saturating_sub(1));
+            CANDLE_FLOOR_GB + extra_tiles * CANDLE_EXTRA_BATCH_TILE_GB
+        }
     })
 }
 
@@ -482,7 +491,7 @@ pub(crate) fn transform_request(
         kandinsky_imagesr: Some(KandinskyImageSrOptions {
             creativity,
             one_step_t: params.one_step_t,
-            tile_size: None,
+            tile_size: params.tile_size,
             overlap: params.overlap,
             tile_batch_size: params.tile_batch_size,
         }),
@@ -655,6 +664,7 @@ pub(crate) fn applied_settings_record(
         "timestep": plan.timestep,
         "overlap": plan.overlap,
         "tileBatchSize": plan.tile_batch_size,
+        "tileSize": plan.tile_size,
         "tileCount": plan.tile_count(),
         "sourceWidth": plan.source.width,
         "sourceHeight": plan.source.height,
@@ -692,11 +702,14 @@ pub(crate) fn kandinsky_upscale_overlay(
     if let Some(tile_batch_size) = params.tile_batch_size {
         overlay["tileBatchSize"] = json!(tile_batch_size);
     }
+    if let Some(tile_size) = params.tile_size {
+        overlay["tileSize"] = json!(tile_size);
+    }
     overlay
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -1064,6 +1077,11 @@ mod tests {
             .unwrap(),
             CANDLE_FLOOR_GB
         );
+        // Candle VRAM scales linearly when tile_batch_size > 1.
+        assert_eq!(
+            needed_gb(KandinskyLane::Candle, 4096, 4096, DEFAULT_TILE_SIZE, 3,).unwrap(),
+            CANDLE_FLOOR_GB + 2.0 * CANDLE_EXTRA_BATCH_TILE_GB
+        );
         // Large output increases unified MLX requirement above MLX_FLOOR_GB.
         let large_mlx = needed_gb(
             KandinskyLane::Mlx,
@@ -1084,10 +1102,14 @@ mod tests {
     }
 
     #[test]
-    fn portable_baked_timesteps_match_inference_contract() {
+    fn portable_baked_timesteps_and_tile_size_match_inference_contract() {
         assert_eq!(
             sceneworks_core::kandinsky_imagesr::BAKED_TIMESTEPS,
             gen_core_kandinsky_imagesr::BAKED_TIMESTEPS
+        );
+        assert_eq!(
+            sceneworks_core::kandinsky_imagesr::REQUIRED_TILE_SIZE,
+            gen_core_kandinsky_imagesr::DEFAULT_TILE_SIZE
         );
     }
 
@@ -1306,6 +1328,7 @@ mod tests {
             overlap: Some(0.25),
             tile_batch_size: Some(1),
             one_step_t: None,
+            tile_size: Some(1024),
         };
         let ticks = Arc::new(Mutex::new(Vec::<(u32, u32)>::new()));
         let ticks_cb = ticks.clone();
@@ -1328,6 +1351,7 @@ mod tests {
         );
         assert_eq!(outcome.plan.creativity, Some(6));
         assert_eq!(outcome.plan.upscale_factor, 4);
+        assert_eq!(outcome.plan.tile_size, 1024);
         let recorded_ticks = ticks.lock().unwrap().clone();
         assert!(
             recorded_ticks.len() > 1,
@@ -1346,7 +1370,7 @@ mod tests {
             outcome.execution
         );
 
-        // Workflow share round-trip preserves creativity/overlap/tileBatchSize and source dims.
+        // Workflow share round-trip preserves creativity/overlap/tileBatchSize/tileSize and source dims.
         let job_payload = json!({
             "sourceAssetId": "src-asset-1",
             "engine": "kandinsky-imagesr",
@@ -1354,6 +1378,7 @@ mod tests {
             "creativity": 6,
             "overlap": 0.25,
             "tileBatchSize": 1,
+            "tileSize": 1024,
         })
         .as_object()
         .cloned()
@@ -1373,6 +1398,7 @@ mod tests {
         assert_eq!(up.one_step_t, None);
         assert_eq!(up.overlap, Some(0.25));
         assert_eq!(up.tile_batch_size, Some(1));
+        assert_eq!(up.tile_size, Some(1024));
         assert_eq!(parsed.width, Some(512));
         assert_eq!(parsed.height, Some(512));
 
@@ -1398,5 +1424,353 @@ mod tests {
         .await
         .expect_err("canceled run must return WorkerError::Canceled");
         assert!(matches!(err, WorkerError::Canceled(_)), "got {err:?}");
+    }
+
+    pub(crate) fn stage_pinned_install(data_dir: &Path) {
+        stage_complete_install(&snapshot_dir(data_dir));
+    }
+
+    struct SharedStubKandinsky {
+        descriptor: gen_core::TransformDescriptor,
+        resources: ImageSrResources,
+        cancel_after_first_tile: bool,
+    }
+
+    impl gen_core::Transform for SharedStubKandinsky {
+        fn descriptor(&self) -> &gen_core::TransformDescriptor {
+            &self.descriptor
+        }
+
+        fn validate(&self, req: &TransformRequest) -> gen_core::Result<()> {
+            ImageSrPlan::from_request(
+                req,
+                &self.resources.model_index,
+                &self.resources.transformer,
+            )
+            .map(|_| ())
+        }
+
+        fn apply(
+            &self,
+            req: &TransformRequest,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::Image> {
+            let plan = ImageSrPlan::from_request(
+                req,
+                &self.resources.model_index,
+                &self.resources.transformer,
+            )?;
+            let total = plan.tile_count().max(1) as u32;
+            for tile in 1..=total {
+                if req.cancel.is_cancelled() {
+                    return Err(gen_core::Error::Canceled);
+                }
+                on_progress(gen_core::Progress::Step {
+                    current: tile,
+                    total,
+                });
+                if self.cancel_after_first_tile {
+                    return Err(gen_core::Error::Canceled);
+                }
+            }
+            let w = plan.output.width;
+            let h = plan.output.height;
+            let mut pixels = vec![0u8; (w * h * 3) as usize];
+            for px in pixels.as_chunks_mut::<3>().0 {
+                *px = [72, 144, 216];
+            }
+            Ok(gen_core::Image {
+                width: w,
+                height: h,
+                pixels,
+            })
+        }
+
+        fn apply_with_execution_report(
+            &self,
+            req: &TransformRequest,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::CompletedTransform> {
+            let plan = ImageSrPlan::from_request(
+                req,
+                &self.resources.model_index,
+                &self.resources.transformer,
+            )?;
+            let image = self.apply(req, on_progress)?;
+            let execution = gen_core_kandinsky_imagesr::completed_execution_identity(
+                &plan,
+                &image,
+                "stub",
+                "stub-kandinsky:v1",
+                json!({ "device": "stub_gpu" }),
+            )?;
+            gen_core::CompletedTransform::new(image, execution, self.descriptor())
+        }
+    }
+
+    fn shared_stub_descriptor() -> gen_core::TransformDescriptor {
+        gen_core::TransformDescriptor {
+            id: KANDINSKY_IMAGESR_MODEL_ID,
+            family: "kandinsky_imagesr",
+            backend: "stub",
+            capabilities: gen_core::TransformCapabilities {
+                scale: true,
+                min_edge: false,
+                resolution: false,
+                max_scale: 4.0,
+                is_diffusion: false,
+                supports_strength: false,
+                mac_only: false,
+                default_scale: 2.0,
+                input_budget: None,
+                supports_color_fix: false,
+            },
+        }
+    }
+
+    pub(crate) fn reporting_stub_loader(
+        _id: &str,
+        spec: &LoadSpec,
+    ) -> gen_core::Result<Box<dyn gen_core::Transform>> {
+        let resources = ImageSrResources::from_spec(spec)?;
+        Ok(Box::new(SharedStubKandinsky {
+            descriptor: shared_stub_descriptor(),
+            resources,
+            cancel_after_first_tile: false,
+        }))
+    }
+
+    pub(crate) fn canceling_stub_loader(
+        _id: &str,
+        spec: &LoadSpec,
+    ) -> gen_core::Result<Box<dyn gen_core::Transform>> {
+        let resources = ImageSrResources::from_spec(spec)?;
+        Ok(Box::new(SharedStubKandinsky {
+            descriptor: shared_stub_descriptor(),
+            resources,
+            cancel_after_first_tile: true,
+        }))
+    }
+
+    #[cfg(native_lane)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn standalone_kandinsky_job_handles_one_step_t_alpha_cancel_and_validation() {
+        use crate::iris_restore::tests as harness;
+        use sceneworks_core::project_store::ProjectStore;
+
+        let _env = harness::isolate();
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        stage_pinned_install(&data_dir);
+
+        let store = ProjectStore::new(data_dir.clone(), "test");
+        let project = store.create_project("Kandinsky Standalone").unwrap();
+        let project_path = PathBuf::from(&project.path);
+        let source_upload = temp.path().join("rgba_source.png");
+        let mut rgba = image::RgbaImage::from_pixel(64, 48, image::Rgba([20, 40, 60, 128]));
+        rgba.put_pixel(0, 0, image::Rgba([255, 0, 0, 0]));
+        rgba.save(&source_upload).unwrap();
+        let imported = store
+            .import_asset(
+                &project.id,
+                sceneworks_core::project_store::UploadAsset {
+                    filename: "rgba_source.png".to_owned(),
+                    content_type: Some("image/png".to_owned()),
+                    source_path: source_upload.clone(),
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap();
+        let source_id = imported["id"].as_str().unwrap().to_owned();
+
+        // 1. Standalone 2x with explicit raw oneStepT + tileSize + RGBA source preserves alpha,
+        //    lineage, execution report, and workflow chunk.
+        let payload = json!({
+            "projectId": project.id,
+            "sourceAssetId": source_id,
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "oneStepT": 0.21,
+            "overlap": 0.25,
+            "tileBatchSize": 1,
+            "tileSize": 1024,
+            "displayName": "Badge",
+        });
+        let job_value = harness::job_json("job-kandinsky-standalone", payload);
+        let (api_url, posts) = harness::spawn_job_api(job_value.clone()).await;
+        let mut settings = Settings::for_test(data_dir.clone());
+        settings.api_url = api_url;
+        let api = crate::ApiClient::new(&settings);
+        let job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(job_value).unwrap();
+
+        crate::upscale_jobs::run_kandinsky_imagesr_job_using(
+            &api,
+            &settings,
+            &job,
+            reporting_stub_loader,
+        )
+        .await
+        .expect("standalone Kandinsky job succeeds");
+
+        let recorded_posts = posts.lock().unwrap().clone();
+        let completed = recorded_posts
+            .iter()
+            .find(|post| post["status"] == "completed")
+            .expect("completed post");
+        let asset = &completed["result"]["assetWrites"][0];
+        assert_eq!(
+            (asset["width"].as_u64(), asset["height"].as_u64()),
+            (Some(128), Some(96))
+        );
+        assert_eq!(asset["sourceAssetId"], json!(source_id));
+        assert_eq!(asset["parents"], json!([source_id]));
+        assert_eq!(asset["workerExecutionReport"]["state"], json!("resolved"));
+        assert_eq!(
+            asset["rawAdapterSettings"]["upscale"]["oneStepT"],
+            json!(0.21f32)
+        );
+        assert_eq!(
+            asset["rawAdapterSettings"]["upscale"]["tileSize"],
+            json!(1024)
+        );
+        assert!(asset["rawAdapterSettings"]["upscale"]
+            .get("creativity")
+            .is_none());
+
+        let out_rel = asset
+            .get("stagedMediaPath")
+            .or_else(|| asset.get("mediaPath"))
+            .and_then(Value::as_str)
+            .expect("staged or final media path");
+        let out_abs = project_path.join(out_rel);
+        let decoded = image::open(&out_abs).unwrap();
+        assert!(
+            decoded.color().has_alpha(),
+            "upscaled RGBA source must keep alpha channel"
+        );
+        assert_eq!((decoded.width(), decoded.height()), (128, 96));
+        let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&out_abs)
+            .unwrap()
+            .expect("standalone PNG embeds sceneworks:workflow");
+        let up = share.upscale.expect("workflow upscale");
+        assert_eq!(up.creativity, None);
+        assert!((up.one_step_t.unwrap() - 0.21).abs() < 1e-6);
+        assert_eq!(up.tile_size, Some(1024));
+
+        // 2. Malformed non-integer factor is rejected rather than coerced to 2.
+        let bad_factor_job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(harness::job_json(
+                "job-kandinsky-bad-factor",
+                json!({
+                    "projectId": project.id,
+                    "sourceAssetId": source_id,
+                    "engine": "kandinsky-imagesr",
+                    "factor": "4",
+                }),
+            ))
+            .unwrap();
+        let err = crate::upscale_jobs::run_kandinsky_imagesr_job_using(
+            &api,
+            &settings,
+            &bad_factor_job,
+            reporting_stub_loader,
+        )
+        .await
+        .expect_err("string factor must be refused");
+        assert!(matches!(err, WorkerError::InvalidPayload(_)), "got {err:?}");
+
+        // 3. Cancellation returns WorkerError::Canceled and writes no completed post.
+        let cancel_data_dir = temp.path().join("cancel_data");
+        stage_pinned_install(&cancel_data_dir);
+        let cancel_store = ProjectStore::new(cancel_data_dir.clone(), "test");
+        let cancel_proj = cancel_store.create_project("Kandinsky Cancel").unwrap();
+        let cancel_upload = temp.path().join("rgba_cancel.png");
+        rgba.save(&cancel_upload).unwrap();
+        let cancel_imported = cancel_store
+            .import_asset(
+                &cancel_proj.id,
+                sceneworks_core::project_store::UploadAsset {
+                    filename: "rgba_source.png".to_owned(),
+                    content_type: Some("image/png".to_owned()),
+                    source_path: cancel_upload,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap();
+        let cancel_source_id = cancel_imported["id"].as_str().unwrap().to_owned();
+        let cancel_job_val = harness::job_json(
+            "job-kandinsky-cancel",
+            json!({
+                "projectId": cancel_proj.id,
+                "sourceAssetId": cancel_source_id,
+                "engine": "kandinsky-imagesr",
+                "factor": 2,
+            }),
+        );
+        let (cancel_url, cancel_posts) = harness::spawn_job_api(cancel_job_val.clone()).await;
+        let mut cancel_settings = Settings::for_test(cancel_data_dir);
+        cancel_settings.api_url = cancel_url;
+        let cancel_api = crate::ApiClient::new(&cancel_settings);
+        let cancel_job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(cancel_job_val).unwrap();
+        let err = crate::upscale_jobs::run_kandinsky_imagesr_job_using(
+            &cancel_api,
+            &cancel_settings,
+            &cancel_job,
+            canceling_stub_loader,
+        )
+        .await
+        .expect_err("canceled job must return WorkerError::Canceled");
+        assert!(matches!(err, WorkerError::Canceled(_)), "got {err:?}");
+        assert!(cancel_posts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|post| post["status"] != "completed"));
+
+        // 4. Missing installation fails with clear install guidance (never falls back).
+        let empty_dir = temp.path().join("empty_data");
+        let empty_store = ProjectStore::new(empty_dir.clone(), "test");
+        let empty_proj = empty_store.create_project("No Install").unwrap();
+        let missing_upload = temp.path().join("rgba_missing.png");
+        rgba.save(&missing_upload).unwrap();
+        let missing_imported = empty_store
+            .import_asset(
+                &empty_proj.id,
+                sceneworks_core::project_store::UploadAsset {
+                    filename: "rgba_source.png".to_owned(),
+                    content_type: Some("image/png".to_owned()),
+                    source_path: missing_upload,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap();
+        let missing_source_id = missing_imported["id"].as_str().unwrap().to_owned();
+        let mut missing_settings = Settings::for_test(empty_dir);
+        missing_settings.api_url = settings.api_url.clone();
+        let missing_job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(harness::job_json(
+                "job-kandinsky-missing",
+                json!({
+                    "projectId": empty_proj.id,
+                    "sourceAssetId": missing_source_id,
+                    "engine": "kandinsky-imagesr",
+                    "factor": 2,
+                }),
+            ))
+            .unwrap();
+        let err = crate::upscale_jobs::run_kandinsky_imagesr_job_using(
+            &api,
+            &missing_settings,
+            &missing_job,
+            reporting_stub_loader,
+        )
+        .await
+        .expect_err("missing install must fail");
+        assert!(err.to_string().contains("not installed"), "got: {err}");
     }
 }

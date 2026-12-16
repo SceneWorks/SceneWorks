@@ -208,7 +208,7 @@ import {
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
-import { availableUpscaleEngines as upscaleEnginesForPlatform, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
+import { availableUpscaleEngines as upscaleEnginesForPlatform, kandinskyControlsFromRecord, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
 import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
@@ -760,8 +760,16 @@ export function ImageStudio() {
   const [upscaleEngine, setUpscaleEngine] = useState(saved.upscaleEngine ?? "real-esrgan");
   // SeedVR2 detail/softness knob (0..1, sc-4815) — only used by the seedvr2 engine.
   const [upscaleSoftness, setUpscaleSoftness] = useState(saved.upscaleSoftness ?? 0);
-  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281).
+  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281) plus optional
+  // advanced controls (`oneStepT`, `overlap`, `tileBatchSize`, `tileSize`) preserved on replay.
   const [upscaleCreativity, setUpscaleCreativity] = useState(saved.upscaleCreativity ?? 4);
+  const [upscaleKandinsky, setUpscaleKandinsky] = useState(() =>
+    kandinskyControlsFromRecord(saved.upscaleKandinsky),
+  );
+  const handleUpscaleCreativityChange = useCallback((v) => {
+    setUpscaleCreativity(v);
+    setUpscaleKandinsky((p) => (p?.oneStepT == null ? p : kandinskyControlsFromRecord({ ...p, oneStepT: null })));
+  }, []);
   // Iris restoration controls (sc-25683) — only used by the `iris` engine, which is sized by `scale`.
   const [upscaleRestore, setUpscaleRestore] = useState(() =>
     irisRestoreControls(saved.upscaleRestore ?? IRIS_RESTORE_DEFAULTS),
@@ -2265,6 +2273,7 @@ export function ImageStudio() {
   handleUpscaleEngineChange,
   setUpscaleSoftness,
   setUpscaleCreativity,
+  setUpscaleKandinsky,
   setUpscaleRestore,
   setHiresFixEnabled,
   setHiresFixSteps,
@@ -2630,6 +2639,7 @@ export function ImageStudio() {
       ["upscaleEngine", setUpscaleEngine],
       ["upscaleSoftness", setUpscaleSoftness],
       ["upscaleCreativity", setUpscaleCreativity],
+      ["upscaleKandinsky", (value) => setUpscaleKandinsky(kandinskyControlsFromRecord(value))],
       ["upscaleRestore", (value) => setUpscaleRestore(irisRestoreControls(value))],
       ["hiresFixEnabled", setHiresFixEnabled],
       ["hiresFixSteps", setHiresFixSteps],
@@ -2700,6 +2710,7 @@ export function ImageStudio() {
       upscaleEngine,
       upscaleSoftness,
       upscaleCreativity,
+      ...(upscaleKandinsky ? { upscaleKandinsky } : {}),
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -2772,6 +2783,7 @@ export function ImageStudio() {
     upscaleEngine,
     upscaleSoftness,
     upscaleCreativity,
+    upscaleKandinsky,
     upscaleRestore,
     hiresFixEnabled,
     hiresFixSteps,
@@ -3042,6 +3054,7 @@ export function ImageStudio() {
       upscaleEngine,
       upscaleSoftness,
       upscaleCreativity,
+      ...(upscaleKandinsky ? { upscaleKandinsky } : {}),
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -4367,7 +4380,7 @@ export function ImageStudio() {
                     upscaleRestore={upscaleRestore}
                     setUpscaleSoftness={setUpscaleSoftness}
                     upscaleSoftness={upscaleSoftness}
-                    setUpscaleCreativity={setUpscaleCreativity}
+                    setUpscaleCreativity={handleUpscaleCreativityChange}
                     upscaleCreativity={upscaleCreativity}
                     hiresFixDisabledReason={hiresFixDisabledReason}
                     hiresFixDisabled={hiresFixDisabled}

@@ -281,12 +281,15 @@ pub struct WorkflowUpscale {
     /// `creativity`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_step_t: Option<f64>,
-    /// Kandinsky ImageSR 2.0: LQ tile overlap fraction in `[0, 1)`.
+    /// Kandinsky ImageSR 2.0: LQ tile overlap fraction in `[0, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlap: Option<f64>,
     /// Kandinsky ImageSR 2.0: number of tiles evaluated per model batch (`>= 1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_batch_size: Option<u32>,
+    /// Kandinsky ImageSR 2.0: fixed baked tile size (`1024`) when explicitly declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<u32>,
 }
 
 /// The portable, sanitized workflow of one generated image.
@@ -2094,12 +2097,19 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
     let overlap = upscale
         .get("overlap")
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && (0.0..1.0).contains(value));
+        .filter(|value| {
+            value.is_finite() && (0.0..=crate::kandinsky_imagesr::MAX_OVERLAP).contains(value)
+        });
     let tile_batch_size = upscale
         .get("tileBatchSize")
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value >= 1);
+    let tile_size = upscale
+        .get("tileSize")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value == crate::kandinsky_imagesr::REQUIRED_TILE_SIZE);
     Some(WorkflowUpscale {
         enabled: true,
         factor: upscale
@@ -2125,6 +2135,7 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
         one_step_t,
         overlap,
         tile_batch_size,
+        tile_size,
     })
 }
 
@@ -2503,10 +2514,14 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
                 color_fix: upscale.color_fix,
                 creativity,
                 one_step_t,
-                overlap: upscale
-                    .overlap
-                    .filter(|value| value.is_finite() && (0.0..1.0).contains(value)),
+                overlap: upscale.overlap.filter(|value| {
+                    value.is_finite()
+                        && (0.0..=crate::kandinsky_imagesr::MAX_OVERLAP).contains(value)
+                }),
                 tile_batch_size: upscale.tile_batch_size.filter(|value| *value >= 1),
+                tile_size: upscale
+                    .tile_size
+                    .filter(|value| *value == crate::kandinsky_imagesr::REQUIRED_TILE_SIZE),
             }
         }),
         loras,

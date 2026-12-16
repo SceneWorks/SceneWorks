@@ -24,6 +24,8 @@ export {
   upscaleEngineHasSoftness,
   upscaleEngineHasCreativity,
   upscaleEngineIsRestoration,
+  kandinskyControlsFromRecord,
+  kandinskyRequestControls,
 } from "./upscaleEngineCatalog.js";
 
 // The guaranteed-available cross-platform upscaler; the fallback target when a

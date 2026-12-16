@@ -6,7 +6,8 @@
 //!
 //! It uses discrete `factor` (`2` or `4`) plus a calibrated `creativity` preset (`0..=8`,
 //! default `4`) — or, at the API/worker layer, an optional raw baked timestep `oneStepT`
-//! (mutually exclusive with `creativity`), `overlap` (`[0.0, 1.0)`), and `tileBatchSize` (`>= 1`).
+//! (mutually exclusive with `creativity`), `overlap` (`[0.0, 0.5]`), `tileBatchSize` (`>= 1`),
+//! and `tileSize` (must equal the checkpoint's baked `1024` when specified).
 //!
 //! This module is the single shared parser and cross-engine refusal owner for API validation,
 //! `ImageUpscaleRequest::validate`, workflow-share reduction, and worker execution.
@@ -25,6 +26,15 @@ pub const DEFAULT_CREATIVITY: u8 = 4;
 /// Maximum calibrated creativity preset (`0..=8`).
 pub const MAX_CREATIVITY: u8 = 8;
 
+/// Maximum product tile overlap fraction (`[0.0, 0.5]`, default `0.25`).
+///
+/// Bounding overlap at `0.5` prevents quadratic tile-count blow-ups (where `overlap -> 1.0`
+/// collapses stride to `1 px` and multiplies tiles by ~250,000x).
+pub const MAX_OVERLAP: f64 = 0.5;
+
+/// Fixed high-resolution tile size baked into `kandinskylab/Kandinsky-ImageSR-2.0` (`128 * 8`).
+pub const REQUIRED_TILE_SIZE: u32 = 1024;
+
 /// Tolerance used to match a requested flow timestep against [`BAKED_TIMESTEPS`].
 pub const TIMESTEP_MATCH_TOLERANCE: f32 = 1e-6;
 
@@ -37,7 +47,13 @@ pub const BAKED_TIMESTEPS: [f32; 26] = [
 
 /// Payload keys honoured only by the Kandinsky ImageSR engine. Any other engine refuses them by
 /// name rather than silently ignoring them.
-pub const KANDINSKY_ONLY_KEYS: [&str; 4] = ["creativity", "oneStepT", "overlap", "tileBatchSize"];
+pub const KANDINSKY_ONLY_KEYS: [&str; 5] = [
+    "creativity",
+    "oneStepT",
+    "overlap",
+    "tileBatchSize",
+    "tileSize",
+];
 
 /// Is this (raw, un-normalized) engine string the Kandinsky ImageSR 2.0 engine?
 pub fn is_kandinsky_imagesr_engine(engine: &str) -> bool {
@@ -56,13 +72,14 @@ pub fn is_baked_timestep(t: f32) -> bool {
 /// Parsed Kandinsky ImageSR 2.0 controls of one request.
 ///
 /// Absent fields defer to the checkpoint's declared defaults (`creativity = 4`,
-/// `overlap = 0.25`, `tile_batch_size = 1`).
+/// `overlap = 0.25`, `tile_batch_size = 1`, `tile_size = 1024`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KandinskyImageSrParams {
     pub creativity: Option<u8>,
     pub one_step_t: Option<f32>,
     pub overlap: Option<f32>,
     pub tile_batch_size: Option<u32>,
+    pub tile_size: Option<u32>,
 }
 
 /// Parse and validate Kandinsky ImageSR 2.0 controls from a payload object (a standalone
@@ -117,10 +134,10 @@ pub fn parse_kandinsky_imagesr_params(
         Some(value) => {
             let raw = value
                 .as_f64()
-                .ok_or_else(|| "overlap must be a finite number in [0, 1)".to_owned())?;
-            if !(raw.is_finite() && (0.0..1.0).contains(&raw)) {
+                .ok_or_else(|| format!("overlap must be a finite number in [0, {MAX_OVERLAP}]"))?;
+            if !(raw.is_finite() && (0.0..=MAX_OVERLAP).contains(&raw)) {
                 return Err(format!(
-                    "overlap must be a finite number in [0, 1) (got {raw})"
+                    "overlap must be a finite number in [0, {MAX_OVERLAP}] (got {raw})"
                 ));
             }
             Some(raw as f32)
@@ -141,11 +158,29 @@ pub fn parse_kandinsky_imagesr_params(
         }
     };
 
+    let tile_size = match object.get("tileSize") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let raw = value.as_u64().ok_or_else(|| {
+                format!(
+                    "tileSize must be the integer {REQUIRED_TILE_SIZE} for Kandinsky ImageSR 2.0"
+                )
+            })?;
+            if raw != u64::from(REQUIRED_TILE_SIZE) {
+                return Err(format!(
+                    "tileSize must be {REQUIRED_TILE_SIZE} for Kandinsky ImageSR 2.0 (got {raw})"
+                ));
+            }
+            Some(REQUIRED_TILE_SIZE)
+        }
+    };
+
     Ok(KandinskyImageSrParams {
         creativity,
         one_step_t,
         overlap,
         tile_batch_size,
+        tile_size,
     })
 }
 
@@ -186,14 +221,16 @@ mod tests {
     fn parses_creativity_and_raw_controls() {
         let with_creativity = parse_kandinsky_imagesr_params(&obj(json!({
             "creativity": 6,
-            "overlap": 0.25,
+            "overlap": 0.5,
             "tileBatchSize": 2,
+            "tileSize": 1024,
         })))
         .unwrap();
         assert_eq!(with_creativity.creativity, Some(6));
         assert_eq!(with_creativity.one_step_t, None);
-        assert_eq!(with_creativity.overlap, Some(0.25));
+        assert_eq!(with_creativity.overlap, Some(0.5));
         assert_eq!(with_creativity.tile_batch_size, Some(2));
+        assert_eq!(with_creativity.tile_size, Some(1024));
 
         let with_raw_t = parse_kandinsky_imagesr_params(&obj(json!({
             "oneStepT": 0.15,
@@ -205,6 +242,7 @@ mod tests {
         assert_eq!(with_raw_t.one_step_t, Some(0.15));
         assert_eq!(with_raw_t.overlap, Some(0.0));
         assert_eq!(with_raw_t.tile_batch_size, Some(1));
+        assert_eq!(with_raw_t.tile_size, None);
     }
 
     #[test]
@@ -223,11 +261,18 @@ mod tests {
                 "mutually exclusive",
             ),
             (json!({ "overlap": -0.1 }), "overlap"),
+            (json!({ "overlap": 0.51 }), "overlap"),
+            (json!({ "overlap": 0.99 }), "overlap"),
             (json!({ "overlap": 1.0 }), "overlap"),
             (json!({ "overlap": "0.25" }), "overlap"),
             (json!({ "tileBatchSize": 0 }), "tileBatchSize"),
             (json!({ "tileBatchSize": -2 }), "tileBatchSize"),
             (json!({ "tileBatchSize": 1.5 }), "tileBatchSize"),
+            (json!({ "tileSize": 512 }), "tileSize"),
+            (json!({ "tileSize": 0 }), "tileSize"),
+            (json!({ "tileSize": 2048 }), "tileSize"),
+            (json!({ "tileSize": "1024" }), "tileSize"),
+            (json!({ "tileSize": 1024.5 }), "tileSize"),
         ] {
             let err = parse_kandinsky_imagesr_params(&obj(payload.clone())).unwrap_err();
             assert!(err.contains(field), "{payload}: {err}");

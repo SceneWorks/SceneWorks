@@ -10,7 +10,7 @@ import { serializeLora } from "./presetUtils.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
 import { isMossEdit, mossEditReferenceIds, buildMossEditJobAdvanced } from "./mossImage.js";
 import { imageModelServesMode } from "./modelEligibility.js";
-import { upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngineCatalog.js";
+import { kandinskyRequestControls, upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngineCatalog.js";
 
 export {
   DEFAULT_UPSCALE_CREATIVITY,
@@ -19,6 +19,8 @@ export {
   upscaleEngineHasSoftness,
   upscaleEngineHasCreativity,
   upscaleEngineIsRestoration,
+  kandinskyControlsFromRecord,
+  kandinskyRequestControls,
 } from "./upscaleEngineCatalog.js";
 
 // Models that can edit an existing image with a prompt — the manifest tags them
@@ -152,15 +154,15 @@ export function buildEditJobBody({
 //
 // The Iris restoration engine (sc-25683) carries `scale` / `inputSizing` / `colorFix` instead of
 // `factor` (the API and worker refuse a factor for it by name), from `restore`.
-export function buildUpscaleJobBody({ project, requestedGpu, sourceAssetId, factor, engine, displayName, softness, creativity, restore }) {
+export function buildUpscaleJobBody({ project, requestedGpu, sourceAssetId, factor, engine, displayName, softness, creativity, kandinsky, restore }) {
   const payload = upscaleEngineIsRestoration(engine)
     ? { projectId: project.id, sourceAssetId, engine, displayName, ...irisRestoreControls(restore) }
     : { projectId: project.id, sourceAssetId, factor, engine, displayName };
   if (upscaleEngineHasSoftness(engine) && typeof softness === "number") {
     payload.softness = softness;
   }
-  if (upscaleEngineHasCreativity(engine) && typeof creativity === "number") {
-    payload.creativity = creativity;
+  if (upscaleEngineHasCreativity(engine)) {
+    Object.assign(payload, kandinskyRequestControls(creativity, kandinsky));
   }
   return {
     type: "image_upscale",

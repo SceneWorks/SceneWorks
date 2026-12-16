@@ -32973,9 +32973,130 @@ fn kandinsky_imagesr_inline_variant_preserves_lineage_index_and_workflow_chunk()
     let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&variant_media)
         .expect("variant PNG is readable")
         .expect("variant carries sceneworks:workflow chunk");
-    let up = share.upscale.expect("workflow carries upscale block");
+    let up = share.upscale.expect("workflow upscale block");
     assert_eq!(up.engine.as_deref(), Some("kandinsky-imagesr"));
     assert_eq!(up.factor, Some(2));
     assert_eq!(up.creativity, Some(7));
     assert_eq!(up.one_step_t, None);
+}
+
+#[cfg(native_lane)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inline_kandinsky_upscale_multi_image_preserves_indices_and_execution_receipt() {
+    use crate::iris_restore::tests as harness;
+    use crate::kandinsky_imagesr::tests as kandinsky;
+
+    let _env = harness::isolate();
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    kandinsky::stage_pinned_install(&data_dir);
+
+    let project_path = dir.path().join("project");
+    std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
+    let req = bound_request(json!({
+        "projectId": "p",
+        "model": "z_image_turbo",
+        "prompt": "Sunlit clockwork workshop",
+        "count": 2,
+        "width": 320,
+        "height": 256,
+        "seed": 11,
+        "upscale": {
+            "enabled": true,
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "creativity": 6,
+            "overlap": 0.25,
+            "tileBatchSize": 1,
+            "tileSize": 1024
+        },
+        "modelManifestEntry": { "family": "z-image" }
+    }));
+    assert!(req.upscale.is_kandinsky_imagesr());
+    let plan = ImagePlan::new(&req);
+    let mut asset_writes = Vec::new();
+    for idx in 0..2 {
+        let seed = resolve_seed(&req, idx);
+        let base_fact = write_image_asset(
+            &plan,
+            idx,
+            seed,
+            req.width,
+            req.height,
+            stub_rgb8(req.width, req.height, seed),
+            STUB_ADAPTER,
+            stub_raw_settings(&req),
+            &project_path,
+        )
+        .unwrap();
+        asset_writes.push(Value::Object(base_fact));
+    }
+    let base_ids: Vec<String> = asset_writes
+        .iter()
+        .map(|w| w["assetId"].as_str().unwrap().to_owned())
+        .collect();
+
+    let job_value = harness::job_json("job-inline-kandinsky-multi", json!({ "projectId": "p" }));
+    let (api_url, _posts) = harness::spawn_job_api(job_value.clone()).await;
+    let mut settings = Settings::for_test(data_dir);
+    settings.api_url = api_url;
+    let api = ApiClient::new(&settings);
+    let job: JobSnapshot = serde_json::from_value(job_value).unwrap();
+
+    super::apply_inline_kandinsky_upscale(
+        &api,
+        &settings,
+        &job,
+        &plan,
+        &project_path,
+        "mlx",
+        &mut asset_writes,
+        kandinsky::reporting_stub_loader,
+    )
+    .await
+    .expect("multi-image inline Kandinsky upscale succeeds");
+
+    // 2 base images + 2 upscaled variants, each keeping its base index distinct.
+    assert_eq!(asset_writes.len(), 4);
+    for idx in 0..2 {
+        let variant = asset_writes[2 + idx].as_object().unwrap();
+        assert_eq!(variant["index"], json!(idx));
+        assert_ne!(variant["assetId"].as_str().unwrap(), base_ids[idx]);
+        assert_eq!(variant["sourceAssetId"], json!(base_ids[idx]));
+        assert_eq!(variant["parents"], json!([base_ids[idx]]));
+        assert_eq!(variant["width"], json!(640));
+        assert_eq!(variant["height"], json!(512));
+        assert_eq!(
+            variant["workerChildExecutionReport"]["state"],
+            json!("resolved")
+        );
+        assert_eq!(
+            variant["workerChildExecutionReport"]["identity"]["provider_id"],
+            json!("kandinsky_imagesr_2")
+        );
+        assert_eq!(
+            variant["rawAdapterSettings"]["upscale"]["tileSize"],
+            json!(1024)
+        );
+    }
+
+    // Execution receipt binds both base and upscaled artifacts to their respective base output indices.
+    let receipt = super::image_execution_receipt(&asset_writes, 2, |asset_id, _| {
+        Ok(format!("sha256-{asset_id}"))
+    })
+    .expect("multi-image execution receipt builds cleanly");
+    assert_eq!(receipt.outputs.len(), 2);
+    for (idx, output) in receipt.outputs.iter().enumerate() {
+        assert_eq!(output.output_index, idx);
+        assert_eq!(
+            output.artifact_ids.len(),
+            2,
+            "base + upscaled variant share output_index {idx}"
+        );
+        assert_eq!(output.artifact_ids[0], base_ids[idx]);
+        assert_eq!(
+            output.artifact_ids[1],
+            asset_writes[2 + idx]["assetId"].as_str().unwrap()
+        );
+    }
 }

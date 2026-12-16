@@ -311,8 +311,9 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `upscale.colorFix` | Whether the Iris restoration colour correction ran. |
 | `upscale.creativity` | The Kandinsky ImageSR 2.0 calibrated creativity preset (`0..=8`, default `4`). |
 | `upscale.oneStepT` | Explicit Kandinsky ImageSR 2.0 baked flow timestep in `(0, 1)` when set instead of `creativity`. |
-| `upscale.overlap` | Explicit Kandinsky ImageSR 2.0 tile overlap fraction in `[0, 1)`. |
+| `upscale.overlap` | Explicit Kandinsky ImageSR 2.0 tile overlap fraction in `[0, 0.5]`. |
 | `upscale.tileBatchSize` | Explicit Kandinsky ImageSR 2.0 tile batch size (`>= 1`). |
+| `upscale.tileSize` | Explicit Kandinsky ImageSR 2.0 tile size (`1024`, fixed by the baked checkpoint). |
 | `loras[].name` | For a generated image, the safe readable stem of the exact adapter filename. It associates the prompt tag with the hash map but is not resource identity. A foreign or unresolved recipe may instead carry its portable display hint. |
 | `loras[].weight` | Its weight. |
 | `loras[].repo` | Its Hugging Face `owner/name`, when the catalog entry resolved to one. Never a path, never a local id. |

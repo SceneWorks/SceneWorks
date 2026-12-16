@@ -101,6 +101,7 @@ export function useImageRecipeReplay({
   handleUpscaleEngineChange,
   setUpscaleSoftness,
   setUpscaleCreativity,
+  setUpscaleKandinsky,
   setUpscaleRestore,
   setHiresFixEnabled,
   setHiresFixSteps,
@@ -216,6 +217,7 @@ export function useImageRecipeReplay({
       upscaleFactor: setUpscaleFactor,
       upscaleSoftness: setUpscaleSoftness,
       upscaleCreativity: setUpscaleCreativity,
+      upscaleKandinsky: setUpscaleKandinsky,
       upscaleRestore: setUpscaleRestore,
       hiresFixEnabled: setHiresFixEnabled,
       hiresFixSteps: setHiresFixSteps,
@@ -223,6 +225,9 @@ export function useImageRecipeReplay({
       hiresFixUpscaleBy: setHiresFixUpscaleBy,
       hiresFixCfgScale: setHiresFixCfgScale,
     };
+    if (!Object.prototype.hasOwnProperty.call(values, "upscaleKandinsky")) {
+      setUpscaleKandinsky?.(null);
+    }
     for (const [key, value] of Object.entries(values)) setters[key]?.(value);
   // The launch id owns one-shot hydration; local values must not replay the launch.
   // eslint-disable-next-line react-hooks/exhaustive-deps

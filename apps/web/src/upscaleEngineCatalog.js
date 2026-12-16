@@ -38,3 +38,24 @@ export function upscaleEngineHasCreativity(engineKey) {
 export function upscaleEngineIsRestoration(engineKey) {
   return Boolean(UPSCALE_ENGINES.find((entry) => entry.key === engineKey)?.restoration);
 }
+
+const KANDINSKY_KEYS = ["oneStepT", "overlap", "tileBatchSize", "tileSize"];
+
+// Extract optional advanced Kandinsky ImageSR controls carried on a recipe or saved settings.
+export function kandinskyControlsFromRecord(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const out = {};
+  for (const k of KANDINSKY_KEYS) {
+    const v = rec[k];
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    if ((k === "tileBatchSize" || k === "tileSize") && (!Number.isInteger(v) || v < 1)) continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Build Kandinsky ImageSR upscale fields, keeping `creativity` and `oneStepT` mutually exclusive.
+export function kandinskyRequestControls(creativity, extras) {
+  const k = kandinskyControlsFromRecord(extras);
+  return k?.oneStepT != null ? k : { ...(typeof creativity === "number" ? { creativity } : {}), ...k };
+}
