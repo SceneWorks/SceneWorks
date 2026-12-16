@@ -1,7 +1,7 @@
 {
   "_comment": "Current source inventory re-scanned at inference pin 89c06f33: 716 provenance candidates and 141 production-Rust crate prefixes. This bump integrates SW-F346 ENG-14 audio + LLM adoption (unified CancelFlag, TextLoadSpec source pins, and audio/LLM contract alignment). Existing source classifications remain as reviewed on main; unclassified source areas remain open items reported by check-license-coverage.",
-  "inferenceRevision": "fee979c19705ba4b0ec807185a32396f862ab62e",
-  "auditDigest": "d5d39e1035aef6c1078fd0e9edeff0b4564955058c59cdfae5292306717e42ad",
+  "inferenceRevision": "a0166630ce296b18430350a4091f909824491159",
+  "auditDigest": "9e2077a0cbe0208878a3b64dd4da5a1efab024995b5d8b994f62699839cf648f",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "fee979c19705ba4b0ec807185a32396f862ab62e",
+    "revision": "a0166630ce296b18430350a4091f909824491159",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
-    "matchedFiles": 721,
-    "populationSha256": "8747514a9988952f46bc51af74e905db4e3ff99a20bd2f22822b9e41714d2d3e"
+    "matchedFiles": 723,
+    "populationSha256": "c77bf5a41e947e5b649054c79f1bf1f4f55c67ffad2bb355e7ebdad165d0337e"
   },
   "portedSourceAreas": [
     {
@@ -668,6 +668,20 @@
       "evidence": "Iris-3B provider (Candle/CUDA lane, epic sc-25678 / sc-25680): the Candle port of the same upstream speridlabs/iris-3b reference pipeline the MLX lane reimplements (pixel-space hybrid DiT with its PiT pixel head, the layerwise Qwen3-VL text adapter, the FlowDPM-Solver++ schedule, plus the depth and restoration task heads) and the Qwen3-VL-4B-Instruct text conditioning. The applicable terms (Apache-2.0 for both speridlabs/iris-3b and Qwen/Qwen3-VL-4B-Instruct) are mapped in the About manifest's iris-3b component; the candidate inventory pins the exact source blob and normalized provenance markers."
     },
     {
+      "id": "architecture:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr",
+      "pathPrefix": "crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/",
+      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "evidence": "Kandinsky ImageSR 2.0 provider (MLX lane, epic SW-F380 / SW-7278): independently written Rust/MLX reimplementation of the upstream kandinskylab/kandinsky-image-sr baked zero-text 50-block DiT and bundled FLUX.1-schnell AutoencoderKL VAE pipeline. The applicable upstream terms (MIT for Kandinsky ImageSR 2.0 and Apache-2.0 for the bundled FLUX.1-schnell VAE) are mapped in the About manifest's kandinsky-imagesr-2 component; the candidate inventory pins the exact source blob and normalized provenance markers."
+    },
+    {
+      "id": "architecture:crates/media/candle-gen/candle-gen-kandinsky-imagesr",
+      "pathPrefix": "crates/media/candle-gen/candle-gen-kandinsky-imagesr/src/",
+      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "evidence": "Kandinsky ImageSR 2.0 provider (Candle/CUDA lane, epic SW-F380 / SW-7279): independently written Rust/Candle reimplementation of the same upstream kandinskylab/kandinsky-image-sr baked zero-text 50-block DiT and bundled FLUX.1-schnell AutoencoderKL VAE pipeline. The applicable upstream terms (MIT for Kandinsky ImageSR 2.0 and Apache-2.0 for the bundled FLUX.1-schnell VAE) are mapped in the About manifest's kandinsky-imagesr-2 component; the candidate inventory pins the exact source blob and normalized provenance markers."
+    },
+    {
       "id": "architecture:crates/media/mlx-gen/mlx-gen-minimax-h3",
       "pathPrefix": "crates/media/mlx-gen/mlx-gen-minimax-h3/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
@@ -1055,10 +1069,10 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "fee979c19705ba4b0ec807185a32396f862ab62e",
+    "revision": "a0166630ce296b18430350a4091f909824491159",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
-    "cratePrefixes": 144,
-    "cratePopulationSha256": "6ccd8d0bec9505748ac6dfb3cb5d183df2f459a1d17a0d0e3847d15a6d7972a0"
+    "cratePrefixes": 147,
+    "cratePopulationSha256": "6e5ce1a027340405c54daed5ebfd8d5335f848d0e049b03ee325c5ac1a4e52b6"
   },
   "crateDispositions": [
     {
@@ -1146,6 +1160,12 @@
       "prefix": "crates/contracts/gen-core-nag-policy",
       "disposition": "first-party-original",
       "evidence": "SceneWorks-authored serde-only NAG request policy introduced by SW-F388: authored-number validation and narrowing, defaults and bounds, CFG/PAG/route eligibility, execution receipts and saturating workspace accounting. No model implementation, tensor computation, embedded upstream material or copied upstream source. Source: inference ad6dc6ce5e3d8cbb092c639637e6ebca0e255688, crates/contracts/gen-core-nag-policy/src/lib.rs; package declares Apache-2.0."
+    },
+    {
+      "prefix": "crates/contracts/gen-core-kandinsky-imagesr",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "kandinsky-imagesr-2",
+      "evidence": "Backend-neutral Kandinsky ImageSR 2.0 contract crate (epic SW-F380 / SW-7277): frozen constants, strict JSON config parsers, tile-grid planning, Keys bicubic / Hanning tiling math, and 3D RoPE table construction matching kandinskylab/kandinsky-image-sr @ 908daa1a. No upstream source is copied; applicable MIT and Apache-2.0 terms are mapped in the About manifest's kandinsky-imagesr-2 component."
     },
     {
       "prefix": "crates/contracts/gen-core-supra2-policy",

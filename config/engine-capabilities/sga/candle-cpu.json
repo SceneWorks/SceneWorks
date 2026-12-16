@@ -125609,6 +125609,21 @@
         "scale": true,
         "supports_color_fix": true,
         "supports_strength": false
+      },
+      "kandinsky_imagesr_2": {
+        "backend": "candle",
+        "default_scale": 2.0,
+        "family": "kandinsky_imagesr",
+        "id": "kandinsky_imagesr_2",
+        "input_budget": null,
+        "is_diffusion": false,
+        "mac_only": false,
+        "max_scale": 4.0,
+        "min_edge": false,
+        "resolution": false,
+        "scale": true,
+        "supports_color_fix": false,
+        "supports_strength": false
       }
     }
   },

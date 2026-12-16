@@ -36,6 +36,7 @@ crates/contracts/gen-core-flux3
 crates/contracts/gen-core-h3
 crates/contracts/gen-core-image
 crates/contracts/gen-core-iris
+crates/contracts/gen-core-kandinsky-imagesr
 crates/contracts/gen-core-ltx
 crates/contracts/gen-core-memory-wan
 crates/contracts/gen-core-moss-image
@@ -71,6 +72,7 @@ crates/media/candle-gen/candle-gen-ideogram
 crates/media/candle-gen/candle-gen-instantid
 crates/media/candle-gen/candle-gen-iris
 crates/media/candle-gen/candle-gen-joycaption
+crates/media/candle-gen/candle-gen-kandinsky-imagesr
 crates/media/candle-gen/candle-gen-kolors
 crates/media/candle-gen/candle-gen-krea
 crates/media/candle-gen/candle-gen-ltx
@@ -118,6 +120,7 @@ crates/media/mlx-gen/mlx-gen-instantid
 crates/media/mlx-gen/mlx-gen-ios-catalog
 crates/media/mlx-gen/mlx-gen-iris
 crates/media/mlx-gen/mlx-gen-joycaption
+crates/media/mlx-gen/mlx-gen-kandinsky-imagesr
 crates/media/mlx-gen/mlx-gen-kolors
 crates/media/mlx-gen/mlx-gen-krea
 crates/media/mlx-gen/mlx-gen-krea-realtime

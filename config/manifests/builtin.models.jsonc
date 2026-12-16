@@ -14409,6 +14409,65 @@
       }
     },
     {
+      // Kandinsky ImageSR 2.0 (epic SW-F380, story SW-7280) — baked zero-text one-step diffusion
+      // super-resolution (`kandinskylab/Kandinsky-ImageSR-2.0`), served by the `kandinsky_imagesr_2`
+      // transform registered by BOTH native bundles (`mlx-gen-kandinsky-imagesr` on Apple Silicon,
+      // `candle-gen-kandinsky-imagesr` on Windows/Linux NVIDIA).
+      //
+      // CLOSURE. Exactly the six pinned files of `kandinskylab/Kandinsky-ImageSR-2.0` @ `124c46dec91d`:
+      // `model_index.json`, `SOURCE.json`, `transformer/config.json`, the baked transformer weights
+      // (`transformer/diffusion_pytorch_model.safetensors`, which embed the zero-text conditioning
+      // tables — no separate text encoder), `vae/config.json`, and the bundled FLUX.1-schnell VAE
+      // (`vae/diffusion_pytorch_model.safetensors`, Apache-2.0). The worker resolves all six files
+      // strictly from installed local paths with zero runtime downloads (`kandinsky_imagesr::resolve_kandinsky_imagesr_dir`).
+      //
+      // MEMORY. Memory evidence lives in `config/manifests/registry/evidence.json` (APPREG-4):
+      // conservative floors grounded in real-weight MLX peak (~15.90 GiB BF16 with staged VAE eval ->
+      // 16 GiB floor + 2 GiB reserve = 18 GiB unified memory) and Candle CUDA BF16 (~12 GiB floor +
+      // 2 GiB reserve = 14 GiB VRAM), with `staged_residency` and `bounded_decode` structurally N/A.
+      "id": "kandinsky_imagesr_2",
+      "name": "Kandinsky ImageSR 2.0",
+      "family": "kandinsky-imagesr",
+      "type": "utility",
+      "macOnly": false,
+      "capabilities": [],
+      "downloads": [
+        {
+          // Upstream public repo, MIT (transformer/pipeline) + Apache-2.0 (bundled FLUX.1-schnell VAE).
+          // Exact byte sum of the six pinned files (~7.54 GiB).
+          "provider": "huggingface",
+          "repo": "kandinskylab/Kandinsky-ImageSR-2.0",
+          "revision": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+          "files": [
+            "model_index.json",
+            "SOURCE.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "estimatedSizeBytes": 8097600763
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/kandinskylab/Kandinsky-ImageSR-2.0"
+      },
+      "defaults": {},
+      "limits": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "mlx": {},
+      "candle": {},
+      "ui": {
+        "label": "Kandinsky ImageSR 2.0",
+        // No `promptGuide`: utility entries never reach a Studio prompt-guide surface.
+        "description": "Kandinsky ImageSR 2.0 one-step tiled image super-resolution (1×, 2×, 4×) with baked zero-text conditioning and bundled FLUX.1-schnell VAE. Runs natively on MLX (Apple Silicon) and Candle/CUDA (NVIDIA); downloads ~7.54 GB with no text encoder and requires ~18 GB unified memory on Mac or ~14 GB VRAM on NVIDIA.",
+        "recommendedFor": ["image_upscale"]
+      }
+    },
+    {
       // sc-25688 — LPIPS VGG16 trunk (torchvision IMAGENET1K_V1 `features.*`, bit-identical in timm's safetensors).
       "id": "iris_restore_train_vgg16",
       "name": "Iris Restoration Training — VGG16 (LPIPS trunk)",
