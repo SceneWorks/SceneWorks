@@ -433,6 +433,12 @@ pub fn validate(
     payload: &JsonObject,
     entry: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
+    if kind != "video" && crate::h3_continuity::h3_continuity_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.h3Continuity",
+            "MiniMax-H3 continuity is only available for video generation.",
+        ));
+    }
     if crate::training_validation::handles(kind) {
         return crate::training_validation::validate(kind, payload, entry);
     }
