@@ -2481,7 +2481,6 @@ fn run_prepared_video_generation_with_receipts(
         .veda_report()
         .filter(|report| report.requested)
         .map(|report| report.outcome_json());
-    let adapter_apply_reports = completed.generation.adapter_apply_reports;
     let step_cache = completed.generation.step_cache;
     let output = completed
         .generation
@@ -2503,7 +2502,6 @@ fn run_prepared_video_generation_with_receipts(
                 sample_rate: track.sample_rate,
                 channels: track.channels,
             }),
-            adapter_apply_reports,
             veda_execution,
             step_cache,
             execution_report: Some(completed.execution),

@@ -152,10 +152,6 @@ struct DecodedVideo {
     frames: Vec<RgbFrame>,
     fps: u32,
     audio: Option<AudioTrack>,
-    /// Actual provider-owned adapter install outcomes from this generation. Empty for providers that
-    /// do not expose partial-install reports.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    adapter_apply_reports: Vec<gen_core::AdapterApplyReport>,
     /// Post-generation provider observations; never reconstructed from request controls.
     veda_execution: Option<Value>,
     /// Observed diffusion step-cache telemetry (`GenerationReport::step_cache`, SW-7444).
@@ -1238,7 +1234,6 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         frames,
         fps,
         audio,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,

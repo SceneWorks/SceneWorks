@@ -13,6 +13,7 @@ import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { stepCacheFromRecipe } from "../../stepCache.js";
 import { finiteRecipeNumber, recipeImageDimensionIntent, recipeLoraSelection, recipeResolution } from "../../recipeFields.js";
 import { irisControlsFromRecord } from "../../irisRestore.js";
+import { canonicalUpscaleEngineKey } from "../../upscaleEngineCatalog.js";
 import { chainedDenoisePassesFromRecipe, h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
 
 // Pure launch normalization: absence stays absent; repeated writes resolve in their
@@ -316,7 +317,9 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
     values.upscaleFactor = upscale.factor;
   }
   if (upscale?.engine) {
-    values.upscaleEngine = upscale.engine;
+    // A recorded alias of a shipped engine (`real_esrgan`) restores as that engine's catalog key;
+    // an engine SceneWorks no longer ships (`aura-sr`) stays as recorded so the studio blocks it.
+    values.upscaleEngine = canonicalUpscaleEngineKey(upscale.engine);
   }
   if (typeof upscale?.softness === "number") {
     values.upscaleSoftness = upscale.softness;

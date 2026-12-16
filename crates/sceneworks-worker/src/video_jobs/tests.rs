@@ -4447,7 +4447,6 @@ fn encoded_clip_measures_the_file_not_the_request() {
         frames: (0..149).map(|_| frame(())).collect(),
         fps: 25,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -4472,7 +4471,6 @@ fn encoded_clip_measures_the_file_not_the_request() {
         frames: vec![frame(()), frame(())],
         fps: 0,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -4500,7 +4498,6 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         frames: vec![frame(), frame()],
         fps: 24,
         audio,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -13950,7 +13947,6 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
                 sample_rate: 32_000,
                 channels: 2,
             }),
-            adapter_apply_reports: Vec::new(),
             veda_execution: None,
             step_cache: None,
             execution_report: None,
@@ -14001,7 +13997,6 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             sample_rate: 32_000,
             channels: 2,
         }),
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -14886,7 +14881,6 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         }],
         fps: 24,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -19483,7 +19477,6 @@ async fn stage_minimax_h3_clip_asset(
             sample_rate: 32_000,
             channels: 2,
         }),
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         execution_report: None,
@@ -20780,11 +20773,12 @@ fn shared_mlx_family_dirs_preserve_override_managed_and_snapshot_resolution() {
         data_dir: temp.path().join("data"),
         ..offline_settings()
     };
-    for (env, name, repo) in [(
-        "SCENEWORKS_MLX_SCAIL2_DIR",
-        "scail2",
-        "SceneWorks/scail2-mlx",
-    )] {
+    {
+        let (env, name, repo) = (
+            "SCENEWORKS_MLX_SCAIL2_DIR",
+            "scail2",
+            "SceneWorks/scail2-mlx",
+        );
         let managed = settings.data_dir.join("models/mlx").join(name);
         let override_dir = temp.path().join(format!("override-{name}"));
         let hub = temp.path().join("hub");

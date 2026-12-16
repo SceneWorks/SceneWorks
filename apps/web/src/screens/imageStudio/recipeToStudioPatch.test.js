@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recipeToStudioPatch } from "./recipeToStudioPatch.js";
+import { isOfferedUpscaleEngine } from "../../upscaleEngineCatalog.js";
 const context = { model: "old", advancedDefaultsModel: "old", mossEditActive: false,
   recipeMode: (recipe) => recipe.mode ?? "text_to_image", ipAdapterScale: 0.7,
   controlnetScale: 0.8, trueCfgScale: 4, img2imgStrength: 0.5, textStyleGain: 1, controlScale: 1 };
@@ -55,6 +56,16 @@ describe("recipeToStudioPatch", () => {
     const multi = { normalizedSettings: { sourceAssetId: "recorded-source", referenceAssetIds: ["a", "b"] }, mode: "edit_image" };
     expect(recipeToStudioPatch({ ...launch({}, multi), sourceAssetId: "lineage-source" }, context).values.referenceAssetIds).toEqual(["a", "b"]);
     expect(recipeToStudioPatch({ ...launch({}, { mode: "edit_image", normalizedSettings: { referenceAssetIds: [] } }), assetId: "edited-output" }, context).values.referenceAssetIds).toEqual([]);
+  });
+  it("restores a recorded Real-ESRGAN alias as the shipped engine and keeps a retired engine as recorded", () => {
+    for (const engine of ["real_esrgan", "realesrgan", "Real-ESRGAN"]) {
+      const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine } }), context);
+      expect(values.upscaleEngine).toBe("real-esrgan");
+      expect(isOfferedUpscaleEngine(values.upscaleEngine)).toBe(true);
+    }
+    const retired = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "aura-sr" } }), context).values;
+    expect(retired.upscaleEngine).toBe("aura-sr");
+    expect(isOfferedUpscaleEngine(retired.upscaleEngine)).toBe(false);
   });
   it("keeps engine and factor application order in the patch", () => {
     const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "real_esrgan", softness: 0.5 } }), context);

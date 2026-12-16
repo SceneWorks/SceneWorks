@@ -1842,7 +1842,6 @@ pub(crate) fn validate_static_job_options(
 ) -> WorkerResult<()> {
     sceneworks_core::request_validation::reject_retired_model_job(job_type, payload)
         .map_err(WorkerError::Validation)?;
-    reject_retired_inline_upscale_engine(job_type, payload)?;
     if let Some(kind) = sceneworks_core::request_validation::kind_for_job(job_type) {
         let entry = sceneworks_core::request_validation::facts_for_job(job_type, payload);
         let validation_view = matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)
@@ -1857,27 +1856,6 @@ pub(crate) fn validate_static_job_options(
         .map_err(WorkerError::Validation)?;
     }
     Ok(())
-}
-
-/// An image generation's inline upscale pass names its own engine (`upscale.engine`). A retired
-/// engine (AuraSR, SW-7541) is refused here, before the base images render, with the shared
-/// retired-model error — never silently swapped for another upscaler after the generation ran.
-fn reject_retired_inline_upscale_engine(
-    job_type: &JobType,
-    payload: &JsonObject,
-) -> WorkerResult<()> {
-    if !matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
-        return Ok(());
-    }
-    let Some(engine) = payload
-        .get("upscale")
-        .and_then(|upscale| upscale.get("engine"))
-        .and_then(serde_json::Value::as_str)
-    else {
-        return Ok(());
-    };
-    sceneworks_core::request_validation::reject_retired_model_identity("upscale.engine", engine)
-        .map_err(WorkerError::Validation)
 }
 
 #[cfg(test)]

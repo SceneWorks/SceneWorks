@@ -147,6 +147,10 @@ describe("useUpscaleEngineFallback", () => {
     expect(setUpscaleFactor).not.toHaveBeenCalled();
     expect(isOfferedUpscaleEngine("aura-sr")).toBe(false);
     expect(isOfferedUpscaleEngine("real-esrgan")).toBe(true);
+    // Spellings the worker still canonicalizes to Real-ESRGAN are the shipped engine, not retired.
+    expect(isOfferedUpscaleEngine("real_esrgan")).toBe(true);
+    expect(isOfferedUpscaleEngine("realesrgan")).toBe(true);
+    expect(upscaleFactorsForEngine("real_esrgan")).toEqual([2, 4]);
   });
 
   it("snaps a restored Iris selection back only once the catalog shows it uninstalled", () => {

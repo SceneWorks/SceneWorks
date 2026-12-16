@@ -4212,20 +4212,20 @@ test("the engine's strategy declaration is parsed per rung, and an unreadable sh
   );
   // And the live wiring: candle SCAIL-2's real declaration, when a pinned checkout is reachable.
   // SW-7443 (OPT-16): at the pinned inference revision (SW-F398), Candle SCAIL-2 unconditionally
-  // implements staged residency as well as resident; Bernini still declares Missing.
+  // implements staged residency as well as resident. (Bernini, the live "declares Missing" witness,
+  // was retired in SW-F407; the fixtures above keep the Missing parse covered.)
   const closures = JSON.parse(await readFile(path.join(ROOT, "config/anchor-loader-closures.json"), "utf8"));
   const live = await readDeclaredStrategySupport("scail2_14b", "candle", closures);
-  const berniniLive = await readDeclaredStrategySupport("bernini", "candle", closures);
   if (live === null) {
     assert.ok(!process.env.CI, "on CI the pinned inference checkout must supply the SCAIL-2 declaration");
   } else {
     assert.equal(live("resident"), "Implemented");
     assert.equal(live("staged_residency"), "Implemented");
-    assert.equal(berniniLive("resident"), "Implemented");
-    assert.equal(berniniLive("staged_residency"), "Missing");
   }
-  // A model the closure does not declare has no entry point to read, so it yields null.
+  // A model the closure does not declare has no entry point to read, so it yields null — including a
+  // retired one.
   assert.equal(await readDeclaredStrategySupport("not_a_model", "candle", closures), null);
+  assert.equal(await readDeclaredStrategySupport("bernini", "candle", closures), null);
 });
 
 // sc-22737. The inline `if strategy == … { } else { }` above is ONE of the shapes shipped at the
