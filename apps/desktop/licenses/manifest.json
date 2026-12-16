@@ -667,15 +667,12 @@
     },
     {
       "id": "bernini",
-      "models": [
-        "bernini_image",
-        "bernini"
-      ],
+      "models": [],
       "name": "Bernini",
       "publisher": "ByteDance",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/SceneWorks/bernini-mlx",
-      "usage": "Image + video generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights (ByteDance/Bernini-Diffusers, with Wan-AI/Wan2.2-T2V-A14B components), re-hosted at SceneWorks/bernini-mlx and SceneWorks/bernini. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired image + video generation model (Bernini, from ByteDance/Bernini-Diffusers with Wan-AI/Wan2.2-T2V-A14B components). The license text remains bundled for existing installations of the converted SceneWorks/bernini-mlx and SceneWorks/bernini weights and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Bernini.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1103,14 +1100,12 @@
     },
     {
       "id": "krea-realtime",
-      "models": [
-        "krea_realtime_14b"
-      ],
+      "models": [],
       "name": "Krea Realtime 14B",
       "publisher": "Krea AI",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/SceneWorks/krea-realtime-14b-mlx",
-      "usage": "Video generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights (krea/krea-realtime-video, a Self-Forcing distillation of Wan-AI/Wan2.1-T2V-14B, bundled with that model's Apache-2.0 VAE / UMT5 text encoder / tokenizer), re-hosted at SceneWorks/krea-realtime-14b-mlx. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired video generation model (krea/krea-realtime-video, a Self-Forcing distillation of Wan-AI/Wan2.1-T2V-14B). The license text remains bundled for existing installations of the converted SceneWorks/krea-realtime-14b-mlx weights and for the pinned inference engine crate, but current SceneWorks releases neither offer nor download Krea Realtime 14B. Retained models that fetch only the standalone Wan 2.1 VAE donor file from that repository carry their own `wan2.1-vae-alternate` notice.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1284,14 +1279,12 @@
     },
     {
       "id": "svd",
-      "models": [
-        "svd"
-      ],
+      "models": [],
       "name": "Stable Video Diffusion img2vid XT",
       "publisher": "Stability AI Ltd.",
       "license": "Stable Video Diffusion Non-Commercial Community License",
       "homepage": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt",
-      "usage": "Image-to-video model. Downloaded on first use from the upstream Stability AI repository; NOT re-hosted by SceneWorks. The Community License restricts the weights and derivatives.",
+      "usage": "Retired image-to-video model. The license text remains bundled for existing installations of the upstream Stability AI weights (never re-hosted by SceneWorks) and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Stable Video Diffusion. The Community License restricts the weights and derivatives.",
       "documents": [
         {
           "label": "Stable Video Diffusion Community License",

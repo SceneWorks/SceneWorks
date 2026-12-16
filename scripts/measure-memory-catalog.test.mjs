@@ -3780,12 +3780,11 @@ test("the sd3.5 family is measurable on every shipped tier of every routed lane"
 });
 
 // sc-22735. The Krea family widening. `krea_2_raw` is the undistilled base of the SAME two engine
-// crates Turbo rides, off its own tiered rehost, on BOTH lanes; `krea_realtime_14b` is the
-// autoregressive VIDEO member, MLX-only. The lane axis is DERIVED from the matrix here rather than
+// crates Turbo rides, off its own tiered rehost, on BOTH lanes. The lane axis is DERIVED from the matrix here rather than
 // asserted as a count per model, so a routing change moves the expectation with it: the assertion
 // is that every routed lane of every shipped tier is measurable, whichever lanes those are.
 test("the krea family is measurable on every shipped tier of every routed lane", async () => {
-  const family = ["krea_2_turbo", "krea_2_raw", "krea_realtime_14b"];
+  const family = ["krea_2_turbo", "krea_2_raw"];
   const cells = (await shippedTieredCells()).filter((cell) => family.includes(cell.modelId));
   const lanes = new Map();
   for (const cell of cells) lanes.set(cell.modelId, (lanes.get(cell.modelId) ?? new Set()).add(cell.backend));
@@ -3794,13 +3793,10 @@ test("the krea family is measurable on every shipped tier of every routed lane",
     [
       ["krea_2_raw", ["candle", "mlx"]],
       ["krea_2_turbo", ["candle", "mlx"]],
-      // MLX-only by routing, not by omission: `mlx-gen-krea-realtime` is the only engine that
-      // registers this provider and every shipped download is `platforms: ["macos"]`.
-      ["krea_realtime_14b", ["mlx"]],
     ],
-    "the matrix routes the two image members on both lanes and the video member on mlx alone",
+    "the matrix routes both image members on both lanes",
   );
-  assert.equal(cells.length, 3 + 3 * 2 + 3 * 2, "three shipped tiers per routed lane, per member");
+  assert.equal(cells.length, 3 * 2 + 3 * 2, "three shipped tiers per routed lane, per member");
   const gaps = (await measurabilityGaps()).filter((gap) => family.includes(gap.modelId));
   assert.equal(gaps.length, 0, gapReport(gaps));
 });
@@ -3890,38 +3886,6 @@ test("the turnkey still family binds one artifact per member, and Ideogram's bf1
     assert.match(missing.reason, /ideogram-4-mlx@.*\/q8 on this host/);
   }
 
-});
-
-// sc-22735. `krea_realtime_14b` declares ONE adapter arm, and the AC that scopes this story to MLX
-// rests on three independent facts that could each move on their own. This case pins all three so
-// the day any of them changes, the family table is what fails rather than a capture booked against
-// an arm that does not exist:
-//
-//  * the CATALOG: every shipped download is macOS-only, so no non-Mac host can install a tier;
-//  * the ROUTING: the memory matrix — derived from the worker's own route resolvers — lists `mlx`
-//    and nothing else for this id;
-//  * the TABLE: `PROVIDER_FAMILIES` declares the `mlx` arm alone, so `classifyAnchor` reports
-//    `no_adapter_arm` rather than routing a candle plan row at an arm the candle adapter lacks.
-//
-// A manifest that ever shipped a windows/linux download for this id, or a route resolver that ever
-// gave it a candle lane, reds this case rather than silently widening the measurable surface.
-test("krea_realtime_14b is an MLX-only lane in the catalog, the routing and the family table", async () => {
-  const models = await readManifestModels();
-  const realtime = models.find((model) => model.id === "krea_realtime_14b");
-  assert.ok(realtime, "the manifest still ships krea_realtime_14b");
-  const platforms = [...new Set((realtime.downloads ?? []).flatMap((download) => download.platforms ?? []))].sort();
-  assert.deepEqual(platforms, ["macos"], "every krea_realtime_14b download is macOS-only");
-  const catalog = await loadMemoryCatalog();
-  const routed = catalog.models.find((model) => model.id === "krea_realtime_14b");
-  assert.deepEqual(routed?.backends ?? [], ["mlx"], "the worker routes krea_realtime_14b on mlx alone");
-  assert.deepEqual(PROVIDER_FAMILIES.krea_realtime_14b.arms, ["mlx"]);
-  // And the refusal itself: a candle plan row for this provider is classified as a missing arm,
-  // naming the backend and the provider, rather than being silently served by another family.
-  const candle = await classifyAnchor("krea_realtime_14b:q4:candle", { provider: "krea_realtime_14b" }, {
-    models, backend: "candle", hubs: [], current: new Map(), captured: new Map(),
-  });
-  assert.equal(candle.status, "no_adapter_arm");
-  assert.match(candle.reason, /candle adapter implements no provider arm for krea_realtime_14b/);
 });
 
 // sc-22734. Same shape claim, for the SenseNova-U1 family: six catalog models on TWO engine ids
@@ -4638,25 +4602,6 @@ test("the wan candle dense leg binds pinned upstream snapshots flat", async () =
   }
 });
 
-// sc-22737. Bernini: ONE engine provider (`bernini`) serves the video entry `bernini` and the still
-// entry `bernini_image` — twelve cells over both lanes. The MLX lane opens the per-tier
-// `SceneWorks/bernini-mlx` rehost; the Candle lane opens the untiered `SceneWorks/bernini` bundle
-// whose tier subdirs live inside it (see `laneHasTierBundle`). Bernini VIDEO is Candle-routed OFF
-// THE MODEL ID, ahead of the generic `candle_video_engine_id` arm
-// (`crates/sceneworks-worker/src/video_jobs/mod.rs#resolve_candle_video_route` →
-// `CandleVideoRoute::Bernini` → `generate_candle_bernini`), which is why the generator — and so the
-// routed-lane set `shippedTieredCells` reads — lists both lanes for it.
-test("the bernini family is measurable on every shipped tier of every routed lane", async () => {
-  const family = ["bernini", "bernini_image"];
-  const cells = (await shippedTieredCells()).filter((cell) => family.includes(cell.modelId));
-  const expected = family.flatMap((id) =>
-    ["bf16", "q4", "q8"].flatMap((tier) => [`${id}:${tier}:candle`, `${id}:${tier}:mlx`]),
-  );
-  assert.deepEqual(cells.map((cell) => cell.key).sort(), expected.sort());
-  const gaps = (await measurabilityGaps()).filter((gap) => family.includes(gap.modelId));
-  assert.equal(gaps.length, 0, gapReport(gaps));
-});
-
 // `ltx_2_3 claims q4 and q8 on candle, and bf16 only on mlx` derives the five-cell key set from the
 // manifest and the worker's Candle tier resolver; this is the other half of the claim — every one
 // of those five cells is planned, armed and closed over.
@@ -4733,17 +4678,12 @@ test("the minimax-h3 family is measurable on every shipped tier of every routed 
   assert.deepEqual(gaps, [], "--list must classify every MiniMax-H3 cell as measurable");
 });
 
-// sc-22737. The plan's fingerprints for the three video families are the one claim a capture cannot
+// sc-22737. The plan's fingerprints for the video families are the one claim a capture cannot
 // re-derive on a host with no weights, so each row is bound here to the (route, tier, lane) shape
-// its lane's engine mints — as sd3.5 and mage-flow are above — and the Rust adapters refuse a plan
+// its lane's engine mints — as sd3.5 is above — and the Rust adapters refuse a plan
 // row naming anything else BEFORE the load (`ltx_calibration_fingerprint`,
-// `minimax_calibration_fingerprint`, `bernini_calibration_fingerprint` in `mlx.rs`, and their
-// candle twins):
+// `minimax_calibration_fingerprint` in `mlx.rs`, and their candle twins):
 //
-// * Bernini — `bernini-image-<tier>-<lane>-dual-expert-ladder-v1`. The route token is the FULL
-//   pipeline's (`mlx-gen-bernini` `calibration_route(FULL_ID)` → `image`; the renderer-only sibling
-//   mints `renderer`), and both catalog entries load that pipeline, so the two entries share each
-//   (tier, lane) identity and are told apart by their own (modelId, mode) key.
 // * LTX-2.3 — MLX `sc-20772-ltx-2-3-<tier>-mlx-memory-ladder-v2`, except that the engine's
 //   CALIBRATED tier keeps the retained bare key `sc-20772-ltx-2-3-mlx-memory-ladder-v2`; Candle
 //   `sc-20772-ltx-2-3-candle-<tier>-i2v-v1` under the distilled engine id.
@@ -4767,18 +4707,6 @@ async function videoFamilyBareTiers() {
   const rows = (predicate) => Object.entries(plan.anchors).filter(([key, row]) => predicate(anchorParts(key), row));
   const keys = (entries) => entries.map(([key]) => key).sort();
   const bare = { ltx_2_3: [], minimax_h3: [] };
-
-  const bernini = rows(({ modelId, regime }) => ["bernini", "bernini_image"].includes(modelId) && !regime);
-  assert.deepEqual(keys(bernini), shipped.filter((cell) => ["bernini", "bernini_image"].includes(cell.modelId)).map((cell) => cell.key).sort());
-  for (const [key, row] of rows(({ modelId }) => ["bernini", "bernini_image"].includes(modelId))) {
-    const { modelId, tier, backend } = anchorParts(key);
-    assert.equal(row.provider, "bernini", key);
-    assert.equal(row.calibrationFingerprint, `bernini-image-${tier}-${backend}-dual-expert-ladder-v1`, key);
-    const candleVideo = modelId === "bernini" && backend === "candle";
-    assert.equal(row.mode, candleVideo ? "reference_to_video" : modelId === "bernini" ? "text_to_video" : "text_to_image", key);
-    assert.equal(row.geometry.frames, candleVideo ? 45 : modelId === "bernini" ? 49 : 1, key);
-    if (candleVideo) assert.equal(row.referenceCount, 1, key);
-  }
 
   const ltx = rows(({ modelId, regime }) => modelId === "ltx_2_3" && !regime);
   assert.deepEqual(keys(ltx), shipped.filter((cell) => cell.modelId === "ltx_2_3").map((cell) => cell.key).sort());
@@ -4823,7 +4751,7 @@ async function videoFamilyBareTiers() {
   return bare;
 }
 
-test("every planned bernini, ltx_2_3 and minimax-h3 fingerprint is one its lane's engine can mint", async () => {
+test("every planned ltx_2_3 and minimax-h3 fingerprint is one its lane's engine can mint", async () => {
   await videoFamilyBareTiers();
 });
 
@@ -4831,44 +4759,6 @@ test("every planned bernini, ltx_2_3 and minimax-h3 fingerprint is one its lane'
 // (CI always supplies one — see `skipWithoutRoutes`): the one bare MLX row per family is the tier
 // the engine's `CALIBRATED_TIER` names, so a re-tiered engine reds the plan here as well as in
 // the adapter's own tests.
-// sc-22738. `mlx.rs#krea_realtime_probes_admission` decides whether the Krea Realtime capture asks
-// the provider's admission gate anything, and its answer must be the ENGINE's: production admits
-// only the routes `mlx-gen-krea-realtime`'s registered `safety_check` names, and every other request
-// mode is refused there by name (`crossed resident request mode`) before the shared budget check is
-// ever reached. sc-22735 probed the anchor's own reference-free t2v surface anyway and all three
-// `krea_realtime_14b:*:mlx` cells died on the first probe after a full 14B weight load.
-//
-// The Rust side cannot make this binding: the gate short-circuits on an unresolvable artifact
-// receipt, so a weights-free probe rejects every mode for a reason that says nothing about routing.
-// So both route lists are READ — the engine's out of its `safety_check` match, the arm's out of its
-// `matches!` — and compared. An engine that grows or drops a route reds here rather than leaving the
-// arm quietly skipping a surface production now admits.
-test("the Krea Realtime arm's admitted routes are the pinned engine's own", { skip: skipWithoutRoutes }, async () => {
-  const engine = await readFile(
-    path.join(process.env.INFERENCE_REPO, "crates/media/mlx-gen/mlx-gen-krea-realtime/src/memory_strategy.rs"),
-    "utf8",
-  );
-  const gate = /pub\(crate\) fn safety_check\(([\s\S]*?)\n\}\n/.exec(engine);
-  assert.ok(gate, "the pinned crate still declares a registered safety_check");
-  // Since inference 354b41cc the registered `safety_check` is a thin wrapper and the mode
-  // routing lives in its `checked_safety` delegate; read the match out of whichever carries it.
-  const checked = /fn checked_safety\(([\s\S]*?)\n\}\n/.exec(engine);
-  const routed = /match context\.mode\.as_key\(\) \{([\s\S]*?)\n {4}\};/.exec(
-    checked?.[1] ?? gate[1],
-  );
-  assert.ok(routed, "safety_check no longer routes on the request mode; re-read this derivation");
-  const engineRoutes = [...routed[1].matchAll(/^\s*"([a-z_]+)" =>/gm)].map((match) => match[1]).sort();
-  assert.ok(engineRoutes.length > 0, "the engine's route arm list parsed empty");
-  assert.ok(
-    !engineRoutes.includes("text_to_video"),
-    "the engine now admits the reference-free t2v surface; the arm must PROBE admission again "
-      + "rather than record the three scenarios unexecuted",
-  );
-
-  const genericRunner = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/generic_runner.rs"), "utf8");
-  assert.match(genericRunner, /run_registered_route/);
-});
-
 // sc-22738 — THE DEFECT THIS TEST EXISTS FOR. The plan's three `qwen_image:*:candle` rows named
 // `qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1` long after
 // `candle-gen-qwen-image` had moved its `CALIBRATION_FINGERPRINT` to `-v2`, and nothing red: the
@@ -6708,8 +6598,8 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   }
   // The LANE is derived from the plan, never listed here: a video anchor is one whose planned
   // geometry renders more than one frame. Both video and image rows must exist for the check to
-  // mean anything, and `bernini` (the video entry) versus `bernini_image` (the still one) is the
-  // pair that makes the derivation worth having — one family, two lanes, two budgets.
+  // mean anything: `minimax_h3` (a video entry) and `z_image_turbo` (a still one) land in the two
+  // lanes, two budgets.
   const plan = await readPlan();
   const { rows } = await planRun({ backend: "mlx", anchors: null, campaign: "sc-catalog-test", hfCache: [], skipCurrent: false });
   let video = 0;
@@ -6721,8 +6611,8 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   }
   assert.ok(video > 0 && video < rows.length, `${video} of ${rows.length} mlx rows are video anchors`);
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  assert.equal(byKey.get("bernini:q8:mlx").videoLane, true);
-  assert.equal(byKey.get("bernini_image:q8:mlx").videoLane, false);
+  assert.equal(byKey.get("minimax_h3:q8:mlx").videoLane, true);
+  assert.equal(byKey.get("z_image_turbo:q8:mlx").videoLane, false);
 });
 
 test("the campaign can raise one lane's budget from the dispatch, with no source edit", async () => {

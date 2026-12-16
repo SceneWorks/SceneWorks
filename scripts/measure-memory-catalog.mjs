@@ -1653,11 +1653,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // it gets its own env family: a raw plan satisfied by Turbo weights would re-label Turbo's peaks
   // as the true-CFG base model's, the `z_image` / `z_image_turbo` split for the same reason.
   krea_2_raw: { env: "KREA_RAW", repo: "SceneWorks/krea-2-raw-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
-  // sc-22735. The VIDEO member of the family, and MLX-ONLY: `mlx-gen-krea-realtime` is the only
-  // engine that registers it, the worker's video route table has no candle arm for it, and every
-  // manifest download is `platforms: ["macos"]`. The tier root is the `<tier>/` subdir of the one
-  // rehost, the same shape as every other tiered family here.
-  krea_realtime_14b: { env: "KREA_REALTIME", repo: "SceneWorks/krea-realtime-14b-mlx", arms: ["mlx"] },
   // sc-22729. The SDXL FAMILY: five catalog models the worker routes onto ONE engine id (`sdxl`)
   // on both lanes, each with its own independently pinned tiered rehost. These rows are keyed by
   // MODEL id rather than provider id — `classifyAnchor` prefers a model-keyed family — because the
@@ -2091,23 +2086,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // `platforms: ["macos", "windows", "linux"]`, and BOTH engine lanes open that same per-tier
   // turnkey — which is exactly why the two lanes' calibration identities carry a backend token.
   scail2_14b: { env: "SCAIL2", repo: "SceneWorks/scail2-mlx", arms: ["mlx", "candle"] },
-  // Bernini (sc-22737). ONE engine provider id (`bernini`) serves BOTH shipped catalog entries —
-  // the video entry `bernini` and the still entry `bernini_image` — because they are not two
-  // providers: `crates/sceneworks-worker/src/engines.rs` maps `bernini_image` onto `engine_id:
-  // "bernini"`, and `video_jobs/bernini.rs` calls `inference_runtime::load("bernini")` for the
-  // video entry. The plan row's `provider` is what selects the family, so ONE row serves both, and
-  // no `variants` override is needed: the two entries load the SAME artifact at the same tier and
-  // differ only in the modality of the render.
-  //
-  // The two lanes load DIFFERENT repositories, which is why this needs the per-lane override: the
-  // manifest ships `SceneWorks/bernini-mlx` per-tier on `["macos"]` and `SceneWorks/bernini` — a
-  // single untiered download — on `["windows","linux"]`. The off-Mac download names no `variant`
-  // because the tier subtrees (`q4/`, `q8/`, `bf16/`) live INSIDE that one snapshot, so the load
-  // root is still the tier directory and the layout stays `tiered`.
-  bernini: {
-    env: "BERNINI", repo: "SceneWorks/bernini-mlx", arms: ["mlx", "candle"],
-    artifacts: { candle: { "*": { env: "BERNINI_CANDLE", repo: "SceneWorks/bernini" } } },
-  },
   // LTX-2.3 (sc-22737). Like LTX-2.5 above, the Candle arm loads this family under its OWN engine
   // id (`candle-gen-ltx`'s distilled `MODEL_ID`, spelled `ltx_2_3_distilled` in candle.rs), so the
   // Candle plan rows name that provider while the anchor key — and therefore the manifest download
