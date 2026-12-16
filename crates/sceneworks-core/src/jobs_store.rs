@@ -5530,7 +5530,7 @@ impl JobsStore {
         }
         let credentials: Option<(String, Option<String>)> = connection
             .query_row(
-                "select attempt_token, execution_claim_capability from jobs
+                "select attempt_token, execution_claim_capability from jobs \
                  where id = ?1 and attempt_id = ?2 and worker_id = ?3 and attempt_token is not null",
                 params![job_id, attempt_id, worker_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -6938,10 +6938,10 @@ impl JobsStore {
             return Ok(current);
         }
         transaction.execute(
-            "update jobs set status = 'failed', stage = 'failed', message = ?1, error = ?1,
-                    result_json = '{}', execution_receipt_json = null, updated_at = ?2,
-                    progress_side_effects_pending = 0, progress_side_effects_retry_count = 0,
-                    progress_side_effects_retry_at = 0, completion_event_pending = 1
+            "update jobs set status = 'failed', stage = 'failed', message = ?1, error = ?1, \
+                    result_json = '{}', execution_receipt_json = null, updated_at = ?2, \
+                    progress_side_effects_pending = 0, progress_side_effects_retry_count = 0, \
+                    progress_side_effects_retry_at = 0, completion_event_pending = 1 \
               where id = ?3",
             params![detail, utc_now(), expected.id],
         )?;
