@@ -369,11 +369,9 @@ fn verify_h3_carry_locations(
 ) -> Result<(), AttemptStagingError> {
     let resolve = |path| {
         confine_h3_continuity_file(root, path).map_err(|error| match error.kind() {
-            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput => {
-                AttemptStagingError::InvalidH3Carry(
-                    "Saved linked H3 state has an unsafe path.".to_owned(),
-                )
-            }
+            io::ErrorKind::InvalidInput => AttemptStagingError::InvalidH3Carry(
+                "Saved linked H3 state has an unsafe path.".to_owned(),
+            ),
             _ => AttemptStagingError::Io(error),
         })
     };
@@ -427,7 +425,12 @@ pub fn preflight_h3_carry_staging(
             let target = fact["mediaPath"].as_str().expect("staging validated");
             let (staged, target) =
                 resolve_promotion_paths(root, job_id, attempt_id, staged, target)?;
-            if !staged.try_exists()? || target.try_exists()? {
+            let media_is_staged = match fs::metadata(&staged) {
+                Ok(meta) => meta.is_file(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+            if !media_is_staged || target.try_exists()? {
                 return Err(AttemptStagingError::InvalidH3Carry(
                     "The linked H3 video could not be published from this attempt.".to_owned(),
                 ));
