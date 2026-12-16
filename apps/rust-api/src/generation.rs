@@ -29,7 +29,7 @@ pub(crate) async fn create_generation_job_with_binding(
         on_bound,
     } = admission;
     if sceneworks_core::request_validation::kind_for_job(&job_type) == Some("video") {
-        bind_h3_continuity_source(&state, project_id.as_deref(), &mut payload).await?;
+        bind_h3_continuity_source(&state, project_id.as_deref(), &mut payload, None).await?;
     }
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
@@ -910,6 +910,7 @@ pub(crate) async fn bind_h3_continuity_source(
     state: &AppState,
     project_id: Option<&str>,
     payload: &mut JsonObject,
+    replay_payload: Option<&JsonObject>,
 ) -> Result<(), ApiError> {
     use sceneworks_core::options::h3_continuity::{
         h3_continuity_authored, h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
@@ -942,8 +943,27 @@ pub(crate) async fn bind_h3_continuity_source(
             "Choose a source take with saved linked H3 state or use ordinary Extend.",
         )
     })?;
+    // Only the original stored request may supply a replay commitment. A new linked
+    // request (including a duplicate of an ordinary Extend) makes its first commitment.
+    let expected_source = replay_payload
+        .filter(|old| h3_continuity_authored(old) && old.get("mode").and_then(Value::as_str) == Some("extend_clip"))
+        .map(|old| {
+            old.get(H3_CONTINUITY_SOURCE_KEY)
+                .and_then(|value| serde_json::from_value::<H3ContinuitySource>(value.clone()).ok())
+                .ok_or_else(|| ApiError::bad_request(
+                    "This linked recipe has no verified parent identity. Submit a new continuation from the chosen take or use ordinary Extend.",
+                ))
+        })
+        .transpose()?;
     let source = project_call(state.clone(), move |store| {
         let (file, attachment, asset) = store.open_h3_continuity_with_asset(&project_id, &asset_id)?;
+        if expected_source.as_ref().is_some_and(|expected| {
+            !expected.matches_parent(&project_id, &asset_id, &attachment.digest)
+        }) {
+            return Err(ProjectStoreError::BadRequest(
+                "The linked H3 parent changed since this job was submitted. Select the original take or submit a new continuation from the current take.".to_owned(),
+            ));
+        }
         if asset.pointer("/recipe/model").and_then(Value::as_str) != Some(request.model.as_str())
             || asset.pointer("/file/width").and_then(Value::as_u64) != Some(u64::from(request.width))
             || asset.pointer("/file/height").and_then(Value::as_u64) != Some(u64::from(request.height))
@@ -957,6 +977,9 @@ pub(crate) async fn bind_h3_continuity_source(
         overlap.validate_source(tail_frames, window_frames, attachment.has_audio)
             .map_err(ProjectStoreError::BadRequest)?;
         Ok(H3ContinuitySource {
+            project_id,
+            asset_id,
+            digest: attachment.digest,
             tail_frames,
             window_frames,
             has_audio: attachment.has_audio,

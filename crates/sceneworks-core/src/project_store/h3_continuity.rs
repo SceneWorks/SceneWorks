@@ -207,6 +207,105 @@ impl ProjectStore {
     }
 }
 
+fn linked_take_media(fact: &Value, set_id: &str) -> ProjectStoreResult<String> {
+    let invalid = || ProjectStoreError::BadRequest("Invalid linked H3 output path".to_owned());
+    let media = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let [assets, videos, directory, file] = media.split('/').collect::<Vec<_>>()[..] else {
+        return Err(invalid());
+    };
+    if assets != "assets"
+        || videos != "videos"
+        || directory != set_id
+        || !is_safe_id(set_id)
+        || !file.ends_with(".mp4")
+        || crate::safe_path::portable_relative_path_parts(media).is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(media.to_owned())
+}
+
+impl ProjectStore {
+    /// Reclaim an accepted attempt's files when its mandatory carry cannot be recovered. The
+    /// winner's generation-set path and asset ID own this footprint, even before indexing.
+    pub fn discard_unpublished_h3_take(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        attempt_id: &str,
+        set_id: &str,
+        fact: &Value,
+    ) -> ProjectStoreResult<()> {
+        use crate::attempt_staging::{
+            cleanup_attempt_staging, staged_relative_path, AttemptStagingError,
+        };
+        let (root, _guard) = self.lock_project(project_id)?;
+        let media = linked_take_media(fact, set_id)?;
+        let asset_id = fact.get("assetId").and_then(Value::as_str).ok_or_else(|| {
+            ProjectStoreError::BadRequest("Linked H3 output has no asset ID".to_owned())
+        })?;
+        let state = h3_continuity_file_rel(asset_id)?;
+        let sidecar = self.get_asset(project_id, asset_id);
+        match sidecar {
+            Ok(asset)
+                if asset.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
+                    && asset.get("generationSetId").and_then(Value::as_str) == Some(set_id) =>
+            {
+                self.purge_asset(project_id, asset_id, true)?;
+            }
+            Ok(_) => {
+                return Err(ProjectStoreError::Conflict(
+                    "Linked H3 asset belongs to another job".to_owned(),
+                ))
+            }
+            Err(ProjectStoreError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let poster = Path::new(&media)
+            .with_extension("poster.jpg")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for relative in [media, poster, state] {
+            let staged = staged_relative_path(job_id, attempt_id, &relative)
+                .map_err(|error| ProjectStoreError::BadRequest(error.to_string()))?;
+            // If the staged file remains, the corresponding destination may belong to an
+            // unrelated older asset. In particular, leave pre-existing carry conflicts alone.
+            match confine_h3_continuity_file(&root, &staged) {
+                Ok(path) if path.is_file() => continue,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    tracing::warn!(
+                        job_id,
+                        "Refused to remove output from an aliased H3 staging path"
+                    );
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            match confine_h3_continuity_file(&root, &relative) {
+                Ok(path) if path.is_file() => fs::remove_file(path)?,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    tracing::warn!(job_id, "Refused to remove an aliased H3 output");
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        match cleanup_attempt_staging(&root, job_id, attempt_id) {
+            Ok(_) => Ok(()),
+            Err(AttemptStagingError::InvalidPath(error)) => {
+                tracing::warn!(job_id, %error, "Refused to remove an aliased H3 attempt directory");
+                Ok(())
+            }
+            Err(AttemptStagingError::Io(error)) => Err(error.into()),
+            Err(error) => Err(ProjectStoreError::BadRequest(error.to_string())),
+        }
+    }
+}
+
 /// Bind the attachment to the durable request before JobsStore accepts terminal ownership.
 /// File publication happens later, through the normal attempt recovery path.
 pub(crate) fn validate_h3_continuity_result(
@@ -240,6 +339,11 @@ pub(crate) fn validate_h3_continuity_result(
     let [fact] = writes else {
         return Err(missing());
     };
+    let set_id = result
+        .and_then(|result| result.get("generationSetId"))
+        .and_then(Value::as_str)
+        .ok_or_else(&missing)?;
+    linked_take_media(fact, set_id).map_err(|error| error.to_string())?;
     let asset_id = fact
         .get("assetId")
         .and_then(Value::as_str)
@@ -273,6 +377,7 @@ pub(crate) fn validate_h3_continuity_result(
         || attachment.tail_frames != options.capture_tail_frames as usize
         || fact.get("model").and_then(Value::as_str) != Some(request.model.as_str())
         || fact.get("encodedFrameCount").and_then(Value::as_u64) != Some(u64::from(frames))
+        || !attachment.has_audio
         || fact.get("hasAudio").and_then(Value::as_bool) != Some(attachment.has_audio)
         || fact.get(H3_CONTINUITY_SETTINGS_KEY) != Some(&expected_settings)
         || !matches_parent
@@ -290,7 +395,7 @@ mod tests {
     use crate::attempt_staging::{
         promote_asset_write_staged_files, staged_relative_path, validate_asset_writes_staging,
     };
-    use sceneworks_gen_core::{
+    use gen_core::{
         h3_continuity::{
             H3CarryBuffers, H3CarryGeometry, H3CarryMetadata, H3CarrySampling, H3CarryState,
         },
