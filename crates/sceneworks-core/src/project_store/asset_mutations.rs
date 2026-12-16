@@ -684,6 +684,14 @@ impl ProjectStore {
                 "Asset preview",
             )?)
         };
+        let h3_continuity_path = if asset.get(H3_CONTINUITY_ATTACHMENT_KEY).is_some() {
+            Some(confine_h3_continuity_file(
+                project_path,
+                &h3_continuity_file_rel(asset_id)?,
+            )?)
+        } else {
+            None
+        };
         let original = if asset
             .pointer("/file/hasOriginalUpload")
             .and_then(Value::as_bool)
@@ -710,6 +718,7 @@ impl ProjectStore {
             media_rel,
             media_path,
             preview_path,
+            h3_continuity_path,
             original,
             asset_trash_dir,
         }))
@@ -928,6 +937,7 @@ struct PurgeTarget {
     media_rel: String,
     media_path: Option<PathBuf>,
     preview_path: Option<PathBuf>,
+    h3_continuity_path: Option<PathBuf>,
     original: Option<PathBuf>,
     /// The asset's own `trash/<id>/` directory, when it was discarded into one.
     asset_trash_dir: Option<PathBuf>,
@@ -961,9 +971,13 @@ impl PurgeTarget {
         {
             targets.push(preview_path.clone());
         }
-        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
-            targets.push(path.clone());
-        }
+        targets.extend(
+            [&self.h3_continuity_path, &self.original]
+                .into_iter()
+                .flatten()
+                .filter(|path| path.is_file())
+                .cloned(),
+        );
         targets
     }
 
@@ -985,7 +999,11 @@ impl PurgeTarget {
         {
             fs::remove_file(preview_path)?;
         }
-        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
+        for path in [&self.h3_continuity_path, &self.original]
+            .into_iter()
+            .flatten()
+            .filter(|path| path.is_file())
+        {
             fs::remove_file(path)?;
         }
         remove_asset_sidecar(&self.sidecar_path)?;

@@ -1037,6 +1037,20 @@ pub(crate) async fn exact_replay_job(
             json!({"reason":"options_not_allowed","field":"payload"}),
         ));
     }
+    let replay_source = store_call(state.clone(), {
+        let job_id = job_id.clone();
+        move |store, _| store.get_job(&job_id)
+    })
+    .await?;
+    if sceneworks_core::request_validation::kind_for_job(&replay_source.job_type) == Some("video") {
+        let mut replay_payload = replay_source.payload;
+        crate::generation::bind_h3_continuity_source(
+            &state,
+            replay_source.project_id.as_deref(),
+            &mut replay_payload,
+        )
+        .await?;
+    }
     let replay_job_id = job_id.clone();
     let job = store_call(state.clone(), move |store, timeout| {
         store.create_exact_replay_job(&job_id, timeout)
@@ -2201,6 +2215,8 @@ async fn validate_and_canonicalize_merged_generation_payload(
             payload_changes,
         )
         .map_err(ApiError::bad_request)?;
+        crate::generation::bind_h3_continuity_source(state, project_id.as_deref(), &mut merged)
+            .await?;
     }
     if matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
         if let Some(advanced) = merged.get("advanced").and_then(Value::as_object) {

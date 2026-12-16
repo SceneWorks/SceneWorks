@@ -1,0 +1,466 @@
+//! Private, immutable H3 carry attached to a project video. Each state contains the inherited
+//! scene latent, so deleting an ancestor never removes data used by a surviving take.
+
+use super::*;
+
+pub const H3_CONTINUITY_ATTACHMENT_KEY: &str = "h3Continuity";
+pub const H3_CONTINUITY_SETTINGS_KEY: &str = "h3ContinuitySettings";
+const H3_CONTINUITY_DIR: &str = "assets/videos/continuity";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct H3ContinuityAttachment {
+    pub version: u32,
+    pub digest: String,
+    pub scene_origin_asset_id: String,
+    pub parent_asset_id: Option<String>,
+    pub tail_frames: usize,
+    pub head_frames: Option<usize>,
+    pub window_frames: usize,
+    pub has_audio: bool,
+    pub join: Option<H3ContinuityJoin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct H3ContinuityJoin {
+    pub start_frame: u64,
+    pub video_join_frame: u64,
+    pub audio_join_frame: u64,
+    pub drop_previous_frames: usize,
+    pub drop_incoming_frames: usize,
+    pub net_added_frames: usize,
+    pub previous_audio_samples: Option<[u64; 2]>,
+    pub incoming_audio_samples: Option<[u64; 2]>,
+}
+
+pub fn h3_continuity_file_rel(asset_id: &str) -> ProjectStoreResult<String> {
+    if !is_safe_id(asset_id) {
+        return Err(ProjectStoreError::BadRequest(
+            "Invalid video asset id".to_owned(),
+        ));
+    }
+    Ok(format!("{H3_CONTINUITY_DIR}/{asset_id}.h3carry"))
+}
+
+pub(crate) fn is_h3_continuity_path(relative: &str) -> bool {
+    let mut parts = relative
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."));
+    ["assets", "videos", "continuity"].iter().all(|part| {
+        parts.next().is_some_and(|value| {
+            value
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(part)
+        })
+    })
+}
+
+/// Resolve this private directory without permitting links to another project footprint.
+pub(crate) fn confine_h3_continuity_file(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
+    super::confined_deletion_target(root, relative, "Linked H3 state").map_err(
+        |error| match error {
+            ProjectStoreError::Io(error) => error,
+            other => std::io::Error::new(std::io::ErrorKind::PermissionDenied, other),
+        },
+    )
+}
+
+impl H3ContinuityAttachment {
+    pub(crate) fn parse(value: &Value, asset_id: &str) -> ProjectStoreResult<Self> {
+        let invalid =
+            || ProjectStoreError::BadRequest("Invalid linked H3 state metadata".to_owned());
+        let attachment: Self = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+        let valid_span = |frames: usize| {
+            frames <= attachment.window_frames
+                && (frames == 1 || (frames >= 5 && (frames - 5).is_multiple_of(17)))
+        };
+        if attachment.version != 1
+            || attachment.digest.len() != 64
+            || !attachment
+                .digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || !is_safe_id(&attachment.scene_origin_asset_id)
+            || !u32::try_from(attachment.window_frames)
+                .ok()
+                .is_some_and(|frames| {
+                    crate::video_request::MINIMAX_H3_LEGAL_FRAME_COUNTS.contains(&frames)
+                })
+            || !valid_span(attachment.tail_frames)
+            || !attachment.head_frames.is_none_or(valid_span)
+            || match &attachment.parent_asset_id {
+                Some(parent) => {
+                    !is_safe_id(parent)
+                        || parent == asset_id
+                        || attachment.scene_origin_asset_id == asset_id
+                        || attachment.join.is_none()
+                }
+                None => attachment.scene_origin_asset_id != asset_id || attachment.join.is_some(),
+            }
+        {
+            return Err(invalid());
+        }
+        if let Some(join) = &attachment.join {
+            let overlap = join
+                .drop_incoming_frames
+                .checked_add(join.drop_previous_frames);
+            if join
+                .start_frame
+                .checked_add(join.drop_incoming_frames as u64)
+                != Some(join.video_join_frame)
+                || overlap.and_then(|frames| attachment.window_frames.checked_sub(frames))
+                    != Some(join.net_added_frames)
+                || join.net_added_frames == 0
+                || join.previous_audio_samples.is_some() != attachment.has_audio
+                || join.incoming_audio_samples.is_some() != attachment.has_audio
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(attachment)
+    }
+}
+
+impl ProjectStore {
+    /// Open state through a live project-owned video asset. Never accept a path from a caller or
+    /// a sidecar. The file handle remains owned by the reader after releasing the project lock.
+    /// The native reader verifies the state checksum and its digest before using any latent rows.
+    pub fn open_h3_continuity(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(fs::File, H3ContinuityAttachment)> {
+        let (file, attachment, _) = self.open_h3_continuity_with_asset(project_id, asset_id)?;
+        Ok((file, attachment))
+    }
+
+    pub fn open_h3_continuity_with_asset(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(fs::File, H3ContinuityAttachment, Value)> {
+        let unavailable = || {
+            ProjectStoreError::NotFound(
+            "Linked H3 state is unavailable in this project. Restore the source take or render it with linked continuity enabled. You can also use ordinary Extend."
+                .to_owned(),
+        )
+        };
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let relative = h3_continuity_file_rel(asset_id)?;
+        let sidecar =
+            self.find_asset_sidecar(&project_path, asset_id)
+                .map_err(|error| match error {
+                    ProjectStoreError::NotFound(_) => unavailable(),
+                    other => other,
+                })?;
+        let sidecar_relative = relative_string(&project_path, &sidecar)?;
+        let sidecar =
+            super::confined_deletion_target(&project_path, &sidecar_relative, "Video sidecar")
+                .map_err(|_| unavailable())?;
+        let asset = read_json(&sidecar)?;
+        if asset.get("id").and_then(Value::as_str) != Some(asset_id)
+            || asset.get("projectId").and_then(Value::as_str) != Some(project_id)
+            || asset.get("type").and_then(Value::as_str) != Some("video")
+            || asset.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(unavailable());
+        }
+        let attachment = H3ContinuityAttachment::parse(
+            asset.get(H3_CONTINUITY_ATTACHMENT_KEY).ok_or_else(&unavailable)?,
+            asset_id,
+        ).map_err(|_| ProjectStoreError::BadRequest(
+            "Linked H3 state has incompatible metadata. Render the source again or use ordinary Extend.".to_owned(),
+        ))?;
+        let path =
+            confine_h3_continuity_file(&project_path, &relative).map_err(|_| unavailable())?;
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            return Err(unavailable());
+        }
+        let file = fs::File::open(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => unavailable(),
+            _ => ProjectStoreError::Io(error),
+        })?;
+        Ok((file, attachment, asset))
+    }
+}
+
+/// Bind the attachment to the durable request before JobsStore accepts terminal ownership.
+/// File publication happens later, through the normal attempt recovery path.
+pub(crate) fn validate_h3_continuity_result(
+    job: &crate::contracts::JobSnapshot,
+    status: &crate::contracts::JobStatus,
+    result: Option<&crate::contracts::JsonObject>,
+) -> Result<(), String> {
+    use crate::contracts::JobStatus;
+    use crate::video_request::VideoRequest;
+    use sceneworks_options::h3_continuity::{h3_continuity_authored, h3_continuity_options};
+
+    let writes = result
+        .and_then(|result| result.get("assetWrites"))
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let is_video = crate::request_validation::kind_for_job(&job.job_type) == Some("video");
+    let capturing =
+        is_video && h3_continuity_authored(&job.payload) && status == &JobStatus::Completed;
+    if !capturing {
+        if writes
+            .iter()
+            .any(|fact| fact.get(H3_CONTINUITY_ATTACHMENT_KEY).is_some())
+        {
+            return Err(
+                "Linked H3 state requires a successful video job that requested capture".to_owned(),
+            );
+        }
+        return Ok(());
+    }
+    let missing = || "Linked H3 render did not report its requested continuation state".to_owned();
+    let [fact] = writes else {
+        return Err(missing());
+    };
+    let asset_id = fact
+        .get("assetId")
+        .and_then(Value::as_str)
+        .ok_or_else(&missing)?;
+    let attachment = H3ContinuityAttachment::parse(
+        fact.get(H3_CONTINUITY_ATTACHMENT_KEY)
+            .ok_or_else(&missing)?,
+        asset_id,
+    )
+    .map_err(|error| error.to_string())?;
+    let request = VideoRequest::from_payload(&job.payload);
+    let frames = request.frame_count();
+    let options = h3_continuity_options(&job.payload, &request.model, &request.mode, Some(frames))?
+        .ok_or_else(&missing)?;
+    let expected_settings = serde_json::to_value(options).map_err(|error| error.to_string())?;
+    let matches_parent = match (options.overlap, &attachment.join) {
+        (Some(overlap), Some(join)) => {
+            request.source_clip_asset_id == attachment.parent_asset_id
+                && join.drop_previous_frames == overlap.regenerate_frames as usize
+                && join.drop_incoming_frames == overlap.retained_frames() as usize
+                && join
+                    .start_frame
+                    .checked_add(u64::from(overlap.audio_hold_frames))
+                    == Some(join.audio_join_frame)
+        }
+        (None, None) => attachment.parent_asset_id.is_none(),
+        _ => false,
+    };
+    if job.project_id.is_none()
+        || attachment.window_frames != frames as usize
+        || attachment.tail_frames != options.capture_tail_frames as usize
+        || fact.get("model").and_then(Value::as_str) != Some(request.model.as_str())
+        || fact.get("encodedFrameCount").and_then(Value::as_u64) != Some(u64::from(frames))
+        || fact.get("hasAudio").and_then(Value::as_bool) != Some(attachment.has_audio)
+        || fact.get(H3_CONTINUITY_SETTINGS_KEY) != Some(&expected_settings)
+        || !matches_parent
+    {
+        return Err(
+            "Published linked H3 state does not match the admitted video request".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attempt_staging::{
+        promote_asset_write_staged_files, staged_relative_path, validate_asset_writes_staging,
+    };
+    use sceneworks_gen_core::{
+        h3_continuity::{
+            H3CarryBuffers, H3CarryGeometry, H3CarryMetadata, H3CarrySampling, H3CarryState,
+        },
+        H3Checkpoint,
+    };
+
+    fn state(parent: Option<[u8; 32]>, start_frame: u64) -> H3CarryState {
+        H3CarryState::new(
+            H3CarryMetadata {
+                geometry: H3CarryGeometry {
+                    width: 32,
+                    height: 32,
+                    frames: 124,
+                    video_rows_per_latent: 1,
+                    video_features: 1,
+                    audio_channels: 0,
+                    audio_features: 0,
+                },
+                checkpoint: H3Checkpoint::Base,
+                weights: [1; 32],
+                start_frame,
+                tail_frames: 22,
+                head_frames: None,
+                parent,
+                end_anchor: None,
+                invocation: [2; 32],
+                sampling: H3CarrySampling {
+                    seed: 123,
+                    steps: 1,
+                    guidance: 1.0,
+                    shift: 1.0,
+                },
+            },
+            H3CarryBuffers {
+                origin: std::sync::Arc::new(vec![0.5]),
+                video_tail: vec![0.25; 7],
+                audio_tail: None,
+                video_head: None,
+                audio_head: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn staged_take(project: &Path, id: &str, parent: Option<&str>, state: &H3CarryState) -> Value {
+        let media = format!("assets/videos/output/{id}.mp4");
+        let companion = h3_continuity_file_rel(id).unwrap();
+        let stage = |target: &str| staged_relative_path("job", "attempt", target).unwrap();
+        let staged_media = project.join(stage(&media));
+        let staged_state = project.join(stage(&companion));
+        fs::create_dir_all(staged_media.parent().unwrap()).unwrap();
+        fs::create_dir_all(staged_state.parent().unwrap()).unwrap();
+        fs::write(staged_media, b"fixture media").unwrap();
+        state
+            .write_to(fs::File::create(staged_state).unwrap())
+            .unwrap();
+        let settings = match parent {
+            Some(_) => {
+                json!({"captureTailFrames": 22, "overlapFrames": 22, "regenerateFrames":17, "audioHoldFrames":0})
+            }
+            None => json!({"captureTailFrames":22}),
+        };
+        json!({
+            "assetId": id, "type": "video", "mimeType": "video/mp4", "model": "minimax_h3",
+            "mediaPath": media, "stagedMediaPath": stage(&media),
+            "stagedCompanions": [{"stagedPath": stage(&companion), "targetPath": companion}],
+            "sourceClipAssetId": parent,
+            "h3ContinuitySettings": settings,
+            "h3Continuity": H3ContinuityAttachment {
+                version: 1,
+                digest: crate::hashing::hex(&state.digest()),
+                scene_origin_asset_id: parent.unwrap_or(id).to_owned(),
+                parent_asset_id: parent.map(str::to_owned),
+                tail_frames: 22,
+                window_frames: 124,
+                head_frames: None,
+                has_audio: false,
+                join: parent.map(|_| H3ContinuityJoin {
+                    start_frame: 102,
+                    video_join_frame: 107,
+                    audio_join_frame: 102,
+                    drop_previous_frames: 17,
+                    drop_incoming_frames: 5,
+                    net_added_frames: 102,
+                    previous_audio_samples: None,
+                    incoming_audio_samples: None,
+                }),
+            },
+        })
+    }
+
+    #[test]
+    fn linked_h3_publication_recovers_and_purge_keeps_descendant_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let store = ProjectStore::new(&data, "test");
+        let project = store.create_project("Linked renders").unwrap();
+        let foreign = store.create_project("Other project").unwrap();
+        let root = Path::new(&project.path);
+        let origin = state(None, 0);
+        let child = state(Some(origin.digest()), 102);
+        for (id, parent, native) in [("origin", None, &origin), ("child", Some("origin"), &child)] {
+            let fact = staged_take(root, id, parent, native);
+            let mut promoted = fact.clone();
+            promote_asset_write_staged_files(root, "job", Some("attempt"), &mut promoted).unwrap();
+            // Recovery receives the original terminal report after files have already moved.
+            let mut recovered = fact;
+            promote_asset_write_staged_files(root, "job", Some("attempt"), &mut recovered).unwrap();
+            assert_eq!(promoted, recovered);
+            let asset = store
+                .persist_generated_asset(&project.id, "job", "set", &recovered)
+                .unwrap();
+            assert_eq!(
+                asset["recipe"]["normalizedSettings"]["h3Continuity"],
+                recovered["h3ContinuitySettings"]
+            );
+            assert!(asset.get("stagedCompanions").is_none());
+        }
+        drop(store);
+        let store = ProjectStore::new(&data, "test");
+        let (file, attachment) = store.open_h3_continuity(&project.id, "child").unwrap();
+        assert_eq!(
+            H3CarryState::read_from(file).unwrap().digest(),
+            child.digest()
+        );
+        assert_eq!(attachment.scene_origin_asset_id, "origin");
+        assert!(store.open_h3_continuity(&foreign.id, "child").is_err());
+        assert!(store.open_h3_continuity(&project.id, "../child").is_err());
+        let source_rel = h3_continuity_file_rel("origin").unwrap();
+        assert!(store.project_file(&project.id, &source_rel).is_err());
+        store.delete_asset(&project.id, "origin").unwrap();
+        assert!(
+            root.join(&source_rel).is_file(),
+            "discard keeps restorable state"
+        );
+        assert!(store.open_h3_continuity(&project.id, "origin").is_err());
+        store
+            .update_asset_status(
+                &project.id,
+                "origin",
+                AssetStatusPatch {
+                    trashed: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(store.open_h3_continuity(&project.id, "origin").is_ok());
+        store.purge_asset(&project.id, "origin", true).unwrap();
+        assert!(!root.join(source_rel).exists());
+        assert!(store.open_h3_continuity(&project.id, "child").is_ok());
+
+        fs::remove_file(root.join(h3_continuity_file_rel("child").unwrap())).unwrap();
+        let error = store.open_h3_continuity(&project.id, "child").unwrap_err();
+        assert!(error.to_string().contains("ordinary Extend"));
+    }
+
+    #[test]
+    fn linked_h3_companion_refuses_wrong_asset_and_corruption_before_promotion() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let fact = staged_take(root, "origin", None, &state(None, 0));
+        let mut wrong_owner = fact.clone();
+        wrong_owner["assetId"] = json!("unrelated");
+        wrong_owner["h3Continuity"]["sceneOriginAssetId"] = json!("unrelated");
+        assert!(validate_asset_writes_staging(&[wrong_owner], "job", Some("attempt")).is_err());
+        assert!(
+            validate_asset_writes_staging(&[fact.clone()], "job", Some("other_attempt")).is_err()
+        );
+
+        let path = root.join(fact["stagedCompanions"][0]["stagedPath"].as_str().unwrap());
+        let mut corrupt = fs::read(&path).unwrap();
+        corrupt[20] ^= 1;
+        fs::write(&path, corrupt).unwrap();
+        let mut rejected = fact.clone();
+        assert!(
+            promote_asset_write_staged_files(root, "job", Some("attempt"), &mut rejected).is_err()
+        );
+        assert!(!root.join(fact["mediaPath"].as_str().unwrap()).exists());
+        assert!(!root
+            .join(h3_continuity_file_rel("origin").unwrap())
+            .exists());
+
+        #[cfg(unix)]
+        {
+            let linked = path.with_extension("other");
+            fs::rename(&path, &linked).unwrap();
+            std::os::unix::fs::symlink(&linked, &path).unwrap();
+            assert!(
+                promote_asset_write_staged_files(root, "job", Some("attempt"), &mut rejected)
+                    .is_err()
+            );
+            assert!(!root.join(fact["mediaPath"].as_str().unwrap()).exists());
+        }
+    }
+}

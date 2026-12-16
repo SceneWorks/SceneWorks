@@ -53,6 +53,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     for map in [&mut job.payload, &mut job.result] {
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
+        map.remove(sceneworks_core::options::h3_continuity::H3_CONTINUITY_SOURCE_KEY);
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
         for value in map.values_mut() {
             redact_private_binding_markers(value);

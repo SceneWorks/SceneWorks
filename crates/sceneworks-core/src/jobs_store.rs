@@ -6380,6 +6380,12 @@ impl JobsStore {
                 }
             }
         }
+        crate::project_store::validate_h3_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         if current.job_type == JobType::ImageAiAnalysis
             && update.status == JobStatus::Completed
             && update.result.is_none()

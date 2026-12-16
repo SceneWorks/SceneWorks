@@ -28,6 +28,9 @@ pub(crate) async fn create_generation_job_with_binding(
         from_image_editor,
         on_bound,
     } = admission;
+    if sceneworks_core::request_validation::kind_for_job(&job_type) == Some("video") {
+        bind_h3_continuity_source(&state, project_id.as_deref(), &mut payload).await?;
+    }
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
     // admitted, in the SAME transaction that enqueues it, so a later re-import or rescan cannot
@@ -898,6 +901,73 @@ fn validate_vector_provider_request(
 ) -> Result<(), ApiError> {
     sceneworks_core::request_validation::shape::validate_vector_provider_request(payload, model)
         .map_err(ApiError::from)
+}
+
+/// Resolve an opaque video asset against the job's project before queueing and provide the
+/// scheduler with the actual size of the saved context. Workers re-open and verify the native
+/// state when they use it, including if it has changed or disappeared while queued.
+pub(crate) async fn bind_h3_continuity_source(
+    state: &AppState,
+    project_id: Option<&str>,
+    payload: &mut JsonObject,
+) -> Result<(), ApiError> {
+    use sceneworks_core::options::h3_continuity::{
+        h3_continuity_authored, h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
+    };
+    use sceneworks_core::video_request::VideoRequest;
+
+    if payload.remove(H3_CONTINUITY_SOURCE_KEY).is_some() {
+        // The retry/duplicate store shallow-merges this payload onto the original.
+        payload.insert(H3_CONTINUITY_SOURCE_KEY.to_owned(), Value::Null);
+    }
+    if !h3_continuity_authored(payload) {
+        return Ok(());
+    }
+    let request = VideoRequest::from_payload(payload);
+    let options = h3_continuity_options(
+        payload,
+        &request.model,
+        &request.mode,
+        Some(request.frame_count()),
+    )
+    .map_err(ApiError::bad_request)?;
+    let Some(overlap) = options.and_then(|options| options.overlap) else {
+        return Ok(());
+    };
+    let project_id = project_id
+        .ok_or_else(|| ApiError::bad_request("Linked H3 continuity requires a project"))?
+        .to_owned();
+    let asset_id = request.source_clip_asset_id.ok_or_else(|| {
+        ApiError::bad_request(
+            "Choose a source take with saved linked H3 state or use ordinary Extend.",
+        )
+    })?;
+    let source = project_call(state.clone(), move |store| {
+        let (file, attachment, asset) = store.open_h3_continuity_with_asset(&project_id, &asset_id)?;
+        if asset.pointer("/recipe/model").and_then(Value::as_str) != Some(request.model.as_str())
+            || asset.pointer("/file/width").and_then(Value::as_u64) != Some(u64::from(request.width))
+            || asset.pointer("/file/height").and_then(Value::as_u64) != Some(u64::from(request.height))
+        {
+            return Err(ProjectStoreError::BadRequest(
+                "Linked H3 continuation requires the source take's model and exact frame size. Match those settings or use ordinary Extend.".to_owned(),
+            ));
+        }
+        let tail_frames = attachment.tail_frames as u32;
+        let window_frames = attachment.window_frames as u32;
+        overlap.validate_source(tail_frames, window_frames, attachment.has_audio)
+            .map_err(ProjectStoreError::BadRequest)?;
+        Ok(H3ContinuitySource {
+            tail_frames,
+            window_frames,
+            has_audio: attachment.has_audio,
+            state_bytes: file.metadata()?.len(),
+        })
+    }).await?;
+    payload.insert(
+        H3_CONTINUITY_SOURCE_KEY.to_owned(),
+        serde_json::to_value(source).map_err(|error| ApiError::internal(error.to_string()))?,
+    );
+    Ok(())
 }
 
 /// SW-6060: a MiniMax-H3 continuation whose source clip's recorded size does not match the render
