@@ -303,7 +303,8 @@ fn both_contracts_take_precedence_over_an_old_preset_about_pose() {
 #[test]
 fn the_describing_prompt_keeps_pose_out_of_description_and_labels_off_animals() {
     let instruction = default_describe_instruction(DescribeModel::VisionCaptioner);
-    assert!(instruction.contains("keep body mechanics in pose"));
+    assert!(instruction.contains("Keep body mechanics in pose and out of description"));
+    assert!(instruction.contains("pose: body mechanics only"));
     assert!(instruction.contains("Animals use plain nouns without labels"));
     assert!(instruction.contains("hands, forearms, elbows, knees"));
     assert!(instruction
