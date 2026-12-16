@@ -1998,7 +1998,7 @@ pub(super) async fn generate_minimax_h3_using(
     // 209-frame reference.
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
     let mut carry =
-        super::h3_continuity::PreparedH3Take::resolve(settings, request, project_path, frames)
+        super::h3_continuity::PreparedH3Take::resolve(settings, job, request, project_path, frames)
             .await?;
     let conditioning =
         resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)
@@ -2271,7 +2271,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
     let veda = requested_h3_veda(semantics, steps)?;
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
     let mut carry =
-        super::h3_continuity::PreparedH3Take::resolve(settings, request, project_path, frames)
+        super::h3_continuity::PreparedH3Take::resolve(settings, job, request, project_path, frames)
             .await?;
     let conditioning =
         resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)

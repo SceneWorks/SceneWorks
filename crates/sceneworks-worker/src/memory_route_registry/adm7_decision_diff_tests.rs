@@ -3735,6 +3735,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                         let request = VideoAdmissionInputs {
                             planned: None,
                             native_quant_request: Some(native_req),
+                            continuity_bytes: 0,
                             model_id,
                             model_family: "minimax_h3",
                             route: "minimax_h3",
@@ -3986,6 +3987,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                     VideoAdmissionInputs {
                         planned: None,
                         native_quant_request: None,
+                        continuity_bytes: 0,
                         model_id,
                         model_family,
                         route: route_name,
