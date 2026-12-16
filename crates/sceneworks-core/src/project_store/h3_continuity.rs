@@ -576,9 +576,12 @@ mod tests {
         wrong_owner["assetId"] = json!("unrelated");
         wrong_owner["h3Continuity"]["sceneOriginAssetId"] = json!("unrelated");
         assert!(validate_asset_writes_staging(&[wrong_owner], "job", Some("attempt")).is_err());
-        assert!(
-            validate_asset_writes_staging(&[fact.clone()], "job", Some("other_attempt")).is_err()
-        );
+        assert!(validate_asset_writes_staging(
+            std::slice::from_ref(&fact),
+            "job",
+            Some("other_attempt")
+        )
+        .is_err());
 
         let path = root.join(fact["stagedCompanions"][0]["stagedPath"].as_str().unwrap());
         let mut corrupt = fs::read(&path).unwrap();
