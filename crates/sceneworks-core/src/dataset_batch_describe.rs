@@ -755,6 +755,38 @@ mod tests {
         }
     }
 
+    /// The batch default names the field every content category is written in (Gemma 4 left
+    /// clothing out when no field named it), and each `## <CATEGORY> FIELD` assignment is removed
+    /// with its content exclusion, so an excluded category is never requested.
+    #[test]
+    fn batch_field_assignments_follow_their_content_exclusions() {
+        use crate::options::prompt_content::{select_content_sections, PromptExclusion::*};
+        let instruction = default_describe_instruction(IMAGE_BATCH_DESCRIBE_ASSET, None);
+        assert!(instruction.contains("## FIELDS"));
+        assert!(instruction.contains(
+            "garments, footwear, accessories and worn or carried equipment in description"
+        ));
+        let assignments = [
+            (ClothingAndAccessories, "## CLOTHING FIELD"),
+            (Style, "## STYLE FIELD"),
+            (ColorMode, "## COLOR FIELD"),
+            (TextAndWatermarks, "## TEXT FIELD"),
+        ];
+        for (exclusion, heading) in assignments {
+            assert!(instruction.contains(heading), "{heading}");
+            let selected = select_content_sections(&instruction, &[exclusion]);
+            assert!(!selected.contains(heading), "{heading}");
+            for (_, other) in assignments.iter().filter(|(_, h)| *h != heading) {
+                assert!(selected.contains(other), "{heading} removed {other}");
+            }
+            assert!(selected.contains("## FIELDS") && selected.contains("## OUTPUT ORGANIZATION"));
+        }
+        let all =
+            select_content_sections(&instruction, &assignments.map(|(exclusion, _)| exclusion));
+        assert!(!all.contains("in description, right after"));
+        assert!(!all.contains("palette in style"));
+    }
+
     #[test]
     fn each_model_reads_its_own_default_section() {
         let asset = "[SYSTEM]\nvision rules\n[JOYCAPTION_SYSTEM]\njoy rules\n[OUTPUT]\n{}";
