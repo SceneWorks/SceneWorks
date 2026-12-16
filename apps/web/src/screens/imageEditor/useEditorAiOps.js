@@ -11,7 +11,7 @@ import { assetUrl } from "../../components/assetMedia.jsx";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { activeLayerOf, addLayer, createLayer, layerById } from "../../imageLayers.js";
 import { buildDlss5JobBody } from "./dlss5.js";
-import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
+import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { maskHasContent } from "./maskShared.js";
 
@@ -38,6 +38,7 @@ export function useEditorAiOps({
   requestedGpu,
   upscaleFactor,
   upscaleSoftness,
+  upscaleCreativity = 4,
   detailModel,
   detailStrength,
   detailCnScale,
@@ -195,6 +196,7 @@ export function useEditorAiOps({
     const valid = upscaleFactorsForEngine(upscaleEngine);
     const factor = valid.includes(upscaleFactor) ? upscaleFactor : valid[0];
     const softness = upscaleEngineHasSoftness(upscaleEngine) ? upscaleSoftness : undefined;
+    const creativity = upscaleEngineHasCreativity(upscaleEngine) ? upscaleCreativity : undefined;
     runAiOp({
       label: "upscale",
       // Upscale changes dimensions → document-level: flatten the stack, upscale once.
@@ -204,6 +206,7 @@ export function useEditorAiOps({
         engine: upscaleEngine,
         factor,
         ...(softness !== undefined ? { softness } : {}),
+        ...(creativity !== undefined ? { creativity } : {}),
       },
       buildBody: (scratch) =>
         buildUpscaleJobBody({
@@ -214,6 +217,7 @@ export function useEditorAiOps({
           engine: upscaleEngine,
           displayName: working?.source?.name,
           softness,
+          creativity,
         }),
     });
   }

@@ -32833,3 +32833,149 @@ fn write_upscaled_asset_embeds_pag_execution_report_in_png_workflow_chunk() {
         }))
     );
 }
+
+#[test]
+fn normalize_upscale_engine_preserves_kandinsky_imagesr_without_fallback() {
+    assert_eq!(
+        super::normalize_upscale_engine("kandinsky-imagesr"),
+        "kandinsky-imagesr"
+    );
+    assert_eq!(
+        super::normalize_upscale_engine(" KANDINSKY-IMAGESR "),
+        "kandinsky-imagesr"
+    );
+    assert_eq!(super::normalize_upscale_engine("seedvr2"), "seedvr2");
+    assert_eq!(
+        super::normalize_upscale_engine("real-esrgan"),
+        "real-esrgan"
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn kandinsky_imagesr_inline_variant_preserves_lineage_index_and_workflow_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let project_path = dir.path().join("project");
+    std::fs::create_dir_all(&project_path).unwrap();
+
+    let payload: JsonObject = serde_json::from_value(json!({
+        "model": "z_image_turbo",
+        "mode": "text_to_image",
+        "prompt": "sunlit workshop",
+        "width": 64,
+        "height": 64,
+        "upscale": {
+            "enabled": true,
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "creativity": 7
+        }
+    }))
+    .unwrap();
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, 2, Some(std::sync::Arc::new(payload)));
+    let base_fact = write_image_asset(
+        &plan,
+        0,
+        42,
+        req.width,
+        req.height,
+        stub_rgb8(req.width, req.height, 100),
+        STUB_ADAPTER,
+        stub_raw_settings(&req),
+        &project_path,
+    )
+    .unwrap();
+
+    let kandinsky_params = sceneworks_core::kandinsky_imagesr::KandinskyImageSrParams {
+        creativity: Some(7),
+        ..Default::default()
+    };
+    let model_index = gen_core_kandinsky_imagesr::ModelIndexConfig::from_json_str(
+        r#"{
+            "upscale_factors": [1, 2, 4],
+            "one_step_t_by_factor": {"1": 0.05, "2": 0.15, "4": 0.244},
+            "tile_size": 1024,
+            "overlap": 0.25,
+            "scale_factor": [1.0, 1.0, 1.0]
+        }"#,
+    )
+    .unwrap();
+    let transformer = gen_core_kandinsky_imagesr::TransformerConfig::from_json_str(
+        r#"{
+            "attention_type": "regular",
+            "axes_dims": [32, 48, 48],
+            "baked_latent_size": 128,
+            "baked_timesteps": [0.005, 0.01, 0.015, 0.02, 0.025, 0.035, 0.05, 0.07, 0.086, 0.1, 0.118, 0.134, 0.15, 0.17, 0.18, 0.1885, 0.207, 0.21, 0.2255, 0.244, 0.27, 0.278, 0.3, 0.312, 0.346, 0.38],
+            "ff_dim": 10240,
+            "in_visual_dim": 16,
+            "model_dim": 2560,
+            "num_visual_blocks": 50,
+            "out_visual_dim": 16,
+            "patch_size": [1, 2, 2],
+            "time_dim": 512,
+            "visual_cond": false,
+            "baked_visual_modulation": true
+        }"#,
+    )
+    .unwrap();
+    let treq = crate::kandinsky_imagesr::transform_request(
+        gen_core::Image {
+            width: 64,
+            height: 64,
+            pixels: vec![0u8; 64 * 64 * 3],
+        },
+        2,
+        &kandinsky_params,
+        gen_core::CancelFlag::new(),
+    );
+    let kandinsky_plan =
+        gen_core_kandinsky_imagesr::ImageSrPlan::from_request(&treq, &model_index, &transformer)
+            .unwrap();
+    let upscaled = image::RgbImage::from_pixel(128, 128, image::Rgb([40, 50, 60]));
+    let variant = super::write_upscaled_asset_staged(
+        &plan,
+        &base_fact,
+        &upscaled,
+        None,
+        "kandinsky-imagesr",
+        2,
+        0.0,
+        None,
+        Some((&kandinsky_plan, &kandinsky_params)),
+        &project_path,
+        None,
+    )
+    .unwrap();
+
+    // Distinct assetId, preserved base index, exact source/variant lineage.
+    let base_id = base_fact["assetId"].as_str().unwrap();
+    assert_ne!(variant["assetId"].as_str().unwrap(), base_id);
+    assert_eq!(variant["index"], base_fact["index"]);
+    assert_eq!(variant["sourceAssetId"], json!(base_id));
+    assert_eq!(variant["parents"], json!([base_id]));
+    assert_eq!(variant["extra"]["isUpscaled"], json!(true));
+    assert_eq!(variant["extra"]["upscaledFromAssetId"], json!(base_id));
+    assert_eq!(variant["extra"]["engine"], json!("kandinsky-imagesr"));
+    assert_eq!(variant["extra"]["factor"], json!(2));
+    assert_eq!(variant["extra"]["creativity"], json!(7));
+    assert_eq!(
+        variant["rawAdapterSettings"]["upscale"]["engine"],
+        json!("kandinsky-imagesr")
+    );
+    assert_eq!(
+        variant["rawAdapterSettings"]["upscale"]["creativity"],
+        json!(7)
+    );
+
+    // Embedded PNG workflow chunk round-trips Kandinsky settings.
+    let variant_media = project_path.join(variant["mediaPath"].as_str().unwrap());
+    let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&variant_media)
+        .expect("variant PNG is readable")
+        .expect("variant carries sceneworks:workflow chunk");
+    let up = share.upscale.expect("workflow carries upscale block");
+    assert_eq!(up.engine.as_deref(), Some("kandinsky-imagesr"));
+    assert_eq!(up.factor, Some(2));
+    assert_eq!(up.creativity, Some(7));
+    assert_eq!(up.one_step_t, None);
+}

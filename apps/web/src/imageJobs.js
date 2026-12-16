@@ -10,12 +10,14 @@ import { serializeLora } from "./presetUtils.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
 import { isMossEdit, mossEditReferenceIds, buildMossEditJobAdvanced } from "./mossImage.js";
 import { imageModelServesMode } from "./modelEligibility.js";
-import { upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngineCatalog.js";
+import { upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngineCatalog.js";
 
 export {
+  DEFAULT_UPSCALE_CREATIVITY,
   UPSCALE_ENGINES,
   upscaleFactorsForEngine,
   upscaleEngineHasSoftness,
+  upscaleEngineHasCreativity,
   upscaleEngineIsRestoration,
 } from "./upscaleEngineCatalog.js";
 
@@ -150,12 +152,15 @@ export function buildEditJobBody({
 //
 // The Iris restoration engine (sc-25683) carries `scale` / `inputSizing` / `colorFix` instead of
 // `factor` (the API and worker refuse a factor for it by name), from `restore`.
-export function buildUpscaleJobBody({ project, requestedGpu, sourceAssetId, factor, engine, displayName, softness, restore }) {
+export function buildUpscaleJobBody({ project, requestedGpu, sourceAssetId, factor, engine, displayName, softness, creativity, restore }) {
   const payload = upscaleEngineIsRestoration(engine)
     ? { projectId: project.id, sourceAssetId, engine, displayName, ...irisRestoreControls(restore) }
     : { projectId: project.id, sourceAssetId, factor, engine, displayName };
   if (upscaleEngineHasSoftness(engine) && typeof softness === "number") {
     payload.softness = softness;
+  }
+  if (upscaleEngineHasCreativity(engine) && typeof creativity === "number") {
+    payload.creativity = creativity;
   }
   return {
     type: "image_upscale",

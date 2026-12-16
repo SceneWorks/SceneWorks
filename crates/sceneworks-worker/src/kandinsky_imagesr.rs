@@ -21,14 +21,17 @@
 use std::path::{Path, PathBuf};
 
 use gen_core::runtime::{LoadSpec, WeightsSource};
+use gen_core::{CancelFlag, KandinskyImageSrOptions, TargetSize, TransformRequest};
 use gen_core_kandinsky_imagesr::{
-    estimate_canvas_bytes, estimate_working_memory_bytes, ImageSrResources, COMPONENT_MODEL_INDEX,
-    COMPONENT_TRANSFORMER, COMPONENT_TRANSFORMER_CONFIG, COMPONENT_VAE, COMPONENT_VAE_CONFIG,
-    CONFIG_JSON_FILE, DEFAULT_TILE_BATCH_SIZE, DEFAULT_TILE_SIZE, MAX_OUTPUT_DIMENSION,
-    MAX_OUTPUT_PIXELS, MODEL_ID, MODEL_INDEX_FILE, TRANSFORMER_SUBDIR, UPSTREAM_WEIGHTS_REPO,
-    UPSTREAM_WEIGHTS_REVISION, VAE_SUBDIR, WEIGHTS_SAFETENSORS_FILE,
+    estimate_canvas_bytes, estimate_working_memory_bytes, ImageSrPlan, ImageSrResources,
+    COMPONENT_MODEL_INDEX, COMPONENT_TRANSFORMER, COMPONENT_TRANSFORMER_CONFIG, COMPONENT_VAE,
+    COMPONENT_VAE_CONFIG, CONFIG_JSON_FILE, DEFAULT_CREATIVITY, DEFAULT_TILE_BATCH_SIZE,
+    DEFAULT_TILE_SIZE, MAX_OUTPUT_DIMENSION, MAX_OUTPUT_PIXELS, MODEL_ID, MODEL_INDEX_FILE,
+    TRANSFORMER_SUBDIR, UPSTREAM_WEIGHTS_REPO, UPSTREAM_WEIGHTS_REVISION, VAE_SUBDIR,
+    WEIGHTS_SAFETENSORS_FILE,
 };
-use serde_json::Value;
+use sceneworks_core::kandinsky_imagesr::{KandinskyImageSrParams, KANDINSKY_IMAGESR_ENGINE};
+use serde_json::{json, Value};
 
 use crate::{Settings, WorkerError, WorkerResult};
 
@@ -454,6 +457,244 @@ fn validate_safetensors_weight(path: &Path, label: &str) -> WorkerResult<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Request building, admission, and native execution (SW-7281)
+// ---------------------------------------------------------------------------------------------
+
+/// Build the engine [`TransformRequest`] for one Kandinsky ImageSR 2.0 pass.
+///
+/// When `params.one_step_t` is absent, `creativity` resolves to `params.creativity.unwrap_or(4)`.
+/// `seed`, `strength`, `steps`, and `color_fix` remain `None` (refused by the provider if set).
+pub(crate) fn transform_request(
+    image: gen_core::Image,
+    factor: u8,
+    params: &KandinskyImageSrParams,
+    cancel: CancelFlag,
+) -> TransformRequest {
+    let creativity = if params.one_step_t.is_some() {
+        None
+    } else {
+        Some(params.creativity.unwrap_or(DEFAULT_CREATIVITY))
+    };
+    TransformRequest {
+        image,
+        target: TargetSize::Scale(f32::from(factor)),
+        kandinsky_imagesr: Some(KandinskyImageSrOptions {
+            creativity,
+            one_step_t: params.one_step_t,
+            tile_size: None,
+            overlap: params.overlap,
+            tile_batch_size: params.tile_batch_size,
+        }),
+        cancel,
+        ..Default::default()
+    }
+}
+
+/// Minimum-aware memory admission for Kandinsky ImageSR 2.0 (`SW-7281`).
+///
+/// Validates checked output bounds (`MAX_OUTPUT_DIMENSION` / `MAX_OUTPUT_PIXELS`) first — never
+/// inheriting Real-ESRGAN's 8192 or SeedVR2's 4096 caps — then checks per-lane working memory
+/// plus reserve against `total_gb` (unified memory on MLX, dedicated VRAM on Candle/CUDA).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admission_with_minimum(
+    lane: KandinskyLane,
+    out_w: u32,
+    out_h: u32,
+    tile_size: u32,
+    tile_batch_size: u32,
+    total_gb: Option<f64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, WorkerError> {
+    let (backend, reserve) = match lane {
+        KandinskyLane::Mlx => ("mlx", MLX_RESERVE_GB),
+        KandinskyLane::Candle => ("candle", CANDLE_RESERVE_GB),
+    };
+    let needed = needed_gb(lane, out_w, out_h, tile_size, tile_batch_size)?;
+    let resolved = crate::admission::utility::admit_kandinsky_imagesr_with_minimum(
+        backend,
+        needed,
+        reserve,
+        total_gb,
+        None,
+        minimum,
+        exact_replay,
+    );
+    let crate::admission::AdmissionDecision::Refuse(refusal) = resolved.decision else {
+        return Ok(resolved.warning);
+    };
+    let total_gb = total_gb.unwrap_or(0.0);
+    let (memory, device, lever) = match lane {
+        KandinskyLane::Mlx => (
+            "unified memory",
+            "this Mac",
+            " Choose a smaller upscale factor or source image to shrink the output canvas, or run \
+             on a Mac with more unified memory.",
+        ),
+        KandinskyLane::Candle => (
+            "VRAM",
+            "this GPU",
+            " Kandinsky ImageSR tiles are a fixed 1024 px, so a smaller factor does not lower \
+             model VRAM; run on a GPU with more VRAM.",
+        ),
+    };
+    let message = format!(
+        "{KANDINSKY_IMAGESR_DISPLAY_NAME} ({out_w}x{out_h}) needs ~{:.0} GB of {memory} plus a \
+         {reserve:.0} GB reserve, but {device} has ~{total_gb:.0} GB.{lever}",
+        needed.ceil(),
+    );
+    Err(crate::admission::refusal_to_worker_error(
+        refusal.with_message(message),
+    ))
+}
+
+/// Live lane memory budget (unified total on macOS MLX, physical/capped VRAM on Candle/CUDA).
+pub(crate) async fn live_total_gb(settings: &Settings) -> Option<f64> {
+    crate::iris_restore::live_total_gb(settings).await
+}
+
+/// Completed native Kandinsky ImageSR 2.0 pass: RGB pixels, validated plan, and provider execution
+/// identity.
+#[derive(Debug)]
+pub(crate) struct KandinskyOutcome {
+    pub image: image::RgbImage,
+    pub plan: ImageSrPlan,
+    pub execution: gen_core::generator::ExecutionIdentity,
+}
+
+/// Run Kandinsky ImageSR 2.0 through the shared resident [`crate::transform_cache`] (evicting any
+/// resident generator or other transform before cold load), validating the request against the
+/// installed bundle BEFORE entering the cache, forwarding real per-tile `Progress::Step` updates,
+/// and honoring cooperative [`CancelFlag`] cancellation.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn upscale_image_using(
+    loader: crate::iris_restore::TransformLoader,
+    load_spec: LoadSpec,
+    resources: &ImageSrResources,
+    factor: u8,
+    params: KandinskyImageSrParams,
+    source: image::RgbImage,
+    cancel: CancelFlag,
+    on_tile: impl FnMut(u32, u32) + Send + 'static,
+) -> WorkerResult<KandinskyOutcome> {
+    let (width, height) = (source.width(), source.height());
+    let request = transform_request(
+        gen_core::Image {
+            width,
+            height,
+            pixels: source.into_raw(),
+        },
+        factor,
+        &params,
+        cancel,
+    );
+    let plan = ImageSrPlan::from_request(&request, &resources.model_index, &resources.transformer)
+        .map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(format!("{KANDINSKY_IMAGESR_DISPLAY_NAME}: {error}"))
+            })
+        })?;
+    let mut on_tile = on_tile;
+    let completed = crate::transform_cache::with_cached_transform_using(
+        KANDINSKY_IMAGESR_MODEL_ID,
+        load_spec,
+        "Kandinsky ImageSR 2.0 load",
+        loader,
+        move |transform| {
+            transform.validate(&request).map_err(|error| {
+                crate::classify_engine_error("Kandinsky ImageSR 2.0 refused the request", error)
+            })?;
+            transform
+                .apply_with_execution_report(&request, &mut |progress| {
+                    if let gen_core::Progress::Step { current, total } = progress {
+                        on_tile(current, total);
+                    }
+                })
+                .map_err(|error| match error {
+                    gen_core::Error::Canceled => WorkerError::Canceled(
+                        "Kandinsky ImageSR 2.0 upscale canceled by user.".to_owned(),
+                    ),
+                    other => {
+                        crate::classify_engine_error("Kandinsky ImageSR 2.0 upscale failed", other)
+                    }
+                })
+        },
+    )
+    .await?;
+    let gen_core::CompletedTransform { image, execution } = completed;
+    if (image.width, image.height) != (plan.output.width, plan.output.height) {
+        return Err(WorkerError::Engine(format!(
+            "{KANDINSKY_IMAGESR_DISPLAY_NAME} returned {}x{} but the plan promised {}x{}",
+            image.width, image.height, plan.output.width, plan.output.height
+        )));
+    }
+    let image =
+        image::RgbImage::from_raw(image.width, image.height, image.pixels).ok_or_else(|| {
+            WorkerError::Engine(format!(
+                "{KANDINSKY_IMAGESR_DISPLAY_NAME} buffer size mismatch"
+            ))
+        })?;
+    Ok(KandinskyOutcome {
+        image,
+        plan,
+        execution,
+    })
+}
+
+/// Sidecar `rawAdapterSettings.upscale` record describing one completed Kandinsky ImageSR 2.0 pass.
+pub(crate) fn applied_settings_record(
+    plan: &ImageSrPlan,
+    params: &KandinskyImageSrParams,
+) -> Value {
+    let mut record = json!({
+        "enabled": true,
+        "engine": KANDINSKY_IMAGESR_ENGINE,
+        "model": KANDINSKY_IMAGESR_MODEL_ID,
+        "factor": plan.upscale_factor,
+        "timestep": plan.timestep,
+        "overlap": plan.overlap,
+        "tileBatchSize": plan.tile_batch_size,
+        "tileCount": plan.tile_count(),
+        "sourceWidth": plan.source.width,
+        "sourceHeight": plan.source.height,
+        "width": plan.output.width,
+        "height": plan.output.height,
+    });
+    if let Some(creativity) = plan.creativity {
+        record["creativity"] = json!(creativity);
+    } else if params.one_step_t.is_some() {
+        record["oneStepT"] = json!(plan.timestep);
+    }
+    record
+}
+
+/// Portable `sceneworks:workflow` PNG chunk `upscale` overlay for a completed Kandinsky ImageSR
+/// 2.0 pass (only reopenable recipe controls, keeping `creativity` and `oneStepT` mutually
+/// exclusive).
+pub(crate) fn kandinsky_upscale_overlay(
+    plan: &ImageSrPlan,
+    params: &KandinskyImageSrParams,
+) -> Value {
+    let mut overlay = json!({
+        "enabled": true,
+        "engine": KANDINSKY_IMAGESR_ENGINE,
+        "factor": plan.upscale_factor,
+    });
+    if let Some(creativity) = plan.creativity {
+        overlay["creativity"] = json!(creativity);
+    } else if params.one_step_t.is_some() {
+        overlay["oneStepT"] = json!(plan.timestep);
+    }
+    if let Some(overlap) = params.overlap {
+        overlay["overlap"] = json!(overlap);
+    }
+    if let Some(tile_batch_size) = params.tile_batch_size {
+        overlay["tileBatchSize"] = json!(tile_batch_size);
+    }
+    overlay
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,5 +1074,329 @@ mod tests {
         )
         .unwrap();
         assert!(large_mlx > MLX_FLOOR_GB + 1.0, "got {large_mlx}");
+
+        // Distinct from Real-ESRGAN (8192px) and SeedVR2 (4096px): a 16384x4096 panorama stays
+        // within Kandinsky's 16384px-per-side and 67,108,864-pixel budget.
+        assert_eq!(
+            check_output_bounds(16_384, 4096).unwrap(),
+            16_384u64 * 4096 * 16
+        );
+    }
+
+    #[test]
+    fn portable_baked_timesteps_match_inference_contract() {
+        assert_eq!(
+            sceneworks_core::kandinsky_imagesr::BAKED_TIMESTEPS,
+            gen_core_kandinsky_imagesr::BAKED_TIMESTEPS
+        );
+    }
+
+    #[test]
+    fn admission_checks_per_lane_floor_without_inheriting_other_engines() {
+        // Under-budget MLX refuses with Kandinsky-specific guidance.
+        let err = admission_with_minimum(
+            KandinskyLane::Mlx,
+            2048,
+            2048,
+            DEFAULT_TILE_SIZE,
+            DEFAULT_TILE_BATCH_SIZE,
+            Some(12.0),
+            None,
+            None,
+        )
+        .expect_err("12 GB unified memory must refuse 18 GB MLX Kandinsky floor");
+        let text = err.to_string();
+        assert!(
+            text.contains(KANDINSKY_IMAGESR_DISPLAY_NAME) && text.contains("unified memory"),
+            "{text}"
+        );
+
+        // Sufficient MLX admits cleanly.
+        assert!(admission_with_minimum(
+            KandinskyLane::Mlx,
+            2048,
+            2048,
+            DEFAULT_TILE_SIZE,
+            DEFAULT_TILE_BATCH_SIZE,
+            Some(24.0),
+            None,
+            None,
+        )
+        .is_ok());
+
+        // Under-budget Candle refuses with VRAM guidance.
+        let err = admission_with_minimum(
+            KandinskyLane::Candle,
+            2048,
+            2048,
+            DEFAULT_TILE_SIZE,
+            DEFAULT_TILE_BATCH_SIZE,
+            Some(10.0),
+            None,
+            None,
+        )
+        .expect_err("10 GB VRAM must refuse 14 GB Candle Kandinsky floor");
+        let text = err.to_string();
+        assert!(
+            text.contains(KANDINSKY_IMAGESR_DISPLAY_NAME) && text.contains("VRAM"),
+            "{text}"
+        );
+
+        // Sufficient Candle admits cleanly.
+        assert!(admission_with_minimum(
+            KandinskyLane::Candle,
+            4096,
+            4096,
+            DEFAULT_TILE_SIZE,
+            DEFAULT_TILE_BATCH_SIZE,
+            Some(16.0),
+            None,
+            None,
+        )
+        .is_ok());
+
+        // Output beyond Kandinsky bounds is refused upfront regardless of host RAM.
+        let err = admission_with_minimum(
+            KandinskyLane::Mlx,
+            MAX_OUTPUT_DIMENSION + 1,
+            1024,
+            DEFAULT_TILE_SIZE,
+            DEFAULT_TILE_BATCH_SIZE,
+            Some(128.0),
+            None,
+            None,
+        )
+        .expect_err("over-bound dimensions must fail");
+        assert!(err.to_string().contains("16384"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn stub_transform_runs_progress_execution_report_and_cancel() {
+        use std::sync::{Arc, Mutex};
+
+        struct StubKandinsky {
+            descriptor: gen_core::TransformDescriptor,
+            resources: ImageSrResources,
+            cancel_after_first_tile: bool,
+        }
+
+        impl gen_core::Transform for StubKandinsky {
+            fn descriptor(&self) -> &gen_core::TransformDescriptor {
+                &self.descriptor
+            }
+
+            fn validate(&self, req: &TransformRequest) -> gen_core::Result<()> {
+                ImageSrPlan::from_request(
+                    req,
+                    &self.resources.model_index,
+                    &self.resources.transformer,
+                )
+                .map(|_| ())
+            }
+
+            fn apply(
+                &self,
+                req: &TransformRequest,
+                on_progress: &mut dyn FnMut(gen_core::Progress),
+            ) -> gen_core::Result<gen_core::Image> {
+                let plan = ImageSrPlan::from_request(
+                    req,
+                    &self.resources.model_index,
+                    &self.resources.transformer,
+                )?;
+                let total = plan.tile_count() as u32;
+                for tile in 1..=total {
+                    if req.cancel.is_cancelled() {
+                        return Err(gen_core::Error::Canceled);
+                    }
+                    on_progress(gen_core::Progress::Step {
+                        current: tile,
+                        total,
+                    });
+                    if self.cancel_after_first_tile {
+                        req.cancel.cancel();
+                    }
+                }
+                if req.cancel.is_cancelled() {
+                    return Err(gen_core::Error::Canceled);
+                }
+                let out_w = plan.output.width;
+                let out_h = plan.output.height;
+                Ok(gen_core::Image {
+                    width: out_w,
+                    height: out_h,
+                    pixels: vec![127u8; (out_w * out_h * 3) as usize],
+                })
+            }
+
+            fn apply_with_execution_report(
+                &self,
+                req: &TransformRequest,
+                on_progress: &mut dyn FnMut(gen_core::Progress),
+            ) -> gen_core::Result<gen_core::CompletedTransform> {
+                let plan = ImageSrPlan::from_request(
+                    req,
+                    &self.resources.model_index,
+                    &self.resources.transformer,
+                )?;
+                let image = self.apply(req, on_progress)?;
+                let execution = gen_core_kandinsky_imagesr::completed_execution_identity(
+                    &plan,
+                    &image,
+                    "stub",
+                    "stub-kandinsky:v1",
+                    json!({ "device": "stub_gpu" }),
+                )?;
+                gen_core::CompletedTransform::new(image, execution, self.descriptor())
+            }
+        }
+
+        fn stub_descriptor() -> gen_core::TransformDescriptor {
+            gen_core::TransformDescriptor {
+                id: KANDINSKY_IMAGESR_MODEL_ID,
+                family: "kandinsky_imagesr",
+                backend: "stub",
+                capabilities: gen_core::TransformCapabilities {
+                    scale: true,
+                    min_edge: false,
+                    resolution: false,
+                    max_scale: 4.0,
+                    is_diffusion: false,
+                    supports_strength: false,
+                    mac_only: false,
+                    default_scale: 2.0,
+                    input_budget: None,
+                    supports_color_fix: false,
+                },
+            }
+        }
+
+        fn load_ok(_id: &str, spec: &LoadSpec) -> gen_core::Result<Box<dyn gen_core::Transform>> {
+            let resources = ImageSrResources::from_spec(spec)?;
+            Ok(Box::new(StubKandinsky {
+                descriptor: stub_descriptor(),
+                resources,
+                cancel_after_first_tile: false,
+            }))
+        }
+
+        fn load_cancel(
+            _id: &str,
+            spec: &LoadSpec,
+        ) -> gen_core::Result<Box<dyn gen_core::Transform>> {
+            let resources = ImageSrResources::from_spec(spec)?;
+            Ok(Box::new(StubKandinsky {
+                descriptor: stub_descriptor(),
+                resources,
+                cancel_after_first_tile: true,
+            }))
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let snap = temp.path().join("snap_run");
+        stage_complete_install(&snap);
+        let resolved =
+            build_kandinsky_imagesr_load_spec(&snap, &KandinskyComponentOverrides::default())
+                .unwrap();
+
+        // 1. Multi-tile 4x run with creativity = 6 reports per-tile Progress::Step and execution identity.
+        let source = image::RgbImage::from_pixel(512, 512, image::Rgb([10, 20, 30]));
+        let params = KandinskyImageSrParams {
+            creativity: Some(6),
+            overlap: Some(0.25),
+            tile_batch_size: Some(1),
+            one_step_t: None,
+        };
+        let ticks = Arc::new(Mutex::new(Vec::<(u32, u32)>::new()));
+        let ticks_cb = ticks.clone();
+        let outcome = upscale_image_using(
+            load_ok,
+            resolved.load_spec.clone(),
+            &resolved.resources,
+            4,
+            params,
+            source,
+            CancelFlag::new(),
+            move |cur, total| ticks_cb.lock().unwrap().push((cur, total)),
+        )
+        .await
+        .expect("stub kandinsky 4x run succeeds");
+
+        assert_eq!(
+            (outcome.image.width(), outcome.image.height()),
+            (2048, 2048)
+        );
+        assert_eq!(outcome.plan.creativity, Some(6));
+        assert_eq!(outcome.plan.upscale_factor, 4);
+        let recorded_ticks = ticks.lock().unwrap().clone();
+        assert!(
+            recorded_ticks.len() > 1,
+            "expected multi-tile progress: {recorded_ticks:?}"
+        );
+        assert_eq!(
+            recorded_ticks.last().unwrap().0,
+            recorded_ticks.last().unwrap().1
+        );
+        assert!(
+            matches!(
+                outcome.execution,
+                gen_core::generator::ExecutionIdentity::Resolved { .. }
+            ),
+            "expected resolved execution report, got {:?}",
+            outcome.execution
+        );
+
+        // Workflow share round-trip preserves creativity/overlap/tileBatchSize and source dims.
+        let job_payload = json!({
+            "sourceAssetId": "src-asset-1",
+            "engine": "kandinsky-imagesr",
+            "factor": 4,
+            "creativity": 6,
+            "overlap": 0.25,
+            "tileBatchSize": 1,
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let share = crate::image_jobs::standalone_kandinsky_workflow_share(
+            &job_payload,
+            &outcome.plan,
+            &params,
+        )
+        .expect("standalone workflow share");
+        let serialized = serde_json::to_value(&share).unwrap();
+        let parsed = sceneworks_core::workflow_share::parse_workflow_share(&serialized).unwrap();
+        let up = parsed.upscale.expect("upscale block survives round-trip");
+        assert_eq!(up.engine.as_deref(), Some("kandinsky-imagesr"));
+        assert_eq!(up.factor, Some(4));
+        assert_eq!(up.creativity, Some(6));
+        assert_eq!(up.one_step_t, None);
+        assert_eq!(up.overlap, Some(0.25));
+        assert_eq!(up.tile_batch_size, Some(1));
+        assert_eq!(parsed.width, Some(512));
+        assert_eq!(parsed.height, Some(512));
+
+        // 2. Cooperative cancellation returns WorkerError::Canceled.
+        let snap_cancel = temp.path().join("snap_cancel");
+        stage_complete_install(&snap_cancel);
+        let resolved_cancel = build_kandinsky_imagesr_load_spec(
+            &snap_cancel,
+            &KandinskyComponentOverrides::default(),
+        )
+        .unwrap();
+        let cancel_source = image::RgbImage::from_pixel(512, 512, image::Rgb([10, 20, 30]));
+        let err = upscale_image_using(
+            load_cancel,
+            resolved_cancel.load_spec,
+            &resolved_cancel.resources,
+            4,
+            KandinskyImageSrParams::default(),
+            cancel_source,
+            CancelFlag::new(),
+            |_, _| {},
+        )
+        .await
+        .expect_err("canceled run must return WorkerError::Canceled");
+        assert!(matches!(err, WorkerError::Canceled(_)), "got {err:?}");
     }
 }

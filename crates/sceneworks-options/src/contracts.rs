@@ -46,10 +46,28 @@ impl ImageUpscaleRequest {
         crate::image_restoration::is_iris_engine(&self.engine)
     }
 
+    /// Whether this block selects the Kandinsky ImageSR 2.0 engine (SW-7281).
+    pub fn is_kandinsky_imagesr(&self) -> bool {
+        crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(&self.engine)
+    }
+
     /// The Iris-only controls (`scale` / `inputSizing` / `colorFix`) carried in the flattened
     /// extras, as a JSON object for [`crate::image_restoration`]'s shared parse.
     pub fn iris_controls(&self) -> JsonObject {
         crate::image_restoration::IRIS_ONLY_KEYS
+            .iter()
+            .filter_map(|key| {
+                self.extra
+                    .get(*key)
+                    .map(|value| ((*key).to_owned(), value.clone()))
+            })
+            .collect()
+    }
+
+    /// The Kandinsky ImageSR-only controls (`creativity` / `oneStepT` / `overlap` /
+    /// `tileBatchSize`) carried in the flattened extras.
+    pub fn kandinsky_controls(&self) -> JsonObject {
+        crate::kandinsky_imagesr::KANDINSKY_ONLY_KEYS
             .iter()
             .filter_map(|key| {
                 self.extra
@@ -76,13 +94,39 @@ impl ImageUpscaleRequest {
                     "upscale.softness is not a control of the Iris restoration engine".into(),
                 );
             }
+            crate::kandinsky_imagesr::reject_kandinsky_only_keys(
+                &self.kandinsky_controls(),
+                &self.engine,
+            )
+            .map_err(|error| format!("upscale.{error}"))?;
             self.iris_params()
+                .map_err(|error| format!("upscale.{error}"))?;
+        } else if self.is_kandinsky_imagesr() {
+            image_upscale_factor(u64::from(self.factor))
+                .map_err(|_| "upscale.factor must be 2 or 4".to_owned())?;
+            if self
+                .extra
+                .get("softness")
+                .is_some_and(|value| !value.is_null())
+            {
+                return Err(
+                    "upscale.softness is not a control of the Kandinsky ImageSR engine".into(),
+                );
+            }
+            crate::image_restoration::reject_iris_only_keys(&self.iris_controls(), &self.engine)
+                .map_err(|error| format!("upscale.{error}"))?;
+            self.kandinsky_params()
                 .map_err(|error| format!("upscale.{error}"))?;
         } else {
             image_upscale_factor(u64::from(self.factor))
                 .map_err(|_| "upscale.factor must be 2 or 4".to_owned())?;
             crate::image_restoration::reject_iris_only_keys(&self.iris_controls(), &self.engine)
                 .map_err(|error| format!("upscale.{error}"))?;
+            crate::kandinsky_imagesr::reject_kandinsky_only_keys(
+                &self.kandinsky_controls(),
+                &self.engine,
+            )
+            .map_err(|error| format!("upscale.{error}"))?;
         }
         Ok(())
     }
@@ -90,6 +134,13 @@ impl ImageUpscaleRequest {
     /// The parsed Iris restoration controls (a typed refusal for a malformed one).
     pub fn iris_params(&self) -> Result<crate::image_restoration::IrisRestoreParams, String> {
         crate::image_restoration::parse_iris_restore_params(&self.iris_controls())
+    }
+
+    /// The parsed Kandinsky ImageSR 2.0 controls (a typed refusal for a malformed one).
+    pub fn kandinsky_params(
+        &self,
+    ) -> Result<crate::kandinsky_imagesr::KandinskyImageSrParams, String> {
+        crate::kandinsky_imagesr::parse_kandinsky_imagesr_params(&self.kandinsky_controls())
     }
 }
 

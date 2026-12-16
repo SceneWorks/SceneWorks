@@ -6863,6 +6863,7 @@ fn mac_capabilities_master_switch_and_infra_features() {
                     | "imageUpscale"
                     | "imageUpscaleSeedvr2"
                     | "imageUpscaleIris"
+                    | "imageUpscaleKandinskyImagesr"
                     | "personDetect"
                     | "poseFromPhoto"
                     | "videoUpscale"
@@ -6884,6 +6885,11 @@ fn mac_capabilities_master_switch_and_infra_features() {
     assert!(windows.features["imageUpscaleIris"].supported);
     assert!(inert.features["imageUpscaleIris"].supported);
     assert!(!mac_capabilities("freebsd", false).features["imageUpscaleIris"].supported);
+    // Kandinsky ImageSR 2.0 (SW-7281) has a backend on the same three platforms (MLX + Candle).
+    assert!(mac.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(windows.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(inert.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(!mac_capabilities("freebsd", false).features["imageUpscaleKandinskyImagesr"].supported);
     assert!(windows.features["imageSegment"].supported);
     assert!(windows.features["imageSegment"].reason.is_none());
     assert!(inert.features["imageSegment"].supported);

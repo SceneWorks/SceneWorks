@@ -862,7 +862,7 @@ impl MinimumProvider for ImageMinimumProvider {
             _ => "text_to_image",
         };
 
-        Some(compute_image_cell_minimum(
+        let resolution = compute_image_cell_minimum(
             &ImageCellMinimumRequest {
                 model_id: &model_id,
                 imported_family: imported_family.as_deref(),
@@ -880,7 +880,41 @@ impl MinimumProvider for ImageMinimumProvider {
                 unpriced_overlay,
             },
             store,
-        ))
+        );
+        if matches!(resolution, MinimumResolution::None { .. })
+            && model_id == crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID
+        {
+            if let Some(backend_key) = normalize_backend(ctx.backend) {
+                let floor_gb = manifest_entry
+                    .and_then(|entry| entry.get(backend_key))
+                    .and_then(|lane| lane.get("minMemoryGb"))
+                    .and_then(Value::as_f64)
+                    .filter(|gb| gb.is_finite() && *gb > 0.0);
+                if let Some(floor_gb) = floor_gb {
+                    let domain = if backend_key == "mlx" {
+                        BudgetDomain::UnifiedMemory
+                    } else {
+                        BudgetDomain::DeviceVram
+                    };
+                    return Some(MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::Image,
+                        model_id,
+                        tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: gib_to_bytes(floor_gb),
+                        basis: EvidenceBasis::Floor,
+                        source_anchor_id: None,
+                        reserve_rule: MinimumReserveRule::IncludedInMinimum,
+                        exact_replay_pinned,
+                        unpriced_overlay,
+                        optimized_strategy: MemoryStrategy::Resident,
+                        optimized_parameters: MemoryStrategyParameters::default(),
+                    }));
+                }
+            }
+        }
+        Some(resolution)
     }
 }
 
@@ -4026,7 +4060,17 @@ fn extract_image_model_id_for_job_type(job_type: &JobType, payload: &JsonObject)
         return Some(id);
     }
     match job_type {
-        JobType::ImageUpscale => Some("iris_3b_restore".to_owned()),
+        JobType::ImageUpscale => {
+            let engine = payload
+                .get("engine")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                Some(crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID.to_owned())
+            } else {
+                Some("iris_3b_restore".to_owned())
+            }
+        }
         JobType::ImageDepth => Some("iris_3b_depth".to_owned()),
         JobType::ImageDlss5 => Some("dlss5".to_owned()),
         _ => None,
@@ -4182,7 +4226,18 @@ fn extract_image_tier_for_job_type(
         }
     }
     match job_type {
-        JobType::ImageUpscale | JobType::ImageDepth => Some("fp16".to_owned()),
+        JobType::ImageUpscale => {
+            let engine = payload
+                .get("engine")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                Some("bf16".to_owned())
+            } else {
+                Some("fp16".to_owned())
+            }
+        }
+        JobType::ImageDepth => Some("fp16".to_owned()),
         JobType::ImageDlss5 => Some("native".to_owned()),
         JobType::VectorGenerate => Some("bf16".to_owned()),
         _ => None,
@@ -7092,6 +7147,40 @@ mod tests {
             .expect("ImageDetail resolves sdxl minimum")
             .clone();
         assert!(detail_min.minimum_bytes > 0);
+
+        let kandinsky_payload = json_obj(json!({
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "creativity": 4,
+            "sourceAssetId": "src-1"
+        }));
+        let kandinsky_mlx = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageUpscale,
+                &kandinsky_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Kandinsky ImageUpscale resolves MLX floor")
+            .clone();
+        assert_eq!(kandinsky_mlx.model_id, "kandinsky_imagesr_2");
+        assert_eq!(kandinsky_mlx.tier, "bf16");
+        assert_eq!(kandinsky_mlx.minimum_bytes, gib_to_bytes(18.0));
+
+        let kandinsky_candle = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageUpscale,
+                &kandinsky_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Kandinsky ImageUpscale resolves Candle floor")
+            .clone();
+        assert_eq!(kandinsky_candle.model_id, "kandinsky_imagesr_2");
+        assert_eq!(kandinsky_candle.tier, "bf16");
+        assert_eq!(kandinsky_candle.minimum_bytes, gib_to_bytes(14.0));
     }
 
     #[test]

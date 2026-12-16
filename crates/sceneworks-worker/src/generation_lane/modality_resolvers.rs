@@ -359,6 +359,8 @@ pub(crate) enum UpscaleEngineClass {
     SeedVr2Image,
     /// Iris-3B tiled image restoration (`CacheOwner::SharedTransformCache`).
     IrisRestore,
+    /// Kandinsky ImageSR 2.0 tiled super-resolution (`CacheOwner::SharedTransformCache`).
+    KandinskyImageSr,
 }
 
 /// Input handed to [`DataDrivenUpscaleRouteResolver`] via [`super::GenerationLane::plan`].
@@ -416,6 +418,12 @@ impl RouteResolver<UpscaleRouteResolutionInput> for DataDrivenUpscaleRouteResolv
                     request.model_id.clone(),
                     format!("IrisRestore({})", request.model_id),
                     sceneworks_core::image_restoration::IRIS_RESTORE_ENGINE.to_owned(),
+                    false,
+                ),
+                UpscaleEngineClass::KandinskyImageSr => (
+                    request.model_id.clone(),
+                    format!("KandinskyImageSr({})", request.model_id),
+                    sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_ENGINE.to_owned(),
                     false,
                 ),
             };

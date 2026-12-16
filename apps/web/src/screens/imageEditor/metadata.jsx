@@ -3,6 +3,7 @@ import React from "react";
 export const UPSCALE_ENGINE_DESC = {
   "real-esrgan": "Fast, faithful general-purpose upscaler. Great default.",
   seedvr2: "Detail-restoring diffusion upscaler for degraded sources.",
+  "kandinsky-imagesr": "Kandinsky ImageSR 2.0 tiled 2×/4× super-resolution with creativity control.",
   iris: "Iris-3B restoration: any scale (1× restores only), tiled.",
   "aura-sr": "Sharpest output, best for print. Slower.",
 };

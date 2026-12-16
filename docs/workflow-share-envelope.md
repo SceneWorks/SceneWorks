@@ -309,6 +309,10 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `upscale.scale` | The Iris restoration output scale (any positive factor; 1 restores without resizing). |
 | `upscale.inputSizing` | The Iris restoration input sizing: `budgeted` or `original`. |
 | `upscale.colorFix` | Whether the Iris restoration colour correction ran. |
+| `upscale.creativity` | The Kandinsky ImageSR 2.0 calibrated creativity preset (`0..=8`, default `4`). |
+| `upscale.oneStepT` | Explicit Kandinsky ImageSR 2.0 baked flow timestep in `(0, 1)` when set instead of `creativity`. |
+| `upscale.overlap` | Explicit Kandinsky ImageSR 2.0 tile overlap fraction in `[0, 1)`. |
+| `upscale.tileBatchSize` | Explicit Kandinsky ImageSR 2.0 tile batch size (`>= 1`). |
 | `loras[].name` | For a generated image, the safe readable stem of the exact adapter filename. It associates the prompt tag with the hash map but is not resource identity. A foreign or unresolved recipe may instead carry its portable display hint. |
 | `loras[].weight` | Its weight. |
 | `loras[].repo` | Its Hugging Face `owner/name`, when the catalog entry resolved to one. Never a path, never a local id. |
@@ -935,8 +939,10 @@ deferred.
 | `crates/sceneworks-worker/src/image_jobs.rs` | `detail_workflow_share` | Embeds — the standalone detail pass's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_upscale_workflow_share` | Embeds — the standalone upscale job's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_restore_workflow_share` | Embeds — the standalone Iris restoration job's envelope (sc-25683). |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_kandinsky_workflow_share` | Embeds — the standalone Kandinsky ImageSR 2.0 upscale job's envelope (SW-7281). |
 | `crates/sceneworks-worker/src/image_jobs/detail.rs` | `run_image_detail_job` | Embeds — writes the refined PNG. macOS-gated; the scan is textual, so it is read on every platform. |
 | `crates/sceneworks-worker/src/upscale_jobs.rs` | `run_iris_restore_job_using` | Embeds — hands the standalone Iris restoration's envelope to the shared single-child writer (sc-25683). |
+| `crates/sceneworks-worker/src/upscale_jobs.rs` | `run_kandinsky_imagesr_job_using` | Embeds — hands the standalone Kandinsky ImageSR 2.0 upscale's envelope to the shared single-child writer (SW-7281). |
 | `crates/sceneworks-worker/src/upscale_jobs.rs` | `run_image_upscale_job` | Embeds — hands the standalone upscale's envelope to the shared single-child writer. |
 | `crates/sceneworks-worker/src/single_child_asset.rs` | `write_single_child_asset` | Conduit — writes the envelope its caller decided on, and builds none itself. |
 | `crates/sceneworks-worker/src/video_jobs/mod.rs` | `video_workflow_metadata` | Embeds — the funnel every *generated* clip is encoded through, whatever engine or studio produced it. |

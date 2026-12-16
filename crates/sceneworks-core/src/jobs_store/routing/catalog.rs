@@ -619,6 +619,27 @@ pub fn mac_capabilities(platform: &str, mac_gating_active: bool) -> MacCapabilit
         },
     );
     features.insert(
+        // Kandinsky ImageSR 2.0 (`engine=kandinsky-imagesr`, epic SW-F380 / SW-7281): the
+        // `kandinsky_imagesr_2` transform is registered by BOTH native bundles
+        // (`mlx-gen-kandinsky-imagesr` on Mac, `candle-gen-kandinsky-imagesr` on Windows/Linux
+        // NVIDIA), so — like SeedVR2 and Iris — the flag is platform-intrinsic. Installation state
+        // is gated separately via `kandinsky_imagesr_2.installState` in the model catalog.
+        "imageUpscaleKandinskyImagesr".to_owned(),
+        MacFeatureSupport {
+            supported: seedvr2_supported,
+            reason: if seedvr2_supported {
+                None
+            } else {
+                Some(UnsupportedReason::new(
+                    None,
+                    "image_upscale (Kandinsky ImageSR 2.0)",
+                    "Kandinsky ImageSR 2.0 runs on Mac (native MLX) and Windows/Linux (the Candle CUDA/NVIDIA backend); this platform has no Kandinsky ImageSR backend.",
+                    Some("SW-7281"),
+                ))
+            },
+        },
+    );
+    features.insert(
         // DWPose pose detection is ported to the Rust worker (sc-3487): RTMW whole-body
         // via `ort`/CoreML on the macOS MLX worker, so the Pose Library "create from
         // photo" flow runs Python-free. This must agree with the PoseDetect arm of

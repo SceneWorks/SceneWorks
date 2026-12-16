@@ -274,6 +274,19 @@ pub struct WorkflowUpscale {
     /// Iris restoration: whether the wavelet colour correction ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_fix: Option<bool>,
+    /// Kandinsky ImageSR 2.0 (SW-7281): calibrated creativity preset (`0..=8`, default `4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creativity: Option<u8>,
+    /// Kandinsky ImageSR 2.0: explicit baked flow timestep in `(0, 1)` (mutually exclusive with
+    /// `creativity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_step_t: Option<f64>,
+    /// Kandinsky ImageSR 2.0: LQ tile overlap fraction in `[0, 1)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<f64>,
+    /// Kandinsky ImageSR 2.0: number of tiles evaluated per model batch (`>= 1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_batch_size: Option<u32>,
 }
 
 /// The portable, sanitized workflow of one generated image.
@@ -2060,6 +2073,33 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
     if !enabled {
         return None;
     }
+    let creativity = upscale
+        .get("creativity")
+        .and_then(Value::as_u64)
+        .filter(|value| *value <= u64::from(crate::kandinsky_imagesr::MAX_CREATIVITY))
+        .map(|value| value as u8);
+    let one_step_t = if creativity.is_some() {
+        None
+    } else {
+        upscale
+            .get("oneStepT")
+            .and_then(Value::as_f64)
+            .filter(|value| {
+                value.is_finite()
+                    && *value > 0.0
+                    && *value < 1.0
+                    && crate::kandinsky_imagesr::is_baked_timestep(*value as f32)
+            })
+    };
+    let overlap = upscale
+        .get("overlap")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && (0.0..1.0).contains(value));
+    let tile_batch_size = upscale
+        .get("tileBatchSize")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value >= 1);
     Some(WorkflowUpscale {
         enabled: true,
         factor: upscale
@@ -2081,6 +2121,10 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
             .filter(|value| matches!(*value, "budgeted" | "original"))
             .map(str::to_owned),
         color_fix: upscale.get("colorFix").and_then(Value::as_bool),
+        creativity,
+        one_step_t,
+        overlap,
+        tile_batch_size,
     })
 }
 
@@ -2431,18 +2475,39 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         style_preset: style_preset.as_deref().and_then(shareable_label),
         style_id: style_id.as_deref().and_then(shareable_label),
         fit_mode: fit_mode.as_deref().and_then(shareable_label),
-        upscale: upscale.map(|upscale| WorkflowUpscale {
-            enabled: upscale.enabled,
-            factor: upscale.factor,
-            engine: upscale.engine.as_deref().and_then(shareable_label),
-            softness: upscale.softness.filter(|value| value.is_finite()),
-            scale: upscale
-                .scale
-                .filter(|value| value.is_finite() && *value > 0.0),
-            input_sizing: upscale
-                .input_sizing
-                .filter(|value| matches!(value.as_str(), "budgeted" | "original")),
-            color_fix: upscale.color_fix,
+        upscale: upscale.map(|upscale| {
+            let creativity = upscale
+                .creativity
+                .filter(|value| *value <= crate::kandinsky_imagesr::MAX_CREATIVITY);
+            let one_step_t = if creativity.is_some() {
+                None
+            } else {
+                upscale.one_step_t.filter(|value| {
+                    value.is_finite()
+                        && *value > 0.0
+                        && *value < 1.0
+                        && crate::kandinsky_imagesr::is_baked_timestep(*value as f32)
+                })
+            };
+            WorkflowUpscale {
+                enabled: upscale.enabled,
+                factor: upscale.factor,
+                engine: upscale.engine.as_deref().and_then(shareable_label),
+                softness: upscale.softness.filter(|value| value.is_finite()),
+                scale: upscale
+                    .scale
+                    .filter(|value| value.is_finite() && *value > 0.0),
+                input_sizing: upscale
+                    .input_sizing
+                    .filter(|value| matches!(value.as_str(), "budgeted" | "original")),
+                color_fix: upscale.color_fix,
+                creativity,
+                one_step_t,
+                overlap: upscale
+                    .overlap
+                    .filter(|value| value.is_finite() && (0.0..1.0).contains(value)),
+                tile_batch_size: upscale.tile_batch_size.filter(|value| *value >= 1),
+            }
         }),
         loras,
         inputs,

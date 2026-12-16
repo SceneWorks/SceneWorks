@@ -760,6 +760,8 @@ export function ImageStudio() {
   const [upscaleEngine, setUpscaleEngine] = useState(saved.upscaleEngine ?? "real-esrgan");
   // SeedVR2 detail/softness knob (0..1, sc-4815) — only used by the seedvr2 engine.
   const [upscaleSoftness, setUpscaleSoftness] = useState(saved.upscaleSoftness ?? 0);
+  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281).
+  const [upscaleCreativity, setUpscaleCreativity] = useState(saved.upscaleCreativity ?? 4);
   // Iris restoration controls (sc-25683) — only used by the `iris` engine, which is sized by `scale`.
   const [upscaleRestore, setUpscaleRestore] = useState(() =>
     irisRestoreControls(saved.upscaleRestore ?? IRIS_RESTORE_DEFAULTS),
@@ -2262,6 +2264,7 @@ export function ImageStudio() {
   setUpscaleFactor,
   handleUpscaleEngineChange,
   setUpscaleSoftness,
+  setUpscaleCreativity,
   setUpscaleRestore,
   setHiresFixEnabled,
   setHiresFixSteps,
@@ -2626,6 +2629,7 @@ export function ImageStudio() {
       ["upscaleFactor", setUpscaleFactor],
       ["upscaleEngine", setUpscaleEngine],
       ["upscaleSoftness", setUpscaleSoftness],
+      ["upscaleCreativity", setUpscaleCreativity],
       ["upscaleRestore", (value) => setUpscaleRestore(irisRestoreControls(value))],
       ["hiresFixEnabled", setHiresFixEnabled],
       ["hiresFixSteps", setHiresFixSteps],
@@ -2695,6 +2699,7 @@ export function ImageStudio() {
       upscaleFactor,
       upscaleEngine,
       upscaleSoftness,
+      upscaleCreativity,
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -2766,6 +2771,7 @@ export function ImageStudio() {
     upscaleFactor,
     upscaleEngine,
     upscaleSoftness,
+    upscaleCreativity,
     upscaleRestore,
     hiresFixEnabled,
     hiresFixSteps,
@@ -3035,6 +3041,7 @@ export function ImageStudio() {
       upscaleFactor,
       upscaleEngine,
       upscaleSoftness,
+      upscaleCreativity,
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -4360,6 +4367,8 @@ export function ImageStudio() {
                     upscaleRestore={upscaleRestore}
                     setUpscaleSoftness={setUpscaleSoftness}
                     upscaleSoftness={upscaleSoftness}
+                    setUpscaleCreativity={setUpscaleCreativity}
+                    upscaleCreativity={upscaleCreativity}
                     hiresFixDisabledReason={hiresFixDisabledReason}
                     hiresFixDisabled={hiresFixDisabled}
                     setHiresFixSteps={setHiresFixSteps}

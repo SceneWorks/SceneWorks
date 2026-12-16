@@ -312,6 +312,9 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (typeof upscale?.softness === "number") {
     values.upscaleSoftness = upscale.softness;
   }
+  if (typeof upscale?.creativity === "number") {
+    values.upscaleCreativity = upscale.creativity;
+  }
   // Reopen an Iris restoration's applied controls (sc-25683).
   const irisControls = irisControlsFromRecord(upscale);
   if (irisControls) {

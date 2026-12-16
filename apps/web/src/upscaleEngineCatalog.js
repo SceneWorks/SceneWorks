@@ -10,9 +10,12 @@
 // its preview comes from the engine planner (see irisRestore.js). `factors: [4]` only keeps the
 // shared factor state defined while it is selected; no surface renders factors for a `restoration`
 // engine. It is offered only where a native lane exists AND its own task entry is installed.
+export const DEFAULT_UPSCALE_CREATIVITY = 4;
+
 export const UPSCALE_ENGINES = [
   { key: "real-esrgan", label: "Real-ESRGAN", factors: [2, 4] },
   { key: "seedvr2", label: "SeedVR2", factors: [2, 4], softness: true },
+  { key: "kandinsky-imagesr", label: "Kandinsky ImageSR 2.0", factors: [2, 4], creativity: true },
   { key: "iris", label: "Iris restore", factors: [4], restoration: true },
   { key: "aura-sr", label: "AuraSR", factors: [4] },
 ];
@@ -24,6 +27,10 @@ export function upscaleFactorsForEngine(engineKey) {
 
 export function upscaleEngineHasSoftness(engineKey) {
   return Boolean(UPSCALE_ENGINES.find((entry) => entry.key === engineKey)?.softness);
+}
+
+export function upscaleEngineHasCreativity(engineKey) {
+  return Boolean(UPSCALE_ENGINES.find((entry) => entry.key === engineKey)?.creativity);
 }
 
 // Whether an engine is a scale-sized restoration engine (Iris, sc-25683) rather than a 2×/4× factor
