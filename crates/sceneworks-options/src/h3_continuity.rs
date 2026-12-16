@@ -18,13 +18,27 @@ const MIN_OVERLAP_FRAMES: u32 = 5;
 const MAX_WINDOW_FRAMES: u32 =
     MINIMAX_H3_LEGAL_FRAME_COUNTS[MINIMAX_H3_LEGAL_FRAME_COUNTS.len() - 1];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Internal job binding. Authoring and portable recipes use the public source clip asset ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct H3ContinuitySource {
+    pub project_id: String,
+    pub asset_id: String,
+    pub digest: String,
     pub tail_frames: u32,
     pub window_frames: u32,
     pub has_audio: bool,
     pub state_bytes: u64,
+}
+
+impl H3ContinuitySource {
+    pub fn matches_asset(&self, project_id: &str, asset_id: &str) -> bool {
+        self.project_id == project_id && self.asset_id == asset_id
+    }
+
+    pub fn matches_parent(&self, project_id: &str, asset_id: &str, digest: &str) -> bool {
+        self.matches_asset(project_id, asset_id) && self.digest == digest
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -255,5 +269,28 @@ mod tests {
         }
         .validate_source(39, 192, false)
         .is_ok());
+    }
+
+    #[test]
+    fn parent_binding_requires_project_asset_and_digest() {
+        let wire = serde_json::json!({
+            "projectId": "project",
+            "assetId": "take",
+            "digest": "12".repeat(32),
+            "tailFrames": 56,
+            "windowFrames": 192,
+            "hasAudio": true,
+            "stateBytes": 12345,
+        });
+        let source: H3ContinuitySource = serde_json::from_value(wire.clone()).unwrap();
+        assert!(source.matches_parent("project", "take", &"12".repeat(32)));
+        assert!(!source.matches_parent("project", "take", &"34".repeat(32)));
+        assert!(!source.matches_parent("other-project", "take", &"12".repeat(32)));
+        assert!(!source.matches_parent("project", "other-take", &"12".repeat(32)));
+        for field in ["projectId", "assetId", "digest"] {
+            let mut missing = wire.as_object().unwrap().clone();
+            missing.remove(field);
+            assert!(serde_json::from_value::<H3ContinuitySource>(Value::Object(missing)).is_err());
+        }
     }
 }

@@ -1171,10 +1171,21 @@ impl MinimumProvider for VideoMinimumProvider {
                 let source = ctx
                     .payload
                     .get(H3_CONTINUITY_SOURCE_KEY)
+                    .filter(|value| options.overlap.is_some() && !value.is_null())
                     .map(|value| serde_json::from_value::<H3ContinuitySource>(value.clone()))
                     .transpose()
                     .map_err(|error| error.to_string())?;
-                if let (Some(overlap), Some(source)) = (options.overlap, source) {
+                if let (Some(overlap), Some(source)) = (options.overlap, source.as_ref()) {
+                    let project_id = ctx.payload.get("projectId").and_then(Value::as_str);
+                    let asset_id = ctx.payload.get("sourceClipAssetId").and_then(Value::as_str);
+                    if !project_id.zip(asset_id).is_some_and(|(project, asset)| {
+                        source.matches_asset(project.trim(), asset.trim())
+                    }) {
+                        return Err(
+                            "Linked H3 continuity is bound to a different project or source take."
+                                .to_owned(),
+                        );
+                    }
                     overlap.validate_source(
                         source.tail_frames,
                         source.window_frames,

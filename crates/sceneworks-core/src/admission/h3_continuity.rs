@@ -130,6 +130,9 @@ mod tests {
         let initial = estimate_carry_with_geometry(1344, 768, 192, capture, None).unwrap();
         let state_bytes = h3_capture_state_bytes(1344, 768, 192, 56).unwrap();
         let source = H3ContinuitySource {
+            project_id: "project".to_owned(),
+            asset_id: "take".to_owned(),
+            digest: "ab".repeat(32),
             tail_frames: 56,
             window_frames: 192,
             has_audio: true,
