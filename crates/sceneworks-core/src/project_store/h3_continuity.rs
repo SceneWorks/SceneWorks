@@ -460,6 +460,7 @@ mod tests {
         };
         json!({
             "assetId": id, "type": "video", "mimeType": "video/mp4", "model": "minimax_h3",
+            "displayName": id, "createdAt": "2026-12-16T20:00:00Z",
             "mediaPath": media, "stagedMediaPath": stage(&media),
             "stagedCompanions": [{"stagedPath": stage(&companion), "targetPath": companion}],
             "sourceClipAssetId": parent,
