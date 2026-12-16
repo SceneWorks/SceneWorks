@@ -586,26 +586,35 @@ pub fn promote_staged_file(
         resolve_promotion_paths(project_path, job_id, &attempt_id, staged_rel, target_rel)?;
 
     if staged_abs.is_file() {
-        if private && target_abs.is_file() {
-            if crate::hashing::sha256_file(&staged_abs)?
-                != crate::hashing::sha256_file(&target_abs)?
-            {
-                return Err(AttemptStagingError::InvalidPath(
-                    "cannot replace an immutable H3 state".to_owned(),
-                ));
-            }
-            fs::remove_file(&staged_abs)?;
-            return Ok((false, attempt_id));
-        }
         if let Some(parent) = target_abs.parent() {
             fs::create_dir_all(parent)?;
+            if private {
+                crate::fsutil::sync_parent_directory(parent)?;
+            }
+        }
+        if private {
+            let promoted = match crate::fsutil::publish_noclobber(&staged_abs, &target_abs) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if crate::hashing::sha256_file(&staged_abs)?
+                        != crate::hashing::sha256_file(&target_abs)?
+                    {
+                        return Err(AttemptStagingError::InvalidH3Carry(
+                            "Cannot replace immutable linked H3 state. Render the take again or use ordinary Extend.".to_owned(),
+                        ));
+                    }
+                    fs::remove_file(&staged_abs)?;
+                    false
+                }
+                Err(error) => return Err(error.into()),
+            };
+            crate::fsutil::sync_parent_directory(&target_abs)?;
+            crate::fsutil::sync_parent_directory(&staged_abs)?;
+            return Ok((promoted, attempt_id));
         }
         match fs::rename(&staged_abs, &target_abs) {
             Ok(()) => return Ok((true, attempt_id)),
             Err(rename_err) => {
-                if private {
-                    return Err(AttemptStagingError::Io(rename_err));
-                }
                 // On Windows, `rename` fails if the destination already exists; if a prior recovery
                 // attempt already wrote `target_abs` or we need atomic replacement, handle cleanly.
                 if target_abs.is_file() {
@@ -625,6 +634,9 @@ pub fn promote_staged_file(
     }
 
     if target_abs.is_file() {
+        if private {
+            crate::fsutil::sync_parent_directory(&target_abs)?;
+        }
         return Ok((false, attempt_id));
     }
 
@@ -699,6 +711,15 @@ pub fn promote_asset_write_staged_files(
                 });
             }
         }
+    }
+    if let Some(index) = planned_promotions
+        .iter()
+        .position(|(_, target)| is_h3_continuity_path(target))
+    {
+        // A destination collision discovered during the no-clobber promotion must leave the
+        // public media untouched. The carry remains recoverable if a later media move fails.
+        let carry = planned_promotions.remove(index);
+        planned_promotions.insert(0, carry);
     }
     let mut promoted_attempt: Option<String> = None;
     for (staged_rel, target_rel) in &planned_promotions {
