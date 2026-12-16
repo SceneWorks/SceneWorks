@@ -60,6 +60,45 @@ describe("recipeToStudioPatch", () => {
     const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "real_esrgan", softness: 0.5 } }), context);
     expect(Object.keys(values).filter((key) => key.startsWith("upscale")))
       .toEqual(["upscaleEnabled", "upscaleFactor", "upscaleEngine", "upscaleSoftness"]);
+
+    const kandinsky = recipeToStudioPatch(
+      launch({ upscale: { enabled: true, factor: 2, engine: "kandinsky-imagesr", creativity: 7 } }),
+      context,
+    ).values;
+    expect(kandinsky).toMatchObject({
+      upscaleEnabled: true,
+      upscaleFactor: 2,
+      upscaleEngine: "kandinsky-imagesr",
+      upscaleCreativity: 7,
+      upscaleKandinsky: null,
+    });
+
+    const kandinskyRawT = recipeToStudioPatch(
+      launch({
+        upscale: {
+          enabled: true,
+          factor: 4,
+          engine: "kandinsky-imagesr",
+          oneStepT: 0.21,
+          overlap: 0.25,
+          tileBatchSize: 2,
+          tileSize: 1024,
+        },
+      }),
+      context,
+    ).values;
+    expect(kandinskyRawT).toMatchObject({
+      upscaleEnabled: true,
+      upscaleFactor: 4,
+      upscaleEngine: "kandinsky-imagesr",
+      upscaleCreativity: 4,
+      upscaleKandinsky: {
+        oneStepT: 0.21,
+        overlap: 0.25,
+        tileBatchSize: 2,
+        tileSize: 1024,
+      },
+    });
   });
   it("restores raw appearance inputs and multiple look IDs rather than already composed text", () => {
     const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: ["look-moody-dark", "look-light-leaks"], lighting: null };

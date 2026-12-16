@@ -63,6 +63,7 @@ pub mod inference_provenance;
 pub mod job_classification;
 pub mod jobs_store;
 pub mod jsonc;
+pub mod kandinsky_imagesr;
 pub mod license_acknowledgments;
 pub mod limits;
 pub mod log_rotation;

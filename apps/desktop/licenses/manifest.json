@@ -1670,6 +1670,33 @@
       ]
     },
     {
+      "id": "kandinsky-imagesr-2",
+      "models": [
+        "kandinsky_imagesr_2"
+      ],
+      "name": "Kandinsky ImageSR 2.0 (kandinskylab/Kandinsky-ImageSR-2.0) + FLUX.1-schnell VAE",
+      "version": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+      "publisher": "kandinskylab / gen-ai-team; Black Forest Labs",
+      "license": "MIT AND Apache-2.0",
+      "homepage": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Native MLX (Apple Silicon) and Candle (Windows/Linux, NVIDIA CUDA) one-step tiled image super-resolution (1x, 2x, 4x). Six pinned files are downloaded on install directly from the public upstream Hugging Face repository kandinskylab/Kandinsky-ImageSR-2.0 @ 124c46dec91d (NOT re-hosted by SceneWorks): the baked zero-text transformer weights and configs (MIT, Copyright (c) 2026 kandinskylab / gen-ai-team) and the bundled compatible FLUX.1-schnell AutoencoderKL VAE weights and config (black-forest-labs/FLUX.1-schnell, Apache-2.0, recorded in SOURCE.json).",
+      "documents": [
+        {
+          "label": "MIT License (Kandinsky ImageSR 2.0)",
+          "key": "kandinsky-imagesr-2-mit"
+        },
+        {
+          "label": "Apache License 2.0 (Bundled FLUX.1-schnell VAE)",
+          "key": "kandinsky-imagesr-2-vae-apache"
+        }
+      ]
+    },
+    {
       "id": "iris-repa-teacher",
       "models": [
         "iris_repa_teacher_dinov2_base"

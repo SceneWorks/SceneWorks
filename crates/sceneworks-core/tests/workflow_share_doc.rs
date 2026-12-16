@@ -354,6 +354,11 @@ fn fully_populated_envelope() -> WorkflowShare {
             scale: Some(1.5),
             input_sizing: Some("budgeted".to_owned()),
             color_fix: Some(true),
+            creativity: Some(4),
+            one_step_t: Some(0.15),
+            overlap: Some(0.25),
+            tile_batch_size: Some(1),
+            tile_size: Some(1024),
         }),
         loras: vec![WorkflowLora {
             name: Some("coast".to_owned()),

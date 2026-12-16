@@ -652,9 +652,21 @@ pub(crate) async fn run_image_upscale_job(
         )
         .await;
     }
-    // `scale` / `inputSizing` / `colorFix` are Iris controls; another engine refuses them by name
+    if sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(requested_engine) {
+        return run_kandinsky_imagesr_job_using(
+            api,
+            settings,
+            job,
+            crate::iris_restore::registry_transform_loader,
+        )
+        .await;
+    }
+    // `scale` / `inputSizing` / `colorFix` are Iris controls, and `creativity` / `oneStepT` /
+    // `overlap` / `tileBatchSize` are Kandinsky ImageSR controls; other engines refuse them by name
     // rather than ignoring them.
     sceneworks_core::image_restoration::reject_iris_only_keys(&job.payload, requested_engine)
+        .map_err(WorkerError::InvalidPayload)?;
+    sceneworks_core::kandinsky_imagesr::reject_kandinsky_only_keys(&job.payload, requested_engine)
         .map_err(WorkerError::InvalidPayload)?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -1090,17 +1102,65 @@ pub(crate) async fn restore_with_progress(
         crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
     }
 
-    // Per-tile progress streams directly through the shared `StreamSupervisor`-backed consumer
-    // (`SW-7062` / `LANE-4`). Every tile progress reply inspects `snapshot.cancel_requested` so a
-    // user cancel stops the restore before the next tile without a separate detached forwarder task.
-    struct IrisTileSink<'a, F> {
+    run_tiled_transform_with_progress(
+        api,
+        settings,
+        job_id,
+        "Iris restore",
+        "Canceling Iris restoration after the current tile.",
+        IRIS_CANCEL_MESSAGE,
+        "Iris restoration task produced no output",
+        progress_for,
+        move |task_cancel, on_tile| async move {
+            restore_image_using(
+                loader,
+                export_dir,
+                plan,
+                source,
+                params,
+                task_cancel,
+                on_tile,
+            )
+            .await
+        },
+    )
+    .await
+}
+
+/// Shared `StreamSupervisor`-backed tiled transform runner for Iris restoration and Kandinsky
+/// ImageSR 2.0 (`SW-7062` / `LANE-4` / `SW-7281`).
+///
+/// Every tile progress reply inspects `snapshot.cancel_requested` so a user cancel stops the
+/// transform before the next tile without a separate detached forwarder task, and a cancel
+/// observed after the engine's last checkpoint still posts terminal `Canceled` with no image.
+#[allow(clippy::too_many_arguments)]
+async fn run_tiled_transform_with_progress<T, F, Run, Fut>(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    sink_label: &'static str,
+    canceling_message: &'static str,
+    cancel_message: &'static str,
+    empty_output_message: &'static str,
+    progress_for: F,
+    run_transform: Run,
+) -> WorkerResult<T>
+where
+    T: Send + 'static,
+    F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
+    Run: FnOnce(CancelFlag, Box<dyn FnMut(u32, u32) + Send + 'static>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = WorkerResult<T>> + Send + 'static,
+{
+    struct TileProgressSink<'a, F> {
         api: &'a ApiClient,
         job_id: &'a str,
         cancel: CancelFlag,
+        sink_label: &'static str,
+        canceling_message: &'static str,
         progress_for: F,
     }
 
-    impl<F> crate::generation_lane::OutputSink for IrisTileSink<'_, F>
+    impl<F> crate::generation_lane::OutputSink for TileProgressSink<'_, F>
     where
         F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
     {
@@ -1109,8 +1169,6 @@ pub(crate) async fn restore_with_progress(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                // `StageProgress` encodes `(current, total)` inside `update.message` as `"current/total"`
-                // when forwarded from `restore_image_using` so `progress_for` builds the exact payload.
                 let payload = if let Some((c, t)) = update
                     .message
                     .split_once('/')
@@ -1128,7 +1186,7 @@ pub(crate) async fn restore_with_progress(
                         None,
                     )
                 };
-                // A failed progress post must not abort the restore; heartbeat owns liveness.
+                // A failed progress post must not abort the transform; heartbeat owns liveness.
                 if let Ok(snapshot) = update_job(self.api, self.job_id, payload).await {
                     if snapshot.cancel_requested {
                         self.cancel.cancel();
@@ -1145,14 +1203,16 @@ pub(crate) async fn restore_with_progress(
             '_,
             WorkerResult<crate::generation_lane::StagedOutputArtifact>,
         > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "Iris restore tile sink does not stage inline outputs".to_owned(),
-                ))
+            let label = self.sink_label;
+            Box::pin(async move {
+                Err(WorkerError::InvalidPayload(format!(
+                    "{label} tile sink does not stage inline outputs"
+                )))
             })
         }
 
         fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            let message = self.canceling_message;
             Box::pin(async move {
                 let _ = crate::progress::update_job_cancelling(
                     self.api,
@@ -1161,7 +1221,7 @@ pub(crate) async fn restore_with_progress(
                         JobStatus::Running,
                         ProgressStage::Running,
                         0.45,
-                        "Canceling Iris restoration after the current tile.",
+                        message,
                         None,
                         None,
                         None,
@@ -1205,30 +1265,21 @@ pub(crate) async fn restore_with_progress(
     let cancel = CancelFlag::new();
     let task_cancel = cancel.clone();
     let observed_cancel = cancel.clone();
-    let outcome_slot: std::sync::Arc<Mutex<Option<crate::iris_restore::RestoreOutcome>>> =
-        std::sync::Arc::new(Mutex::new(None));
+    let outcome_slot: std::sync::Arc<Mutex<Option<T>>> = std::sync::Arc::new(Mutex::new(None));
     let slot_for_task = outcome_slot.clone();
     let producer = crate::load_progress::spawn(async move {
-        let result = restore_image_using(
-            loader,
-            export_dir,
-            plan,
-            source,
-            params,
-            task_cancel,
-            move |current, total| {
-                let _ = tile_tx.try_send(
-                    crate::generation_lane::consumer::StreamEvent::StageProgress {
-                        index: 0,
-                        status: JobStatus::Running,
-                        stage: ProgressStage::Running,
-                        progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
-                        message: format!("{current}/{total}"),
-                    },
-                );
-            },
-        )
-        .await?;
+        let on_tile: Box<dyn FnMut(u32, u32) + Send + 'static> = Box::new(move |current, total| {
+            let _ = tile_tx.try_send(
+                crate::generation_lane::consumer::StreamEvent::StageProgress {
+                    index: 0,
+                    status: JobStatus::Running,
+                    stage: ProgressStage::Running,
+                    progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
+                    message: format!("{current}/{total}"),
+                },
+            );
+        });
+        let result = run_transform(task_cancel, on_tile).await?;
         *slot_for_task
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(result);
@@ -1237,13 +1288,15 @@ pub(crate) async fn restore_with_progress(
     let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
         1,
         crate::generation_lane::WatchdogPolicy::for_settings(settings),
-        IRIS_CANCEL_MESSAGE,
+        cancel_message,
     );
     let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = IrisTileSink {
+    let mut sink = TileProgressSink {
         api,
         job_id,
         cancel: cancel.clone(),
+        sink_label,
+        canceling_message,
         progress_for,
     };
     let outcome = match crate::generation_lane::consumer::consume_stream_events(
@@ -1264,12 +1317,8 @@ pub(crate) async fn restore_with_progress(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
-            .ok_or_else(|| {
-                WorkerError::Engine("Iris restoration task produced no output".to_owned())
-            }),
+            .ok_or_else(|| WorkerError::Engine(empty_output_message.to_owned())),
     };
-    // A cancel recorded by a tile progress reply after the engine's last checkpoint still means
-    // the user canceled: return no image and post terminal Canceled.
     if outcome.is_ok() && observed_cancel.is_cancelled() {
         crate::progress::update_job_terminal_with_redelivery(
             api,
@@ -1278,14 +1327,14 @@ pub(crate) async fn restore_with_progress(
                 JobStatus::Canceled,
                 ProgressStage::Canceled,
                 1.0,
-                IRIS_CANCEL_MESSAGE,
+                cancel_message,
                 None,
                 None,
                 None,
             ),
         )
         .await?;
-        return Err(WorkerError::Canceled(IRIS_CANCEL_MESSAGE.to_owned()));
+        return Err(WorkerError::Canceled(cancel_message.to_owned()));
     }
     outcome
 }
@@ -1317,6 +1366,8 @@ pub(crate) async fn run_iris_restore_job_using(
              `scale`, and is deterministic with no softness)."
         )));
     }
+    sceneworks_core::kandinsky_imagesr::reject_kandinsky_only_keys(payload, IRIS_RESTORE_ENGINE)
+        .map_err(WorkerError::InvalidPayload)?;
     let params = parse_iris_restore_params(payload).map_err(WorkerError::InvalidPayload)?;
     let trained_model = sceneworks_core::image_restoration::parse_iris_restore_model(payload)
         .map_err(WorkerError::InvalidPayload)?;
@@ -1535,6 +1586,372 @@ pub(crate) async fn run_iris_restore_job_using(
     crate::generation_lane::video_adapter::commit_staged_generation_outcome(
         lane_plan,
         "Iris restoration complete.".to_owned(),
+        asset_writes,
+        vec![crate::generation_lane::TypedGenerationOutput::Images {
+            count: 1,
+            width: out_w,
+            height: out_h,
+        }],
+        &mut publisher,
+    )
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Kandinsky ImageSR 2.0 (epic SW-F380 / SW-7281): the `kandinsky-imagesr` engine of the standalone
+// `image_upscale` job and of the Image Studio inline post-processing pass. Uses
+// `crate::kandinsky_imagesr` exclusively for install checks, checked output bounds (16384px /
+// 67,108,864 px — never Real-ESRGAN's 8192 or SeedVR2's 4096), per-lane memory admission,
+// resident transform caching, per-tile progress, and cooperative cancellation.
+// ---------------------------------------------------------------------------
+
+const KANDINSKY_CANCEL_MESSAGE: &str = "Kandinsky ImageSR 2.0 upscale canceled by user.";
+
+/// Resolve the pinned local Kandinsky ImageSR 2.0 snapshot, check explicit output bounds and
+/// per-lane memory admission, then run through the shared transform cache while forwarding real
+/// per-tile `Progress::Step` updates and honoring cooperative `CancelFlag` cancellation.
+/// Shared by both the standalone `image_upscale` job and the Image Studio inline upscale pass.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn kandinsky_upscale_with_progress(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    loader: crate::iris_restore::TransformLoader,
+    source: RgbImage,
+    factor: u8,
+    params: sceneworks_core::kandinsky_imagesr::KandinskyImageSrParams,
+    progress_for: impl Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send + 'static,
+) -> WorkerResult<crate::kandinsky_imagesr::KandinskyOutcome> {
+    use crate::kandinsky_imagesr::{
+        admission_with_minimum, check_output_bounds, live_total_gb, resolve_kandinsky_imagesr_dir,
+        upscale_image_using, KandinskyLane, KANDINSKY_IMAGESR_DISPLAY_NAME,
+        KANDINSKY_IMAGESR_MODEL_ID,
+    };
+
+    let resolved = resolve_kandinsky_imagesr_dir(settings)?;
+    let out_w = source
+        .width()
+        .checked_mul(u32::from(factor))
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(format!(
+                "{KANDINSKY_IMAGESR_DISPLAY_NAME}: output width overflow for {}x{} at {factor}x.",
+                source.width(),
+                source.height()
+            ))
+        })?;
+    let out_h = source
+        .height()
+        .checked_mul(u32::from(factor))
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(format!(
+                "{KANDINSKY_IMAGESR_DISPLAY_NAME}: output height overflow for {}x{} at {factor}x.",
+                source.width(),
+                source.height()
+            ))
+        })?;
+    check_output_bounds(out_w, out_h)?;
+
+    let lane = KandinskyLane::this_build();
+    let backend = match lane {
+        KandinskyLane::Mlx => "mlx",
+        KandinskyLane::Candle => "candle",
+    };
+    let tile_size = resolved.resources.model_index.tile_size;
+    let tile_batch_size = params
+        .tile_batch_size
+        .unwrap_or(gen_core_kandinsky_imagesr::DEFAULT_TILE_BATCH_SIZE);
+    // Anchor-backed minimum lookup (activates automatically once measured anchors are published;
+    // until then `admission_with_minimum` enforces the explicit 18/14 GiB floors mirrored in
+    // `evidence.json`).
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        KANDINSKY_IMAGESR_MODEL_ID,
+        &JsonObject::new(),
+        backend,
+        "bf16",
+        out_w,
+        out_h,
+        1,
+        0,
+        0,
+        "image_upscale",
+        false,
+    );
+    if let Some(warning) = admission_with_minimum(
+        lane,
+        out_w,
+        out_h,
+        tile_size,
+        tile_batch_size,
+        live_total_gb(settings).await,
+        cell_minimum.as_ref(),
+        None,
+    )? {
+        crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
+    }
+
+    let load_spec = resolved.load_spec;
+    let resources = resolved.resources;
+    run_tiled_transform_with_progress(
+        api,
+        settings,
+        job_id,
+        "Kandinsky ImageSR",
+        "Canceling Kandinsky ImageSR 2.0 after the current tile.",
+        KANDINSKY_CANCEL_MESSAGE,
+        "Kandinsky ImageSR 2.0 task produced no output",
+        progress_for,
+        move |task_cancel, on_tile| async move {
+            upscale_image_using(
+                loader,
+                load_spec,
+                &resources,
+                factor,
+                params,
+                source,
+                task_cancel,
+                on_tile,
+            )
+            .await
+        },
+    )
+    .await
+}
+
+/// Standalone `image_upscale` job with `engine: "kandinsky-imagesr"` (`SW-7281`).
+pub(crate) async fn run_kandinsky_imagesr_job_using(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    loader: crate::iris_restore::TransformLoader,
+) -> WorkerResult<()> {
+    use sceneworks_core::kandinsky_imagesr::{
+        parse_kandinsky_imagesr_params, KANDINSKY_IMAGESR_ENGINE, KANDINSKY_IMAGESR_MODEL_ID,
+    };
+
+    heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
+    let payload = &job.payload;
+    if payload
+        .get("softness")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(WorkerError::InvalidPayload(
+            "`softness` is not a control of the Kandinsky ImageSR engine; use `creativity` (0..=8)."
+                .to_owned(),
+        ));
+    }
+    sceneworks_core::image_restoration::reject_iris_only_keys(payload, KANDINSKY_IMAGESR_ENGINE)
+        .map_err(WorkerError::InvalidPayload)?;
+    let raw_factor = match payload.get("factor") {
+        None | Some(Value::Null) => 2,
+        Some(value) => value.as_u64().ok_or_else(|| {
+            WorkerError::InvalidPayload("Image upscale supports only factor 2 or 4.".to_owned())
+        })?,
+    };
+    let factor = resolve_image_upscale_factor(raw_factor)?;
+    let params = parse_kandinsky_imagesr_params(payload).map_err(WorkerError::InvalidPayload)?;
+    let backend = crate::backend_label(&settings.gpu_id);
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        KANDINSKY_IMAGESR_MODEL_ID,
+        &crate::generation_lane::modality_resolvers::UpscaleRouteResolutionInput {
+            model_id: KANDINSKY_IMAGESR_MODEL_ID.to_owned(),
+            backend: backend.to_owned(),
+            engine_class:
+                crate::generation_lane::modality_resolvers::UpscaleEngineClass::KandinskyImageSr,
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenUpscaleRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
+
+    update_job(
+        api,
+        &job.id,
+        progress_payload(
+            JobStatus::Preparing,
+            ProgressStage::Preparing,
+            0.12,
+            "Loading source image.",
+            None,
+            None,
+            None,
+        ),
+    )
+    .await?;
+
+    let source_asset_id = payload
+        .get("sourceAssetId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("Upscale jobs require a source image asset.".to_owned())
+        })?
+        .to_owned();
+    let project_id = payload
+        .get("projectId")
+        .and_then(Value::as_str)
+        .or(job.project_id.as_deref())
+        .ok_or_else(|| WorkerError::InvalidPayload("Upscale jobs require a projectId.".to_owned()))?
+        .to_owned();
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store
+        .get_project(&project_id)
+        .map_err(|e| WorkerError::InvalidPayload(format!("project not found: {e}")))?;
+    let project_path = PathBuf::from(project.path);
+    let source = resolve_asset_media(&store, &project_id, &source_asset_id, &project_path)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(format!(
+                "Source image asset not found or missing: {source_asset_id}."
+            ))
+        })?;
+    let source_path = source.path;
+    let source_display = source.display_name;
+
+    let (source_image, source_alpha) = crate::load_progress::spawn_blocking(move || {
+        sceneworks_core::iris_restore::decode_oriented(&source_path)
+            .map_err(|e| {
+                WorkerError::InvalidPayload(format!("Source image could not be loaded: {e}"))
+            })
+            .map(|decoded| crate::image_jobs::split_alpha(&decoded))
+    })
+    .await
+    .map_err(|e| task_join_error("kandinsky upscale source decode task", e))??;
+
+    update_job(
+        api,
+        &job.id,
+        progress_payload(
+            JobStatus::Running,
+            ProgressStage::Running,
+            0.3,
+            &format!("Upscaling {factor}x with Kandinsky ImageSR 2.0."),
+            None,
+            None,
+            None,
+        ),
+    )
+    .await?;
+
+    let outcome = kandinsky_upscale_with_progress(
+        api,
+        settings,
+        &job.id,
+        loader,
+        source_image,
+        factor,
+        params,
+        move |current, total| {
+            progress_payload(
+                JobStatus::Running,
+                ProgressStage::Running,
+                0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
+                &format!(
+                    "Upscaling tile {current}/{total} ({factor}x) with Kandinsky ImageSR 2.0."
+                ),
+                None,
+                None,
+                None,
+            )
+        },
+    )
+    .await?;
+
+    let plan = outcome.plan;
+    let execution_report = outcome.execution;
+    let (out_w, out_h) = (outcome.image.width(), outcome.image.height());
+    let record = crate::kandinsky_imagesr::applied_settings_record(&plan, &params);
+    let source_name = payload
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or(source_display)
+        .unwrap_or_else(|| "Image".to_owned());
+    let workflow = crate::image_jobs::workflow_source(settings, &job.payload).and_then(|payload| {
+        crate::image_jobs::standalone_kandinsky_workflow_share(&payload, &plan, &params)
+    });
+    let written = match crate::image_jobs::reattach_alpha(outcome.image, source_alpha.as_ref()) {
+        crate::image_jobs::GeneratedPixels::Rgb(rgb) => image::DynamicImage::ImageRgb8(rgb),
+        crate::image_jobs::GeneratedPixels::Rgba(rgba) => image::DynamicImage::ImageRgba8(rgba),
+    };
+
+    crate::progress::check_cancel(api, &job.id, KANDINSKY_CANCEL_MESSAGE).await?;
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let mut extra = json!({
+        "isUpscaled": true,
+        "upscaledFromAssetId": source_asset_id,
+        "factor": factor,
+        "engine": KANDINSKY_IMAGESR_ENGINE,
+    });
+    if let Some(creativity) = plan.creativity {
+        extra["creativity"] = json!(creativity);
+    }
+    let result = write_single_child_asset(
+        &project_path,
+        written,
+        SingleChildAssetSpec {
+            filename_stem: &format!("upscaled_x{factor}"),
+            mode: "image_upscale",
+            model: KANDINSKY_IMAGESR_MODEL_ID,
+            adapter: KANDINSKY_IMAGESR_ENGINE,
+            encode_label: "kandinsky upscale encode task",
+            workflow,
+            stager: Some(&attempt_stager),
+        },
+        |write| {
+            json!({
+                "assetId": write.asset_id,
+                "mediaPath": write.media_path,
+                "mimeType": "image/png",
+                "type": "image",
+                "width": out_w,
+                "height": out_h,
+                "normalizedWidth": out_w,
+                "normalizedHeight": out_h,
+                "count": 1,
+                "seed": 0,
+                "displayName": format!("{source_name} ({factor}x upscaled)"),
+                "createdAt": write.created_at,
+                "mode": "image_upscale",
+                "model": KANDINSKY_IMAGESR_MODEL_ID,
+                "adapter": KANDINSKY_IMAGESR_ENGINE,
+                "prompt": "",
+                "negativePrompt": "",
+                "loras": [],
+                "stylePreset": "",
+                "sourceAssetId": source_asset_id,
+                "workerExecutionReport": execution_report,
+                "rawAdapterSettings": crate::inference_runtime::with_attention_execution(
+                    json!({ "upscale": record }),
+                ),
+                "parents": [source_asset_id],
+                "extra": extra,
+            })
+        },
+    )
+    .await?;
+    let asset_writes = result
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
+        api,
+        &job.id,
+        None,
+        KANDINSKY_CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Image upscale complete.".to_owned(),
         asset_writes,
         vec![crate::generation_lane::TypedGenerationOutput::Images {
             count: 1,
