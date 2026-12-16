@@ -251,6 +251,15 @@
         "served": true
       }
     },
+    "kandinsky_imagesr_2": {
+      "routing": "shared_helpers",
+      "int8": {
+        "served": true
+      },
+      "sol": {
+        "served": true
+      }
+    },
     "kolors": {
       "routing": "shared_helpers",
       "int8": {

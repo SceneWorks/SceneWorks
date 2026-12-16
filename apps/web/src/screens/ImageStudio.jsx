@@ -2639,7 +2639,18 @@ export function ImageStudio() {
       ["upscaleEngine", setUpscaleEngine],
       ["upscaleSoftness", setUpscaleSoftness],
       ["upscaleCreativity", setUpscaleCreativity],
-      ["upscaleKandinsky", (value) => setUpscaleKandinsky(kandinskyControlsFromRecord(value))],
+      ["upscaleKandinsky", (updater) => setUpscaleKandinsky((current) => {
+        const next = typeof updater === "function" ? updater(current) : updater;
+        if (next === current) return current;
+        const normalized = kandinskyControlsFromRecord(next);
+        if (normalized && next && typeof next === "object") {
+          const keys = Object.keys(normalized);
+          if (Object.keys(next).length === keys.length && keys.every((k) => Object.is(next[k], normalized[k]))) {
+            return next;
+          }
+        }
+        return normalized;
+      })],
       ["upscaleRestore", (value) => setUpscaleRestore(irisRestoreControls(value))],
       ["hiresFixEnabled", setHiresFixEnabled],
       ["hiresFixSteps", setHiresFixSteps],

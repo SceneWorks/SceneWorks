@@ -1809,7 +1809,7 @@ pub(crate) async fn run_kandinsky_imagesr_job_using(
     let source_display = source.display_name;
 
     let (source_image, source_alpha) = crate::load_progress::spawn_blocking(move || {
-        crate::image_decode::decode_image_any(&source_path)
+        sceneworks_core::iris_restore::decode_oriented(&source_path)
             .map_err(|e| {
                 WorkerError::InvalidPayload(format!("Source image could not be loaded: {e}"))
             })

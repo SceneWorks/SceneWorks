@@ -1681,6 +1681,67 @@ pub(crate) mod tests {
         .expect_err("string factor must be refused");
         assert!(matches!(err, WorkerError::InvalidPayload(_)), "got {err:?}");
 
+        // 2b. Non-square JPEG with EXIF Orientation 6 (Rotate90) is decoded upright before upscaling.
+        let rotated_upload = temp.path().join("exif_orient6_40x20.jpg");
+        std::fs::write(&rotated_upload, harness::rotated_jpeg(40, 20)).unwrap();
+        let rotated_imported = store
+            .import_asset(
+                &project.id,
+                sceneworks_core::project_store::UploadAsset {
+                    filename: "exif_orient6_40x20.jpg".to_owned(),
+                    content_type: Some("image/jpeg".to_owned()),
+                    source_path: rotated_upload,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap();
+        let rotated_source_id = rotated_imported["id"].as_str().unwrap().to_owned();
+        let rotated_job_val = harness::job_json(
+            "job-kandinsky-exif-6",
+            json!({
+                "projectId": project.id,
+                "sourceAssetId": rotated_source_id,
+                "engine": "kandinsky-imagesr",
+                "factor": 2,
+                "creativity": 4,
+            }),
+        );
+        let (rot_api_url, rot_posts) = harness::spawn_job_api(rotated_job_val.clone()).await;
+        let mut rot_settings = settings.clone();
+        rot_settings.api_url = rot_api_url;
+        let rot_api = crate::ApiClient::new(&rot_settings);
+        let rot_job: sceneworks_core::contracts::JobSnapshot =
+            serde_json::from_value(rotated_job_val).unwrap();
+        crate::upscale_jobs::run_kandinsky_imagesr_job_using(
+            &rot_api,
+            &rot_settings,
+            &rot_job,
+            reporting_stub_loader,
+        )
+        .await
+        .expect("EXIF orientation 6 standalone job succeeds");
+        let rot_completed = rot_posts
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|p| p["status"] == "completed")
+            .cloned()
+            .expect("completed post for rotated JPEG");
+        let rot_asset = &rot_completed["result"]["assetWrites"][0];
+        let rot_out_rel = rot_asset
+            .get("stagedMediaPath")
+            .or_else(|| rot_asset.get("mediaPath"))
+            .and_then(Value::as_str)
+            .expect("rotated staged media path");
+        let rot_decoded = image::open(project_path.join(rot_out_rel)).unwrap();
+        assert_eq!(
+            (rot_decoded.width(), rot_decoded.height()),
+            (40, 80),
+            "40x20 EXIF-6 JPEG must rotate upright to 20x40 before 2x upscale -> 40x80"
+        );
+
         // 3. Cancellation returns WorkerError::Canceled and writes no completed post.
         let cancel_data_dir = temp.path().join("cancel_data");
         stage_pinned_install(&cancel_data_dir);
