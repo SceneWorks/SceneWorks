@@ -2857,6 +2857,7 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
             "expectedCount":1,
             "assetWrites":[{
                 "assetId":"linked-take", "model":"minimax_h3", "type":"video",
+                "displayName":"Linked take", "createdAt":"2026-12-16T20:00:00Z",
                 "encodedFrameCount":124, "hasAudio":true, "mediaPath":media_rel,
                 STAGED_MEDIA_PATH_KEY: staged_media_rel,
                 STAGED_COMPANIONS_KEY: [{"stagedPath":staged_carry_rel, "targetPath":carry_rel}],
@@ -2963,6 +2964,7 @@ async fn linked_h3_replay_refuses_same_id_parent_replacement() {
                 "source-set",
                 &json!({
                     "assetId":"parent", "type":"video", "model":"minimax_h3",
+                    "displayName":"Parent take", "createdAt":"2026-12-16T20:00:00Z",
                     "mediaPath":"assets/videos/source-set/source.mp4", "width":768, "height":512,
                     "h3Continuity":{
                         "version":1, "digest":digest, "sceneOriginAssetId":"parent",
