@@ -14,8 +14,8 @@ use subtle::ConstantTimeEq;
 
 use crate::contracts::{
     ContractNumber, ExtraFields, GenerationMetrics, GenerationMetricsRow, JobSnapshot, JobStatus,
-    JobType, ProgressStage, QueueSummary, WorkerCapability, WorkerSnapshot, WorkerStatus,
-    WorkerUtilizationSnapshot,
+    JobType, JsonObject, ProgressStage, QueueSummary, WorkerCapability, WorkerSnapshot,
+    WorkerStatus, WorkerUtilizationSnapshot,
 };
 use crate::model_artifacts::portable_binding::{
     validate_portable_source_claims, PortableSourceClaim,
