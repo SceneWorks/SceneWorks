@@ -1,4 +1,4 @@
-//! Exact picture and audio intervals for an ordered path of linked MiniMax-H3 takes.
+//! Exact picture and audio intervals for a path of linked takes.
 
 use std::collections::BTreeSet;
 
@@ -11,12 +11,15 @@ use crate::project_store::H3ContinuityJoin;
 
 pub const H3_SEQUENCE_KEY: &str = "h3Sequence";
 pub const H3_SEQUENCE_AUDIO_HZ: u32 = 32_000;
+pub const LTX_SEQUENCE_KEY: &str = "ltxSequence";
+pub const LTX_SEQUENCE_AUDIO_HZ: u32 = 48_000;
 
-/// An authorized H3 export uses the existing timeline worker. Its results are published from
-/// attempt staging after terminal acceptance.
-pub fn is_h3_sequence_export(job: &crate::contracts::JobSnapshot) -> bool {
+/// Linked exports use the timeline worker and publish from attempt staging.
+pub fn is_linked_sequence_export(job: &crate::contracts::JobSnapshot) -> bool {
     job.job_type == crate::contracts::JobType::TimelineExport
-        && job.payload.contains_key(H3_SEQUENCE_KEY)
+        && [H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY]
+            .into_iter()
+            .any(|key| job.payload.contains_key(key))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +76,32 @@ struct Window {
 
 impl H3SequencePlan {
     pub fn build(takes: Vec<H3SequenceTake>, audio_feather_samples: u32) -> Result<Self, String> {
+        Self::build_at_clock(
+            takes,
+            H3_CONTINUITY_FPS,
+            H3_SEQUENCE_AUDIO_HZ,
+            audio_feather_samples,
+        )
+    }
+
+    pub fn build_ltx(
+        takes: Vec<H3SequenceTake>,
+        fps: u32,
+        audio_feather_samples: u32,
+    ) -> Result<Self, String> {
+        Self::build_at_clock(takes, fps, LTX_SEQUENCE_AUDIO_HZ, audio_feather_samples)
+    }
+
+    pub fn sample_boundary(&self, frame: u64) -> Result<u64, String> {
+        sequence_sample(frame, self.fps, self.audio_sample_rate)
+    }
+
+    fn build_at_clock(
+        takes: Vec<H3SequenceTake>,
+        fps: u32,
+        audio_sample_rate: u32,
+        audio_feather_samples: u32,
+    ) -> Result<Self, String> {
         let first = takes.first().ok_or("Select a linked take to export.")?;
         let (width, height) = (first.width, first.height);
         let mut ids = BTreeSet::new();
@@ -84,18 +113,23 @@ impl H3SequencePlan {
             if (take.width, take.height) != (width, height) || width == 0 || height == 0 {
                 return Err("The selected takes must share the same frame size.".to_owned());
             }
-            if !u32::try_from(take.window_frames)
-                .ok()
-                .is_some_and(|n| MINIMAX_H3_LEGAL_FRAME_COUNTS.contains(&n))
-            {
-                return Err("A take has an invalid MiniMax-H3 frame count.".to_owned());
+            let valid_frames = if audio_sample_rate == H3_SEQUENCE_AUDIO_HZ {
+                u32::try_from(take.window_frames)
+                    .ok()
+                    .is_some_and(|n| MINIMAX_H3_LEGAL_FRAME_COUNTS.contains(&n))
+            } else {
+                take.window_frames <= gen_core::ltx_continuity::LTX_CARRY_MAX_FRAMES as usize
+                    && gen_core::ltx_continuity::video_rows(take.window_frames).is_ok()
+            };
+            if !valid_frames {
+                return Err("A take has an invalid native frame count.".to_owned());
             }
             let start = take.join.as_ref().map_or(0, |join| join.start_frame);
             let end = start
                 .checked_add(take.window_frames as u64)
                 .ok_or("The frame timeline is too long.")?;
-            let sample_start = h3_sequence_sample(start)?;
-            let sample_end = h3_sequence_sample(end)?;
+            let sample_start = sequence_sample(start, fps, audio_sample_rate)?;
+            let sample_end = sequence_sample(end, fps, audio_sample_rate)?;
             let (picture_cut, audio_cut) = match (windows.last(), &take.join) {
                 (None, None) => (0, 0),
                 (Some(previous), Some(join))
@@ -113,7 +147,7 @@ impl H3SequencePlan {
                     {
                         return Err("A saved take has inconsistent join frames.".to_owned());
                     }
-                    let audio_cut = h3_sequence_sample(audio_frame)?;
+                    let audio_cut = sequence_sample(audio_frame, fps, audio_sample_rate)?;
                     let previous_has_audio = takes[windows.len() - 1].has_audio;
                     let previous_span = audio_cut - previous.sample_start;
                     let previous_samples = if previous_has_audio {
@@ -197,8 +231,8 @@ impl H3SequencePlan {
         Ok(Self {
             width,
             height,
-            fps: H3_CONTINUITY_FPS,
-            audio_sample_rate: H3_SEQUENCE_AUDIO_HZ,
+            fps,
+            audio_sample_rate,
             frame_count,
             audio_sample_count,
             audio_feather_samples,
@@ -209,6 +243,17 @@ impl H3SequencePlan {
 }
 
 /// Native absolute sample clock. Every range subtracts two rounded boundaries so joins telescope.
+fn sequence_sample(frame: u64, fps: u32, sample_rate: u32) -> Result<u64, String> {
+    match (fps, sample_rate) {
+        (H3_CONTINUITY_FPS, H3_SEQUENCE_AUDIO_HZ) => h3_sequence_sample(frame),
+        (_, LTX_SEQUENCE_AUDIO_HZ) => {
+            gen_core::ltx_continuity::pcm_boundary(frame, fps, sample_rate)
+                .map_err(|error| error.to_string())
+        }
+        _ => Err("Unrecognized linked video sample clock.".to_owned()),
+    }
+}
+
 pub fn h3_sequence_sample(frame: u64) -> Result<u64, String> {
     clock_boundary(frame, H3_SEQUENCE_AUDIO_HZ).map_err(|error| error.to_string())
 }

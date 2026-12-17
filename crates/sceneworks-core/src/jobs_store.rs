@@ -6810,7 +6810,7 @@ impl JobsStore {
             && update.status == JobStatus::Completed
             && (crate::job_classification::classify_job_type(&current.job_type).execution_class
                 == crate::job_classification::JobExecutionClass::GenerationLane
-                || crate::h3_sequence::is_h3_sequence_export(&current));
+                || crate::h3_sequence::is_linked_sequence_export(&current));
         let committed_attempt_value = is_terminal
             .then(|| {
                 attempt_binding

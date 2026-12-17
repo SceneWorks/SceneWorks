@@ -6,6 +6,21 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::h3_sequence::{H3SequencePlan, H3SequenceTake};
 
+#[derive(Clone, Copy)]
+pub enum LinkedVideoFamily {
+    H3,
+    Ltx23,
+}
+
+impl LinkedVideoFamily {
+    fn attachment_key(self) -> &'static str {
+        match self {
+            Self::H3 => H3_CONTINUITY_ATTACHMENT_KEY,
+            Self::Ltx23 => LTX_CONTINUITY_ATTACHMENT_KEY,
+        }
+    }
+}
+
 impl ProjectStore {
     /// Preview a path from accepted project metadata. Export can continue to use the media
     /// after the private latent companion has been reclaimed.
@@ -15,13 +30,24 @@ impl ProjectStore {
         tip_id: &str,
         feather_samples: u32,
     ) -> ProjectStoreResult<(H3SequencePlan, Vec<String>)> {
-        let plan = self.h3_sequence(project_id, tip_id, feather_samples, false)?;
+        self.preview_linked_sequence(project_id, tip_id, feather_samples, LinkedVideoFamily::H3)
+    }
+
+    pub fn preview_linked_sequence(
+        &self,
+        project_id: &str,
+        tip_id: &str,
+        feather_samples: u32,
+        family: LinkedVideoFamily,
+    ) -> ProjectStoreResult<(H3SequencePlan, Vec<String>)> {
+        let plan = self.linked_sequence(project_id, tip_id, feather_samples, family, false)?;
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
         for asset in self.list_assets(project_id, true, false, AssetScope::All)? {
             if let (Some(id), Some(parent)) = (
                 asset.get("id").and_then(Value::as_str),
                 asset
-                    .pointer("/h3Continuity/parentAssetId")
+                    .get(family.attachment_key())
+                    .and_then(|attachment| attachment.get("parentAssetId"))
                     .and_then(Value::as_str),
             ) {
                 children
@@ -51,7 +77,17 @@ impl ProjectStore {
         tip_id: &str,
         feather_samples: u32,
     ) -> ProjectStoreResult<H3SequencePlan> {
-        self.h3_sequence(project_id, tip_id, feather_samples, true)
+        self.resolve_linked_sequence(project_id, tip_id, feather_samples, LinkedVideoFamily::H3)
+    }
+
+    pub fn resolve_linked_sequence(
+        &self,
+        project_id: &str,
+        tip_id: &str,
+        feather_samples: u32,
+        family: LinkedVideoFamily,
+    ) -> ProjectStoreResult<H3SequencePlan> {
+        self.linked_sequence(project_id, tip_id, feather_samples, family, true)
     }
 
     /// Open an authorized sequence member through the same path rules at worker execution.
@@ -65,16 +101,28 @@ impl ProjectStore {
         h3_media_path(&project_path, &asset)
     }
 
-    fn h3_sequence(
+    pub fn resolve_ltx_sequence_media(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<PathBuf> {
+        let (project_path, _guard) = self.lock_project(project_id)?;
+        let (_, asset) = self.read_ltx_take(&project_path, project_id, asset_id)?;
+        h3_media_path(&project_path, &asset)
+    }
+
+    fn linked_sequence(
         &self,
         project_id: &str,
         tip_id: &str,
         feather_samples: u32,
+        family: LinkedVideoFamily,
         freeze_media: bool,
     ) -> ProjectStoreResult<H3SequencePlan> {
         let (project_path, project_guard) = self.lock_project(project_id)?;
         let mut seen = HashSet::new();
         let mut takes = Vec::new();
+        let mut fps = None;
         let mut current = Some(tip_id.to_owned());
         while let Some(asset_id) = current {
             if !seen.insert(asset_id.clone()) {
@@ -83,7 +131,38 @@ impl ProjectStore {
                         .to_owned(),
                 ));
             }
-            let (attached, asset) = self.read_h3_take(&project_path, project_id, &asset_id)?;
+            let (asset, parent, window_frames, has_audio, join) = match family {
+                LinkedVideoFamily::H3 => {
+                    let (attached, asset) =
+                        self.read_h3_take(&project_path, project_id, &asset_id)?;
+                    (
+                        asset,
+                        attached.parent_asset_id,
+                        attached.window_frames,
+                        attached.has_audio,
+                        attached.join,
+                    )
+                }
+                LinkedVideoFamily::Ltx23 => {
+                    let (attached, asset) =
+                        self.read_ltx_take(&project_path, project_id, &asset_id)?;
+                    if fps
+                        .replace(attached.fps)
+                        .is_some_and(|prior| prior != attached.fps)
+                    {
+                        return Err(ProjectStoreError::BadRequest(
+                            "The selected LTX-2.3 takes must share the same frame rate.".to_owned(),
+                        ));
+                    }
+                    (
+                        asset,
+                        attached.parent_asset_id,
+                        attached.window_frames,
+                        attached.has_audio,
+                        attached.join,
+                    )
+                }
+            };
             let dimension = |key: &str| {
                 asset
                     .get("file")
@@ -98,16 +177,16 @@ impl ProjectStore {
                     })
             };
             let media = h3_media_path(&project_path, &asset)?;
-            current = attached.parent_asset_id;
+            current = parent;
             takes.push((
                 H3SequenceTake {
                     asset_id,
                     media_sha256: None,
                     width: dimension("width")?,
                     height: dimension("height")?,
-                    window_frames: attached.window_frames,
-                    has_audio: attached.has_audio,
-                    join: attached.join,
+                    window_frames,
+                    has_audio,
+                    join,
                 },
                 media,
             ));
@@ -125,7 +204,11 @@ impl ProjectStore {
                 Ok(take)
             })
             .collect::<ProjectStoreResult<Vec<_>>>()?;
-        H3SequencePlan::build(takes, feather_samples).map_err(ProjectStoreError::BadRequest)
+        match fps {
+            Some(fps) => H3SequencePlan::build_ltx(takes, fps, feather_samples),
+            None => H3SequencePlan::build(takes, feather_samples),
+        }
+        .map_err(ProjectStoreError::BadRequest)
     }
 }
 

@@ -22,7 +22,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
-    if (sceneworks_core::h3_sequence::is_h3_sequence_export(&job)
+    if (sceneworks_core::h3_sequence::is_linked_sequence_export(&job)
         || job
             .payload
             .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY))
@@ -33,6 +33,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         job.result.remove("renderPath");
     }
     job.payload.remove(crate::h3_sequences::H3_SEQUENCE_KEY);
+    job.payload.remove(crate::h3_sequences::LTX_SEQUENCE_KEY);
     let private_resolution = job
         .payload
         .get_mut("modelManifestEntry")

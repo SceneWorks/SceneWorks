@@ -189,6 +189,9 @@ pub fn summarize_listed_asset(asset: &mut Value) {
     let linked_take = object
         .get(super::H3_CONTINUITY_ATTACHMENT_KEY)
         .is_some_and(Value::is_object);
+    let linked_ltx_take = object
+        .get(super::LTX_CONTINUITY_ATTACHMENT_KEY)
+        .is_some_and(Value::is_object);
     if let Some(recipe) = object.get_mut("recipe").and_then(Value::as_object_mut) {
         recipe.remove("loras");
         recipe.remove("modelProvenance");
@@ -196,6 +199,7 @@ pub fn summarize_listed_asset(asset: &mut Value) {
             raw.retain(|key, _| {
                 SUMMARY_RAW_ADAPTER_SETTINGS_KEYS.contains(&key.as_str())
                     || (linked_take && key == "minimaxH3Tier")
+                    || (linked_ltx_take && key == "ltx23Tier")
             });
             if !raw.is_empty() {
                 recipe.insert("rawAdapterSettings".to_owned(), Value::Object(raw));

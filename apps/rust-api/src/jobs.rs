@@ -223,13 +223,7 @@ pub(crate) async fn create_job(
             "Submit Continuous video through Video Studio.",
         ));
     }
-    if payload
-        .payload
-        .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
-        || payload
-            .payload
-            .contains_key(crate::h3_sequences::H3_SEQUENCE_TIP_KEY)
-    {
+    if crate::h3_sequences::has_private_sequence_fields(&payload.payload) {
         return Err(ApiError::bad_request(
             "Export linked takes from their project sequence.",
         ));
@@ -1069,6 +1063,8 @@ pub(crate) async fn exact_replay_job(
         )
         .await?;
     }
+    crate::h3_sequences::revalidate_linked_export(&state, &replay_source, &JsonObject::new())
+        .await?;
     let replay_job_id = job_id.clone();
     let job = store_call(state.clone(), move |store, timeout| {
         store.create_exact_replay_job(&job_id, timeout)
@@ -1830,7 +1826,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
-    crate::h3_sequences::revalidate_h3_export(state, &job, payload_changes).await?;
+    crate::h3_sequences::revalidate_linked_export(state, &job, payload_changes).await?;
     validate_ltx_clip_replay(&job.payload, payload_changes)?;
     if job.job_type == JobType::PromptRefine {
         // A catalog caption is associated with a single shot and job id. A
@@ -3871,7 +3867,7 @@ pub(crate) async fn update_job_progress(
             submitted_attempt_id.as_deref(),
             submitted_attempt_token.as_deref(),
         ) {
-            preflight_reported_h3_carry(
+            preflight_reported_carry(
                 &state,
                 &job_id,
                 worker,
@@ -4010,6 +4006,7 @@ pub(crate) async fn update_job_progress(
     Ok(Json(public_job_snapshot(job)))
 }
 
+const INVALID_LTX_CARRY_OUTPUT: &str = "invalid_ltx_carry_output";
 const INVALID_H3_CARRY_OUTPUT: &str = "invalid_h3_carry_output";
 const MISSING_LONG_VIDEO_OUTPUT: &str = "missing_long_video_output";
 
@@ -4021,6 +4018,11 @@ fn project_staging_error(
         InvalidH3Carry(detail) => ProjectStoreError::FieldInvalid {
             detail,
             code: INVALID_H3_CARRY_OUTPUT,
+            field: "assetWrites",
+        },
+        InvalidLtxCarry(detail) => ProjectStoreError::FieldInvalid {
+            detail,
+            code: INVALID_LTX_CARRY_OUTPUT,
             field: "assetWrites",
         },
         InvalidPath(detail) => ProjectStoreError::BadRequest(detail),
@@ -4054,7 +4056,7 @@ fn long_video_staging_error(
     }
 }
 
-async fn preflight_reported_h3_carry(
+async fn preflight_reported_carry(
     state: &AppState,
     job_id: &str,
     worker: &str,
@@ -4066,8 +4068,12 @@ async fn preflight_reported_h3_carry(
     let writes = result.get("assetWrites").and_then(Value::as_array);
     let Some(writes) = writes.filter(|writes| {
         writes.iter().any(|fact| {
-            fact.get(sceneworks_core::project_store::H3_CONTINUITY_ATTACHMENT_KEY)
-                .is_some()
+            [
+                sceneworks_core::project_store::H3_CONTINUITY_ATTACHMENT_KEY,
+                sceneworks_core::project_store::LTX_CONTINUITY_ATTACHMENT_KEY,
+            ]
+            .into_iter()
+            .any(|key| fact.get(key).is_some())
         })
     }) else {
         return Ok(());
@@ -4101,7 +4107,7 @@ async fn preflight_reported_h3_carry(
         let writes = writes.clone();
         move |store| {
             let project = store.get_project(&project)?;
-            sceneworks_core::attempt_staging::preflight_h3_carry_staging(
+            sceneworks_core::attempt_staging::preflight_carry_staging(
                 FsPath::new(&project.path),
                 &job_id,
                 &attempt,
@@ -4528,13 +4534,17 @@ async fn apply_progress_side_effects(
     let terminal_publication =
         sceneworks_core::job_classification::classify_job_type(&job.job_type).execution_class
             == sceneworks_core::job_classification::JobExecutionClass::GenerationLane
-            || sceneworks_core::h3_sequence::is_h3_sequence_export(&job);
+            || sceneworks_core::h3_sequence::is_linked_sequence_export(&job);
     if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
             if clear_terminal_side_effects
                 && matches!(
                     error.code,
-                    Some(INVALID_H3_CARRY_OUTPUT | MISSING_LONG_VIDEO_OUTPUT)
+                    Some(
+                        INVALID_H3_CARRY_OUTPUT
+                            | INVALID_LTX_CARRY_OUTPUT
+                            | MISSING_LONG_VIDEO_OUTPUT
+                    )
                 )
             {
                 return fail_unpublished_movie(state, job, error.detail).await;

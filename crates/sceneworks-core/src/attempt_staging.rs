@@ -15,7 +15,9 @@ use serde_json::Value;
 
 use crate::project_store::{
     confine_h3_continuity_file, h3_continuity_file_rel, is_h3_continuity_path,
-    H3ContinuityAttachment, H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY,
+    ltx_continuity_file_rel, H3ContinuityAttachment, LinkedVideoFamily, LtxContinuityAttachment,
+    H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY, LTX_CONTINUITY_ATTACHMENT_KEY,
+    LTX_CONTINUITY_SETTINGS_KEY,
 };
 use crate::safe_path::{
     confine_under, is_link_or_reparse_point, portable_relative_path_parts, Confinement,
@@ -95,6 +97,7 @@ pub struct AttemptStagingMarker {
 pub enum AttemptStagingError {
     InvalidPath(String),
     InvalidH3Carry(String),
+    InvalidLtxCarry(String),
     MissingStagedFile {
         staged_path: String,
         target_path: String,
@@ -106,7 +109,7 @@ impl fmt::Display for AttemptStagingError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidPath(detail) => write!(formatter, "Invalid staged path: {detail}"),
-            Self::InvalidH3Carry(detail) => formatter.write_str(detail),
+            Self::InvalidH3Carry(detail) | Self::InvalidLtxCarry(detail) => formatter.write_str(detail),
             Self::MissingStagedFile {
                 staged_path,
                 target_path,
@@ -246,15 +249,35 @@ pub fn validate_staged_relative_path(
 }
 
 /// Match the private companion to its asset and the exact mirrored path in this attempt.
-fn h3_continuity_companion(
+struct CarryCompanion {
+    target: String,
+    digest: String,
+    family: LinkedVideoFamily,
+}
+
+fn invalid_carry(family: LinkedVideoFamily, reason: &str) -> AttemptStagingError {
+    let family_name = match family {
+        LinkedVideoFamily::H3 => "H3",
+        LinkedVideoFamily::Ltx23 => "LTX-2.3",
+    };
+    let message = format!(
+        "Linked {family_name} state {reason}. Render the take again or use ordinary Extend."
+    );
+    match family {
+        LinkedVideoFamily::H3 => AttemptStagingError::InvalidH3Carry(message),
+        LinkedVideoFamily::Ltx23 => AttemptStagingError::InvalidLtxCarry(message),
+    }
+}
+
+fn continuity_companion(
     fact: &Value,
     job_id: &str,
     attempt_id: Option<&str>,
     companions: &[StagedCompanionFile],
-) -> Result<Option<(String, H3ContinuityAttachment)>, AttemptStagingError> {
+) -> Result<Option<CarryCompanion>, AttemptStagingError> {
     let invalid = || {
         AttemptStagingError::InvalidPath(
-            "linked H3 state must be an attempt-staged companion of its owning video".to_owned(),
+            "linked video state must be an attempt-staged companion of its owning video".to_owned(),
         )
     };
     let private_staging = |path: &str| {
@@ -276,20 +299,44 @@ fn h3_continuity_companion(
     let mut states = companions.iter().filter(|file| {
         is_h3_continuity_path(&file.target_path) || private_staging(&file.staged_path)
     });
-    let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) else {
-        return if states.next().is_some() || fact.get(H3_CONTINUITY_SETTINGS_KEY).is_some() {
-            Err(invalid())
-        } else {
-            Ok(None)
-        };
+    let ltx = fact.get(LTX_CONTINUITY_ATTACHMENT_KEY);
+    let h3 = fact.get(H3_CONTINUITY_ATTACHMENT_KEY);
+    let (attachment, family, settings_key) = match (h3, ltx) {
+        (Some(attachment), None) if fact.get(LTX_CONTINUITY_SETTINGS_KEY).is_none() => (
+            attachment,
+            LinkedVideoFamily::H3,
+            H3_CONTINUITY_SETTINGS_KEY,
+        ),
+        (None, Some(attachment)) if fact.get(H3_CONTINUITY_SETTINGS_KEY).is_none() => (
+            attachment,
+            LinkedVideoFamily::Ltx23,
+            LTX_CONTINUITY_SETTINGS_KEY,
+        ),
+        (None, None)
+            if states.next().is_none()
+                && fact.get(H3_CONTINUITY_SETTINGS_KEY).is_none()
+                && fact.get(LTX_CONTINUITY_SETTINGS_KEY).is_none() =>
+        {
+            return Ok(None)
+        }
+        _ => return Err(invalid()),
     };
     let asset_id = fact
         .get("assetId")
         .and_then(Value::as_str)
         .ok_or_else(&invalid)?;
-    let attachment = H3ContinuityAttachment::parse(attachment, asset_id)
-        .map_err(|error| AttemptStagingError::InvalidPath(error.to_string()))?;
-    let target = h3_continuity_file_rel(asset_id).map_err(|_| invalid())?;
+    let (target, digest) = match family {
+        LinkedVideoFamily::H3 => (
+            h3_continuity_file_rel(asset_id),
+            H3ContinuityAttachment::parse(attachment, asset_id).map(|value| value.digest),
+        ),
+        LinkedVideoFamily::Ltx23 => (
+            ltx_continuity_file_rel(asset_id),
+            LtxContinuityAttachment::parse(attachment, asset_id).map(|value| value.digest),
+        ),
+    };
+    let target = target.map_err(|_| invalid())?;
+    let digest = digest.map_err(|error| AttemptStagingError::InvalidPath(error.to_string()))?;
     let companion = states.next().ok_or_else(&invalid)?;
     let attempt = attempt_id.ok_or_else(&invalid)?;
     let media = fact
@@ -305,9 +352,7 @@ fn h3_continuity_companion(
     if states.next().is_some()
         || fact.get("type").and_then(Value::as_str) != Some("video")
         || fact.get(STAGED_MEDIA_PATH_KEY).and_then(Value::as_str) != Some(staged_media.as_str())
-        || !fact
-            .get(H3_CONTINUITY_SETTINGS_KEY)
-            .is_some_and(Value::is_object)
+        || !fact.get(settings_key).is_some_and(Value::is_object)
         || companion.target_path != target
         || companion.staged_path != staged_relative_path(job_id, attempt, &target)?
         || companions.iter().any(|entry| {
@@ -317,20 +362,20 @@ fn h3_continuity_companion(
     {
         return Err(invalid());
     }
-    Ok(Some((target, attachment)))
+    Ok(Some(CarryCompanion {
+        target,
+        digest,
+        family,
+    }))
 }
 
 /// Verify the native digest (payload SHA-256 followed by its 32-byte trailer) with bounded
 /// working memory before moving any member of the set, including during recovery.
-fn verify_h3_continuity_companion(
+fn verify_continuity_companion(
     path: &Path,
-    attachment: &H3ContinuityAttachment,
+    attachment: &CarryCompanion,
 ) -> Result<(), AttemptStagingError> {
-    let invalid = || {
-        AttemptStagingError::InvalidH3Carry(
-            "linked H3 state is corrupt. Render the take again or use ordinary Extend.".to_owned(),
-        )
-    };
+    let invalid = || invalid_carry(attachment.family, "is corrupt");
     let mut file = fs::File::open(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => invalid(),
         _ => AttemptStagingError::Io(error),
@@ -359,54 +404,46 @@ fn verify_h3_continuity_companion(
     Ok(())
 }
 
-fn verify_h3_carry_locations(
+fn verify_carry_locations(
     root: &Path,
     job_id: &str,
     attempt_id: &str,
-    target: &str,
-    attachment: &H3ContinuityAttachment,
+    attachment: &CarryCompanion,
     allow_promoted: bool,
 ) -> Result<(), AttemptStagingError> {
     let resolve = |path| {
         confine_h3_continuity_file(root, path).map_err(|error| match error.kind() {
-            io::ErrorKind::InvalidInput => AttemptStagingError::InvalidH3Carry(
-                "Saved linked H3 state has an unsafe path.".to_owned(),
-            ),
+            io::ErrorKind::InvalidInput => invalid_carry(attachment.family, "has an unsafe path"),
             _ => AttemptStagingError::Io(error),
         })
     };
     let exists = |path: &Path| match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(true),
-        Ok(_) => Err(AttemptStagingError::InvalidH3Carry(
-            "Saved linked H3 state is not a regular file.".to_owned(),
-        )),
+        Ok(_) => Err(invalid_carry(attachment.family, "is not a regular file")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(AttemptStagingError::Io(error)),
     };
-    let staged_rel = staged_relative_path(job_id, attempt_id, target)?;
+    let staged_rel = staged_relative_path(job_id, attempt_id, &attachment.target)?;
     let staged = resolve(&staged_rel)?;
-    let target = resolve(target)?;
+    let target = resolve(&attachment.target)?;
     let staged_exists = exists(&staged)?;
     let target_exists = exists(&target)?;
     if staged_exists {
-        verify_h3_continuity_companion(&staged, attachment)?;
+        verify_continuity_companion(&staged, attachment)?;
     } else if !allow_promoted || !target_exists {
-        return Err(AttemptStagingError::InvalidH3Carry(
-            "Saved linked H3 state is missing. Render the take again or use ordinary Extend."
-                .to_owned(),
-        ));
+        return Err(invalid_carry(attachment.family, "is missing"));
     }
     if target_exists {
         // The bytes must match even when a valid copy is still staged. Check the immutable
         // destination up front so an unrelated file cannot block publication after video moves.
-        verify_h3_continuity_companion(&target, attachment)?;
+        verify_continuity_companion(&target, attachment)?;
     }
     Ok(())
 }
 
 /// Verify a worker's carry file while its report is still an active claim. Recovery also verifies
 /// the file independently because the server can restart after accepting and before publishing.
-pub fn preflight_h3_carry_staging(
+pub fn preflight_carry_staging(
     root: &Path,
     job_id: &str,
     attempt_id: &str,
@@ -415,10 +452,9 @@ pub fn preflight_h3_carry_staging(
     validate_asset_writes_staging(writes, job_id, Some(attempt_id))?;
     for fact in writes {
         let companions = staged_companion_files(fact)?;
-        if let Some((target, attachment)) =
-            h3_continuity_companion(fact, job_id, Some(attempt_id), &companions)?
+        if let Some(attachment) = continuity_companion(fact, job_id, Some(attempt_id), &companions)?
         {
-            verify_h3_carry_locations(root, job_id, attempt_id, &target, &attachment, false)?;
+            verify_carry_locations(root, job_id, attempt_id, &attachment, false)?;
             let staged = fact[STAGED_MEDIA_PATH_KEY]
                 .as_str()
                 .expect("staging validated");
@@ -431,8 +467,9 @@ pub fn preflight_h3_carry_staging(
                 Err(error) => return Err(error.into()),
             };
             if !media_is_staged || target.try_exists()? {
-                return Err(AttemptStagingError::InvalidH3Carry(
-                    "The linked H3 video could not be published from this attempt.".to_owned(),
+                return Err(invalid_carry(
+                    attachment.family,
+                    "could not be published from this attempt",
                 ));
             }
         }
@@ -497,7 +534,7 @@ pub fn validate_asset_writes_staging(
                 resolved_attempt = Some(attempt);
             }
         }
-        h3_continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
+        continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
     }
     Ok(resolved_attempt)
 }
@@ -663,9 +700,12 @@ pub fn promote_staged_file(
                     if crate::hashing::sha256_file(&staged_abs)?
                         != crate::hashing::sha256_file(&target_abs)?
                     {
-                        return Err(AttemptStagingError::InvalidH3Carry(
-                            "Cannot replace immutable linked H3 state. Render the take again or use ordinary Extend.".to_owned(),
-                        ));
+                        let family = if target_rel.ends_with(".ltxcarry") {
+                            LinkedVideoFamily::Ltx23
+                        } else {
+                            LinkedVideoFamily::H3
+                        };
+                        return Err(invalid_carry(family, "cannot replace an immutable state"));
                     }
                     fs::remove_file(&staged_abs)?;
                     false
@@ -758,10 +798,10 @@ pub fn promote_asset_write_staged_files(
         planned_promotions.push((companion.staged_path.clone(), companion.target_path.clone()));
     }
 
-    let h3 = h3_continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
+    let carry = continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
     if let Some(attempt) = resolved_attempt.as_deref() {
-        if let Some((target, attachment)) = h3 {
-            verify_h3_carry_locations(project_path, job_id, attempt, &target, &attachment, true)?;
+        if let Some(attachment) = carry {
+            verify_carry_locations(project_path, job_id, attempt, &attachment, true)?;
         }
         // Check the entire footprint before moving any file. Unowned links and missing
         // companions must never leave the primary output partially promoted.
