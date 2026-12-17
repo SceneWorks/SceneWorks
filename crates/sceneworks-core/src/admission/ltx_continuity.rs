@@ -15,6 +15,8 @@ use serde_json::Value;
 
 use crate::contracts::JsonObject;
 
+use super::ltx_guides::ltx_guide_host_bytes_from_payload;
+
 /// Native two-stage attachment allowance at the requested absolute clock phase.
 pub fn ltx_capture_state_bytes(
     geometry: LtxCarryGeometry,
@@ -56,6 +58,12 @@ pub(super) fn estimate_ltx_continuity(
     payload: &JsonObject,
 ) -> Result<LtxCarryMemory, String> {
     geometry.validate().map_err(|error| error.to_string())?;
+    let guide_bytes = ltx_guide_host_bytes_from_payload(
+        geometry.width,
+        geometry.height,
+        geometry.frames as u32,
+        payload,
+    )?;
     let parent = options
         .overlap
         .and_then(|_| payload.get("sourceClipAssetId")?.as_str());
@@ -159,10 +167,14 @@ pub(super) fn estimate_ltx_continuity(
         // at the larger second stage. Muted output cannot remove joint denoising storage.
         device_bytes = device_bytes.saturating_add((video + audio) * 5 * 4);
     }
+    let overflow = || "The linked LTX-2.3 job exceeds the supported host memory size.".to_owned();
+    let host_bytes = sources
+        .into_values()
+        .try_fold(capture_storage_bytes, u64::checked_add)
+        .and_then(|carry| carry.checked_add(guide_bytes))
+        .ok_or_else(overflow)?;
     Ok(LtxCarryMemory {
-        host_bytes: sources
-            .into_values()
-            .fold(capture_storage_bytes, u64::saturating_add),
+        host_bytes,
         device_bytes,
         capture_storage_bytes,
     })
@@ -241,5 +253,33 @@ mod tests {
         );
         assert_eq!(estimate.capture_storage_bytes, expected);
         assert_eq!(estimate.host_bytes, expected + parent_bytes);
+    }
+
+    #[test]
+    fn ltx_guide_admission_prices_linked_guides_separately_from_native_parent() {
+        let mut payload = json!({
+            "fps": 24,
+            "sourceClipAssetId": "parent",
+            "advanced": { "ltxContinuity": {} }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let options = ltx_continuity_options(&payload, "ltx_2_3", "extend_clip", Some(65))
+            .unwrap()
+            .unwrap();
+        let baseline = estimate_ltx_continuity(geometry(24), &options, &payload).unwrap();
+        payload.insert("sourceClipAssetIds".to_owned(), json!(["guide"]));
+        payload.insert("ltxGuideFrameCounts".to_owned(), json!([57]));
+        let with_guide = estimate_ltx_continuity(geometry(24), &options, &payload).unwrap();
+        assert_eq!(
+            with_guide.host_bytes - baseline.host_bytes,
+            384 * 256 * 6 * 58
+        );
+        assert_eq!(with_guide.device_bytes, baseline.device_bytes);
+        assert_eq!(
+            with_guide.capture_storage_bytes,
+            baseline.capture_storage_bytes
+        );
     }
 }
