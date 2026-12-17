@@ -1,5 +1,7 @@
 use super::*;
 
+mod linked_h3_export;
+
 use sceneworks_core::media_process::ffmpeg_execution_timeout;
 #[cfg(test)]
 pub(crate) use sceneworks_core::media_process::{
@@ -2078,6 +2080,12 @@ pub(crate) async fn run_timeline_export_job(
     )
     .await?;
     check_cancel(api, &job.id, "Timeline export canceled before rendering.").await?;
+    if let Some(queued) = job
+        .payload
+        .get(sceneworks_core::h3_sequence::H3_SEQUENCE_KEY)
+    {
+        return linked_h3_export::run_linked_h3_export(api, settings, job, queued).await;
+    }
     let request = export_request_from_job(job)?;
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store.get_project(&request.project_id)?;

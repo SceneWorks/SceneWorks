@@ -34,7 +34,7 @@ pub(super) fn build_generated_asset_sidecar(
             }
         });
     let (file, recipe, lineage) = match media_type.as_str() {
-        "video" => build_video_sidecar_parts(job_id, fact),
+        "video" | "render" => build_video_sidecar_parts(job_id, fact),
         "audio" => build_audio_sidecar_parts(job_id, fact),
         "document" => build_document_sidecar_parts(job_id, fact),
         "vector" => build_vector_sidecar_parts(job_id, fact),
