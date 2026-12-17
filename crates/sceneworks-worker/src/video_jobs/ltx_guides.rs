@@ -1,5 +1,6 @@
 //! Preflight all decoded LTX-2.3 guide inputs before allocating their retained RGB frames.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use gen_core::Image;
@@ -9,10 +10,11 @@ use sceneworks_core::admission::ltx_guides::{
 use sceneworks_core::admission::{BudgetDomain, DomainBudget};
 use sceneworks_core::project_store::ProjectStore;
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::ltx::{clip_media_path_from_asset, decode_clip_frames, loras_contain_ic_lora};
+use super::ltx::{clip_media_path_from_asset, clip_rgb_filter, loras_contain_ic_lora};
 use super::{ApiClient, JobSnapshot, Settings, VideoRequest, WorkerError, WorkerResult};
-use crate::media_jobs::{run_ffmpeg_with_stderr, FfmpegContext};
+use crate::media_jobs::{run_ffmpeg_with_stderr, run_ffmpeg_with_stdout, FfmpegContext};
 
 const CANCEL: &str = "LTX-2.3 decoded guide preparation canceled.";
 
@@ -32,19 +34,15 @@ impl PreparedGuide {
         api: &ApiClient,
         settings: &Settings,
         job: &JobSnapshot,
-        project_path: &Path,
         canvas: (u32, u32),
     ) -> WorkerResult<Vec<Image>> {
-        let images = decode_clip_frames(
-            api,
-            settings,
-            job,
-            project_path,
-            &self.asset_id,
+        let context = FfmpegContext::new(api, settings, &job.id, CANCEL);
+        let images = decode_guide_frames(
             &self.path,
             canvas,
             self.limit,
-            Some(self.source_pixels),
+            self.source_pixels,
+            Some(context),
         )
         .await?;
         if self
@@ -236,6 +234,82 @@ fn admit_host_reserve(required: u64, available: Option<u64>) -> WorkerResult<()>
     }
 }
 
+async fn decode_guide_frames(
+    path: &Path,
+    (width, height): (u32, u32),
+    limit: u32,
+    source_pixels: u64,
+    context: Option<FfmpegContext<'_>>,
+) -> WorkerResult<Vec<Image>> {
+    let frame_bytes = usize::try_from(u64::from(width) * u64::from(height))
+        .ok()
+        .and_then(|pixels| pixels.checked_mul(3))
+        .filter(|&bytes| bytes > 0)
+        .ok_or_else(|| WorkerError::InvalidPayload("LTX-2.3 guide canvas is invalid.".into()))?;
+    run_ffmpeg_with_stdout(
+        vec![
+            "ffmpeg".into(),
+            "-nostdin".into(),
+            "-v".into(),
+            "error".into(),
+            "-threads".into(),
+            "2".into(),
+            "-filter_threads".into(),
+            "2".into(),
+            "-max_pixels".into(),
+            source_pixels.to_string(),
+            "-i".into(),
+            path.display().to_string(),
+            "-map".into(),
+            "0:V:0".into(),
+            "-fps_mode".into(),
+            "passthrough".into(),
+            "-vf".into(),
+            clip_rgb_filter(width, height),
+            "-frames:v".into(),
+            limit.to_string(),
+            "-threads:v".into(),
+            "1".into(),
+            "-f".into(),
+            "rawvideo".into(),
+            "pipe:1".into(),
+        ],
+        context,
+        move |stdout| read_guide_frames(stdout, width, height, frame_bytes, limit),
+    )
+    .await
+}
+
+async fn read_guide_frames(
+    mut source: impl AsyncRead + Unpin,
+    width: u32,
+    height: u32,
+    frame_bytes: usize,
+    limit: u32,
+) -> io::Result<Vec<Image>> {
+    let mut frames = Vec::new();
+    while frames.len() < limit as usize {
+        let mut pixels = vec![0; frame_bytes];
+        let read = source.read(&mut pixels).await?;
+        if read == 0 {
+            return Ok(frames);
+        }
+        source.read_exact(&mut pixels[read..]).await?;
+        frames.push(Image {
+            width,
+            height,
+            pixels,
+        });
+    }
+    if source.read(&mut [0]).await? > 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The decoded LTX-2.3 guide exceeded its reserved frame count.",
+        ));
+    }
+    Ok(frames)
+}
+
 async fn read_source_pixels(
     path: &Path,
     asset_id: &str,
@@ -367,7 +441,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ltx23_guide_stream_copy_probes_real_source_geometry_without_decoding() {
+    async fn ltx23_guide_rgb_stream_rejects_overflow_and_partial_frames() {
+        let frame = [1, 2, 3];
+        let images = read_guide_frames(frame.as_slice(), 1, 1, 3, 1)
+            .await
+            .unwrap();
+        assert_eq!(images[0].pixels, frame);
+        let too_many = read_guide_frames([1, 2, 3, 4, 5, 6].as_slice(), 1, 1, 3, 1).await;
+        assert!(matches!(too_many, Err(error) if error.kind() == io::ErrorKind::InvalidData));
+        let partial = read_guide_frames([1, 2].as_slice(), 1, 1, 3, 1).await;
+        assert!(matches!(partial, Err(error) if error.kind() == io::ErrorKind::UnexpectedEof));
+    }
+
+    #[tokio::test]
+    async fn ltx23_guide_streams_bounded_rgb_without_disk_scratch() {
         if !tokio::process::Command::new("ffmpeg")
             .arg("-version")
             .output()
@@ -397,9 +484,19 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            read_source_pixels(&path, "guide", None).await.unwrap(),
-            192 * 128
-        );
+        let pixels = read_source_pixels(&path, "guide", None).await.unwrap();
+        assert_eq!(pixels, 192 * 128);
+        let frames = decode_guide_frames(&path, (64, 64), 2, pixels, None)
+            .await
+            .unwrap();
+        assert_eq!(frames.len(), 2);
+        for frame in frames {
+            assert_eq!(
+                (frame.width, frame.height, frame.pixels.len()),
+                (64, 64, 64 * 64 * 3)
+            );
+            assert!(frame.pixels[(32 * 64 + 32) * 3 + 2] > 180);
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }
