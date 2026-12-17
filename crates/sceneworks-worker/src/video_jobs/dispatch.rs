@@ -56,7 +56,6 @@ use super::generate_wan_vace;
 use super::generate_wan_vace_extend_bridge;
 #[cfg(target_os = "macos")]
 use super::generate_wan_vace_fun;
-#[cfg(target_os = "macos")]
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::reject_unsupported_candle_video_route;
 #[cfg(target_os = "macos")]

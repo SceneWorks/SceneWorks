@@ -7,7 +7,9 @@ use super::vace::{
     FRAME_PAD_COLOR,
 };
 #[cfg(target_os = "macos")]
-use super::wan::{generate_video, VideoGenInput};
+use super::wan::generate_video;
+#[cfg(native_lane)]
+use super::wan::VideoGenInput;
 
 // ---------------------------------------------------------------------------
 // Real MLX LTX-2.3 generation (macOS, via mlx-gen-ltx, sc-3035): T2V/I2V with
