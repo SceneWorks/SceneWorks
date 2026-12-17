@@ -109,6 +109,11 @@ pub(super) async fn prepare(
     let mut guides = Vec::with_capacity(asset_ids.len());
     for (index, asset_id) in request.source_clip_asset_ids.iter().enumerate() {
         let asset = store.get_asset(&project_id, asset_id)?;
+        if !matches!(asset.get("type").and_then(Value::as_str), Some("video" | "render")) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "LTX-2.3 guide {asset_id} is not a project video."
+            )));
+        }
         let path = clip_media_path_from_asset(&asset, asset_id, &project_root)?;
         let live = asset
             .pointer("/file/frameCount")
@@ -238,6 +243,8 @@ async fn read_source_pixels(
             "-nostdin".into(),
             "-v".into(),
             "error".into(),
+            // Disable FFmpeg's optional decoder-assisted heuristic stream discovery.
+            "-nofind_stream_info".into(),
             "-i".into(),
             path.display().to_string(),
             "-map".into(),
