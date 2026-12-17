@@ -73,19 +73,15 @@ pub struct H3ContinuityOptions {
 }
 
 impl H3ContinuityOptions {
-    /// A fresh capture with no held incoming or outgoing rows can preserve a clean scene tail
-    /// without introducing any protection during sampling.
+    /// A fresh capture without a motion parent or selected scene can preserve a clean scene
+    /// tail without changing sampling controls. Native Reset captures the last unheld plane
+    /// when the render ends on a held anchor.
     pub fn initializes_scene_tail(&self) -> bool {
         self.overlap.is_none()
-            && self.end_anchor.is_none()
             && self
                 .protection
                 .as_ref()
                 .is_none_or(|protection| protection.scene == H3SceneSelection::Inherit)
-    }
-
-    pub fn may_store_scene_tail(&self) -> bool {
-        self.initializes_scene_tail() || self.protection.is_some() || self.overlap.is_some()
     }
 }
 

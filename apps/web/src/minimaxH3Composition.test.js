@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   contributingRefModCount,
+  minimaxH3AnchorAssetError,
   minimaxH3CheckpointName,
   minimaxH3CompositionError,
   minimaxH3ContinuationModel,
@@ -153,4 +154,16 @@ describe("MiniMax-H3 linked takes", () => {
     expect(minimaxH3LinkedSourceError({ ...request, source: silent, settings: {} })).toContain("no saved audio");
     expect(minimaxH3LinkedSourceError({ ...request, source: null })).toContain("ordinary Extend");
   });
+});
+
+it("uses the original H3 scene tail only when a legacy closing plane is clean", () => {
+  const scene = { id: "scene", h3Continuity: { version: 1, tailFrames: 22, hasSceneTail: false } };
+  const settings = { protection: { scene: "replace", sceneAssetId: "scene", front: { frame: "tail" } } };
+  const sources = { settings, compatibleAssets: [scene], videoAssets: [scene], steps: 4 };
+  expect(minimaxH3AnchorAssetError(sources)).toBeNull();
+  scene.h3Continuity.endAnchorAssetId = "held_end";
+  expect(minimaxH3AnchorAssetError(sources)).toContain("held anchor");
+  scene.h3Continuity.version = 2;
+  scene.h3Continuity.hasSceneTail = true;
+  expect(minimaxH3AnchorAssetError(sources)).toBeNull();
 });

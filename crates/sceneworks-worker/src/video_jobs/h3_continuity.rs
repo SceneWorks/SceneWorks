@@ -105,7 +105,7 @@ impl PreparedH3Take {
             frames,
             options.capture_tail_frames,
             options.capture_head_frames,
-            options.may_store_scene_tail(),
+            true, // Fresh captures establish a scene; linked captures can inherit it.
         )
         .map_err(|error| {
             crate::classify_engine_error("H3 continuity storage planning failed", error)
@@ -178,8 +178,8 @@ impl PreparedH3Take {
             None
         };
         let protection = if options.initializes_scene_tail() {
-            // No incoming/end holds or selected scene. Reset only changes capture format here,
-            // retaining the clean first and last planes without applying any sampling controls.
+            // No motion parent or selected scene. Reset only changes capture format here;
+            // a held end still guides sampling, while capture keeps the last unheld plane.
             Some(Box::new(fresh_scene_capture()))
         } else if let Some(protection) = options.protection.as_ref() {
             let scene = match protection.scene {
@@ -195,6 +195,11 @@ impl PreparedH3Take {
                         .as_deref()
                         .ok_or_else(|| source_error("requires a scene reference asset"))?;
                     let (state, attachment) = reader.load(H3_CONTINUITY_SCENE_KEY, id).await?;
+                    if attachment.legacy_end_held_scene() {
+                        return Err(WorkerError::InvalidPayload(
+                            "This legacy scene ends on another take's held anchor. Choose a different scene take or render a scene reset.".to_owned(),
+                        ));
+                    }
                     lineage.scene_origin_asset_id = Some(attachment.scene_origin_asset_id);
                     lineage.scene_source_asset_id = Some(id.to_owned());
                     lineage.scene_source_digest = Some(native_scene_source_digest(&state));
@@ -985,7 +990,7 @@ mod tests {
     #[test]
     fn h3_fresh_capture_keeps_clean_tail_through_gentle_before_strong() {
         let geometry = state(false).metadata().geometry;
-        let capture = |input, protection, origin, row_value| {
+        let capture = |input, end, protection, origin, row_value| {
             let slot = Arc::new(Mutex::new(None));
             let captured = Arc::clone(&slot);
             let mut request = gen_core::GenerationRequest {
@@ -998,10 +1003,10 @@ mod tests {
                 input,
                 capture: Some(H3CarryCapture {
                     tail_frames: 56,
-                    head_frames: None,
+                    head_frames: Some(22),
                     sink: H3CarrySink::new(move |state| *captured.lock().unwrap() = Some(state)),
                 }),
-                end: None,
+                end,
             });
             let mut plan = gen_core_h3::h3_continuity::prepare(
                 &request,
@@ -1012,23 +1017,42 @@ mod tests {
             .unwrap()
             .unwrap();
             plan.record_sampling(42, 4, 1.0, 12.0);
-            let rows = plan.capture_layout().unwrap().video_tail.len() * geometry.video_features;
+            let layout = plan.capture_layout().unwrap();
+            let features = geometry.video_features;
+            let mut video_tail = vec![row_value; layout.video_tail.len() * features];
+            if let Some(hold) = plan.end_video_hold() {
+                let held_offset = hold.target.start.saturating_sub(layout.video_tail.start);
+                video_tail[held_offset * features..].fill(0.875);
+            }
             plan.build_publication_with_scene_tail(
                 origin,
-                vec![row_value; rows],
+                video_tail,
                 None,
+                Some(vec![row_value; layout.video_head.len() * features]),
                 None,
-                None,
-                None,
+                layout.scene_tail_frame.map(|_| vec![row_value; features]),
             )
             .unwrap()
             .commit();
             let state: H3CarryState = slot.lock().unwrap().take().unwrap();
             state
         };
-        let root = capture(None, fresh_scene_capture(), Some(vec![0.25; 4]), 0.5);
+        let root = capture(None, None, fresh_scene_capture(), Some(vec![0.25; 4]), 0.5);
         assert_eq!(root.metadata().scene.as_ref().unwrap().source, None);
         assert_eq!(root.scene_tail(), Some([0.5; 4].as_slice()));
+        let end_only = capture(
+            None,
+            Some(H3EndAnchor {
+                state: root.clone(),
+                frames: 22,
+                audio_hold_frames: 0,
+            }),
+            fresh_scene_capture(),
+            Some(vec![0.375; 4]),
+            0.25,
+        );
+        assert_eq!(end_only.scene_tail(), Some([0.25; 4].as_slice()));
+        assert_eq!(end_only.last_video_plane(), [0.875; 4]);
         let input = |state| H3CarryInput {
             state,
             overlap_frames: 22,
@@ -1037,6 +1061,7 @@ mod tests {
         };
         let gentle = capture(
             Some(input(root.clone())),
+            None,
             H3Protection {
                 front: Some(H3SceneAnchor {
                     frame: H3SceneFrame::Origin,
