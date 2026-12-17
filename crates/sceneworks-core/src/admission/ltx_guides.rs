@@ -117,7 +117,8 @@ mod tests {
             .as_object()
             .unwrap()
             .clone();
-        let price = |payload| ltx_guide_host_bytes_from_payload(384, 256, 361, payload);
+        let price =
+            |payload: &JsonObject| ltx_guide_host_bytes_from_payload(384, 256, 361, payload);
         assert_eq!(price(&payload).unwrap(), 384 * 256 * 6 * (362 + 362));
         payload.insert(LTX_GUIDE_FRAME_COUNTS_KEY.into(), json!([65, null]));
         assert_eq!(price(&payload).unwrap(), 384 * 256 * 6 * (66 + 362));
