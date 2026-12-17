@@ -183,25 +183,48 @@ impl ProjectStore {
             if !kind.is_dir() || crate::safe_path::is_link_or_reparse_point(&entry.metadata()?) {
                 continue;
             }
-            let _namespace = FileLock::open_exclusive(&root.join(".lock"))?;
-            let path = workspace_path(&project_path, id)?;
-            if !path.is_dir() {
-                continue;
-            }
-            let lock = match FileLock::try_open_exclusive(&path.join(WORKSPACE_LOCK)) {
-                Ok(lock) => lock,
-                Err(error) if is_contended(&error) => continue,
-                Err(error) => return Err(error.into()),
-            };
-            if !keep(id) {
-                // The namespace lock holds across release and deletion, including on Windows.
-                drop(lock);
-                fs::remove_dir_all(path)?;
-                removed += 1;
-            }
+            removed += usize::from(reclaim_workspace(&project_path, &root, id, &mut keep)?);
         }
         Ok(removed)
     }
+
+    pub fn reclaim_completed_long_video_workspace(
+        &self,
+        project_id: &str,
+        run_id: &str,
+    ) -> ProjectStoreResult<bool> {
+        let project_path = self.find_project_path(project_id)?;
+        let root = confined_deletion_target(&project_path, WORKSPACE_ROOT, "Long video workspace")?;
+        if !root.exists() {
+            return Ok(false);
+        }
+        reclaim_workspace(&project_path, &root, run_id, &mut |_| false)
+    }
+}
+
+fn reclaim_workspace(
+    project_path: &Path,
+    root: &Path,
+    run_id: &str,
+    keep: &mut impl FnMut(&str) -> bool,
+) -> ProjectStoreResult<bool> {
+    let _namespace = FileLock::open_exclusive(&root.join(".lock"))?;
+    let path = workspace_path(project_path, run_id)?;
+    if !path.is_dir() {
+        return Ok(false);
+    }
+    let lock = match FileLock::try_open_exclusive(&path.join(WORKSPACE_LOCK)) {
+        Ok(lock) => lock,
+        Err(error) if is_contended(&error) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if keep(run_id) {
+        return Ok(false);
+    }
+    // The namespace lock holds across release and deletion, including on Windows.
+    drop(lock);
+    fs::remove_dir_all(path)?;
+    Ok(true)
 }
 
 // The staged publisher already owns file integrity and attempt authentication. Guard the
@@ -304,4 +327,85 @@ pub(crate) fn validate_long_video_progress(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_video_workspace_reclaims_only_unowned_runs() {
+        let data = tempfile::tempdir().unwrap();
+        let store = ProjectStore::new(data.path(), "test");
+        let project = store.create_project("Long video workspace").unwrap();
+        let active = new_long_video_run_id().unwrap();
+        let review = new_long_video_run_id().unwrap();
+        let orphan = new_long_video_run_id().unwrap();
+        let active_guard = store
+            .lock_long_video_workspace(&project.id, &active)
+            .unwrap();
+        let reviewed = store
+            .lock_long_video_workspace(&project.id, &review)
+            .unwrap();
+        let preview = reviewed.preview_path("job", "attempt").unwrap();
+        fs::write(&preview, b"review video").unwrap();
+        fs::write(reviewed.path().join("native-checkpoint.bin"), b"checkpoint").unwrap();
+        let orphaned = store
+            .lock_long_video_workspace(&project.id, &orphan)
+            .unwrap();
+        let orphan_path = orphaned.path().to_owned();
+        drop(orphaned);
+        drop(reviewed);
+        assert!(matches!(
+            store.lock_long_video_workspace(&project.id, &active),
+            Err(ProjectStoreError::Conflict(_))
+        ));
+        assert_eq!(
+            store
+                .reclaim_long_video_workspaces(&project.id, |id| id == review)
+                .unwrap(),
+            1
+        );
+        assert!(!orphan_path.exists());
+        assert!(active_guard.path().exists());
+        assert!(preview.is_file());
+        let reviewed = store
+            .lock_long_video_workspace(&project.id, &review)
+            .unwrap();
+        reviewed.clear_previews().unwrap();
+        assert!(!preview.exists());
+        assert!(reviewed.path().join("native-checkpoint.bin").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_video_workspace_refuses_aliased_paths() {
+        use std::os::unix::fs::symlink;
+
+        let data = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let store = ProjectStore::new(data.path(), "test");
+        let project = store.create_project("Long video path check").unwrap();
+        let run = new_long_video_run_id().unwrap();
+        let work = store.lock_long_video_workspace(&project.id, &run).unwrap();
+        let preview = work.preview_path("job", "attempt").unwrap();
+        let external_file = outside.path().join("foreign.mp4");
+        fs::write(&external_file, b"outside project").unwrap();
+        symlink(&external_file, &preview).unwrap();
+        assert!(store
+            .open_long_video_preview(&project.id, &run, "job", "attempt")
+            .is_err());
+        let linked_workspace = work.path().with_file_name("a".repeat(32));
+        symlink(outside.path(), &linked_workspace).unwrap();
+        assert!(store
+            .lock_long_video_workspace(&project.id, &"a".repeat(32))
+            .is_err());
+        assert_eq!(
+            store
+                .reclaim_long_video_workspaces(&project.id, |_| false)
+                .unwrap(),
+            0
+        );
+        assert_eq!(fs::read(&external_file).unwrap(), b"outside project");
+    }
 }

@@ -3153,3 +3153,247 @@ async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
         1
     );
 }
+
+#[tokio::test]
+async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request};
+    use sceneworks_core::jobs_store::{DuplicateJob, RetryJob};
+    use sceneworks_core::project_store::{new_long_video_run_id, LONG_VIDEO_RUN_ID_KEY};
+    use tower::ServiceExt;
+
+    let (_temp, app, state) = setup_app();
+    let (project_id, root) = create_test_project(app.clone(), "Long video review").await;
+    let (foreign_id, _) = create_test_project(app.clone(), "Other project").await;
+    let run_id = new_long_video_run_id().unwrap();
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type: JobType::VideoGenerate,
+            project_id: Some(project_id.clone()),
+            project_name: None,
+            payload: json!({
+                "projectId": project_id, "model": "minimax_h3", "mode": "text_to_video",
+                "prompt": "A cyclist crosses the market", "width": 768, "height": 512,
+                "fps": 24, "duration": 8,
+                LONG_VIDEO_RUN_ID_KEY: run_id, "longVideoRevision": 1,
+                "advanced": {"videoWindows": {
+                    "totalFrames": 346, "pauseAfterWindow": 1, "previewOnPause": true
+                }}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    bind_inserted_test_job(&state, &job.id, test_route());
+    let worker = "worker-long-review";
+    let claim = register_and_claim(
+        &app,
+        &state,
+        worker,
+        &[
+            "video_generate",
+            "video_windows",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job.id,
+    )
+    .await;
+    let preview_route = format!(
+        "/api/v1/projects/{project_id}/long-video/{}/preview",
+        job.id
+    );
+    let workspace = state
+        .project_store
+        .lock_long_video_workspace(&project_id, &run_id)
+        .unwrap();
+    let preview = workspace.preview_path(&job.id, &claim.attempt_id).unwrap();
+    std::fs::write(&preview, b"fixture review media").unwrap();
+    std::fs::write(workspace.path().join("checkpoint.bin"), b"durable state").unwrap();
+
+    let resume_changes = RetryJob {
+        payload_changes: json!({"advanced": {"videoWindows": {
+            "totalFrames":346, "windows":[{"window":1, "prompt":"The cyclist rings a bell"}]
+        }}})
+        .as_object()
+        .unwrap()
+        .clone(),
+    };
+    let previous_binding = state.jobs_store.portable_model_binding(&job.id).unwrap();
+    assert!(state
+        .jobs_store
+        .retry_job_with_portable_binding(
+            &job.id,
+            resume_changes.clone(),
+            None,
+            None,
+            previous_binding.as_ref(),
+        )
+        .is_err());
+    let (status, _) = request(app.clone(), "GET", &preview_route, Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "staged preview was exposed before review"
+    );
+
+    let progress_route = format!("/api/v1/jobs/{}/progress", job.id);
+    let paused = json!({
+        "status":"interrupted", "stage":"interrupted", "progress":0.5, "message":"Window ready to review",
+        "workerId":worker, ATTEMPT_ID_KEY:claim.attempt_id, ATTEMPT_TOKEN_KEY:claim.attempt_token,
+        "executionClaimCapability":claim.capability, FINALIZATION_KEY_KEY:"paused-long-review",
+        "result":{"longVideo":{
+            "status":"paused", "windowCount":3, "earlyWindows":2, "blendSteps":0,
+            "reusedCheckpoints":0, "writtenCheckpoints":2, "auxiliaryEvaluations":1,
+            "frameCount":346, "audioSampleCount":461333, "previewWindow":1
+        }}
+    });
+    let mut forged = paused.clone();
+    forged["result"]["assetWrites"] = json!([{"assetId":"premature"}]);
+    let (status, rejected) = request(app.clone(), "POST", &progress_route, forged).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    let mut premature_complete = paused.clone();
+    premature_complete["status"] = json!("completed");
+    premature_complete["stage"] = json!("completed");
+    premature_complete["result"]["longVideo"]["status"] = json!("complete");
+    let (status, rejected) =
+        request(app.clone(), "POST", &progress_route, premature_complete).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    drop(workspace);
+    let (status, reviewed) = request(app.clone(), "POST", &progress_route, paused).await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["status"], "interrupted");
+    assert_eq!(reviewed["result"]["longVideo"]["previewWindow"], 1);
+    assert!(reviewed["payload"].get(LONG_VIDEO_RUN_ID_KEY).is_none());
+    assert!(reviewed["result"].get("assetIds").is_none());
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    let foreign_route = format!(
+        "/api/v1/projects/{foreign_id}/long-video/{}/preview",
+        job.id
+    );
+    let (status, _) = request(app.clone(), "HEAD", &foreign_route, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let private_route = format!(
+        "/api/v1/projects/{project_id}/files/{}",
+        preview
+            .strip_prefix(&root.canonicalize().unwrap())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let (status, _) = request(app.clone(), "GET", &private_route, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "{preview_route}?ticket={}",
+                state.media_tickets.issue().ticket
+            ))
+            .header(header::RANGE, "bytes=0-6")
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        to_bytes(response.into_body(), 64).await.unwrap().as_ref(),
+        b"fixture"
+    );
+
+    let duplicate = state
+        .jobs_store
+        .duplicate_job_with_portable_binding(
+            None,
+            &job.id,
+            DuplicateJob {
+                payload_changes: Default::default(),
+                requested_gpu: None,
+            },
+            None,
+            None,
+            sceneworks_core::jobs_store::DuplicatePortableBinding {
+                binding: previous_binding.as_ref(),
+                allow_rebind: false,
+                initial_status: None,
+            },
+        )
+        .unwrap();
+    assert_ne!(duplicate.payload[LONG_VIDEO_RUN_ID_KEY], run_id);
+    assert_eq!(duplicate.payload["longVideoRevision"], 1);
+    let retry = state
+        .jobs_store
+        .retry_job_with_portable_binding(
+            &job.id,
+            resume_changes.clone(),
+            None,
+            None,
+            previous_binding.as_ref(),
+        )
+        .unwrap();
+    assert_eq!(retry.source_job_id.as_deref(), Some(job.id.as_str()));
+    assert_eq!(retry.payload[LONG_VIDEO_RUN_ID_KEY], run_id);
+    assert_eq!(retry.payload["longVideoRevision"], 2);
+    assert_eq!(
+        retry.payload["advanced"]["videoWindows"]["windows"][0]["window"],
+        1
+    );
+    assert!(state
+        .jobs_store
+        .retry_job_with_portable_binding(
+            &job.id,
+            resume_changes,
+            None,
+            None,
+            previous_binding.as_ref(),
+        )
+        .is_err());
+    let (status, _) = request(app, "HEAD", &preview_route, Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "superseded preview remained playable"
+    );
+    assert_eq!(
+        std::fs::read(preview.parent().unwrap().join("checkpoint.bin")).unwrap(),
+        b"durable state"
+    );
+}
+
+#[tokio::test]
+async fn long_video_preview_ticket_has_read_only_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(&temp);
+    settings.access_token = "required-token".to_owned();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let preview = "/api/v1/projects/project-123/long-video/job-123/preview";
+    let valid = format!("{preview}?ticket={}", state.media_tickets.issue().ticket);
+    for (method, uri, expected) in [
+        ("GET", preview, StatusCode::UNAUTHORIZED),
+        ("GET", valid.as_str(), StatusCode::NOT_FOUND),
+        ("HEAD", valid.as_str(), StatusCode::NOT_FOUND),
+        ("POST", valid.as_str(), StatusCode::UNAUTHORIZED),
+    ] {
+        let (status, _) = request(app.clone(), method, uri, Value::Null).await;
+        assert_eq!(status, expected, "{method} {uri}");
+    }
+}
