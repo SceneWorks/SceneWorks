@@ -142,9 +142,9 @@ Listed so a reviewer doesn't re-file these. All run in the Rust/MLX flow on Mac.
 - Image base families: `z_image_turbo`, `flux_schnell`, `flux_dev`, `qwen_image` (txt2img),
   `qwen_image_edit{,_2509,_2511,_2511_lightning}`, `flux2_klein_9b{,_kv,_true_v2}`, `sdxl`,
   `realvisxl` (epic 3018).
-- Chroma text-to-image: `chroma1_hd`, `chroma1_base`, `chroma1_flash` (FLUX.1-schnell-derived
-  DiT, T5-only true-CFG; `mlx-gen-chroma`) — epic 3531 / sc-3843.
-- SenseNova-U1 image modes: `sensenova_u1_8b`, `sensenova_u1_8b_fast` — T2I, instruction edit
+- SenseNova-U1 image modes: `sensenova_u1_8b_infographic_v3`, `sensenova_u1_8b_infographic_v3_fast`
+  (on the `sensenova_u1_8b` / `sensenova_u1_8b_fast` engines; the U1 8B base and Infographic V2
+  catalog entries and Chroma1 were retired in SW-F408) — T2I, instruction edit
   (`edit_image` → Reference), and Character Studio (`character_image` → MultiReference, incl. the
   angle set), base + 8-step distill, Q4/Q8 (`mlx-gen-sensenova`, NEO-Unify; dual CFG: text via
   `guidance`, image via `true_cfg`). No ControlNet (strict pose stays torch), no user LoRA. epic
