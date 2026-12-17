@@ -5622,7 +5622,7 @@ impl JobsStore {
 
     /// Read-only authorization for checking the staged carry before accepting the terminal CAS.
     /// Progress acceptance rechecks all credentials after the file read, including cancellation.
-    pub fn h3_carry_preflight_project(
+    pub fn carry_preflight_project(
         &self,
         job_id: &str,
         worker_id: &str,
@@ -5659,6 +5659,12 @@ impl JobsStore {
             return Ok(None);
         }
         crate::project_store::validate_h3_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
             &current,
             &JobStatus::Completed,
             Some(result),
@@ -6603,6 +6609,12 @@ impl JobsStore {
             update.result.as_ref(),
         )
         .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         crate::project_store::validate_long_video_progress(
             &current,
             &update.status,
@@ -6810,7 +6822,7 @@ impl JobsStore {
             && update.status == JobStatus::Completed
             && (crate::job_classification::classify_job_type(&current.job_type).execution_class
                 == crate::job_classification::JobExecutionClass::GenerationLane
-                || crate::h3_sequence::is_h3_sequence_export(&current));
+                || crate::h3_sequence::is_linked_sequence_export(&current));
         let committed_attempt_value = is_terminal
             .then(|| {
                 attempt_binding

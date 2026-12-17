@@ -201,10 +201,13 @@ impl ProjectStore {
         let asset_id = fact.get("assetId").and_then(Value::as_str).ok_or_else(|| {
             ProjectStoreError::BadRequest("Generated movie has no asset ID".to_owned())
         })?;
-        let carry = fact
-            .get(H3_CONTINUITY_ATTACHMENT_KEY)
-            .map(|_| h3_continuity_file_rel(asset_id))
-            .transpose()?;
+        let carry = if fact.get(H3_CONTINUITY_ATTACHMENT_KEY).is_some() {
+            Some(h3_continuity_file_rel(asset_id)?)
+        } else if fact.get(LTX_CONTINUITY_ATTACHMENT_KEY).is_some() {
+            Some(ltx_continuity_file_rel(asset_id)?)
+        } else {
+            None
+        };
         let sidecar = self.get_asset(project_id, asset_id);
         match sidecar {
             Ok(asset)

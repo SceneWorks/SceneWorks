@@ -320,6 +320,8 @@ pub(crate) fn validate_long_video_progress(
         || number("frameCount") != frames
         || number("audioSampleCount") != Some(options.output_audio_sample_frames())
         || movie.get("encodedFrameCount").and_then(Value::as_u64) != frames
+        || movie.get("encodedFps").and_then(Value::as_f64) != Some(f64::from(options.fps))
+        || movie.get("hasAudio").and_then(Value::as_bool) != Some(options.audio_enabled)
         || movie.get("type").and_then(Value::as_str) != Some("video")
         || !movie
             .get("assetId")
