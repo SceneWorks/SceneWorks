@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use gen_core::ltx_continuity::{
     audio_rows, video_rows, LtxCarryGeometry, LtxCarryMetadata, LtxCarrySampling, LtxCarryStage,
-    LTX_CARRY_STEPS,
+    LTX_CARRY_STEPS, LTX_CARRY_TEMPORAL_SCALE,
 };
 use gen_core_ltx::ltx_continuity::LtxCarryMemory;
 use sceneworks_options::ltx_continuity::{
@@ -55,6 +55,7 @@ pub(super) fn estimate_ltx_continuity(
     options: &LtxContinuityOptions,
     payload: &JsonObject,
 ) -> Result<LtxCarryMemory, String> {
+    geometry.validate().map_err(|error| error.to_string())?;
     let parent = options
         .overlap
         .and_then(|_| payload.get("sourceClipAssetId")?.as_str());
@@ -122,12 +123,17 @@ pub(super) fn estimate_ltx_continuity(
             .and_modify(|old| *old = (*old).max(bytes))
             .or_insert(bytes);
     }
-    let phases = start.map_or(0..2 * u64::from(geometry.fps), |start| {
-        start..start.saturating_add(1)
-    });
+    let (first_start, phase_count) = match start {
+        Some(start) => (start, 1),
+        None if options.overlap.is_none() => (0, 1),
+        // Children advance in whole video latent intervals. After 2 * fps such intervals
+        // the audio clock advances by an even integer, preserving ties-to-even parity.
+        None => (0, 2 * u64::from(geometry.fps)),
+    };
     let mut capture_storage_bytes = 0;
     let mut audio_lattice_rows = 0;
-    for start in phases {
+    for phase in 0..phase_count {
+        let start = first_start + phase * LTX_CARRY_TEMPORAL_SCALE as u64;
         capture_storage_bytes = capture_storage_bytes.max(
             ltx_capture_state_bytes(
                 geometry,
@@ -160,4 +166,80 @@ pub(super) fn estimate_ltx_continuity(
         device_bytes,
         capture_storage_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sceneworks_options::ltx_continuity::ltx_continuity_options;
+    use serde_json::json;
+
+    fn geometry(fps: u32) -> LtxCarryGeometry {
+        LtxCarryGeometry {
+            width: 384,
+            height: 256,
+            frames: 65,
+            fps,
+        }
+    }
+
+    #[test]
+    fn ltx_admission_prices_default_root_at_frame_zero() {
+        let payload = json!({"fps":24, "advanced":{"ltxContinuity":{}}});
+        let payload = payload.as_object().unwrap();
+        let options = ltx_continuity_options(payload, "ltx_2_3", "text_to_video", Some(65))
+            .unwrap()
+            .unwrap();
+        let estimate = estimate_ltx_continuity(geometry(24), &options, payload).unwrap();
+        let expected = ltx_capture_state_bytes(geometry(24), 0, 49, None, true).unwrap();
+        assert_eq!(estimate.capture_storage_bytes, expected);
+        assert_eq!(estimate.host_bytes, expected);
+        assert_eq!(estimate.device_bytes, expected);
+    }
+
+    #[test]
+    fn ltx_admission_prices_unresolved_child_across_reachable_audio_phases() {
+        let payload = json!({
+            "fps":30, "sourceClipAssetId":"parent",
+            "advanced":{"ltxContinuity":{"captureHeadFrames":65}}
+        });
+        let payload = payload.as_object().unwrap();
+        let options = ltx_continuity_options(payload, "ltx_2_3", "extend_clip", Some(65))
+            .unwrap()
+            .unwrap();
+        let estimate = estimate_ltx_continuity(geometry(30), &options, payload).unwrap();
+        let expected = (0..480)
+            .step_by(8)
+            .map(|start| ltx_capture_state_bytes(geometry(30), start, 49, Some(65), true).unwrap())
+            .max()
+            .unwrap();
+        assert_eq!(estimate.capture_storage_bytes, expected);
+        assert!(estimate.host_bytes > expected);
+    }
+
+    #[test]
+    fn ltx_admission_uses_off_zero_parent_clock_without_repricing_other_phases() {
+        let parent_bytes = ltx_capture_state_bytes(geometry(24), 24, 49, Some(65), true).unwrap();
+        let payload = json!({
+            "projectId":"project", "fps":24, "sourceClipAssetId":"parent",
+            "advanced":{"ltxContinuity":{"captureHeadFrames":65}},
+            "ltxContinuitySource":{
+                "projectId":"project", "assetId":"parent", "digest":"ab".repeat(32),
+                "width":384, "height":256, "fps":24, "startFrame":24, "tailFrames":49,
+                "windowFrames":65, "hasAudio":true, "stateBytes":parent_bytes, "headFrames":65
+            }
+        });
+        let payload = payload.as_object().unwrap();
+        let options = ltx_continuity_options(payload, "ltx_2_3", "extend_clip", Some(65))
+            .unwrap()
+            .unwrap();
+        let estimate = estimate_ltx_continuity(geometry(24), &options, payload).unwrap();
+        let expected = ltx_capture_state_bytes(geometry(24), 64, 49, Some(65), true).unwrap();
+        assert_ne!(
+            expected,
+            ltx_capture_state_bytes(geometry(24), 0, 49, Some(65), true).unwrap()
+        );
+        assert_eq!(estimate.capture_storage_bytes, expected);
+        assert_eq!(estimate.host_bytes, expected + parent_bytes);
+    }
 }
