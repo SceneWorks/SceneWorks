@@ -37,6 +37,7 @@ import { promisify } from "node:util";
 import { inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { scailRoutes, scailBinding, scailMedia, uploadScailMedia, verifyScailOutput, scailFitEvents, SAM3, scailSource, verifySam3, verifyScailClaim, scailMembers, scailFitEvidence, scailRefusalCapBytes, scailRefusalBudget, scailPackagedRefusalCapBytes, scailPackageDigests, verifyScailRefusal, meetsMacosMinimum, MACOS_MINIMUM_PRODUCT_VERSION } from "./lib/tier2-scail.mjs";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import { captureKreaCompanionLedger, replayKreaCompanionLedger } from "./krea-tier2-ledger.mjs";
 import { assertTerminalPhysicalContainment } from "./lib/starvector-terminal-pin-paths.mjs";
@@ -1405,22 +1406,25 @@ export function sharedTargetWorkspaceCleanArgs(packageNames) {
   return ["clean", "--release", "--locked", ...packageNames.flatMap((name) => ["-p", name])];
 }
 async function build(env, cfg, report) {
-  const scratch = path.join(cfg.work, "scratch"), target = path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
-  await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
+  const scratch = path.join(cfg.work, "scratch"), evidence = path.join(cfg.work, "evidence");
+  await mkdir(scratch, { recursive: true }); await mkdir(evidence, { recursive: true });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const built = {};
   const linkedSourceBuild = cfg.repairDir ? await readKreaLinkedSourceBuild(cfg) : null;
   if (linkedSourceBuild) assert.deepEqual(linkedSourceBuild.receipt, report.kreaLinkedSourceBuild);
-  // Base first, then head: both share one target, so the second build reuses every unchanged
-  // external/inference dependency unit while cleaning SceneWorks workspace packages so Cargo never
-  // reuses base's newer-mtime `.rlib` when head was checked out before base finished building.
-  // Each binary (plus loose native libraries) is copied out before the next build.
+  // Base first, then head, each in its checkout's dev-host build slot. A slot is reused, and may
+  // last have built another checkout of this workspace, so head still cleans the SceneWorks
+  // workspace packages: Cargo must never reuse a newer-mtime `.rlib` built from other sources.
+  // External/inference dependency units stay warm. Each binary (plus loose native libraries) is
+  // copied out before the next build.
   for (const label of runSides(cfg)) {
     const [dir, sha] = label === "head" ? [cfg.headDir, cfg.headSha] : [cfg.baseDir, cfg.baseSha];
     const args = ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics", ...(cfg.backend === "cuda" ? ["--features", "backend-candle", "--bin", "sceneworks-rust-api"] : [])];
     const log = path.join(scratch, `build-${label}.jsonl`), started = Date.now();
     // Build scripts of the compared commits run here: they get no credential the runner may hold.
-    let cargoEnv = { ...scrubSecrets(env), CARGO_TARGET_DIR: target };
+    // Each checkout builds into its own dev-host build slot (else cargo's default build folder).
+    let cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env) });
+    const target = cargoTargetDir(dir, { env: cargoEnv });
     if (label === "head" && built.base) {
       const { stdout } = await execFile("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], {
         cwd: dir, env: cargoEnv, timeout: 5 * 60_000, maxBuffer: 64 * 1024 ** 2,

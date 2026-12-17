@@ -1,5 +1,6 @@
 import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
+import { cargoBinary, cargoBuildEnv } from "./lib/cargo-target-dir.mjs";
 // sc-26234: ONE ordinary installed-model/API/worker/library smoke, not a provider probe
 // or memory campaign. The API alone creates jobs and publishes worker assetWrites.
 import assert from "node:assert/strict";
@@ -340,10 +341,10 @@ export async function runLifecycle(env = process.env, { preflightOnly = false } 
     // Its online fetch installs the manifest-selected pinned package, not a fixture.
     delete childEnv.HF_HUB_OFFLINE; delete childEnv.TRANSFORMERS_OFFLINE; childEnv.HF_TOKEN = token; token = undefined;
     receipt.disk = { before_build: await measureDisk({ weights, output, hub, includeBuild: true }) }; await save();
-    const target = path.join(output, "target");
-    await checked("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], { ...env, CARGO_TARGET_DIR: target }, "build");
+    const buildEnv = cargoBuildEnv(root, { env }); // the checkout's dev-host build slot, else cargo's default
+    await checked("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], buildEnv, "build");
     fact(await git("status", "--porcelain") === "", "build changed the exact pinned checkout");
-    const binary = path.join(target, "release", "sceneworks-rust-api"); receipt.identity.binary_sha256 = await hash(binary);
+    const binary = cargoBinary("sceneworks-rust-api", { root, env: buildEnv }); receipt.identity.binary_sha256 = await hash(binary);
     await checked(binary, [], { ...childEnv, SCENEWORKS_GPU_CHECK: "1" }, "metal-preflight");
     const api = await launch(binary, [], childEnv, "api", true);
     const wait = async (fn, seconds, label) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { alive(); const value = await fn(); if (value) return value; await delay(); } throw new Error(`${label} timed out`); };

@@ -27,7 +27,7 @@ export function retiredOwners(owners, now, currentRun) {
 }
 
 export function disposableTargets(workspace, env) {
-  const targets = [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target')];
+  const targets = [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target')]; // dev-host: allow-path cleanup removes a default build folder a job left behind
   // Never follow arbitrary CARGO_TARGET_DIR / HF_HOME values outside this job's checkout.
   // A MOSS target has an exact current run/attempt namespace, outside checkout cleanup.
   if (env.MOSS_ROOT) {

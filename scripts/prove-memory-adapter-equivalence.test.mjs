@@ -639,7 +639,7 @@ if (input.action === "probe") {
   process.exit(0);
 }
 if (input.planned?.target?.provider === "unsupported_sw7071_provider" || input.planned?.target?.tier === "unsupported_tier_sw7071") {
-  process.stderr.write("${side} refused unsupported target\\n");
+  process.stderr.write("${side} refused unsupported target\\n"); // dev-host: allow-path test fixture
   process.exit(1);
 }
 // Prove comparison-contract.json was ALREADY frozen on disk BEFORE the first render!
@@ -1036,7 +1036,7 @@ if (input.action === "probe") {
   process.exit(0);
 }
 if (input.planned?.target?.provider === "unsupported_sw7071_provider" || input.planned?.target?.tier === "unsupported_tier_sw7071") {
-  process.stderr.write("${side} refused unsupported target\\n");
+  process.stderr.write("${side} refused unsupported target\\n"); // dev-host: allow-path test fixture
   process.exit(1);
 }
 fs.appendFileSync(${JSON.stringify(traceFile)}, "${side}_run\\n", "utf8");

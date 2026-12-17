@@ -6,6 +6,7 @@ import { cp, lstat, mkdir, open, readFile, readdir, realpath, rename, stat, stat
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { cargoBinary, cargoBuildEnv } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import { assertPins, assertRunnerIdentity, buildChildEnv } from "./qwen-image-2-1-app-lifecycle.mjs";
 import {
@@ -186,11 +187,11 @@ async function run(env, preflightOnly) {
     fact(await realpath(weights) === weights && await realpath(hub) === hub, "physical task-owned model cache required");
     let childEnv = bindOwnedEnv(buildChildEnv(env, { state, weights, hub, xet, workerId, url: "http://127.0.0.1:0" }), identity);
     delete childEnv.HF_HUB_OFFLINE; delete childEnv.TRANSFORMERS_OFFLINE;
-    const target = path.join(output, "target");
-    const build = await launch("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], { ...env, CARGO_TARGET_DIR: target }, "build");
+    const buildEnv = cargoBuildEnv(root, { env }); // the checkout's dev-host build slot, else cargo's default
+    const build = await launch("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], buildEnv, "build");
     fact((await build.done).code === 0, "native API/worker build failed");
     fact(await git("status", "--porcelain") === "", "build changed immutable checkout");
-    const binary = path.join(target, "release", "sceneworks-rust-api"); receipt.identity.binary_sha256 = await fileSha256(binary);
+    const binary = cargoBinary("sceneworks-rust-api", { root, env: buildEnv }); receipt.identity.binary_sha256 = await fileSha256(binary);
     const api = await launch(binary, [], childEnv, "api", true);
     const url = await wait(async () => boundApiUrl(await readFile(path.join(logs, "api.log"), "utf8")), 180, "owned API bound port");
     childEnv = bindOwnedEnv(childEnv, identity, url);

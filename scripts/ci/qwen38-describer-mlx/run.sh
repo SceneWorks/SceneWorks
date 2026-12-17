@@ -282,10 +282,9 @@ for row in rows:
 PY
 fi
 
-# ---- build (run-scoped per source SHA; unstripped, rust-lang/rust#157750) -------------------------
-target="$weights_root/sceneworks-qwen38-mlx-target/$(git rev-parse HEAD)"
-mkdir -p "$target"
-export CARGO_TARGET_DIR="$target" CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none
+# ---- build (unstripped, rust-lang/rust#157750) ----------------------------------------------------
+# Cargo builds into the job's CARGO_TARGET_DIR (its dev-host build slot), else the workspace default.
+export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none
 cargo test --locked --release -p sceneworks-worker --lib --no-run --message-format=json > "$out/native-build.jsonl"
 # The worker's release test executable and its own mlx-sys metallib (the binding the Iris lane uses for
 # the same `sceneworks_worker` test artifact).

@@ -679,7 +679,7 @@ test("a busy (or unreadable) Metal worker is never signalled unless the owner al
 test("evidence and app state must live outside the repository", () => {
   const root = path.resolve("/repo/SceneWorks");
   assert.equal(insideRepository(root, root), true);
-  assert.equal(insideRepository(path.join(root, "target", "evidence"), root), true);
+  assert.equal(insideRepository(path.join(root, "target", "evidence"), root), true); // dev-host: allow-path test fixture
   assert.equal(insideRepository(path.resolve("/tmp/yue2"), root), false);
   assert.equal(insideRepository(path.resolve("/repo/SceneWorks-evidence"), root), false);
 });

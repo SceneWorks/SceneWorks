@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { campaignProfileArgs, CAMPAIGN_PROFILE_DIR } from './lib/h3-campaign-build-profile.mjs';
 import { stripVerbatim, canonicalWindowsPath } from './lib/windows-verbatim-path.mjs';
+import { cargoBuildEnv, cargoTargetDir } from './lib/cargo-target-dir.mjs';
 import path from 'node:path';
 import net from 'node:net';
 import { randomUUID,createHash } from 'node:crypto';
@@ -15,30 +16,34 @@ import { CASE_SHUTDOWN_BOUND_FILE, hashFile, sourcePair, verifyInputs, runProces
 import { runScenario, expand } from './h3-finetune-terminal-api.mjs';
 import { caseBook,assertLicenseAuthority } from './h3-finetune-terminal-cases.mjs';
 import { cudaDeviceEvidence, manualCudaSelection } from './ci/h3-import-native-proof.mjs';
-import { privateRunRoot } from './h3-finetune-terminal-stage.mjs';
 import { OS_ASSIGNED_PORT, isServicePort, boundApiPort, portHolder, formatPortHolder, isBindFailure, liveOwnedProcesses, campaignRunRoots, formatLeftovers, legacyWeightsRunParents, legacyWeightsRunRoots } from './lib/h3-owned-processes.mjs';
 export { OS_ASSIGNED_PORT, boundApiPort };
-// Windows: the bootstrap output root is ~95 characters deep and cargo/nvcc nest candle's kernel
-// build ~50 more below CARGO_TARGET_DIR, so a target under the output root overruns MAX_PATH.
-// There the target is a short sibling of this run's private root (`<run>-<attempt>-<kind>`).
-export function cargoTarget(c,kind,longPath,platform=process.platform){
-  return platform==='win32'?`${privateRunRoot({backend:c.backend,platform,env:process.env,runId:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT})}-${kind}`:longPath;
+// Every cargo launch builds into the dev-host build slot of the workspace it builds (SW-F366 E4),
+// else cargo's default build folder; never a run-private folder. `root` is that workspace and
+// `project` its dev-host project. `deps.env` (what dev-host reads) and `deps.cargoExec` (the
+// dev-host and cargo-metadata calls) are test seams.
+export function campaignCargoEnv(base,root,project,deps={}){
+  const env={...base};delete env.CARGO_TARGET_DIR;
+  const slot=cargoBuildEnv(root,{project,env:deps.env??process.env,exec:deps.cargoExec}).CARGO_TARGET_DIR;
+  return slot?{...env,CARGO_TARGET_DIR:slot}:env; // dev-host: allow-path slot read from dev-host env by cargoBuildEnv
 }
-// The ONE derivation of where the owned service is built and where its binary lands (sc-26691).
-// On Windows the cargo target is the run root's short `<run>-<attempt>-target` sibling (the task
-// output root is too deep for cargo/nvcc), elsewhere it sits under the output root. The build AND
-// the readback ownership check both use this, so the check confines the binary to the directory it
-// was actually built in rather than to an output root a Windows build never writes into.
-export function serviceBuildLayout(p,c,platform){
+/** The build folder a cargo launch with `env` uses for the workspace at `root`. */
+export function campaignCargoTarget(root,env,deps={}){return cargoTargetDir(root,{env,exec:deps.cargoExec});}
+// The ONE derivation of where the owned service's build receipt sits and where its binary lands in
+// the build folder `target` (sc-26691). The build records `target`, and the readback ownership
+// check confines the binary to exactly that folder's campaign-profile binary.
+export function serviceBuildLayout(p,c,platform,target){
   const pathApi=platform==='win32'?path.win32:path;
   const buildRoot=pathApi.join(p.output,`service-build-${p.sceneworks}-${p.inference}-${c.backend}`);
-  const target=cargoTarget(c,'target',pathApi.join(buildRoot,'target'),platform);
+  // A receipt from before SW-7132 records no build folder: its build used <buildRoot>/target.
+  if(target===undefined)target=pathApi.join(buildRoot,'target'); // dev-host: allow-path legacy receipt readback
+  assert.ok(typeof target==='string'&&pathApi.isAbsolute(target),'absolute service build folder required');
   const binary=pathApi.join(target,CAMPAIGN_PROFILE_DIR,`sceneworks-rust-api${platform==='win32'?'.exe':''}`);
   return {buildRoot,target,binary};
 }
-/** Lexical half of the owned-service-binary check: exactly the derived binary, below its derived target. */
-export function assertOwnedServiceBinary(p,c,binary,platform){
-  const pathApi=platform==='win32'?path.win32:path,layout=serviceBuildLayout(p,c,platform);
+/** Lexical half of the owned-service-binary check: exactly the derived binary, below its build folder. */
+export function assertOwnedServiceBinary(p,c,binary,platform,target){
+  const pathApi=platform==='win32'?path.win32:path,layout=serviceBuildLayout(p,c,platform,target);
   assert.equal(pathApi.resolve(binary),pathApi.resolve(layout.binary),'service binary is not the owned build binary');
   const rel=pathApi.relative(layout.target,pathApi.resolve(binary));
   assert.ok(rel&&!rel.startsWith('..')&&!pathApi.isAbsolute(rel),'path must remain below owned directory');
@@ -261,12 +266,12 @@ export async function executeNativeComparison(p,c,swRoot,inferenceRoot,dir,deps=
   assert.equal(n.package,c.backend==='mlx'?'mlx-gen-minimax-h3':'candle-gen-minimax-h3');
   if(c.backend==='cuda') base.push('--features','cuda');
   const buildCommand=[...base,'--no-run','--message-format=json'];
-  const opts={cwd:inferenceRoot,env:{...process.env,...(c.backend==='cuda'?{RUSTC_WRAPPER:''}:{}),CARGO_TARGET_DIR:cargoTarget(c,'native',path.join(p.output,`native-target-${p.inference}-${c.backend}`),runPlatform(deps)),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0'},timeoutSeconds:c.timeoutSeconds};
+  const opts={cwd:inferenceRoot,env:campaignCargoEnv({...process.env,...(c.backend==='cuda'?{RUSTC_WRAPPER:''}:{}),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0'},inferenceRoot,'inference',deps),timeoutSeconds:c.timeoutSeconds};
   await runner(buildCommand,{...opts,logPath:path.join(dir,'native-build.log')});
   const records=(await readFile(path.join(dir,'native-build.log'),'utf8')).split('\n').flatMap(l=>{try{return [JSON.parse(l)];}catch{return [];}});
   const artifact=records.find(v=>v.reason==='compiler-artifact' && v.target?.name==='integration' && v.profile?.test && v.executable);
   assert.ok(artifact,'actual cargo test executable record required');
-  const binary=await confined(opts.env.CARGO_TARGET_DIR,artifact.executable), binaryHash=await hashFile(binary); // the target the build used (a short sibling on Windows)
+  const buildFolder=campaignCargoTarget(inferenceRoot,opts.env,deps),binary=await confined(buildFolder,artifact.executable),binaryHash=await hashFile(binary); // the folder the build used
   await runner([binary,'--list'],{...opts,logPath:path.join(dir,'native-inventory.log')});
   const inventory=await readFile(path.join(dir,'native-inventory.log'),'utf8');
   const runs=[],logs=[];
@@ -280,12 +285,12 @@ export async function executeNativeComparison(p,c,swRoot,inferenceRoot,dir,deps=
   const supporting=[];
   for(const [index,command] of (n.supportingCommands??[]).entries()) {
     assert.equal(command[0],'cargo');assert.ok(command.includes('test')&&command.includes(path.join(swRoot,'Cargo.toml')),'supporting assertions must use this paired SceneWorks source');
-    const log=`mapping-support-${index}.log`;await runner(command,{...opts,cwd:swRoot,logPath:path.join(dir,log)});
+    const log=`mapping-support-${index}.log`;await runner(command,{...opts,cwd:swRoot,env:campaignCargoEnv(opts.env,swRoot,'sceneworks',deps),logPath:path.join(dir,log)});
     const text=await readFile(path.join(dir,log),'utf8');assert.equal(executedTests(text),1);assert.ok(!/\bSKIP\b/.test(text));assert.ok(text.includes('test minimax_h3_codec::tests::actual_native_bytes_normalize_through_persisted_plan_and_shared_cache_in_all_precisions ...'),'exact portable QKV/FFN value assertion did not execute');supporting.push({command,log,passed:1});
   }
   const fixtureCases=[];
   for(const input of fixtureInputs) { const f=await json(input.path); for(const [i,v] of (f.cases??[]).entries()) fixtureCases.push({fixtureSha256:input.sha256,id:v.id??{index:i,group:v.group,dtype:v.dtype}}); }
-  const proof={kind:n.kind,proof_kind:fake?'unit_fake':'campaign_native',backend:c.backend,sceneworks:p.sceneworks,inference:p.inference,comparisonKind:'native-assertions-against-precomputed-pinned-cpu-reference',referenceRevision:c.referenceRevision,tests:n.tests,fixtureCases,fixtures:fixtureInputs,referenceBlobs:refs,binary:{path:binary,sha256:binaryHash,buildCommand,configuration:{backend:c.backend,package:n.package,testTarget:'integration',features:c.backend==='cuda'?['cuda']:[],locked:true,cargoArtifact:{target:artifact.target,profile:artifact.profile,features:artifact.features??[]},buildEnvironment:Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN'].map(k=>[k,process.env[k]??null]))}},inventoryLog:'native-inventory.log',runs,supporting};
+  const proof={kind:n.kind,proof_kind:fake?'unit_fake':'campaign_native',backend:c.backend,sceneworks:p.sceneworks,inference:p.inference,comparisonKind:'native-assertions-against-precomputed-pinned-cpu-reference',referenceRevision:c.referenceRevision,tests:n.tests,fixtureCases,fixtures:fixtureInputs,referenceBlobs:refs,binary:{path:binary,sha256:binaryHash,buildFolder,buildCommand,configuration:{backend:c.backend,package:n.package,testTarget:'integration',features:c.backend==='cuda'?['cuda']:[],locked:true,cargoArtifact:{target:artifact.target,profile:artifact.profile,features:artifact.features??[]},buildEnvironment:Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN'].map(k=>[k,process.env[k]??null]))}},inventoryLog:'native-inventory.log',runs,supporting};
   validateComparisonProof(c,proof,logs.join('\n'),{allowUnitFake:fake});
   const files=['native-build.log','native-inventory.log',...runs.map(r=>r.log),...supporting.map(r=>r.log)];
   await save(path.join(dir,'native-comparison.json'),proof);
@@ -300,7 +305,7 @@ export async function executeFixture(p,c,swRoot,inferenceRoot,dir,deps={}) {
   assert.equal(c.fixtureProof.kind,'source-bound-assertions');assert.equal(c.command[0],'cargo');assert.ok(c.command.includes('test')&&c.command.includes(path.join(swRoot,'Cargo.toml')));
   assert.ok(c.inputs.length);for(const input of c.inputs)assert.equal(await hashFile(input.path),input.sha256);
   const state=path.join(dir,'fixture-state');await mkdir(state);
-  const env={...privateEnvironment(state,{port:OS_ASSIGNED_PORT,gpuId:'cpu',backend:c.backend},randomUUID()),CARGO_TARGET_DIR:cargoTarget(c,'fixture',path.join(p.output,`fixture-target-${p.sceneworks}-${p.inference}-${c.backend}`),runPlatform(deps)),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0'};
+  const env=campaignCargoEnv({...privateEnvironment(state,{port:OS_ASSIGNED_PORT,gpuId:'cpu',backend:c.backend},randomUUID()),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0'},swRoot,'sceneworks',deps);
   await (deps.runProcess??runProcess)(c.command,{cwd:swRoot,env,logPath:path.join(dir,'assertions.log'),timeoutSeconds:c.timeoutSeconds});
   const log=await readFile(path.join(dir,'assertions.log'),'utf8'),passed=executedTests(log);assert.ok(!/\bSKIP\b/.test(log));
   const proof={kind:'source-bound-assertions',proof_kind:fake?'unit_fake':'campaign_fixture',sceneworks:p.sceneworks,inference:p.inference,command:c.command,passed,inputs:c.inputs,meaning:'Executed source-bound synthetic contract assertions; no real-model/native load or measured peak claimed'};
@@ -420,7 +425,8 @@ export class OwnedService {
       assert.deepEqual(this.c.runtime.cudaProofFeatures,['sceneworks-rust-api/h3-memory-proof']);
       command.push('--features',...this.c.runtime.cudaProofFeatures);
     }
-    const platform=runPlatform(this.deps),layout=serviceBuildLayout(this.p,this.c,platform),buildRoot=layout.buildRoot,receipt=path.join(buildRoot,'build.json');
+    const buildEnv=campaignCargoEnv({...process.env,...(this.c.backend==='cuda'?{RUSTC_WRAPPER:''}:{}),CARGO_PROFILE_DEV_DEBUG:'0'},this.swRoot,'sceneworks',this.deps);
+    const platform=runPlatform(this.deps),layout=serviceBuildLayout(this.p,this.c,platform,campaignCargoTarget(this.swRoot,buildEnv,this.deps)),buildRoot=layout.buildRoot,receipt=path.join(buildRoot,'build.json');
     const target=layout.target;
     const configuration={command,flags:Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN'].map(k=>[k,process.env[k]??null])),proof_kind:this.fake?'unit_fake':'campaign_native'};
     let cached;
@@ -428,10 +434,10 @@ export class OwnedService {
     if(cached){this.buildIdentity=cached;this.binary=cached.binary;this.binaryHash=cached.sha256;await copyFile(path.join(buildRoot,'build.log'),path.join(this.dir,'service-build.log'));}
     else {
       // A failed build keeps its log in the case directory, which is what the evidence upload carries.
-      try{await runner(command,{cwd:this.swRoot,env:{...process.env,...(this.c.backend==='cuda'?{RUSTC_WRAPPER:''}:{}),CARGO_TARGET_DIR:target,CARGO_PROFILE_DEV_DEBUG:'0'},logPath:path.join(buildRoot,'build.log'),timeoutSeconds:this.c.timeoutSeconds});}
+      try{await runner(command,{cwd:this.swRoot,env:buildEnv,logPath:path.join(buildRoot,'build.log'),timeoutSeconds:this.c.timeoutSeconds});}
       catch(error){await copyFile(path.join(buildRoot,'build.log'),path.join(this.dir,'service-build.log')).catch(()=>{});throw error;}
       this.binary=layout.binary;
-      this.binaryHash=await hashFile(this.binary);this.buildIdentity={command,binary:this.binary,sha256:this.binaryHash,sceneworks:this.p.sceneworks,inference:this.p.inference,backend:this.c.backend,configuration};await save(receipt,this.buildIdentity);await copyFile(path.join(buildRoot,'build.log'),path.join(this.dir,'service-build.log'));
+      this.binaryHash=await hashFile(this.binary);this.buildIdentity={command,binary:this.binary,target,sha256:this.binaryHash,sceneworks:this.p.sceneworks,inference:this.p.inference,backend:this.c.backend,configuration};await save(receipt,this.buildIdentity);await copyFile(path.join(buildRoot,'build.log'),path.join(this.dir,'service-build.log'));
     }
     await save(path.join(this.dir,'service-build.json'),this.buildIdentity);
   }
@@ -1073,7 +1079,7 @@ export async function verifyAPIBindings(p,c,dir,decode=decodeAV,delta, {allowUni
   if(c.kind==='full-av')for(const source of bundle.conditioningBindings??[]){assert.ok(c.inputs.some(i=>i.sha256===source.sha256),'undeclared actual conditioning source');assert.equal(await hashFile(await confined(dir,inside(dir,source.file))),source.sha256,'retained conditioning bytes changed');}
   const scenarioInput=c.inputs.find(i=>i.role==='scenario'&&i.path===c.runtime.scenario);assert.ok(scenarioInput&&typeof bundle.scenarioText==='string');assert.equal(createHash('sha256').update(bundle.scenarioText).digest('hex'),scenarioInput.sha256,'actual scenario bytes differ from bound input');const scenario=JSON.parse(bundle.scenarioText);assert.equal(scenario.caseId,c.id);
   assert.equal(bundle.build.sceneworks,p.sceneworks);assert.equal(bundle.build.inference,p.inference);
-  if(!contentReadback){const platform=bundle.proof_kind==='unit_fake'?UNIT_FAKE_PLATFORM:process.platform,layout=assertOwnedServiceBinary(p,c,bundle.build.binary,platform);await confined(layout.target,bundle.build.binary);assert.equal(await hashFile(bundle.build.binary),bundle.build.sha256,'owned service binary drift');}
+  if(!contentReadback){const platform=bundle.proof_kind==='unit_fake'?UNIT_FAKE_PLATFORM:process.platform,layout=assertOwnedServiceBinary(p,c,bundle.build.binary,platform,bundle.build.target);await confined(layout.target,bundle.build.binary);assert.equal(await hashFile(bundle.build.binary),bundle.build.sha256,'owned service binary drift');}
   if(/\.dense-(f16|bf16|f32)$/.test(c.id)){const expected={'dense-f16':'F16','dense-bf16':'BF16','dense-f32':'F32'}[c.id.split('.').at(-1)];assert.equal(bundle.sourceDtypeFacts?.expectedBodyDtype,expected);assert.ok(bundle.sourceDtypeFacts.bodyMatrices>0);for(const file of bundle.sourceDtypeFacts.files)assert.ok(c.inputs.some(input=>input.role==='checkpoint'&&input.path===file.path&&input.sha256===file.sha256));if(!contentReadback)assert.deepEqual(bundle.sourceDtypeFacts,await verifyDenseSourceDtypes(c,p.output));}
   const lifecycle=await json(inside(dir,'service-lifecycle.json'));for(const record of lifecycle.drains)assert.equal(await hashFile(inside(dir,record.path)),record.sha256,'owned cancellation/restart record drift');
   if(c.id.endsWith('.restart-replay'))assert.ok(bundle.epochs.length>=2 && bundle.actions.some(v=>v.kind==='restart'),'restart/replay requires actual owned restart records');

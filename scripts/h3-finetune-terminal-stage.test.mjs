@@ -557,7 +557,7 @@ test('identity controls refuse a missing source, existing target or symlinked ta
   await identitySource(existingHome, entry, bytes);
   const existingTarget = path.join(existingRoot, 'fixtures', 'independent-layout', 'unrelated-name.safetensors');
   await mkdir(path.dirname(existingTarget), { recursive: true }); await writeFile(existingTarget, 'existing bytes');
-  await assert.rejects(prepareIdentityControls({ root: existingRoot, entry, authority: identityAuthority(), evidenceDir: path.join(existingHome, 'evidence'), runId: '3', runAttempt: '1', allowUnitFake: true }), /refusing to overwrite an existing identity-control target/);
+  await assert.rejects(prepareIdentityControls({ root: existingRoot, entry, authority: identityAuthority(), evidenceDir: path.join(existingHome, 'evidence'), runId: '3', runAttempt: '1', allowUnitFake: true }), /refusing to overwrite an existing identity-control target/); // dev-host: allow-path test fixture
   assert.equal(await readFile(existingTarget, 'utf8'), 'existing bytes');
   assert.equal(JSON.parse(await readFile(path.join(existingHome, 'evidence', 'identity-controls.json'), 'utf8')).status, 'failed');
   const symlinkHome = await tempDir(t, 'sc26691-identity-symlink-'), outside = path.join(await tempDir(t, 'sc26691-identity-outside-'), 'foreign.bin');

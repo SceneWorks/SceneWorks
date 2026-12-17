@@ -20,7 +20,6 @@ set -euo pipefail
 out="${SUPRA2_EVIDENCE_DIR:?}"
 mkdir -p "$out"
 sha="$(git rev-parse HEAD)"
-target="$HOME/sceneworks-supra2-campaign-target/$sha"
 lane="$(cd "$(dirname "$0")" && pwd)"
 guard_py="$lane/../iris-mlx-real-weights/tree_guard.py"
 
@@ -68,10 +67,9 @@ for repo, rev, files in [
         hf_hub_download(repo_id=repo, filename=name, revision=rev, cache_dir=hub, token=False)
 PY
 
-# ---- 3. build (run-scoped per source SHA; unstripped, rust-lang/rust#157750) ---------------------
-# Other source revisions may still be queued or running; retain their target trees.
-mkdir -p "$target"
-export CARGO_TARGET_DIR="$target"
+# ---- 3. build (unstripped, rust-lang/rust#157750) -------------------------------------------------
+# Cargo builds into the job's CARGO_TARGET_DIR (its dev-host build slot), else the workspace default;
+# the selected executable and metallib are copied out below before any model starts.
 export CARGO_PROFILE_RELEASE_STRIP=none
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none
 build_start=$(date +%s)
