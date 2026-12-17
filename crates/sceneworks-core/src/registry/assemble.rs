@@ -1270,8 +1270,6 @@ mod tests {
             assert!(spec.nag_modes.contains_key(mode), "{id}/{mode}");
             assert_eq!(spec.features.get("nag"), Some(&true), "{id}");
         }
-        let svd = crate::registry::builtin_model_spec("svd").unwrap();
-        assert!(svd.nag.is_none() && svd.nag_modes.is_empty());
     }
 
     #[test]

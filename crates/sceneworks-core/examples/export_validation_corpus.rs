@@ -210,11 +210,7 @@ fn main() {
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","negativePrompt":"blurry","advanced":{"nag":{"negativePrompt":"flicker"}}}),
     );
-    add(
-        "video NAG on a model without the capability",
-        "video",
-        json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image","advanced":{"nag":{"negativePrompt":"flicker"}}}),
-    );
+
     // SW-7523: a model whose engines declare NAG per checkpoint variant (`nagVariants`) is
     // validated against the variant the request selects.
     add(

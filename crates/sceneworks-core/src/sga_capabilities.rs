@@ -5,7 +5,6 @@
 //! authoritative at runtime and verifies itself against these exports via
 //! [`gen_core::export::verify_runtime_against_export`].
 
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -150,52 +149,23 @@ impl RouteCheckpointVariantNag {
     }
 }
 
-#[derive(Deserialize)]
-struct RawExportVariants {
-    #[serde(default)]
-    routes: BTreeMap<String, RawRouteVariants>,
-}
-
-#[derive(Deserialize)]
-struct RawRouteVariants {
-    #[serde(default)]
-    checkpoint_variants: Option<RawCheckpointVariants>,
-}
-
-#[derive(Deserialize)]
-struct RawCheckpointVariants {
-    axis: String,
-    default: String,
-    variants: BTreeMap<String, RawCheckpointVariant>,
-}
-
-#[derive(Deserialize)]
-struct RawCheckpointVariant {
-    capabilities: RawVariantCapabilities,
-}
-
-#[derive(Deserialize)]
-struct RawVariantCapabilities {
-    #[serde(default)]
-    nag: Option<gen_core::NagCapability>,
-}
-
-fn route_variants_of(json: &str) -> BTreeMap<String, RouteCheckpointVariantNag> {
-    let raw: RawExportVariants = serde_json::from_str(json)
-        .expect("embedded sga.capabilities/2 export checkpoint variants must parse");
-    raw.routes
-        .into_iter()
+/// The checkpoint variants every generator route of `export` declares (the typed
+/// [`ExportedRouteV2::checkpoint_variants`]), keyed by route id.
+fn route_variants_of(export: &CapabilitiesExportV2) -> BTreeMap<String, RouteCheckpointVariantNag> {
+    export
+        .routes
+        .iter()
         .filter_map(|(id, route)| {
-            let declared = route.checkpoint_variants?;
+            let declared = route.checkpoint_variants.as_ref()?;
             Some((
-                id,
+                id.clone(),
                 RouteCheckpointVariantNag {
-                    axis: declared.axis,
-                    default: declared.default,
+                    axis: declared.axis.clone(),
+                    default: declared.default.clone(),
                     variants: declared
                         .variants
-                        .into_iter()
-                        .map(|(variant, facts)| (variant, facts.capabilities.nag))
+                        .iter()
+                        .map(|(variant, facts)| (variant.clone(), facts.capabilities.nag))
                         .collect(),
                 },
             ))
@@ -203,14 +173,12 @@ fn route_variants_of(json: &str) -> BTreeMap<String, RouteCheckpointVariantNag> 
         .collect()
 }
 
-// Read from the export JSON itself so the declaration is available whatever the linked gen-core's
-// typed `ExportedRouteV2` carries.
 static ROUTE_VARIANTS: LazyLock<
     BTreeMap<&'static str, BTreeMap<String, RouteCheckpointVariantNag>>,
 > = LazyLock::new(|| {
     BTreeMap::from([
-        ("mlx", route_variants_of(MACOS_MLX_JSON)),
-        ("candle", route_variants_of(CANDLE_CUDA_JSON)),
+        ("mlx", route_variants_of(macos_mlx())),
+        ("candle", route_variants_of(candle_cuda())),
     ])
 });
 

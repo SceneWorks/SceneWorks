@@ -1109,7 +1109,7 @@ fn nag_projection_drops_untrusted_capabilities_and_uses_the_linked_import_provid
         json!({"id":"unsupported","type":"image","nag":forged}),
         json!({"id":"z_image_control","type":"image","nag":forged}),
         json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":"unsupported","nag":forged}),
-        json!({"id":"svd","type":"video","nag":forged,"nagModes":forged_modes}),
+        json!({"id":"undeclared_video","type":"video","nag":forged,"nagModes":forged_modes}),
         json!({"id":"unsupported_video","type":"video","nagModes":forged_modes}),
         json!({"id":"wan_2_2","type":"video","nagVariants":forged_variants}),
     ] {

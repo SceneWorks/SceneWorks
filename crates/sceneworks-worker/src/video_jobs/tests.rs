@@ -230,9 +230,11 @@ fn video_payload_nag_reaches_the_generation_request() {
     );
 }
 
-/// SW-7523: an active NAG request on a video route whose provider declares no NAG is refused
+/// SW-7523: an active NAG request on a route whose registered provider declares no NAG is refused
 /// before any load with a typed payload error; a declaring route at CFG off is accepted, and a
-/// declaring route with CFG left on is refused by the same engine policy.
+/// declaring route with CFG left on is refused by the same engine policy. Every shipped video
+/// provider declares NAG since SW-F407 retired SVD, so the undeclared provider is found from the
+/// registered descriptors (any modality: the check reads only the declared capability).
 #[cfg(native_lane)]
 #[test]
 fn undeclared_video_nag_is_refused_before_load() {
@@ -253,18 +255,31 @@ fn undeclared_video_nag_is_refused_before_load() {
         ..Default::default()
     };
 
-    assert!(registered_video_capabilities("svd_xt").nag.is_none());
+    let undeclared = crate::inference_runtime::media()
+        .generators()
+        .map(|registration| (registration.descriptor)())
+        .find(|descriptor| {
+            descriptor.capabilities.nag.is_none()
+                && sceneworks_core::sga_capabilities::route_checkpoint_variant_nag(
+                    descriptor.backend,
+                    descriptor.id,
+                )
+                .is_none()
+        })
+        .expect("a registered provider declares no NAG")
+        .id;
     let Err(WorkerError::InvalidPayload(detail)) =
-        refuse_undeclared_video_nag("svd_xt", &request(None), &BTreeMap::new())
+        refuse_undeclared_video_nag(undeclared, &request(None), &BTreeMap::new())
     else {
         panic!("an undeclared route refuses active NAG");
     };
     assert!(
-        detail.contains("svd_xt") && detail.contains("advanced.nag"),
+        detail.contains(undeclared) && detail.contains("advanced.nag"),
         "{detail}"
     );
     // Without active NAG nothing is checked.
-    refuse_undeclared_video_nag("svd_xt", &GenerationRequest::default(), &BTreeMap::new()).unwrap();
+    refuse_undeclared_video_nag(undeclared, &GenerationRequest::default(), &BTreeMap::new())
+        .unwrap();
 
     let mochi = registered_video_capabilities("mochi_1")
         .nag

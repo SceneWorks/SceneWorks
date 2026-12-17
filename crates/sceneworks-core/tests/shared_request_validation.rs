@@ -167,12 +167,14 @@ fn video_nag_follows_each_modes_declared_capability() {
                      "advanced":{"nag":{"phi":0},"guidanceScale":5}});
     compare("video", off, entry).unwrap();
 
-    // SVD's engine declares no NAG: refused with the typed reason, never ignored.
-    let entry = facts("svd", "image_to_video");
-    assert!(entry.get("nag").is_none() && entry.get("nagModes").is_none());
-    let svd = json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"a tree",
-                     "sourceAssetId":"still","advanced":{"nag":nag}});
-    let refusal = compare("video", svd, entry).unwrap_err();
+    // A selected checkpoint variant whose engines declare no NAG (LTX-2.5 dev): refused with the
+    // typed reason, never ignored. Every shipped video model declares NAG on its default variant
+    // since SW-F407 retired SVD.
+    let entry = facts("ltx_2_5", "text_to_video");
+    assert_eq!(entry["nagVariants"]["variants"]["dev"], json!({}));
+    let dev = json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"a tree",
+                     "advanced":{"transformerVariant":"dev","useDistillLora":true,"nag":nag}});
+    let refusal = compare("video", dev, entry).unwrap_err();
     assert_eq!(refusal.field, "advanced.nag");
     assert!(refusal.detail.contains("unsupported"), "{}", refusal.detail);
 }

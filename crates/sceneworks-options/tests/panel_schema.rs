@@ -200,7 +200,10 @@ fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosu
             serde_json::json!({"id": "v", "type": "video", "nag": {"cfgOffGuidance": 1, "defaultGuidance": 1}}),
             true,
         ),
-        (serde_json::json!({"id": "svd", "type": "video"}), false),
+        (
+            serde_json::json!({"id": "undeclared", "type": "video"}),
+            false,
+        ),
     ] {
         let ctx = sceneworks_options::OptionContext {
             operation: "text_to_video",

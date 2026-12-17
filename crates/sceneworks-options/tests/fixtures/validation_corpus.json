@@ -17598,37 +17598,6 @@
       }
     },
     {
-      "name": "video NAG on a model without the capability",
-      "kind": "video",
-      "model": "svd",
-      "payload": {
-        "projectId": "p",
-        "model": "svd",
-        "mode": "image_to_video",
-        "prompt": "",
-        "sourceAssetId": "image",
-        "advanced": {
-          "nag": {
-            "negativePrompt": "flicker"
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "refusal": {
-          "code": "invalid_generation_option",
-          "field": "advanced.nag",
-          "detail": "svd: Normalized Attention Guidance (NAG) is unsupported on this route",
-          "context": {
-            "kind": "video",
-            "model": "svd",
-            "mode": "image_to_video",
-            "field": "advanced.nag"
-          }
-        }
-      }
-    },
-    {
       "name": "video NAG on the declared NAG checkpoint variant",
       "kind": "video",
       "model": "ltx_2_5",

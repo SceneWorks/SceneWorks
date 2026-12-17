@@ -241,7 +241,11 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
-        ...checkpointVariants,
+        // SW-7523: the checkpoint-variant option Video Studio judged the NAG offer on
+        // (`checkpointVariants`), named so the workflow-share lint classifies the key it sends.
+        ...(checkpointVariants.transformerVariant !== undefined
+          ? { transformerVariant: checkpointVariants.transformerVariant }
+          : {}),
         ...(isLtx25VideoModel(selectedModel)
           ? {
               vaeDecoder,
