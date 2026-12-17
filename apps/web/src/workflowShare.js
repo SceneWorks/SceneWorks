@@ -28,7 +28,7 @@ import { isIdeogram46 } from "./ideogram46.js";
 import { isFlux3ImageModel, servedBackend } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
 import { outgoingRefModComposition } from "./refModComposition.js";
-import { LTX23_CONTINUITY_MODEL } from "./ltxContinuity.js";
+import { LTX23_CONTINUITY_MODEL } from "./constants.js";
 import { lowResStartMaxK } from "./lowResStart.js";
 export const WORKFLOW_STATUS_WORKFLOW = "workflow";
 export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
@@ -1116,7 +1116,7 @@ function prefillDisposition(key, share, report = null, options = null) {
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
   if (key === "nag" && share.sceneworksWorkflow !== "image") return PREFILL_NONE;
   if (key === "noAudio") {
-    const modelId = workflowModelId(report) ?? (options?.substituteModelId || share.model);
+    const modelId = workflowModelId(report) ?? options?.substituteModelId;
     return share.sceneworksWorkflow === "video" && modelId === LTX23_CONTINUITY_MODEL &&
       typeof share.advanced?.noAudio === "boolean" &&
       (!options?.macCapabilities || servedBackend(options.macCapabilities) === "mlx")
