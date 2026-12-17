@@ -119,7 +119,7 @@ function LongVideoRun({ projectId, job, successor, assets, jobAction, onSelectJo
   );
 }
 
-export function LongVideoReviewPanel({ projectId, jobs, assets, selectedJobId, onSelectJob, jobAction, onPreview, onOpenQueue }) {
+export function LongVideoReviewPanel({ projectId, jobs, assets, selectedJobId, onSelectJob, jobAction, onPreview, onOpenQueue, history = null }) {
   const job = jobs.find(({ id }) => id === selectedJobId) ?? jobs[0];
   const successor = job && jobs.find((candidate) => candidate.sourceJobId === job.id &&
     candidate.payload.longVideoRevision > job.payload.longVideoRevision);
@@ -140,7 +140,17 @@ export function LongVideoReviewPanel({ projectId, jobs, assets, selectedJobId, o
           <LongVideoRun key={job.id} projectId={projectId} job={job} successor={successor} assets={assets} jobAction={jobAction}
             onSelectJob={onSelectJob} onPreview={onPreview} onOpenQueue={onOpenQueue} />
         </>
-      ) : <p className="field-hint">Start a continuous video or review a window to see its progress here.</p>}
+      ) : <p className="field-hint" role="status">
+        {history?.loading ? "Loading saved attempts…" : "Start a continuous video or review a window to see its progress here."}
+      </p>}
+      {history?.error ? (
+        <p role="alert">{history.error}{" "}<button type="button" className="secondary-action" onClick={history.retryHistory}>Retry history</button></p>
+      ) : null}
+      {history?.loadOlder ? (
+        <button type="button" className="secondary-action" disabled={history.loadingOlder} onClick={history.loadOlder}>
+          {history.loadingOlder ? "Loading attempts…" : "Load older runs"}
+        </button>
+      ) : null}
     </section>
   );
 }

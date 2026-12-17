@@ -5,7 +5,8 @@ import { noPresetId } from "../../presetUtils.js";
 import { VIDEO_MODES } from "../../modelEligibility.js";
 import { recipeReferenceResize } from "../../minimaxH3ReferenceResize.js";
 import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
-import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
+import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution, recipeVideoWindows } from "../../recipeFields.js";
+import { replayVideoWindowSeeds } from "../../videoWindows.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { stepCacheFromRecipe } from "../../stepCache.js";
@@ -105,8 +106,11 @@ export function useVideoRecipeReplay({
     setReplayReferenceResize(recipeReferenceResize(recipe));
     const settings = recipe.normalizedSettings ?? {};
     const rawSettings = recipe.rawAdapterSettings ?? {};
-    const videoWindows = settings.videoWindows ?? rawSettings.videoWindows;
-    setVideoWindowsDraft?.(videoWindows && typeof videoWindows === "object" && !Array.isArray(videoWindows) ? videoWindows : null);
+    const replaySeed = launchRequest.replaySeed;
+    const keepSeed = launchRequest.keepSeed ?? (replaySeed != null && replaySeed !== "");
+    const recordedVideoWindows = recipeVideoWindows(recipe);
+    const videoWindows = recordedVideoWindows ? replayVideoWindowSeeds(recordedVideoWindows, keepSeed) : null;
+    setVideoWindowsDraft?.(videoWindows);
     const { loraIds, loraWeights: recipeWeights } = recipeLoraSelection(recipe);
     // Fold a mode the tabs no longer expose back to text_to_video, so a replay never lands on a
     // missing tab (the image lane's normalizeImageMode does the same).
@@ -142,8 +146,7 @@ export function useVideoRecipeReplay({
     // Seed stays random by default, so "Use this recipe" makes a close variation; the viewer's
     // "Keep seed" resolves replaySeed to THIS clip's own seed for an exact rerun. Guard with
     // `!= null` so a legitimate seed of 0 replays instead of reading as absent.
-    const replaySeed = launchRequest.replaySeed;
-    setSeed(replaySeed != null && replaySeed !== "" ? String(replaySeed) : "");
+    setSeed(videoWindows?.seed == null && replaySeed != null && replaySeed !== "" ? String(replaySeed) : "");
 
     // The resolution the user PICKED, not the resolved dims — see recipeRequestedResolution. The
     // model-limits snap re-checks it against the model's options, so a stale one still snaps.

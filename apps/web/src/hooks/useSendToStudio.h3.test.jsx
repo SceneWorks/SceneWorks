@@ -51,3 +51,38 @@ it("loads the full take recipe before composing a replacement branch", async () 
     await unmountRoot(root, container);
   }
 });
+
+it("opens a continuous video from its own recipe with the viewer's seed preference", async () => {
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const { container, root } = mountRoot();
+  const props = {
+    setSelectedAssetId: vi.fn(),
+    setStudioLaunch: vi.fn(),
+    setActiveView: vi.fn(),
+    activeProjectRef: { current: { id: "h3-project" } },
+    stableHydrateLaunchDomains: vi.fn(async () => ({ ok: true })),
+    closePreview: vi.fn(),
+  };
+  const recipe = {
+    model: "minimax_h3", mode: "text_to_video",
+    normalizedSettings: { videoWindows: { totalFrames: 482, seed: "18446744073709551615" } },
+  };
+  const asset = {
+    id: "continuous-film", projectId: "h3-project", type: "video",
+    recipe, generationSet: { recipe: { model: "minimax_h3", mode: "text_to_video" } },
+  };
+  let actions;
+  function Probe() {
+    actions = useSendToStudio(props);
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Probe />));
+    await act(async () => actions.sendAssetRecipeToStudio(asset, { keepSeed: false }));
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ recipe, keepSeed: false, replaySeed: null }));
+    await act(async () => actions.sendAssetRecipeToStudio(asset, { keepSeed: true }));
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ recipe, keepSeed: true }));
+  } finally {
+    await unmountRoot(root, container);
+  }
+});
