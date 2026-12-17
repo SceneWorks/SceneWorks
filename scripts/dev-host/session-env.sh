@@ -23,38 +23,58 @@ esac
 say() { [ "$mode" = claude ] && echo "dev-host: $*"; return 0; }
 
 worktree=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || exit 0
-if [ "$mode" = claude ]; then
-  session=$(sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-else
-  session=${2:-}
-fi
-
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   say "CARGO_TARGET_DIR is already set ($CARGO_TARGET_DIR); left unchanged."
   exit 0
 fi
-dev_host=$(command -v dev-host 2>/dev/null || echo "$HOME/.local/bin/dev-host")
-if [ ! -x "$dev_host" ]; then
-  say "not installed, so Rust builds in this session go to $worktree/target."
-  exit 0
+
+if [ "$mode" = claude ]; then
+  session=$(sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+else
+  # Codex starts every command in a new shell, so remember this session's answer, including
+  # "nothing", and run the checks once per session and worktree instead of once per command.
+  session=${2:-}
+  key=$(printf '%s %s' "$session" "$worktree" | cksum | cut -d ' ' -f 1)
+  cache="${TMPDIR:-/tmp}/dev-host-session-env-$key"
+  if [ -f "$cache" ]; then
+    cat "$cache"
+    exit 0
+  fi
 fi
-if ! problem=$("$dev_host" check 2>&1); then
-  say "check failed, so Rust builds in this session go to $worktree/target: $problem"
+
+# Prints the exports (sh mode), remembers them, and ends; with no exports, says why (claude mode).
+finish() {
+  if [ "$mode" = sh ]; then
+    printf '%s' "$1" >"$cache" 2>/dev/null
+    printf '%s' "$1"
+  fi
   exit 0
-fi
-if ! out=$("$dev_host" env --format sh --project sceneworks --worktree "$worktree" \
-  ${session:+--session "$session"} 2>&1); then
-  # A sandbox that can't write the root (Codex workspace-write) lands here.
-  say "env failed, so Rust builds in this session go to $worktree/target: $out"
-  exit 0
-fi
+}
+fallback() {
+  say "$1, so Rust builds in this session go to $worktree/target${2:+: $2}"
+  finish ""
+}
+# Runs a command for at most $1 seconds: `dev-host env` waits on the slot lock, which the
+# daily cleanup holds while it deletes a slot.
+limit() {
+  if [ -x /usr/bin/perl ]; then /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; else shift; "$@"; fi
+}
+
+dev_host=$(command -v dev-host 2>/dev/null || echo "$HOME/.local/bin/dev-host")  # dev-host: allow-path dev-host's install location when PATH lacks it
+[ -x "$dev_host" ] || fallback "not installed"
+problem=$("$dev_host" check 2>&1) || fallback "check failed" "$problem"
+# A sandbox that can't write the root (Codex workspace-write) fails here.
+out=$(limit 4 "$dev_host" env --format sh --project sceneworks --worktree "$worktree" \
+  ${session:+--session "$session"} 2>&1) || fallback "env failed or took over 4 s" "$out"
 exports=$(printf '%s\n' "$out" | grep '^export ')
+[ -n "$exports" ] || fallback "env printed no exports" "$out"
 
 if [ "$mode" = sh ]; then
-  printf '%s\n' "$exports"
+  finish "$exports
+"
 elif [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   printf '%s\n' "$exports" >>"$CLAUDE_ENV_FILE"
-  say "Rust builds go to this worktree's build slot (CARGO_TARGET_DIR) and temp files to TMPDIR, both under $DEV_HOST_ROOT."
+  say "Rust builds go to this worktree's build slot (CARGO_TARGET_DIR) and temp files to TMPDIR, both under ${DEV_HOST_ROOT:-the dev-host root}."
 else
-  say "this Claude Code has no CLAUDE_ENV_FILE; before cargo run: eval \"\$(dev-host env --project sceneworks --worktree $worktree)\""
+  say "this Claude Code has no CLAUDE_ENV_FILE; before cargo run: eval \"\$(dev-host env --project sceneworks --worktree '$worktree')\""
 fi
