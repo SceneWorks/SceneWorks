@@ -50,6 +50,20 @@ Quote all required text. Keep text blocks short when possible. Specify hierarchy
 
 Fast editing is useful for drafts. For critical identity preservation or maximum-quality edits, use the base SenseNova-U1 8B model.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, distorted hands, watermark`.
+
+- Fast runs at Guidance **1** (CFG off), which is what NAG needs. The NAG negative prompt is the
+  only negative prompt this model has.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Example Prompts
 
 `A square infographic titled "MORNING ROUTINE". Four rounded panels in a 2x2 grid show: "Hydrate", "Stretch", "Plan", "Focus". Each panel has a simple icon, one short caption, and a warm pastel background. Clean modern vector style, high contrast readable text, generous spacing.`

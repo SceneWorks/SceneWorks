@@ -496,6 +496,10 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             FLUX2_EDIT_CANDLE_DEFAULT_GUIDANCE
         },
     );
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load. Its workspace is already charged once above through
+    // `request_pag_workspace_bytes`, which carries the active NAG term.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let repo = flux2_edit_candle_repo(request);
     // `pid_weights`/`use_pid`/`width`/`height` were resolved above (ahead of the reference fit) so the
     // PiD output tier (sc-10054) could size the effective base; `use_pid`/`with_pid` stay in lockstep.
@@ -585,6 +589,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                         return Ok(None);
                     }
                     let req = Flux2EditRequest {
+                        nag: nag.clone(),
                         prompt: prompt.clone(),
                         negative: negative.clone(),
                         width,
@@ -657,6 +662,10 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                     super::lane_controls::record_pag_execution_report(
                         &mut facts,
                         completed.generation.pag.as_ref(),
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out.width, out.height, out.pixels)))

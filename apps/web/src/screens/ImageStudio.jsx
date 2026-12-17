@@ -73,6 +73,7 @@ import {
 } from "../promptSeed.js";
 import { emptyCaption, injectStyleIntoCaption, serializeCaption, validateCaption } from "../ideogramCaption.js";
 import { composeImageJobPrompt, imageJobReferences, imageRewriteReferenceIds } from "../imageJobRequest.js";
+import { imageStrictControlAdvanced } from "../imageJobAdvanced.js";
 import { reconcileDecoderSelection } from "../imageDecoderSelection.js";
 import { usePoseLibrary, useUserPoseLoader, poseRecordToPayload, WORKFLOW_POSE_CATEGORY } from "../poseLibrary.js";
 
@@ -142,9 +143,11 @@ import {
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
   lowResStartFromRecipe,
+  nagBlockingConditioning,
   nagCapabilityForModel,
   nagDefaults,
   nagFromRecipe,
+  nagGuidanceOff,
   pagDefaults,
   pagFromRecipe,
   resolveCfgInterval,
@@ -2088,9 +2091,9 @@ export function ImageStudio() {
     : selectedLoraIds;
 
   // ---- Krea 2 multi-phase denoise (epic 13879 S5, sc-13885) ----
-  // Shown only for the model that advertises the "acceleration" LoRA compat (krea_2_raw, sc-13882)
-  // AND in text-to-image mode — matching the worker gate (`request.model == krea_2_raw`, t2i only;
-  // multi-phase renders from pure noise, so edit/pose/reference are rejected). `multiPhaseActive`
+  // Shown only for a model whose `loraCompatibility.types` declares "acceleration" (sc-13882) AND
+  // in text-to-image mode (multi-phase renders from pure noise, so edit/pose/reference are
+  // rejected). No model id decides it. `multiPhaseActive`
   // additionally requires the editor toggle to be on: only then does `advanced.phases` ride the
   // request, so every other job is byte-for-byte unchanged. The per-phase LoRA toggles reference the
   // job's OWN selected LoRAs (`buildLorasPayload` order == `request.loras` == the worker's
@@ -2119,20 +2122,32 @@ export function ImageStudio() {
   const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
     ? serializedPhases.map(({ guidance }) => guidance)
     : [guidanceOverride];
-  const showCfgNegativePrompt = supportsNegativePrompt && !samplingGuidanceOverrides.every((value) =>
-    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
-  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
+  // SW-7523: NAG is blocked only by the strict-control carriers this request actually emits (the
+  // dedicated control lanes carry no NAG); every other mode and reference/identity input is left to
+  // the model's declared capability, exactly as the server validates it.
+  const nagBlockedBy = nagBlockingConditioning(imageStrictControlAdvanced({
+    posePayload, controlActive, activeControlMode, controlPassthroughId, controlOverlayId,
+  }));
+  const nagRouteSupported = !nagBlockedBy;
+  // The accelerator regime's sampler defaults CFG off, so a blank guidance means the CFG-off value.
+  const nagCfgOff = samplingGuidanceOverrides.every((value) => nagGuidanceOff(nagCapability, supportsGuidance ? value : "",
+    acceleratorRegime ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
   const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
     options: nag,
     capability: nagCapability,
-    supported: (mode === "text_to_image" || mode === "edit_image") && !strictConditioning,
-    cfgOff: nagCapability && samplingGuidanceOverrides.every((value) =>
-      guidanceIsOff(selectedModel, supportsGuidance ? value : "", {
-        offValue: nagCapability.cfgOffGuidance,
-        defaultValue: acceleratorRegime ? nagCapability.cfgOffGuidance : nagCapability.defaultGuidance,
-      })),
+    supported: nagRouteSupported,
+    blockedBy: nagBlockedBy,
+    cfgOff: nagCfgOff,
     pagActive: Boolean(outgoingPag),
   });
+  // NAG replaces the CFG negative prompt: while it is on with CFG off, the ordinary field is hidden
+  // and sends nothing (the server refuses both together); the typed draft returns with CFG or with
+  // NAG off. Models whose negative prompt stays live at CFG off (no `negativePromptRequiresGuidance`)
+  // would otherwise carry a seeded default negative into every NAG request.
+  const nagEngaged = Boolean(outgoingNag || (nagError && nagCfgOff));
+  const showCfgNegativePrompt = supportsNegativePrompt && !nagEngaged && !samplingGuidanceOverrides.every((value) =>
+    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
+  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
   const applyTurboFinishPreset = useCallback(() => {
     setMultiPhasePhases(buildTurboFinishPhases(selectedLoras));
     setMultiPhaseEnabled(true);
@@ -4342,6 +4357,8 @@ export function ImageStudio() {
                     showNag={Boolean(nagCapability) || nag.enabled}
                     nag={nag}
                     setNag={setNag}
+                    nagCapability={nagCapability}
+                    nagSupported={nagRouteSupported}
                     multiPhaseAvailable={multiPhaseAvailable}
                     multiPhaseEnabled={multiPhaseEnabled}
                     applyTurboFinishPreset={applyTurboFinishPreset}

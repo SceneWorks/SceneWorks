@@ -60,6 +60,20 @@ Each element is one of two types:
 
 Palettes are uppercase hex (`#RRGGBB`): up to **16** colors overall (on `style_description`) and up to **5** per element. Use them to lock brand colors or a consistent scheme.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, misspelled words, watermark`.
+
+- On Ideogram 4, set **Guidance** to **1** (CFG off). Ideogram 4 Turbo already runs CFG off. NAG is
+  the only negative prompt these models have.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Tips
 
 - **Be specific in `desc`.** Each element's `desc` is where detail lives — material, pose, expression, lighting on that object.

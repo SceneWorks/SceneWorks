@@ -59,6 +59,20 @@ If the workflow supports audio/dialogue, put spoken words in quotes. Add deliver
 
 Avoid overloaded scenes, conflicting lighting, too many characters, complex physics, and relying on readable logos or text.
 
+### Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as
+`flicker, warped hands, subtitles`.
+
+- LTX-2.3 has no Guidance control and no ordinary negative prompt; it already runs CFG off, so NAG
+  is the way to push something away.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Example Prompts
 
 `A medium shot opens on a chef standing alone in a quiet restaurant kitchen before dawn, white jacket sleeves rolled up, flour on her hands. Warm light from the prep counter glows against stainless steel while blue morning light enters through a small window. She presses dough flat, pauses, then smiles as it rises under her palms. The camera slowly pushes in from the doorway to a close view of her hands and face. Soft room tone, a low refrigerator hum, and the faint scrape of dough on wood fill the scene.`

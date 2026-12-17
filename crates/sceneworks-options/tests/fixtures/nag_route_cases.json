@@ -1,0 +1,25 @@
+{
+  "$comment": "SW-7523 image NAG route table. ONE table drives the server rule (crates/sceneworks-options/tests/nag_route_cases.rs over sceneworks_options::nag::nag_blocking_conditioning and requested_nag_for_kind) and Image Studio's NAG gate (apps/web/src/nagControls.test.js over nagBlockingConditioning). `payload` is the image request shape without model, prompt or NAG; `blockedBy` is the strict-control carrier that sends it to a dedicated control lane whose typed provider request carries no NAG config (CandleImageRoute::forwards_nag and the macOS route gate in sceneworks-worker), or null when the route is left to the model's declared NAG capability. A non-empty pose set is refused on every model by design, including the Qwen-Edit character_image identity-plus-skeleton pose edit, which runs on a NAG-forwarding edit lane: no declared capability distinguishes it from a ControlNet pose lane (see sceneworks_options::nag::NAG_BLOCKING_CONDITIONING), so admitting it would need a model id. Every row is decided from the request shape; no row depends on a model id.",
+  "cases": [
+    { "name": "text to image", "payload": { "mode": "text_to_image" }, "blockedBy": null },
+    { "name": "plain edit", "payload": { "mode": "edit_image", "sourceAssetId": "source" }, "blockedBy": null },
+    { "name": "multi-reference edit", "payload": { "mode": "edit_image", "referenceAssetIds": ["first", "second"] }, "blockedBy": null },
+    { "name": "img2img start image", "payload": { "mode": "text_to_image", "referenceAssetId": "start", "advanced": { "strength": 0.6 } }, "blockedBy": null },
+    { "name": "IP-Adapter reference", "payload": { "mode": "character_image", "referenceAssetId": "face", "advanced": { "ipAdapterScale": 0.6 } }, "blockedBy": null },
+    { "name": "PuLID identity reference", "payload": { "mode": "character_image", "referenceAssetId": "face", "characterId": "character" }, "blockedBy": null },
+    { "name": "identity reference with a view angle", "payload": { "mode": "character_image", "referenceAssetId": "face", "advanced": { "viewAngle": "left" } }, "blockedBy": null },
+    { "name": "empty pose list", "payload": { "mode": "text_to_image", "advanced": { "poses": [] } }, "blockedBy": null },
+    { "name": "blank control mode", "payload": { "mode": "text_to_image", "advanced": { "controlMode": "  " } }, "blockedBy": null },
+    { "name": "null control carriers", "payload": { "mode": "text_to_image", "advanced": { "controlMode": null, "controlImage": null, "controlWeights": null } }, "blockedBy": null },
+    { "name": "control scale alone", "payload": { "mode": "text_to_image", "advanced": { "controlScale": 0.8 } }, "blockedBy": null },
+    { "name": "strict pose set", "payload": { "mode": "text_to_image", "advanced": { "poses": [{ "id": "pose_1", "keypoints": [[0.5, 0.2]] }], "controlScale": 0.8 } }, "blockedBy": "advanced.poses" },
+    { "name": "InstantID pose set", "payload": { "mode": "character_image", "referenceAssetId": "face", "advanced": { "poses": [{ "id": "pose_1" }], "faceRestore": true } }, "blockedBy": "advanced.poses" },
+    { "name": "Character Studio reference with a pose", "note": "Intentional refusal: on a Qwen-Edit model this shape renders as an identity-plus-skeleton reference edit on a NAG-forwarding lane, but no declared capability marks that pose edit, so poses refuse NAG on every model.", "payload": { "mode": "character_image", "referenceAssetId": "face", "advanced": { "poses": [{ "id": "pose_1" }] } }, "blockedBy": "advanced.poses" },
+    { "name": "control derived from a source image", "payload": { "mode": "text_to_image", "sourceAssetId": "photo", "advanced": { "controlMode": "canny", "controlScale": 0.8 } }, "blockedBy": "advanced.controlMode" },
+    { "name": "control mode without an image", "payload": { "mode": "text_to_image", "advanced": { "controlMode": "depth" } }, "blockedBy": "advanced.controlMode" },
+    { "name": "pre-made control map", "payload": { "mode": "text_to_image", "advanced": { "controlMode": "depth", "controlImage": "depth_map", "controlScale": 0.8 } }, "blockedBy": "advanced.controlMode" },
+    { "name": "pre-made control map in pose mode", "payload": { "mode": "text_to_image", "advanced": { "controlImage": "pose_map" } }, "blockedBy": "advanced.controlImage" },
+    { "name": "trained control overlay", "payload": { "mode": "text_to_image", "advanced": { "controlWeights": { "overlayId": "overlay_1" } } }, "blockedBy": "advanced.controlWeights" },
+    { "name": "pose set beside a control overlay", "payload": { "mode": "text_to_image", "advanced": { "poses": [{ "id": "pose_1" }], "controlWeights": { "overlayId": "overlay_1" } } }, "blockedBy": "advanced.poses" }
+  ]
+}

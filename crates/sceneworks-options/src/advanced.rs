@@ -602,7 +602,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     context!("mossOrdinarySettings", Object("ordinary studio settings"), MOSS, "restore inactive ordinary controls").recorded(),
     context!("mossImageExecutionReport", Object("MossImageExecutionReport"), MOSS, "MOSS provider receipt").aliases(&["moss_image_execution_report"]),
     context!("mossImageEditExecutionReport", Object("MossImageEditExecutionReport"), MOSS, "MOSS edit receipt").aliases(&["moss_image_edit_execution_report"]),
-    context!("nagExecutionReport", Object("NagExecutionReport"), IMAGE, "NAG provider execution receipt").aliases(&["nag_execution_report"]),
+    context!("nagExecutionReport", Object("NagExecutionReport"), VISUAL,"NAG provider execution receipt").aliases(&["nag_execution_report"]),
     context!("pagExecutionReport", Object("PagExecutionReport"), IMAGE, "PAG provider execution receipt").aliases(&["pag_execution_report"]),
     // SW-7444: worker-owned diffusion step-cache telemetry receipt (`rawAdapterSettings.stepCacheExecutionReport`).
     context!("stepCacheExecutionReport", Object("StepCacheTelemetry"), VISUAL, "GenerationReport.step_cache execution receipt").aliases(&["step_cache_execution_report"]),

@@ -53,6 +53,20 @@ Describe lighting and mood through visible conditions: mist, rain, sunset, rim l
 
 Use short negatives: `static, blurry, subtitles, overexposed, distorted limbs, crowded background`.
 
+### Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as
+`static, blurry, subtitles, distorted limbs`.
+
+- With **Lightning** on (the default), CFG is already off. Without Lightning, set **Guidance** to
+  **1**. While NAG is on, the ordinary Negative prompt is hidden and not sent.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Example Prompts
 
 `Two anthropomorphic cats in soft boxing gear face each other on a small spotlighted stage. The orange cat bounces lightly on its feet while the gray cat raises bright blue gloves. The camera starts in a wide shot and slowly pushes in as the crowd lights shimmer in the background. Warm theatrical spotlight, playful cinematic style, clear readable action.`

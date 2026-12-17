@@ -58,6 +58,20 @@ FLUX renders text well — quote the exact words and describe the medium:
 
 `a vintage enamel sign reading "HARBOR CAFE" in cream serif letters`
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry background, extra fingers, watermark`.
+
+- Schnell has no Guidance control and no CFG negative prompt, so NAG is the only way to push
+  something away on this model.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Tips
 
 - Keep the prompt descriptive and positive; there is no negative prompt.

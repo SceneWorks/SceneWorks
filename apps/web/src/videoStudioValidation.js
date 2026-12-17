@@ -51,6 +51,8 @@ export function videoGenerateValidation({
   lossyAttentionBlockMessage = null,
   // SW-7444 / OPT-17: an invalid or route-incompatible diffusion step caching setting.
   stepCacheBlockMessage = null,
+  // SW-7523: an invalid NAG setting, NAG on a model that declares no NAG capability, or NAG with CFG on.
+  nagBlockMessage = null,
   // SW-6056: more RefMods selected than the model declares (`limits.maxRefMods`), e.g. after a
   // restore or a model switch. Refused with a reason rather than silently truncated.
   refModBlockMessage = null,
@@ -113,6 +115,9 @@ export function videoGenerateValidation({
   }
   if (stepCacheBlockMessage) {
     issues.push(issue.error(null, stepCacheBlockMessage));
+  }
+  if (nagBlockMessage) {
+    issues.push(issue.error(null, nagBlockMessage));
   }
   if (refModBlockMessage) {
     issues.push(issue.error(null, refModBlockMessage));

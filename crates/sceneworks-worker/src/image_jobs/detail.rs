@@ -238,6 +238,7 @@ impl DetailTileRefiner for crate::inference_runtime::cuda::calibration::sdxl::Sd
         cancel: &CancelFlag,
     ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
         let request = crate::inference_runtime::cuda::calibration::sdxl::SdxlDetailRequest {
+            nag: None,
             prompt: params.prompt.clone(),
             negative: params.negative.clone(),
             width: eng_w,

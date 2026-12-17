@@ -3055,7 +3055,7 @@ fn imported_sdxl_hires_compiles_planned_passes_preserves_refusals_and_final_only
         reports_sink.lock().unwrap().push(report);
     });
     let mut progress_events = Vec::new();
-    let (out_width, out_height, pixels, report) = prepared
+    let (out_width, out_height, pixels, report, nag) = prepared
         .generate(
             &generator,
             loaded_policy,
@@ -3071,6 +3071,10 @@ fn imported_sdxl_hires_compiles_planned_passes_preserves_refusals_and_final_only
     assert_eq!((out_width, out_height), (1024, 1024));
     assert_eq!(pixels.len(), 1024 * 1024 * 3);
     assert!(pixels.iter().all(|&pixel| pixel == 2));
+    assert!(
+        nag.is_none(),
+        "a NAG-off hires render reports no NAG receipt"
+    );
     assert_eq!(*generator.planned_seeds.lock().unwrap(), [77, 77]);
 
     let requests = generator.requests.lock().unwrap();
@@ -6362,7 +6366,8 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     assert!(
         qwen_stream.contains("start_cached_gen_stream_prepared(")
             && qwen_stream.contains("provider_load_spec,")
-            && qwen_stream.contains("execute_planned_or_direct_single_image(")
+            && (qwen_stream.contains("execute_planned_or_direct_single_image(")
+                || qwen_stream.contains("execute_planned_or_direct_single_image_with_nag("))
             && qwen_stream.contains("Some(&memory_context)"),
         "Qwen admission context and its exact tier/load receipt must remain provider-owned across load and generation"
     );
@@ -14047,12 +14052,13 @@ fn mlx_turbo_on_raw_reuses_prepared_accelerator_for_guidance() {
         .unwrap()
         .workspace
         .unwrap();
+    // SW-7523: priced through the engine's shared default at the declared caption caps.
     let expected_workspace = workspace.incremental_workspace_bytes(
         768,
         768,
         1,
-        64 + "portrait".len() as u64,
-        64 + "glasses".len() as u64,
+        u64::from(workspace.max_text_tokens),
+        u64::from(workspace.max_text_tokens),
         0,
     );
     assert!(expected_workspace > 0);
@@ -14428,6 +14434,71 @@ fn every_scheduler_routed_candle_image_has_a_native_worker_route() {
             );
         }
     }
+}
+
+/// SW-7523 review: an image entry that DECLARES NAG (so the server admits it and Image Studio offers
+/// the toggle) must reach a worker lane that forwards it. A lane outside `forwards_nag` refuses an
+/// active NAG after enqueue, which is offered-then-refused. Driven by declared capability data over
+/// every scheduler-routed Candle image id, so a newly declaring model on a non-forwarding lane fails
+/// here without naming it.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn every_candle_image_entry_that_declares_nag_reaches_a_lane_that_forwards_it() {
+    let mut settings = crate::test_env::offline_settings();
+    settings.backend_candle_enabled = true;
+
+    let mut declaring = Vec::new();
+    for &model in sceneworks_core::jobs_store::candle_routed_image_models() {
+        for payload in [
+            json!({"projectId": "nag-route", "model": model, "prompt": "nag route", "count": 1}),
+            json!({"projectId": "nag-route", "model": model, "prompt": "nag route", "count": 1,
+                "mode": "edit_image", "sourceAssetId": "asset-1"}),
+        ] {
+            let native = request(payload);
+            if crate::execution_planner::declared_request_nag_capability(&native).is_none() {
+                continue;
+            }
+            declaring.push(model);
+            let Some(route) = resolve_candle_image_route(&native, &settings) else {
+                continue;
+            };
+            assert!(
+                route.forwards_nag(),
+                "{model} ({}) declares NAG but routes to {route:?}, which refuses it after enqueue",
+                native.mode
+            );
+        }
+    }
+    assert!(
+        !declaring.is_empty(),
+        "at least one scheduler-routed Candle image entry declares NAG"
+    );
+
+    // A legacy imported fused SDXL checkpoint (no persisted plan) inherits the linked `sdxl`
+    // provider's declared NAG through the catalog projection, and executes on `SdxlImported`, whose
+    // own resolution reads the same provider descriptor.
+    let mut imported = json!({
+        "id": "community_xl",
+        "type": "image",
+        "family": "sdxl",
+        "importSourceShape": "fused_checkpoint"
+    });
+    sceneworks_core::registry::project_option_route_facts(&mut imported);
+    let projected = imported
+        .get("nag")
+        .cloned()
+        .expect("an imported fused SDXL entry inherits the linked provider's declared NAG");
+    let descriptor = crate::inference_runtime::imported_model_descriptor(
+        "sdxl",
+        gen_core::ImportedModelSource::FusedCheckpoint,
+        gen_core::ImportedModelOperation::Generate,
+    )
+    .expect("the imported SDXL lane's provider descriptor");
+    assert!(
+        descriptor.capabilities.nag.is_some(),
+        "the lane resolves NAG against the provider capability the catalog projected: {projected}"
+    );
+    assert!(CandleImageRoute::SdxlImported.forwards_nag());
 }
 
 // The capability half above must remain independent of the scheduler oracle consumed by
@@ -16714,7 +16785,7 @@ fn qwen_edit_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels, _, _) = qwen_edit_generate_one(
+    let (w, h, pixels, _, _, _) = qwen_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "make it a watercolor painting",
@@ -16781,7 +16852,7 @@ fn qwen_edit_lightning_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels, _, _) = qwen_edit_generate_one(
+    let (w, h, pixels, _, _, _) = qwen_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "make it a watercolor painting",
@@ -20646,8 +20717,10 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
         ),
         ("ControlNet", control, "run_candle_strict_control("),
     ] {
+        // The IP lane uses the workspace-aware sibling so an active NAG is priced (SW-7523).
         let selector = source
             .find("evaluate_shared_bespoke_image_with_minimum(")
+            .or_else(|| source.find("evaluate_shared_bespoke_image_with_pag_and_minimum("))
             .or_else(|| source.find("evaluate_shared_bespoke_image("))
             .unwrap_or_else(|| panic!("{route} omitted the shared bespoke selector"));
         let dispatch = source[selector..]

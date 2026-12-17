@@ -69,6 +69,7 @@ fn center_box_mask(w: u32, h: u32) -> Image {
 
 fn inpaint(model: &SdxlEdit, source: &Image, mask: &Image, w: u32, h: u32, use_pid: bool) -> Image {
     let req = SdxlEditRequest {
+        nag: None,
         prompt: env_or(
             "SDXL_PID_PROMPT",
             "a red vintage sports car, studio product photo, sharp focus, high detail",

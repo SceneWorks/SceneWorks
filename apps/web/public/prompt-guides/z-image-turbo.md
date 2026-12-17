@@ -52,10 +52,12 @@ Describe the light source and mood:
 
 ### Negative Prompt
 
-The ordinary Negative prompt appears when CFG is active. At the default Guidance of **0**, you can
-enable **Normalized Attention Guidance (NAG)** in **Sampling** and enter a separate NAG negative
-prompt, such as `blurry text, distorted logo`. Keep PAG off while using NAG. The initial values are
-Phi **4.0**, Tau **2.5**, and Alpha **0.25**. Setting Phi or Alpha to **0** disables the effect.
+The ordinary Negative prompt appears when CFG is active. On Z-Image Turbo, at the default Guidance
+of **0**, you can enable **Normalized Attention Guidance (NAG)** in **Sampling** and enter a
+separate NAG negative prompt, such as `blurry text, distorted logo`. Keep PAG off while using NAG.
+The initial values are Phi **4.0**, Tau **2.5**, and Alpha **0.25**. Setting Phi or Alpha to **0**
+disables the effect. NAG replaces the ordinary negative prompt, which is hidden and not sent while
+NAG is on. Z-Image (base) does not offer NAG.
 
 ## Example Prompts
 

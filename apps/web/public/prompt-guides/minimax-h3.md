@@ -131,6 +131,18 @@ be stated positively:
 - Instead of a negative "no music" → say **"no non-diegetic music, room tone only"**.
 - Instead of a negative "not cluttered" → say **"minimal background, single subject"**.
 
+### Normalized Attention Guidance (NAG)
+
+NAG is a separate kind of negative prompt that needs no unconditional pass: it pushes the clip away
+from a **NAG negative prompt** inside the model's attention. Enable **Normalized Attention
+Guidance (NAG)** in the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as `blurry, flicker, on-screen text`.
+
+- Guidance stays fixed; NAG does not bring it back. Positive phrasing is still the first tool.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Writing The Prompt
 
 Write one continuous paragraph rather than a keyword list, and — because the hosted prompt-rewriter

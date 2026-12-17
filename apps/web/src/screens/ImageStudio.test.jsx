@@ -3742,7 +3742,8 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
     await render(baseContext({ imageModels: [KREA_RAW_MP], loras: [TURBO_LORA] }));
     expect(multiPhaseSection()).toBeTruthy();
     expect(multiPhaseSection().closest(".studio-settings-group")?.textContent).toContain("For this model");
-    expect(multiPhaseSection().textContent).toContain("Enable multi-phase denoise");
+    // The editor body is lazy-loaded (route budget), so wait for its chunk to resolve.
+    await vi.waitFor(() => expect(multiPhaseSection().textContent).toContain("Enable multi-phase denoise"));
     expect(multiPhaseSection().querySelector('input[type="checkbox"]').checked).toBe(false);
 
     // Switching to Edit mode hides it — multi-phase renders from pure noise (worker rejects edits).
@@ -3761,7 +3762,7 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
 
     // Open the Sampling tab's multi-phase editor and apply the Turbo finish (4+4) preset.
     await openSettingsTab("Sampling");
-    expect(document.body.textContent).toContain("Enable multi-phase denoise");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Enable multi-phase denoise"));
     await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Turbo finish (4+4)"));
 
     // Generate — the request must carry the phase list the worker parses, unchanged.

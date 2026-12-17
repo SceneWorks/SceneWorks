@@ -1664,8 +1664,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     ];
     await render(baseContext({ studioLaunch: launch(recipe) }));
 
-    // The editor is on screen with all three phases — a single-pass replay would show none.
-    expect(phaseTitles()).toEqual(["Phase 1", "Phase 2", "Phase 3"]);
+    // The editor is on screen with all three phases — a single-pass replay would show none. Its body
+    // is lazy-loaded (route budget), so wait for the chunk to resolve.
+    await vi.waitFor(() => expect(phaseTitles()).toEqual(["Phase 1", "Phase 2", "Phase 3"]));
     expect(multiPhaseToggle().checked).toBe(true);
 
     // …and each phase's LoRA reference now names the resolved LoRA by its stable id, which is the
@@ -1684,6 +1685,8 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     });
     await render(baseContext({ studioLaunch: launch(everyKnobRecipe()) }));
 
+    // The editor body is lazy-loaded; wait for its toggle before asserting the cleared state.
+    await vi.waitFor(() => expect(multiPhaseToggle()).toBeTruthy());
     expect(phaseTitles()).toEqual([]);
     expect(multiPhaseToggle().checked).toBe(false);
   });
