@@ -197,16 +197,21 @@ mod tests {
             sceneworks_core::hashing::sha256_file(&media).unwrap()
         );
 
-        let (status, _) = request(
+        let (status, denied) = request(
             app,
             "POST",
             "/api/v1/jobs",
             json!({
-                "type":"timeline_export","projectId":project_id,"payload":job.payload
+                "type":"timeline_export","projectId":project_id,"requestedGpu":"auto",
+                "payload":job.payload
             }),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            denied["detail"],
+            "Export linked takes from their project sequence."
+        );
         revalidate_h3_export(&state, &job, &JsonObject::new())
             .await
             .unwrap();
