@@ -8,7 +8,7 @@ import {
 
 const qwen = { id: "qwen_image", ui: { pid: { checkpointId: "pid_qwenimage" } } };
 const krea = { id: "krea_2_turbo", ui: { pid: { checkpointId: "pid_qwenimage" } } };
-const sensenova = { id: "sensenova_u1_8b", ui: {} };
+const sensenova = { id: "sensenova_u1_8b_infographic_v3", ui: {} };
 const installedCkpt = { id: "pid_qwenimage", installState: "installed" };
 const missingCkpt = { id: "pid_qwenimage", installState: "missing" };
 

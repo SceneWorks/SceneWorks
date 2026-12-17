@@ -8,7 +8,7 @@ detail synthesis" mode rather than a transparent decoder swap.
 
 It's offered per latent space, so the eligible models depend on which PiD decoder
 is downloaded: **Qwen-Image** (Qwen-Image, Qwen-Image-Edit, Krea 2 Turbo),
-**FLUX.1** (FLUX.1, Chroma, Z-Image), **FLUX.2** (FLUX.2-dev,
+**FLUX.1** (FLUX.1, Z-Image), **FLUX.2** (FLUX.2-dev,
 FLUX.2-klein, Ideogram 4), and **SDXL** (SDXL, RealVisXL, RealVisXL
 Lightning, Kolors).
 

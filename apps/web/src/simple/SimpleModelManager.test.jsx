@@ -457,14 +457,15 @@ describe("SimpleModelManager memory label", () => {
           hasVariantMatrix: false,
           variants: [variant("default", "installed", null, null)],
         },
-        // chroma1_hd fixture: a q4/q8/bf16 matrix with real disk sizes, NO measured peak on any tier,
+        // Floorless-matrix fixture (modelled on the retired Chroma1 HD row, SW-F408): a q4/q8/bf16
+        // matrix with real disk sizes, NO measured peak on any tier,
         // and no `minMemoryGb` on either lane (`mlx` carries only `quantize`/`standardTierLayout`; there is
         // no `candle` block). Nothing installed, so this is the "from" branch — which reads MEASURED
         // per-tier evidence only and is deliberately NOT filled from disk, because an uninstalled model has
         // no install set to bound. Hence silence.
         {
-          id: "chroma1_hd",
-          name: "Chroma1 HD",
+          id: "floorless_matrix_image",
+          name: "Floorless Matrix Image",
           type: "image",
           installState: "missing",
           hasVariantMatrix: true,
@@ -646,14 +647,15 @@ describe("SimpleModelManager memory label: lanes are never crossed", () => {
     expect(container.textContent).not.toContain("22 GB");
   });
 
-  it("prefers the candle PER-TIER row over the blanket, as sensenova_u1_8b really ships", async () => {
-    // sensenova_u1_8b AS SHIPPED. An earlier version of this fixture declared `candle: { minMemoryGb: 16 }`
+  it("prefers the candle PER-TIER row over the blanket, in the SenseNova-U1 8B shape", async () => {
+    // The SenseNova-U1 8B shape as the (now retired, SW-F408) base row shipped it; Infographic V3 rides
+    // the same engine and tier matrix. An earlier version of this fixture declared `candle: { minMemoryGb: 16 }`
     // and called that "sensenova_u1_8b's shape: candle.minMemoryGb only" — FALSE. The manifest ships a full
     // `vramGbByTier { q4: 14.8, q8: 22.5, bf16: 36.7 }` with `measured: true`, under which a q4-only install
     // reports 17, not 16. The fixture asserted the number its own invented shape produced.
     const model = {
-      id: "sensenova_u1_8b",
-      name: "SenseNova U1 8B",
+      id: "sensenova_u1_8b_infographic_v3",
+      name: "SenseNova-U1 8B Infographic V3",
       type: "image",
       installState: "installed",
       // No `mlx.minMemoryGb`: the real `mlx` block carries only `minQualityTier`/`quantize`/

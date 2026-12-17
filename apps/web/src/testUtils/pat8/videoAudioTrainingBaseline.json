@@ -7048,17 +7048,17 @@
         }
       }
     },
-    "document:sensenova_u1_8b:linux:interleave": {
-      "id": "document:sensenova_u1_8b:linux:interleave",
+    "document:sensenova_u1_8b_infographic_v3:linux:interleave": {
+      "id": "document:sensenova_u1_8b_infographic_v3:linux:interleave",
       "studio": "document",
       "platform": "linux",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "mode": "interleave",
       "persistenceKey": "sceneworks-studio-document-baseline-project",
       "defaultDisclosuresCollapsed": true,
       "defaultPayload": {
         "prompt": "A lighthouse in heavy fog",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "maxImages": 6,
         "width": 2048,
         "height": 1152,
@@ -7086,14 +7086,14 @@
           },
           {
             "role": "combobox",
-            "label": "ModelSenseNova-U1 8B",
-            "value": "sensenova_u1_8b",
+            "label": "ModelSenseNova-U1 8B Infographic V3",
+            "value": "sensenova_u1_8b_infographic_v3",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-document-baseline-project",
             "options": [
               {
-                "id": "sensenova_u1_8b",
-                "label": "SenseNova-U1 8B"
+                "id": "sensenova_u1_8b_infographic_v3",
+                "label": "SenseNova-U1 8B Infographic V3"
               }
             ]
           },

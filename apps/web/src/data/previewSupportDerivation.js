@@ -38,7 +38,8 @@ export const REQUIRED_AUDIO_BACKENDS = ["candle"];
 
 const MODEL_TABLE_OPEN = "const MODEL_TABLE: &[ModelRow] = &[";
 const BESPOKE_ALIASES_OPEN = "const BESPOKE_IMAGE_ROUTE_ALIASES: &[(&str, &str)] = &[";
-const MIN_EXPECTED_MODEL_ROWS = 50;
+// A sanity floor, not a census: 44 rows after SW-F408 retired seven image catalog ids.
+const MIN_EXPECTED_MODEL_ROWS = 40;
 
 function stripRustComments(source, sourceLabel = "engines.rs") {
   let out = "";

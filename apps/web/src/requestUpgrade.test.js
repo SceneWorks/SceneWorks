@@ -80,7 +80,7 @@ describe("historical option carriers",()=>{
     })).toThrow(expect.objectContaining({ code: "ConflictingAliases", field: "advanced.nag.negativePrompt" }));
   });
   it("preserves interleave's independent scheduler and timestep controls",()=>{
-    const request={model:"sensenova_u1_8b",prompt:"tree",advanced:{schedulerShift:9,timestepShift:1.5}};
+    const request={model:"sensenova_u1_8b_infographic_v3",prompt:"tree",advanced:{schedulerShift:9,timestepShift:1.5}};
     expect(upgradeCarrier(request,"interleaveRequest")).toEqual(request);
     expect(upgradeCarrier({payload:request},"interleaveJob")).toEqual({payload:request});
     expect(()=>upgradeCarrier(request,"request")).toThrow(/different authored values/);
