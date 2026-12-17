@@ -2099,6 +2099,7 @@ pub(super) async fn generate_minimax_h3_using(
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
         h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
+        h3_protection: carry.as_mut().and_then(|carry| carry.protection.take()),
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -2358,6 +2359,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
         h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
+        h3_protection: carry.as_mut().and_then(|carry| carry.protection.take()),
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };
