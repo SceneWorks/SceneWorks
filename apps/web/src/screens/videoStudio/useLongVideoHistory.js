@@ -5,6 +5,8 @@ import { errorMessage } from "../../errorMessage.js";
 import { terminalStatuses } from "../../jobTypes.js";
 
 const EMPTY_JOBS = [];
+// These pages are explicitly loaded through the project's history API, independently of the Queue.
+const historyMergeOptions = { maxTerminalJobs: Infinity };
 
 export function useLongVideoHistory(projectId, token, queueJobs) {
   const [history, setHistory] = useState(null);
@@ -25,7 +27,7 @@ export function useLongVideoHistory(projectId, token, queueJobs) {
           const prior = previous?.projectId === projectId ? previous : null;
           return {
             projectId,
-            jobs: mergeFreshJobs(prior?.jobs ?? EMPTY_JOBS, page?.jobs ?? EMPTY_JOBS),
+            jobs: mergeFreshJobs(prior?.jobs ?? EMPTY_JOBS, page?.jobs ?? EMPTY_JOBS, historyMergeOptions),
             nextBefore: prior?.loadedOlder ? prior.nextBefore : page?.nextBefore ?? null,
             loadedOlder: prior?.loadedOlder ?? false,
             error: "",
@@ -51,7 +53,7 @@ export function useLongVideoHistory(projectId, token, queueJobs) {
         if (controller.signal.aborted) return;
         setHistory((previous) => ({
           projectId,
-          jobs: mergeFreshJobs(previous?.projectId === projectId ? previous.jobs : EMPTY_JOBS, page?.jobs ?? EMPTY_JOBS),
+          jobs: mergeFreshJobs(previous?.projectId === projectId ? previous.jobs : EMPTY_JOBS, page?.jobs ?? EMPTY_JOBS, historyMergeOptions),
           nextBefore: page?.nextBefore ?? null,
           loadedOlder: true,
           error: "",
@@ -70,7 +72,7 @@ export function useLongVideoHistory(projectId, token, queueJobs) {
     return () => controller.abort();
   }, [projectId, token, before]);
 
-  const jobs = useMemo(() => mergeFreshJobs(live, current?.jobs ?? EMPTY_JOBS), [live, current]);
+  const jobs = useMemo(() => mergeFreshJobs(live, current?.jobs ?? EMPTY_JOBS, historyMergeOptions), [live, current]);
   return {
     jobs,
     loading: Boolean(projectId && !current),
