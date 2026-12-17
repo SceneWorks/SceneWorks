@@ -512,8 +512,8 @@ mod tests {
         let project = store.create_project("Three linked LTX roles").unwrap();
         let project_path = Path::new(&project.path);
         let geometry = LtxCarryGeometry {
-            width: 64,
-            height: 64,
+            width: 256,
+            height: 256,
             frames: 65,
             fps: 24,
         };
@@ -565,8 +565,9 @@ mod tests {
             std::fs::create_dir_all(movie.parent().unwrap()).unwrap();
             std::fs::write(movie, b"portable media fixture").unwrap();
             let fact = json!({
-                "assetId": id, "type": "video", "model": "ltx_2_3", "mode": "text_to_video",
-                "width": 64, "height": 64, "encodedFrameCount": 65, "encodedFps": 24,
+                "assetId": id, "displayName": id, "type": "video", "mimeType": "video/mp4",
+                "model": "ltx_2_3", "mode": "text_to_video",
+                "width": 256, "height": 256, "encodedFrameCount": 65, "encodedFps": 24,
                 "hasAudio": true, "mediaPath": media_path, "createdAt": "2026-12-17T00:00:00Z",
                 LTX_CONTINUITY_KEY: {
                     "version":1, "digest":digest, "sceneOriginAssetId":id, "startFrame":0,
@@ -586,8 +587,8 @@ mod tests {
                 project_id: project.id.clone(),
                 asset_id: id.to_owned(),
                 digest,
-                width: 64,
-                height: 64,
+                width: 256,
+                height: 256,
                 fps: 24,
                 start_frame: 0,
                 tail_frames: 25,
@@ -609,7 +610,7 @@ mod tests {
             .unwrap();
         let payload = json!({
             "projectId": project.id, "model": "ltx_2_3", "modelManifestEntry": model, "mode": "extend_clip", "prompt": "The movement continues.",
-            "width": 64, "height": 64, "fps": 24, "duration": 65.0 / 24.0,
+            "width": 256, "height": 256, "fps": 24, "duration": 65.0 / 24.0,
             "sourceClipAssetId": "motion",
             LTX_CONTINUITY_SOURCE_KEY: sources[0].1,
             LTX_CONTINUITY_SCENE_KEY: sources[1].1,
@@ -621,6 +622,7 @@ mod tests {
             }}
         }).as_object().unwrap().clone();
         let request = VideoRequest::from_payload(&payload);
+        assert_eq!((request.width, request.height, request.fps), (256, 256, 24));
         let jobs = JobsStore::new(root.path().join("worker-fixture.sqlite"));
         jobs.initialize().unwrap();
         let job = jobs

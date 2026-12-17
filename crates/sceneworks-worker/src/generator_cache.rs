@@ -2702,6 +2702,26 @@ mod tests {
     }
 
     #[test]
+    fn ltx23_cache_distinguishes_authorized_guide_role_from_the_same_adapter_stack() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("guide.safetensors");
+        std::fs::write(&file, b"authorized guide bytes").unwrap();
+        let pin = PinnedWeightsFile::pin(&file).unwrap();
+        let mut spec = LoadSpec::new(WeightsSource::Dir(folder.path().to_owned()));
+        spec.adapters
+            .push(AdapterSpec::new(file.clone(), 0.8, AdapterKind::Lora));
+        spec.set_prepared_file_pin(&file, pin.clone()).unwrap();
+        spec.prepare_file_sources().unwrap();
+        let style = LoadIdentity::from_load_spec("ltx_2_3", &spec);
+        spec.set_ltx23_ic_lora(pin).unwrap();
+        spec.prepare_file_sources().unwrap();
+        let guide = LoadIdentity::from_load_spec("ltx_2_3", &spec);
+        assert_ne!(style, guide);
+        assert_eq!(style.changed_fields(&guide), ["ltx23_ic_lora_digests"]);
+        assert!(style.same_base_as(&guide));
+    }
+
+    #[test]
     fn cache_miss_reason_names_only_the_changed_identity_fields() {
         let dir = tempfile::tempdir().expect("tempdir");
         let adapter = dir.path().join("style.safetensors");
