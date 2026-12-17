@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "d0d8440d633f093f93354fe17ecee2a5117d74d4",
+  "inferenceRevision": "ed3b53b62cf70d63a0f6c5544183cd3695b26ba4",
   "providers": {
     "candle:chroma1_base": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
@@ -782,7 +782,7 @@
     },
     "candle:krea_2_raw": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "63e2b76e11ddb03b78ab6bdbba7055d61a14bdee222e4495e894eba3f551d96b",
+      "digest": "b42956c8c4455f9d112dceadb97e924ccdd7c952409e0d2ec50f2d6566e508d0",
       "sharedContractDigest": "17a3f77afef4cf0a025014d5873af17b714b7851b383dda42eb08eaaa203f0b2",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -830,7 +830,7 @@
     },
     "candle:krea_2_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "5641d772ac15f47974444105db868e516b7d9586731da3c3135e907b3e215234",
+      "digest": "54a415e8ff6500c229e0ae504b34ec925aaecf8b2b1f0f932b6cb461d289821a",
       "sharedContractDigest": "17a3f77afef4cf0a025014d5873af17b714b7851b383dda42eb08eaaa203f0b2",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -878,7 +878,7 @@
     },
     "candle:krea_2_turbo_control": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "98fc868ca4892a5b287a148abbbce1437830b9c42d9fe29d173f1568c363c6b5",
+      "digest": "d11071fbb55169f8e7addaac06bcaaa58f4e16d058b9a5db524fac2162e7e501",
       "sharedContractDigest": "17a3f77afef4cf0a025014d5873af17b714b7851b383dda42eb08eaaa203f0b2",
       "closureCrates": [
         "crates/contracts/core-llm",
