@@ -1394,9 +1394,13 @@ fn ltx23_guide_attestation_rejects_style_bytes_selected_under_the_same_catalog_i
     let catalog_path = dir.path().join("guide.safetensors");
     let style_path = dir.path().join("style.safetensors");
     std::fs::write(&catalog_path, b"catalog guide weights").unwrap();
-    std::fs::write(&style_path, b"unrelated style weight").unwrap();
+    std::fs::write(&style_path, b"ordinary style weight").unwrap();
     let guide = gen_core::PinnedWeightsFile::pin(&catalog_path).unwrap();
     let style = gen_core::PinnedWeightsFile::pin(&style_path).unwrap();
+    assert_eq!(
+        std::fs::metadata(catalog_path).unwrap().len(),
+        std::fs::metadata(style_path).unwrap().len(),
+    );
     let proof = json!(guide.require_content_sha256_hex().unwrap());
     assert!(
         verify_ltx23_guide_attestation(Some(&proof), gen_core::AdapterKind::Lora, &guide).unwrap()
