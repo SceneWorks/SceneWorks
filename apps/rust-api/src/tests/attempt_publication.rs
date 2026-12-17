@@ -3320,6 +3320,23 @@ async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
         b"fixture"
     );
 
+    for action in ["retry", "duplicate"] {
+        let (status, refusal) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{}/{action}", job.id),
+            json!({"payloadChanges":{"projectId":foreign_id}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {refusal}");
+        assert!(
+            refusal["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("owning project"),
+            "{action}: {refusal}"
+        );
+    }
     let duplicate = state
         .jobs_store
         .duplicate_job_with_portable_binding(

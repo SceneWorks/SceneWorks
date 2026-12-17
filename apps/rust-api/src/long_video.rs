@@ -43,8 +43,17 @@ pub(crate) async fn bind_workspace(
         ));
     }
     let project_id = project_id
-        .ok_or_else(|| ApiError::bad_request("Select a project for Continuous video."))?
-        .to_owned();
+        .ok_or_else(|| ApiError::bad_request("Select a project for Continuous video."))?;
+    if payload
+        .get("projectId")
+        .is_some_and(|value| value.as_str() != Some(project_id))
+    {
+        return Err(ApiError::bad_request(
+            "A Continuous video job must stay in its owning project.",
+        ));
+    }
+    payload.insert("projectId".to_owned(), json!(project_id));
+    let project_id = project_id.to_owned();
     project_call(state.clone(), move |store| store.get_project(&project_id)).await?;
     if !payload.contains_key(LONG_VIDEO_RUN_ID_KEY) {
         payload.insert(

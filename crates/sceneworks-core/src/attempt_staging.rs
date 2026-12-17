@@ -566,6 +566,36 @@ fn resolve_promotion_paths(
     Ok((staged, target))
 }
 
+/// Compare the worker's verified encoded size before publishing a streamed movie. When
+/// recovering after a rename, the already-promoted file must still have the same length.
+pub fn staged_media_size_matches(
+    project_path: &Path,
+    job_id: &str,
+    expected_attempt_id: Option<&str>,
+    fact: &Value,
+) -> Result<bool, AttemptStagingError> {
+    let field = |key| {
+        fact.get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| AttemptStagingError::InvalidPath(format!("staged movie requires {key}")))
+    };
+    let staged = field(STAGED_MEDIA_PATH_KEY)?;
+    let target = field("mediaPath")?;
+    let attempt = validate_staged_relative_path(staged, job_id, expected_attempt_id)?;
+    validate_generated_output_target_rel(target)?;
+    let (staged, target) = resolve_promotion_paths(project_path, job_id, &attempt, staged, target)?;
+    let metadata = match fs::metadata(staged) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::metadata(target),
+        other => other,
+    };
+    match metadata {
+        Ok(metadata) => Ok(metadata.is_file()
+            && fact.get("byteSize").and_then(Value::as_u64) == Some(metadata.len())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Idempotently promote one staged file into its public `target_rel` inside `project_path`.
 ///
 /// Returns `Ok(true)` if the file was moved from staging to target on this call, or `Ok(false)` if

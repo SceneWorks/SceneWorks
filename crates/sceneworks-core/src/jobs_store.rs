@@ -7053,9 +7053,9 @@ impl JobsStore {
         Ok(job)
     }
 
-    /// Fail a winning H3 terminal report whose required private companion is permanently lost
-    /// before publication. Leave delivery of the resulting failed event to the same outbox.
-    pub fn fail_h3_carry_publication(
+    /// Fail a winning terminal report whose required movie files cannot be published. Deliver
+    /// the resulting failed event from the same outbox.
+    pub fn fail_movie_publication(
         &self,
         expected: &JobSnapshot,
         detail: &str,
@@ -7250,6 +7250,29 @@ impl JobsStore {
             )));
         }
         let mut request = request;
+        if request
+            .payload
+            .contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY)
+        {
+            let project_id = request.project_id.as_deref().ok_or_else(|| {
+                JobsStoreError::InvalidResultItem(
+                    "Select a project for Continuous video.".to_owned(),
+                )
+            })?;
+            if request.job_type != JobType::VideoGenerate
+                || request
+                    .payload
+                    .get("projectId")
+                    .is_some_and(|value| value.as_str() != Some(project_id))
+            {
+                return Err(JobsStoreError::InvalidResultItem(
+                    "A Continuous video job must stay in its owning project.".to_owned(),
+                ));
+            }
+            request
+                .payload
+                .insert("projectId".to_owned(), serde_json::json!(project_id));
+        }
         if request.job_type == JobType::ModelImport {
             // Overwrite any raw caller field, and issue a new capability for every retry or
             // duplicate. An import's recovery commitment deliberately excludes this proof.
