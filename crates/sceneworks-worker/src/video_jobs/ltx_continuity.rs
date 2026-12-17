@@ -101,7 +101,14 @@ impl TakeReader<'_> {
                 "does not match this LTX-2.3 canvas or frame rate",
             ));
         }
-        let available = crate::admission::budget::probe_host_available_bytes().await;
+        let available = crate::admission::budget::probe_host_ram_pre_guard_snapshot()
+            .await
+            .ok()
+            .and_then(|snapshot| {
+                snapshot
+                    .domain(sceneworks_core::admission::BudgetDomain::HostRam)
+                    .map(sceneworks_core::admission::DomainBudget::free_bytes)
+            });
         admit_host(size, available)?;
         let state = crate::load_progress::spawn_blocking(move || LtxCarryState::read_from(file))
             .await

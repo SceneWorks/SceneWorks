@@ -282,6 +282,14 @@ pub(super) async fn run_linked_export(
             })).collect::<Vec<_>>()
         }
     });
+    if matches!(family, LinkedVideoFamily::Ltx) {
+        let media = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)
+            .await?;
+        media.sync_all().await?;
+        fact["byteSize"] = json!(media.metadata().await?.len());
+    }
     attach_staged_video_paths(&mut fact, &media_rel, staged_rel, &staged)?;
     let mut result = JsonObject::new();
     result.insert("assetWrites".to_owned(), json!([fact]));
