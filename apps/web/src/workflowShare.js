@@ -25,9 +25,10 @@
 // `status` values of `POST /api/v1/workflows/inspect`. Both keys are always present in the body,
 // so a reader branches on `status` rather than on the absence of `workflow`.
 import { isIdeogram46 } from "./ideogram46.js";
-import { isFlux3ImageModel } from "./modelEligibility.js";
+import { isFlux3ImageModel, servedBackend } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
 import { outgoingRefModComposition } from "./refModComposition.js";
+import { LTX23_CONTINUITY_MODEL } from "./ltxContinuity.js";
 import { lowResStartMaxK } from "./lowResStart.js";
 export const WORKFLOW_STATUS_WORKFLOW = "workflow";
 export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
@@ -1067,6 +1068,7 @@ export const ADVANCED_PREFILL = {
     prefill: PREFILL_NONE,
     detail: "A Video Studio setting: the second clip strength in a bridge.",
   },
+  noAudio: { label: "Mute generated audio", prefill: PREFILL_CONTROL },
   // SW-6060: the MiniMax-H3 continuation guide; replays in Video Studio with the recipe.
   motionAnchorFrames: {
     label: "Motion context",
@@ -1113,6 +1115,13 @@ function prefillDisposition(key, share, report = null, options = null) {
   if ((key === "flux3_layout" || key === "flux3_reference_ids") &&
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
   if (key === "nag" && share.sceneworksWorkflow !== "image") return PREFILL_NONE;
+  if (key === "noAudio") {
+    const modelId = workflowModelId(report) ?? (options?.substituteModelId || share.model);
+    return share.sceneworksWorkflow === "video" && modelId === LTX23_CONTINUITY_MODEL &&
+      typeof share.advanced?.noAudio === "boolean" &&
+      (!options?.macCapabilities || servedBackend(options.macCapabilities) === "mlx")
+      ? PREFILL_CONTROL : PREFILL_NONE;
+  }
   return key === "veda" && share.sceneworksWorkflow !== "video"
     ? PREFILL_NONE
     : (ADVANCED_PREFILL[key]?.prefill ?? PREFILL_NONE);
@@ -1195,12 +1204,13 @@ export function recipeFromWorkflowShare(
     assets = [],
     models = [],
     chainedValidation = null,
+    macCapabilities = null,
   } = {},
 ) {
   if (!share) {
     return null;
   }
-  const lowResOptions = { substituteModelId, models, chainedValidation };
+  const lowResOptions = { substituteModelId, models, chainedValidation, macCapabilities };
   const targetLowResModel = resolveLowResStartTargetModel(share, report, lowResOptions);
   const validatedShare =
     isLowResStartActive(share.advanced?.lowResStart) ||
@@ -1522,11 +1532,13 @@ export function workflowSettingRows(share, report = null, options = null) {
             ? "This install does not have that style, so the prompt is used exactly as it was already composed."
             : row.key === "veda" && share.sceneworksWorkflow !== "video"
               ? "Video Studio only."
-              : row.key === "lowResStart" && !restored
-                ? "This recipe requires low-resolution start support on the selected model and backend. This build cannot restore it."
-                : row.key === "chainedDenoisePasses" && !restored
-                  ? "This recipe requires chained denoise passes support on the selected model and backend. This build cannot restore it."
-                  : (ADVANCED_PREFILL[row.key]?.detail ?? "This build has no control for this setting."),
+              : row.key === "noAudio" && !restored
+                ? "Portable video recipes restore mute for LTX-2.3 on MLX. This selection cannot restore it."
+                : row.key === "lowResStart" && !restored
+                  ? "This recipe requires low-resolution start support on the selected model and backend. This build cannot restore it."
+                  : row.key === "chainedDenoisePasses" && !restored
+                    ? "This recipe requires chained denoise passes support on the selected model and backend. This build cannot restore it."
+                    : (ADVANCED_PREFILL[row.key]?.detail ?? "This build has no control for this setting."),
       };
     });
 }

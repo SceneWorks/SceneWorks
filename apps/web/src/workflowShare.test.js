@@ -641,6 +641,7 @@ function sampleValueFor(key) {
     case "usePid":
     case "faceRestore":
     case "autoDuration":
+    case "noAudio":
       return true;
     case "pidTarget":
       return "2k";
@@ -756,6 +757,7 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "motionAnchorFrames",
       "nag",
       "nagExecutionReport",
+      "noAudio",
       "pagExecutionReport",
       "stepCacheExecutionReport",
       "structuredPrompt",
@@ -798,6 +800,30 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       restored: false,
       detail: "Video Studio only.",
     });
+  });
+
+  it.each([true, false])("restores the portable LTX-2.3 mute toggle (%s) on the supported route", (noAudio) => {
+    const video = share({
+      sceneworksWorkflow: "video", mode: "text_to_video", model: "ltx_2_3",
+      advanced: { noAudio },
+    });
+    const resolved = report({ model: { state: "resolved", catalogId: "ltx_2_3" } });
+    const mlx = { macCapabilities: { macGatingActive: true } };
+    const candle = { macCapabilities: { candleGatingActive: true } };
+    expect(recipeFromWorkflowShare(video, resolved, mlx).rawAdapterSettings.noAudio).toBe(noAudio);
+    expect(workflowSettingRows(video, resolved, mlx)).toEqual([
+      expect.objectContaining({ label: "Mute generated audio", restored: true }),
+    ]);
+    for (const [source, resolution, backend] of [
+      [video, resolved, candle],
+      [video, report({ model: { state: "resolved", catalogId: "ltx_2_5" } }), mlx],
+      [{ ...video, sceneworksWorkflow: "image" }, resolved, mlx],
+    ]) {
+      expect(recipeFromWorkflowShare(source, resolution, backend).rawAdapterSettings).not.toHaveProperty("noAudio");
+      expect(workflowNotRestored(source, resolution, backend)).toEqual([
+        expect.objectContaining({ key: "noAudio", detail: expect.stringContaining("LTX-2.3 on MLX") }),
+      ]);
+    }
   });
 
   // `styleId` is the one CONDITIONAL entry: it is applied, but only when this install has the

@@ -126,11 +126,13 @@ export function WorkflowDropPanel({
   }
 
   const resolutionLabel = workflowResolutionLabel(share);
-  const settings = workflowSettingRows(share, report, {
+  const replayOptions = {
     models: missing.models,
     substituteModelId: missing.substituteModelId,
     chainedValidation: missing.chainedValidation,
-  }).map((row) =>
+    macCapabilities: missing.macCapabilities,
+  };
+  const settings = workflowSettingRows(share, report, replayOptions).map((row) =>
     row.key === "poses" && poseReplayIssue
       ? {
           ...row,
@@ -217,6 +219,7 @@ export function WorkflowDropPanel({
         }
         report={report}
         share={share}
+        replayOptions={replayOptions}
       />
 
       {/* The repairs, when there are any. Renders NOTHING for a fully-resolvable recipe with no
