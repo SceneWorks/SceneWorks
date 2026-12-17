@@ -124,6 +124,8 @@ jobs:
           path: ${{ runner.temp }}/starvector-upstream
       - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
         run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
+      - name: Require this host's metrics venv (built per host by starvector-terminal-provision.yml)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs require-metrics-python
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Use the dev-host build slot
@@ -181,6 +183,8 @@ jobs:
           path: ${{ runner.temp }}/starvector-upstream
       - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
         run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
+      - name: Require this host's metrics venv (built per host by starvector-terminal-provision.yml)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs require-metrics-python
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Use the dev-host build slot

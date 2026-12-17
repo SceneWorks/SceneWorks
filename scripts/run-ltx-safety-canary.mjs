@@ -4013,6 +4013,18 @@ export function containedCampaignExecutionClaimTarget(
   return path.join(path.resolve(containmentRoot), ".sc-18946-contained-execution");
 }
 
+/**
+ * Take the contained-campaign execution claim. The campaign folder may not exist yet on a fresh
+ * host, so it is created first; the claim's own mkdir stays non-recursive because it is the lock.
+ */
+export async function acquireContainedCampaignExecutionClaim(
+  output, signal, containmentRoot = containedCampaignRoot(),
+) {
+  const target = containedCampaignExecutionClaimTarget(output, containmentRoot);
+  await mkdir(path.dirname(target), { recursive: true });
+  return acquireCanonicalPublicationClaim(target, signal);
+}
+
 const CANONICAL_RECLAMATION_LOCK_HELPER = String.raw`
 import base64
 import fcntl
@@ -4460,9 +4472,7 @@ async function runCampaignEntryController({
       sceneWorksRevision, inferenceRevision,
     });
   }
-  const executionClaim = await acquireCanonicalPublicationClaim(
-    containedCampaignExecutionClaimTarget(output), signal,
-  );
+  const executionClaim = await acquireContainedCampaignExecutionClaim(output, signal);
   let canonicalClaim;
   try {
     canonicalClaim = await acquireCanonicalPublicationClaim(output, signal);
@@ -4581,9 +4591,7 @@ async function runBoundedCarrierController({
   sceneWorksTree, inferenceTree, identity, preparationKey, preparationRoot,
   prepared, hostMemoryBytes, signal, setActiveWatchdog,
 }) {
-  const executionClaim = await acquireCanonicalPublicationClaim(
-    containedCampaignExecutionClaimTarget(output), signal,
-  );
+  const executionClaim = await acquireContainedCampaignExecutionClaim(output, signal);
   let canonicalClaim;
   try {
     canonicalClaim = await acquireCanonicalPublicationClaim(output, signal);

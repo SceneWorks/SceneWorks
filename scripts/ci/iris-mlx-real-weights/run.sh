@@ -71,6 +71,9 @@ if [[ ! -d "$hub" ]]; then
   exit 1
 fi
 iris_rev=7445443349bc9abe3c96f01ff793e2098ca012b3
+critic_rev=9f3e8ee3f383c672388d9178afe70af9e63ac9df
+vgg_rev=b8d8aa2dd860af9233c8c67385a8097fd6c35d3f
+lpips_rev=270571f1fb2a2c4c5f920cec96cd87838c345982
 iris_repo_dir="$hub/models--speridlabs--iris-3b"
 qwen_dir="$hub/models--Qwen--Qwen3-VL-4B-Instruct"
 critic_dir="$hub/models--laion--CLIP-convnext_xxlarge-laion2B-s34B-b82K-augreg-soup"
@@ -80,7 +83,7 @@ python3.12 --version | grep -E '^Python 3\.12\.'
 python3.12 -m venv "$RUNNER_TEMP/iris-hf-venv"
 "$RUNNER_TEMP/iris-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
 HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_PROGRESS_BARS=1 \
-IRIS_HUB="$hub" IRIS_REV="$iris_rev" "$RUNNER_TEMP/iris-hf-venv/bin/python" - <<'PY'
+IRIS_HUB="$hub" IRIS_REV="$iris_rev" CRITIC_REV="$critic_rev" VGG_REV="$vgg_rev" LPIPS_REV="$lpips_rev" "$RUNNER_TEMP/iris-hf-venv/bin/python" - <<'PY'
 import os
 from huggingface_hub import snapshot_download
 for repo, rev, patterns in [
@@ -88,9 +91,9 @@ for repo, rev, patterns in [
     ("Qwen/Qwen3-VL-4B-Instruct", "ebb281ec70b05090aa6165b016eac8ec08e71b17",
      ["config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json",
       "model.safetensors.index.json", "model-*.safetensors"]),
-    ("laion/CLIP-convnext_xxlarge-laion2B-s34B-b82K-augreg-soup", "9f3e8ee3f383c672388d9178afe70af9e63ac9df", None),
-    ("timm/vgg16.tv_in1k", "b8d8aa2dd860af9233c8c67385a8097fd6c35d3f", None),
-    ("vivym/lpips", "270571f1fb2a2c4c5f920cec96cd87838c345982", None),
+    ("laion/CLIP-convnext_xxlarge-laion2B-s34B-b82K-augreg-soup", os.environ["CRITIC_REV"], None),
+    ("timm/vgg16.tv_in1k", os.environ["VGG_REV"], None),
+    ("vivym/lpips", os.environ["LPIPS_REV"], None),
     # The REPA teacher of the official stage1_256 curriculum (`IRIS_REPA_TEACHER_*`).
     ("facebook/dinov2-base", "f9e44c814b77203eaa57a6bdbbd535f21ede1415", ["model.safetensors"]),
 ]:
@@ -120,14 +123,14 @@ test -s "$hub/models--facebook--dinov2-base/snapshots/f9e44c814b77203eaa57a6bdbb
 
 # The encoder-free hub for the depth / restoration jobs: the Iris repo (+ restoration's training
 # resources), and nothing else. A real directory tree in the job's scratch whose files are real
-# COPIES of the resolved hub files (clone_hub.py; the shared hub is on the SMB share, so APFS
+# COPIES of the pinned snapshots' resolved hub files (clone_hub.py; the shared hub is on the SMB share, so APFS
 # clones are impossible): the worker canonicalizes a training base path and requires it inside the
 # app-managed hub, which a symlink into the shared hub would leave — and a hard link would share
 # the blob's inode, so a write through this hub could mutate the shared one. A copy cannot.
 no_encoder="$RUNNER_TEMP/iris-hub-no-encoder"
 rm -rf "$no_encoder"
 mkdir -p "$no_encoder"
-python3.12 "$(dirname "$0")/clone_hub.py" "$no_encoder" "$iris_repo_dir" "$critic_dir" "$vgg_dir" "$lpips_dir"
+python3.12 "$(dirname "$0")/clone_hub.py" "$no_encoder" "$iris_repo_dir@$iris_rev" "$critic_dir@$critic_rev" "$vgg_dir@$vgg_rev" "$lpips_dir@$lpips_rev"
 if find -L "$no_encoder" -maxdepth 1 -iname '*qwen*' | grep -q .; then
   echo "::error::the encoder-free hub resolves a Qwen repository"; exit 1
 fi

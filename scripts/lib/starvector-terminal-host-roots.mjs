@@ -4,6 +4,7 @@
 // venv is host-local, in this host's dev-host cache folder. A variable already set in the
 // runner environment wins over its default.
 import { execFileSync } from "node:child_process";
+import { accessSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isExecutedModule } from "../starvector-terminal-cli.mjs";
@@ -60,6 +61,20 @@ export function starvectorTerminalRoots(env, hostFolder) {
   };
 }
 
+const isExecutable = (file) => {
+  try { accessSync(file, constants.X_OK); return true; } catch { return false; }
+};
+
+/** The readiness and terminal jobs only read the per-host metrics venv; provision builds it. */
+export function requireMetricsPython(env, executable = isExecutable) {
+  const python = env.STARVECTOR_TERMINAL_METRICS_PYTHON;
+  if (!isSet(env, "STARVECTOR_TERMINAL_METRICS_PYTHON")) fail("STARVECTOR_TERMINAL_METRICS_PYTHON is not set; resolve the terminal roots first");
+  if (!executable(python)) {
+    fail(`the StarVector metrics Python ${python} is missing on this host. The metrics venv is per host: run starvector-terminal-provision.yml on this host, then rerun this job.`);
+  }
+  return "";
+}
+
 export function starvectorSourceRoots(env) {
   return {
     STARVECTOR_SOURCE_ROOT: absolute("STARVECTOR_SOURCE_ROOT", isSet(env, "STARVECTOR_SOURCE_ROOT") ? env.STARVECTOR_SOURCE_ROOT : path.posix.join(STARVECTOR_MODELS_ROOT, "starvector-terminal-source")),
@@ -72,7 +87,8 @@ export function main(argv = process.argv.slice(2), env = process.env, run = exec
   if (command === "terminal" && rest.length === 0) lines = starvectorTerminalRoots(env, () => devHostFolder(env, run));
   else if (command === "source" && rest.length === 0) lines = starvectorSourceRoots(env);
   else if (command === "owned-metrics-venv" && rest.length === 0) return `${ownedMetricsVenv(devHostFolder(env, run))}\n`;
-  else fail("usage: terminal | source | owned-metrics-venv");
+  else if (command === "require-metrics-python" && rest.length === 0) return requireMetricsPython(env);
+  else fail("usage: terminal | source | owned-metrics-venv | require-metrics-python");
   return Object.entries(lines).map(([name, value]) => `${name}=${value}\n`).join("");
 }
 

@@ -1330,6 +1330,13 @@ test("persistent Qwen cache binding preserves existing snapshots and rejects unr
     const missing = path.join(home, "unmounted", "hub");
     await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: missing }), /existing directory/);
     await assert.rejects(() => stat(missing), { code: "ENOENT" });
+    // A linked hub, or a hub inside a linked folder, is refused: it could point anywhere.
+    const linkedHub = path.join(home, "linked-hub");
+    await symlink(hub, linkedHub, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: linkedHub }), /physical directory/);
+    const linkedParent = path.join(home, "linked-huggingface");
+    await symlink(path.dirname(hub), linkedParent, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: path.join(linkedParent, "hub") }), /physical directory/);
     assert.equal(await readFile(path.join(snapshot, "preserve"), "utf8"), "immutable fixture");
   } finally { await rm(home, { recursive: true, force: true }); }
 });
@@ -2789,11 +2796,13 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
     /models--SceneWorks--qwen-image-mlx\/snapshots\/\$QWEN_REVISION\/\$QWEN_TIER/,
   );
   // The snapshot lives in the Hugging Face hub cache the runner configures (HF_HUB_CACHE, then
-  // HF_HOME/hub, then huggingface_hub's default). Never the SceneWorks app's data folder (E10).
+  // HF_HOME/hub, then the Tower models hub; never ~/.cache). Never the SceneWorks app's data folder (E10).
   const huggingFaceRoot =
     "$HF_HUB_ROOT/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
   assert.equal(workflow.split(huggingFaceRoot).length - 1, 1);
   assert.match(workflow, /HF_HUB_ROOT="\$\{HF_HUB_CACHE:-\$\{HF_HOME:\+\$HF_HOME\/hub\}\}"/);
+  assert.equal((workflow.match(/export HF_HUB_CACHE="\$\{HF_HUB_CACHE:-\/Volumes\/Models\/huggingface\/hub\}"/g) ?? []).length, 2, "both snapshot provisioning steps pin the Tower hub");
+  assert.doesNotMatch(workflow, /HF_HUB_ROOT:-\$HOME\/\.cache/); // dev-host: allow-path test fixture
   assert.match(workflow, /if \[\[ -d "\$QWEN_HF_ROOT" \]\]; then/);
   assert.doesNotMatch(workflow, /Application Support|QWEN_APP_ROOT|Z_IMAGE_APP_ROOT|application_cache/);
   assert.doesNotMatch(workflow, /\bfind\b.*qwen|\bls\b.*qwen/i);

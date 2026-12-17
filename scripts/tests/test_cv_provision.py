@@ -195,6 +195,14 @@ class ProvisionContracts(unittest.TestCase):
             self.assertIn("explicit Actions dispatch", result.stderr)
         self.assertFalse((self.root / "output").exists())
 
+    def test_cache_candidates_default_to_the_tower_hub_on_a_self_hosted_mac(self):
+        asset = {"name": "model.onnx", "repo": "org/repo", "revision": "a" * 40}
+        tail = Path("models--org--repo") / "snapshots" / ("a" * 40) / "model.onnx"
+        with patch.dict(os.environ, {"DEV_HOST_ROOT": "/dev-host-root"}, clear=True), patch.object(cv.sys, "platform", "darwin"):
+            self.assertEqual(list(cv.candidates(asset)), [Path("/Volumes/Models/huggingface/hub") / tail]) # dev-host: allow-path test fixture
+        with patch.dict(os.environ, {}, clear=True), patch.object(cv.sys, "platform", "darwin"):
+            self.assertEqual(list(cv.candidates(asset)), [Path.home() / ".cache/huggingface/hub" / tail]) # dev-host: allow-path test fixture
+
     def test_digest_checked_download_publishes_regular_file(self):
         cv.acquire(self.asset, self.root / "out", self.receipt, 1000,
                    opener=lambda *_a, **_k: Response(self.payload, len(self.payload)))

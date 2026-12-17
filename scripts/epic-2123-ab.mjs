@@ -12,7 +12,7 @@
 // epic-2123-ab, or ~/.cache/sceneworks-epic-2123-ab without DEV_HOST_ROOT):
 // the API's SCENEWORKS_DATA_DIR / SCENEWORKS_CONFIG_DIR / SCENEWORKS_CREDENTIALS_DIR, logs, samples,
 // eval output, the report and state.json. Model weights come from the shared Hugging Face hub (the
-// caller's HF_HUB_CACHE, else --hf-home or HF_HOME, else the models volume), so already-cached snapshots are
+// --hf-home, else the caller's HF_HUB_CACHE, else HF_HOME, else the models volume), so already-cached snapshots are
 // used in place (no copy, no re-download); a missing model is fetched through the app's own
 // download route only with --allow-downloads. The desktop app's data dir is never touched.
 //
@@ -1478,8 +1478,9 @@ function resolveFaceR50(opts) {
 }
 
 function hfHubDir(opts = OPTS) {
-  if (process.env.HF_HUB_CACHE) return process.env.HF_HUB_CACHE;
+  // An explicit --hf-home beats an inherited HF_HUB_CACHE.
   if (opts.hfHome) return path.join(opts.hfHome, "hub");
+  if (process.env.HF_HUB_CACHE) return process.env.HF_HUB_CACHE;
   if (process.env.HF_HOME) return path.join(process.env.HF_HOME, "hub");
   return "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
 }

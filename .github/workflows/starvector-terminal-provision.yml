@@ -80,6 +80,10 @@ jobs:
   provision-macos:
     runs-on: [self-hosted, macOS, ARM64, rw-starvector]
     timeout-minutes: 120
+    # The terminal root is on the models share that every Mac uses: one macOS provision at a time.
+    concurrency:
+      group: starvector-terminal-provision-macos-shared-root
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: ${{ github.workspace }}/sceneworks

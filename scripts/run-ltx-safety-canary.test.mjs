@@ -72,6 +72,7 @@ import {
   boundedCarrierSuccessPath,
   boundedCarrierSuccessReceipt,
   canonicalPublicationClaimPath,
+  acquireContainedCampaignExecutionClaim,
   containedCampaignExecutionClaimTarget,
   containedCampaignRoot,
   canaryWatchdogEnvironment,
@@ -1203,6 +1204,18 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
     /live contained LTX run/);
   await owner.release();
   const successor = await acquireCanonicalPublicationClaim(boundedTarget);
+  await successor.release();
+});
+
+test("the contained execution claim creates the campaign folder on a fresh host", posixIdentityFixture, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "sc18946-fresh-host-"));
+  t.after(() => cleanupCanaryScratch(root));
+  const campaignRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  const owner = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "a.json"), undefined, campaignRoot);
+  await assert.rejects(() => acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot),
+    /live contained LTX run/);
+  await owner.release();
+  const successor = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot);
   await successor.release();
 });
 

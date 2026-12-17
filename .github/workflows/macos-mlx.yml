@@ -1151,12 +1151,14 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
           HF_HUB_VERBOSITY: "error"
         run: |
+          export HF_HUB_CACHE="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+          export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
           "$RUNNER_TEMP/qwen-provision-venv/bin/python" - <<'PY'
           import os
           from huggingface_hub import snapshot_download
 
-          # No cache_dir: huggingface_hub resolves HF_HUB_CACHE, then HF_HOME/hub, then its
-          # own default, the same order "Resolve exact Qwen calibration snapshot" reads back.
+          # No cache_dir: the step exports HF_HUB_CACHE (the runner's, else HF_HOME/hub, else the
+          # Tower models hub), the same order "Resolve exact Qwen calibration snapshot" reads back.
           # Never the SceneWorks app's data folder: runners do not touch user app data (E10).
           snapshot_download(
               repo_id="SceneWorks/qwen-image-mlx",
@@ -1177,6 +1179,8 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
           HF_HUB_VERBOSITY: "error"
         run: |
+          export HF_HUB_CACHE="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+          export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
           "$RUNNER_TEMP/z-image-provision-venv/bin/python" - <<'PY'
           import os
           from huggingface_hub import snapshot_download
@@ -1208,7 +1212,7 @@ jobs:
           fi
           if [[ -z "$QWEN_ROOT" ]]; then
             HF_HUB_ROOT="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
-            HF_HUB_ROOT="${HF_HUB_ROOT:-$HOME/.cache/huggingface/hub}" # dev-host: allow-path huggingface_hub default when neither HF_HUB_CACHE nor HF_HOME is set
+            HF_HUB_ROOT="${HF_HUB_ROOT:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
             QWEN_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER"
             if [[ -d "$QWEN_HF_ROOT" ]]; then
               QWEN_ROOT="$QWEN_HF_ROOT"
@@ -1237,7 +1241,7 @@ jobs:
             Z_IMAGE_ROOT="$Z_IMAGE_ROOT_OVERRIDE"
           else
             HF_HUB_ROOT="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
-            HF_HUB_ROOT="${HF_HUB_ROOT:-$HOME/.cache/huggingface/hub}" # dev-host: allow-path huggingface_hub default when neither HF_HUB_CACHE nor HF_HOME is set
+            HF_HUB_ROOT="${HF_HUB_ROOT:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
             Z_IMAGE_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
             if [[ -d "$Z_IMAGE_HF_ROOT" ]]; then
               Z_IMAGE_ROOT="$Z_IMAGE_HF_ROOT"

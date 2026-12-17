@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, writeFileSync } from "node:fs";
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -13,7 +13,7 @@ import { fileSha256 } from "./lib/file-sha256.mjs";
 import { terminalPinPaths } from "./lib/starvector-terminal-pin-paths.mjs";
 import { terminalTreeEntry, terminalTreeSha256 } from "./lib/terminal-tree-identity.mjs";
 import { removeStarVectorMacMetricsTree, selectStarVectorMacPython, validateStarVectorMacVenv } from "./select-starvector-macos-python.mjs";
-import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex } from "./starvector-terminal-provision.mjs";
+import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, withPinnedCheckoutLock, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex } from "./starvector-terminal-provision.mjs";
 import { validateTerminalServiceClosure } from "./starvector-terminal-readiness.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -302,6 +302,9 @@ test("provision, readiness, and campaign share one pin-root formula with no lega
   }
   for (const [label, source, expectedCalls] of [["provision", workflow, 1], ["readiness", readinessWorkflow, 1], ["campaign", campaignWorkflow, 3]]) {
     assert.equal((source.match(/node scripts\/lib\/starvector-terminal-host-roots\.mjs terminal >> "\$GITHUB_ENV"/g) ?? []).length, expectedCalls, `${label} macOS root resolution`);
+  }
+  for (const [label, source, expectedCalls] of [["provision", workflow, 0], ["readiness", readinessWorkflow, 1], ["campaign", campaignWorkflow, 2]]) {
+    assert.equal((source.match(/node scripts\/lib\/starvector-terminal-host-roots\.mjs require-metrics-python\n/g) ?? []).length, expectedCalls, `${label} per-host metrics venv check`);
   }
   for (const shared of ["weights", "metrics"]) assert.match(hostRootsHelper, new RegExp(`join\\(root, "${shared}"\\)`));
   assert.match(workflow, /Join-Path \$env:STARVECTOR_TERMINAL_ROOT 'python\\cpython-3\.12\.10-x64-nuget'/);
@@ -1182,6 +1185,28 @@ test("pinned checkout retries when the owner releases between contention and ins
   }
 });
 
+test("checkout lock reclaims a dead owner only on the host that recorded it", async () => {
+  const hostRoot = await mkdtemp(path.join(tmpdir(), "starvector-checkout-lock-host-"));
+  try {
+    const revision = "1".repeat(40), lockRoot = pinnedCheckoutLockPath(hostRoot, revision);
+    const holdLock = async (host) => {
+      await mkdir(lockRoot, { recursive: true });
+      await writeFile(path.join(lockRoot, "owner.json"), JSON.stringify({ token: "fixture", host, pid: 2147483647 }));
+    };
+    await holdLock("other-mac");
+    let ran = false;
+    await assert.rejects(() => withPinnedCheckoutLock(hostRoot, revision, async () => { ran = true; }, { timeoutMs: 200 }), /held by host other-mac pid 2147483647/);
+    assert.equal(ran, false);
+    assert.equal(JSON.parse(await readFile(path.join(lockRoot, "owner.json"), "utf8")).host, "other-mac", "a foreign host's lock is never reclaimed");
+    await rm(lockRoot, { recursive: true });
+    await holdLock(hostname());
+    assert.equal(await withPinnedCheckoutLock(hostRoot, revision, async () => "ran", { timeoutMs: 2000 }), "ran");
+    assert.equal(await lstat(lockRoot).catch(() => null), null);
+  } finally {
+    await rm(hostRoot, { recursive: true, force: true });
+  }
+});
+
 test("checkout concurrency guards are exact-pin scoped", async () => {
   const root = path.resolve(path.join(tmpdir(), "starvector-lock-scope"));
   const first = pinnedCheckoutLockPath(root, "1".repeat(40));
@@ -1616,8 +1641,8 @@ test("wheel cache refuses stale unknown ownership and linked cache files", async
   const f = await wheelFixture((_req, res) => res.end());
   try {
     const guard = path.join(f.cache, ".download-owner"); await mkdir(guard, { recursive: true });
-    await writeFile(path.join(guard, "owner.json"), JSON.stringify({ token: "stale-fixture", pid: 2147483647, child_pid: null }));
-    await assert.rejects(() => acquireResumableWheel(f.root, f.wheel, quietWheel), /already has an owner/);
+    await writeFile(path.join(guard, "owner.json"), JSON.stringify({ token: "stale-fixture", host: "other-mac", pid: 2147483647, child_pid: null }));
+    await assert.rejects(() => acquireResumableWheel(f.root, f.wheel, quietWheel), /already has an owner \(host other-mac, pid 2147483647\)/);
     assert.equal(f.requests.length, 0);
     await rm(guard, { recursive: true });
     const outside = path.join(f.root, "outside"); await writeFile(outside, "preserve"); await link(outside, f.partial);

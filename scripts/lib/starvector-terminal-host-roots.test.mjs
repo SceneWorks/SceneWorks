@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STARVECTOR_MODELS_ROOT, main, starvectorTerminalRoots } from "./starvector-terminal-host-roots.mjs";
+import { STARVECTOR_MODELS_ROOT, main, requireMetricsPython, starvectorTerminalRoots } from "./starvector-terminal-host-roots.mjs";
 
 const hostRun = (calls) => (bin, args) => {
   calls.push([bin, ...args]);
@@ -35,4 +35,12 @@ test("a missing DEV_HOST_ROOT fails naming it, and the source root needs no host
   assert.equal(main(["source"], { STARVECTOR_SOURCE_ROOT: "/s" }), "STARVECTOR_SOURCE_ROOT=/s\n");
   assert.equal(main(["owned-metrics-venv"], { DEV_HOST_ROOT: "/dev-host-root", DEV_HOST_BIN: "/bin/dev-host" }, hostRun([])), "/dev-host-root/hosts/mac-a/cache/sceneworks/starvector-metrics\n");
   assert.throws(() => main(["bogus"], {}), /usage/);
+});
+
+test("readiness and terminal jobs fail clearly when this host has no metrics venv", () => {
+  const env = { STARVECTOR_TERMINAL_METRICS_PYTHON: "/h/cache/sceneworks/starvector-metrics/bin/python" };
+  assert.throws(() => requireMetricsPython(env, () => false), /metrics Python \/h\/cache\/sceneworks\/starvector-metrics\/bin\/python is missing on this host.*run starvector-terminal-provision\.yml on this host/);
+  assert.equal(requireMetricsPython(env, () => true), "");
+  assert.throws(() => requireMetricsPython({}, () => true), /STARVECTOR_TERMINAL_METRICS_PYTHON is not set/);
+  assert.throws(() => main(["require-metrics-python"], { STARVECTOR_TERMINAL_METRICS_PYTHON: "/nonexistent-starvector-fixture/bin/python" }), /missing on this host/);
 });

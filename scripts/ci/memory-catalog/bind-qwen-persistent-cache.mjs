@@ -3,7 +3,7 @@
 // catalog's existing resolver selects exact manifest revisions and
 // --download-missing only fetches missing snapshots. This step neither downloads
 // nor deletes weights.
-import { appendFile, stat } from "node:fs/promises";
+import { appendFile, lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,16 +38,22 @@ export async function bindQwenPersistentCache(env = process.env) {
       throw new Error("qwen_persistent_weights accepts only MLX anchors of the selected Qwen-Image 2.1 models");
     }
   }
-  const root = env.HF_HUB_CACHE?.trim() || DEFAULT_HUB;
-  if (!path.isAbsolute(root) || /[\r\n]/.test(root) || !env.GITHUB_ENV) {
+  const configured = env.HF_HUB_CACHE?.trim() || DEFAULT_HUB;
+  if (!path.isAbsolute(configured) || /[\r\n]/.test(configured) || !env.GITHUB_ENV) {
     throw new Error("the persistent Qwen cache requires an absolute HF_HUB_CACHE and GITHUB_ENV");
   }
+  const root = path.resolve(configured);
   // The hub is never created here: a missing share must not leave a new, empty hub
   // on the local disk. The default hub must also sit on the mounted share, not on a
   // stale local folder at the mount point.
-  const entry = await stat(root).catch(() => null);
-  if (!entry?.isDirectory()) {
+  const entry = await lstat(root).catch(() => null);
+  if (!entry) {
     throw new Error(`the persistent Qwen hub ${root} must be an existing directory (is the models share mounted?)`);
+  }
+  // A link (the hub itself or a folder above it) could send the hub somewhere else, such as the
+  // local disk: the hub must be a real directory at the path given.
+  if (!entry.isDirectory() || entry.isSymbolicLink() || await realpath(root) !== root) {
+    throw new Error(`the persistent Qwen hub ${root} must be a physical directory, not a link or inside a linked folder`);
   }
   if (root === DEFAULT_HUB && (await stat(MODELS_MOUNT)).dev === (await stat(path.dirname(MODELS_MOUNT))).dev) {
     throw new Error(`${MODELS_MOUNT} is not a mounted volume; the persistent Qwen hub must be on the models share`);

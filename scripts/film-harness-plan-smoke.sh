@@ -6,7 +6,7 @@
 # pack in, `plan.json` + `compiled.json` out, then `film-harness validate` over what was written.
 # Everything it touches lives under $SCENEWORKS_SMOKE_DIR (default
 # ./film-harness-runs/plan-smoke-<utc>) except the prompt-refine weights, which come from the
-# caller's HF_HUB_CACHE (default: the models volume's hub).
+# caller's HF_HUB_CACHE, else HF_HOME/hub, else the models volume's hub.
 #
 #   scripts/film-harness-plan-smoke.sh                    # plan the six-beat courier brief
 #   BRIEF=... REFERENCES=... scripts/film-harness-plan-smoke.sh
@@ -95,6 +95,7 @@ trap cleanup EXIT INT TERM
 export SCENEWORKS_DATA_DIR="$SMOKE_DIR/data"
 export SCENEWORKS_CONFIG_DIR="$SMOKE_DIR/config"
 export SCENEWORKS_CREDENTIALS_DIR="$SMOKE_DIR/credentials"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
 export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
 export SCENEWORKS_API_HOST=127.0.0.1
 export SCENEWORKS_API_PORT="$PORT"
