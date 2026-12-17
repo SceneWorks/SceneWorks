@@ -3289,7 +3289,7 @@ async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
     let private_route = format!(
         "/api/v1/projects/{project_id}/files/{}",
         preview
-            .strip_prefix(&root.canonicalize().unwrap())
+            .strip_prefix(root.canonicalize().unwrap())
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/")
