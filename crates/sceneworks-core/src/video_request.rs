@@ -97,6 +97,8 @@ video_option_fields! {
     lossy_attention: sceneworks_options::lossy_attention::LossyAttentionWire => structured("lossyAttention"),
     // SW-7444: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
     step_cache: sceneworks_options::step_cache::StepCacheWire => structured("stepCache"),
+    // SW-7523: Normalized Attention Guidance, the same `advanced.nag` wire object as images.
+    nag: sceneworks_options::nag::NagWireConfig => structured("nag"),
     lightning: bool => boolean("lightning"),
     video_cfg_guidance_scale: f64 => number("videoCfgGuidanceScale"),
     video_stg_guidance_scale: f64 => number("videoStgGuidanceScale"),
@@ -114,11 +116,6 @@ video_option_fields! {
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
-    conditioning_fps: i64 => integer("conditioningFps"),
-    num_frames: i64 => integer("numFrames"),
-    motion_bucket_id: i64 => integer("motionBucketId"),
-    noise_aug_strength: f64 => number("noiseAugStrength"),
-    decode_chunk_size: i64 => integer("decodeChunkSize"),
     enhance_prompt: bool => boolean("enhancePrompt"),
     enhance_max_tokens: i64 => integer("enhanceMaxTokens"),
     enhance_temperature: f64 => number("enhanceTemperature"),
@@ -213,6 +210,34 @@ impl VideoOptions {
             self.veda.as_ref().map(|bound| &bound.value),
             effective_steps,
         )
+    }
+
+    /// The bound `advanced.nag` as the engine config (SW-7523), `Ok(None)` when absent or inactive
+    /// (`phi = 0` or `alpha = 0`, the exact bypass), and the policy's range refusal otherwise.
+    /// Whether the route runs it is the declared capability's decision, not this accessor's.
+    pub fn active_nag(&self) -> Result<Option<gen_core::NagConfig>, String> {
+        let Some(bound) = self.nag.as_ref() else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|refusal| format!("{}: {}", refusal.field, refusal.detail))?;
+        Ok(cfg.is_active().then_some(cfg))
+    }
+
+    /// The bound value of a checkpoint-variant selecting option
+    /// ([`sceneworks_options::nag::CHECKPOINT_VARIANT_FIELDS`]), `None` when the request selects
+    /// none or `field` names no such option. The typed counterpart of
+    /// [`sceneworks_options::nag::authored_checkpoint_variant`] for execution hosts.
+    pub fn checkpoint_variant(&self, field: &str) -> Option<String> {
+        match field {
+            "transformerVariant" => self
+                .transformer_variant
+                .as_ref()
+                .map(|bound| bound.value.trim().to_owned()),
+            _ => None,
+        }
     }
 
     /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
@@ -327,9 +352,9 @@ pub struct VideoRequest {
     /// `limits.maxPixels`, if it declares one (no cap when absent). Defaults 768x512.
     ///
     /// Each video model declares the stride its engine actually needs, so the advertised
-    /// buckets survive the floor: 16 for mochi (sc-11993) and for bernini / the Wan A14B
-    /// trio, 64 for ltx and svd. Several engines additionally cap **area** — 921,600 px for the
-    /// 14B family (bernini / the Wan A14B trio / scail2) and 901,120 px for the TI2V-5B, each
+    /// buckets survive the floor: 16 for mochi (sc-11993) and for the Wan A14B
+    /// trio, 64 for ltx. Several engines additionally cap **area** — 921,600 px for the
+    /// 14B family (the Wan A14B trio / scail2) and 901,120 px for the TI2V-5B, each
     /// its own upstream budget (sc-12308). `maxPixels` is what keeps a raw over-cap request
     /// (retry / MCP / preset replay, none of which pass through the UI dropdown) from reaching
     /// them (sc-12294).
@@ -355,20 +380,17 @@ pub struct VideoRequest {
     pub replacement_mode: String,
     pub last_frame_asset_id: Option<String>,
     pub source_clip_asset_id: Option<String>,
-    /// Multiple source clips for Bernini's multi-source-video edit mode
-    /// (`multi_video_to_video` / mv2v, sc-5425). `generate_bernini` pushes one
-    /// `Conditioning::VideoClip` per clip; the single-clip modes use
+    /// Multiple reference video clips (MiniMax-H3 References, sc-17160): the worker pushes one
+    /// reference-video conditioning per clip; the single-clip modes use
     /// `source_clip_asset_id` instead.
     pub source_clip_asset_ids: Vec<String>,
     pub bridge_right_clip_asset_id: Option<String>,
-    /// Subject reference images for Bernini's reference-driven video modes
-    /// (`reference_to_video` / `reference_video_to_video` / `ads2v`, sc-4703 /
-    /// sc-5425). Consumed by the MLX `generate_bernini` path as the planner's
-    /// `MultiReference` conditioning.
+    /// Subject reference images for the reference-driven video modes (`reference_to_video`,
+    /// `animate_character`).
     pub reference_asset_ids: Vec<String>,
-    /// The reference *video* slot for Bernini's `ads2v` mode (sc-5425): a second
-    /// source video distinct from `source_clip_asset_id`. `generate_bernini` pushes
-    /// it as a second `Conditioning::VideoClip` after the source clip.
+    /// The reference *video* slot of the retired `ads2v` mode (sc-5425; retired with Bernini in
+    /// SW-7541). No supported mode consumes it; it is still parsed so a historical job's recorded
+    /// inputs stay visible in its asset sidecar.
     pub reference_clip_asset_id: Option<String>,
     /// Reference **audio** clips for a multi-modal reference video mode (sc-17160,
     /// MiniMax-H3 Ref2VA). The audio sibling of [`Self::reference_asset_ids`] (still
@@ -474,6 +496,54 @@ impl VideoRequest {
         self.options
             .as_ref()
             .expect("video execution requires resolved advanced options")
+    }
+
+    /// The NAG capability the catalog declares for this request's mode (`nagModes[mode]`, SW-7523):
+    /// what enqueue validated against, scoped to the checkpoint variant `advanced` selects when the
+    /// entry declares `nagVariants`. `Ok(None)` when the mode (or the selected variant) offers no NAG.
+    pub fn declared_nag_capability(&self) -> Result<Option<gen_core::NagCapability>, String> {
+        sceneworks_options::nag::capability_for_mode_and_variant(
+            &self.model_manifest_entry,
+            &self.mode,
+            |field| {
+                self.options
+                    .as_ref()
+                    .and_then(|options| options.checkpoint_variant(field))
+            },
+        )
+        .map_err(|refusal| format!("{}: {}", self.model, refusal.detail))
+    }
+
+    /// Resolve `advanced.nag` against the selected engine's declared NAG capability and the
+    /// classifier-free guidance actually sent to it, through the shared policy
+    /// ([`gen_core::resolve_nag`]): `Ok(None)` when no config is authored or it is inactive
+    /// (`phi = 0` or `alpha = 0`), the config when NAG runs, and the typed refusal otherwise (no
+    /// capability: `Unsupported`; CFG on: "NAG requires CFG off ..."). Video routes have no PAG.
+    pub fn resolved_nag_with_capability(
+        &self,
+        capability: Option<&gen_core::NagCapability>,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let Some(cfg) = self
+            .options()
+            .active_nag()
+            .map_err(|detail| format!("{}: {detail}", self.model))?
+        else {
+            return Ok(None);
+        };
+        gen_core::resolve_nag(capability, Some(&cfg), guidance, &[], false)
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        Ok(Some(cfg))
+    }
+
+    /// [`Self::resolved_nag_with_capability`] against the catalog's per-mode capability
+    /// ([`Self::declared_nag_capability`]), for a caller without the engine descriptor at hand.
+    pub fn resolved_nag(
+        &self,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let capability = self.declared_nag_capability()?;
+        self.resolved_nag_with_capability(capability.as_ref(), guidance)
     }
 
     /// Explicit quantization bits (or the verified portable binding's frozen tier), before
@@ -658,17 +728,15 @@ pub fn payload_video_mode(payload: &JsonObject) -> String {
 /// DIFFERENT fallback arms — the worker's fell through to Wan, this one kept the raw count — and the
 /// gap was not theoretical: every arm that drives a Wan engine under a non-Wan model id rendered
 /// `wan_frame_count(raw)` (149 at the 6 s x 25 fps default) while its sidecar wrote the unsnapped
-/// raw (150). `bernini`, `scail2_14b` and the in-place ComfyUI `external_base_*` ids all did this,
+/// raw (150). `scail2_14b` and the in-place ComfyUI `external_base_*` ids both did this,
 /// on both lanes, and nothing failed loudly — the clip was simply one frame shorter than the asset
 /// claimed. A frame count is invisible in the output when it is wrong (epic 1788).
 ///
 /// THE FALLBACK IS WAN, DELIBERATELY — it is not the "unknown model" arm it reads as. Every video
 /// model that reaches a real generation arm is a Wan-family renderer unless it is LTX or Mochi
-/// (the explicit arms above): `bernini` is a Wan2.2-T2V-A14B renderer, `scail2_14b` a Wan2.1-14B
-/// I2V one, `external_base_*` an in-place ComfyUI Wan2.2, and Wan-VACE pins the same stride. That
+/// (the explicit arms above): `scail2_14b` is a Wan2.1-14B I2V renderer, `external_base_*` an in-place ComfyUI Wan2.2, and Wan-VACE pins the same stride. That
 /// is why an `is_wan_model` arm here would be a bug, not a tidy-up: the ids above are Wan engines
-/// that the predicate does not match. SVD is the one video engine off this lattice and it never
-/// asks — it takes an explicit `numFrames` burst knob on both its engine input and its sidecar.
+/// that the predicate does not match.
 ///
 /// The per-family arms are what sc-11992 bought: the stride used to be an inline
 /// `if is_ltx { ltx } else { wan }` binary repeated in each generation path, so Mochi silently
@@ -829,19 +897,19 @@ pub use sceneworks_options::video_request::{
 /// sc-12294 then swept every video model against its engine's real constraint, and the
 /// answer differed per model — the floor is not one number:
 ///
-/// * **16** — bernini and the Wan A14B trio (t2v / i2v / vace-fun) ride a z16 VAE:
+/// * **16** — the Wan A14B trio (t2v / i2v / vace-fun) ride a z16 VAE:
 ///   `patch 2 × vae_stride 8`. The constraint is the engines' own divisibility check —
 ///   candle `SIZE_MULTIPLE_14B = 16`, enforced via `is_multiple_of`, and mlx's `align_dim`
-///   rounding to `patch · vae_stride`. They now declare it, so bernini's own default
-///   848x480 stops silently rendering as 832x480. `720 = 45·16` is ON this lattice, so these
+///   rounding to `patch · vae_stride`. They now declare it, so an 848x480 default stops
+///   silently rendering as 832x480. `720 = 45·16` is ON this lattice, so these
 ///   models advertise **true 720p** (`1280x720`) — see the area note below.
 /// * **32** — the dense Wan TI2V-5B (z48 vae22, `vae_stride 16` → candle `SIZE_MULTIPLE =
 ///   32`) and scail2 (hardcoded `DIM_ALIGN`) genuinely need it. There the *advertisement*
 ///   was wrong, so their 720p buckets were corrected to the 704 they always rendered (`704 =
 ///   32·22`; 720 is off a 32 lattice); both keep this default.
-/// * **64** — ltx (`validate_request` hard-errors below it: stage-1 runs at `//2//32`) and
-///   svd (`SIZE_ALIGN = VAE_SCALE * 8`). A declared 32 was too *loose* for these: it could
-///   floor onto a ÷32-but-not-÷64 size the engine then rejects.
+/// * **64** — ltx (`validate_request` hard-errors below it: stage-1 runs at `//2//32`). A
+///   declared 32 was too *loose* for it: it could floor onto a ÷32-but-not-÷64 size the engine
+///   then rejects.
 ///
 /// (The descriptors' `min_size` corroborates each stride by convention, but it is NOT the
 /// evidence: gen-core checks `req.width < self.min_size` — a lower *bound*, not a lattice.
@@ -889,7 +957,7 @@ const MIN_HONORABLE_MAX_PIXELS: u64 = 256 * 256;
 /// before this key existed (sc-12294).
 ///
 /// A cap is declared only where the *engine* enforces one, and it is deliberately not a
-/// blanket: ltx / svd / mochi have no area check in either backend, so they get no key.
+/// blanket: ltx / mochi have no area check in either backend, so they get no key.
 /// Where the two backends disagree the manifest carries the STRICTER truth, because one
 /// manifest serves both — see the per-model notes in `builtin.models.jsonc`.
 ///
@@ -1062,9 +1130,9 @@ impl VideoLane {
 /// What this gate claims for one `(family, lane)` pair.
 ///
 /// Stated per family rather than assumed uniform, because the video lane is **not** uniform:
-/// `krea_realtime_14b` has no candle engine at all, `scail2_14b` reaches candle only through its
-/// own distinct-engine predicates (it is deliberately absent from `CANDLE_VIDEO_*`), and `svd` is
-/// candle image→video only. See [`video_admission_surface`].
+/// `wan_2_2_vace_fun_14b` has no candle engine at all, `scail2_14b` reaches candle only through its
+/// own distinct-engine predicates (it is deliberately absent from `CANDLE_VIDEO_*`), and
+/// `wan_2_2_i2v_14b` is candle image→video only. See [`video_admission_surface`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoAdmissionSurface {
     /// The family has at least one video route on this lane. `false` ⇒ this gate makes no
@@ -1091,10 +1159,7 @@ pub struct VideoAdmissionSurface {
 /// | `wan_2_2_t2v_14b` | routed | routed (t2v + VACE) |
 /// | `wan_2_2_i2v_14b` | routed | routed (**i2v only** + VACE) |
 /// | `wan_2_2_vace_fun_14b` | routed (replace-person, native VACE-Fun) | **no candle engine exists** |
-/// | `svd` | routed | routed (**i2v only**, `catalog.rs:894`) |
-/// | `bernini` | routed | routed via `bernini_video_candle_eligible` (distinct engine) |
 /// | `scail2_14b` | routed | **`candle_video_routed = false`** (`catalog.rs:908`) — reachable only via `scail2_{animate,replace}_candle_eligible`, its own distinct engine |
-/// | `krea_realtime_14b` | routed | **no candle engine exists at all** (`catalog.rs:936`) |
 ///
 /// `routed` is answered from those predicates rather than re-derived; the per-family table above
 /// is pinned against them by `video_admission_surface_matches_the_routing_catalog`.
@@ -1131,19 +1196,10 @@ const MAX_WRITABLE_ELEMS: u64 = i32::MAX as u64;
 /// * Wan2.2 z48 / `vae22` (`VaeTiling::WAN22`) — 64. Only `wan_2_2` (the dense TI2V-5B) uses it:
 ///   `mlx-gen-wan/src/pipeline.rs:235` — "The dense TI2V-5B is welded to the z48 `vae22` decode".
 /// * Wan2.1 z16 (`VaeTiling::WAN`) — 96. The A14B grid plus every Wan-derived renderer:
-///   `mlx-gen-wan/src/model.rs:1482` and `model_vace.rs:242` (A14B / VACE),
-///   `mlx-gen-bernini/src/vae_features.rs:1` ("the Wan z16 VAE"),
-///   `mlx-gen-scail2/src/generate.rs:49` and `mlx-gen-krea-realtime/src/t2v.rs:287` (both
-///   `auto_tiling_budgeted_z16_quality_overlap`).
+///   `mlx-gen-wan/src/model.rs:1482` and `model_vace.rs:242` (A14B / VACE), and
+///   `mlx-gen-scail2/src/generate.rs:49` (`auto_tiling_budgeted_z16_quality_overlap`).
 ///
-/// **SVD is deliberately lane-specific.** Candle's concrete `SvdVae` owns and consumes
-/// `{ spatial_scale: 8, temporal_scale: 1, causal_temporal: false, full_res_channels: 256 }` in
-/// both its budget planner and tiled decode driver. The Candle catalog exports that provider-owned
-/// authority under `svd_xt`, and `sceneworks-worker` pins this 256 transcription against it. MLX's
-/// SVD decoder only splits the clip into temporal `decode_chunk_size` calls; it consumes neither a
-/// `VaeTiling` nor the shared spatial planner. The MLX catalog therefore exposes an explicit
-/// unmodelled reason and this function returns `None` for `(svd, Mlx)` rather than copying a number
-/// no MLX path enforces. Mochi-1 remains frozen and unmodelled on both lanes.
+/// Mochi-1 remains frozen and unmodelled on both lanes.
 ///
 /// # The `_ => None` fallthrough, and what it does and does NOT cost
 ///
@@ -1169,21 +1225,17 @@ const MAX_WRITABLE_ELEMS: u64 = i32::MAX as u64;
 /// `VaeTiling` a provider decodes through, because `budgeted_plan(vae, …)` took it from each
 /// engine's private call site. The frozen `b4a29108` bundle adds provider-owned decode profiles
 /// consumed by the worker, but these core tests still do **not** independently prove every
-/// family→VAE assignment. A mis-assignment (bernini through `WAN22` rather than `WAN`) could agree
+/// family→VAE assignment. A mis-assignment (scail2 through `WAN22` rather than `WAN`) could agree
 /// with itself on both sides and pass. The assignments below therefore remain transcribed from the
 /// decode paths, and the citations are the evidence a reviewer can check:
 ///
-/// * `bernini` → `mlx_gen_wan::WanVae` (`mlx-gen-bernini/src/bernini.rs:57`) and
-///   `candle_gen_wan::vae16::WanVae16` (`candle-gen-bernini/src/components.rs:11`) — the z16 VAE.
 /// * `scail2_14b` → `auto_tiling_budgeted_z16_quality_overlap` (`mlx-gen-scail2/src/generate.rs:49`)
 ///   and `candle_gen_wan::vae16::WanVae16` (`candle-gen-scail2/src/pipeline.rs:31`).
-/// * `krea_realtime_14b` → `auto_tiling_budgeted_z16_quality_overlap`
-///   (`mlx-gen-krea-realtime/src/t2v.rs:287`); MLX-only, no candle engine exists.
 ///
 /// SC-19117 owns the provider-side profile authority, and the SC-18946 permanent-pin integration
 /// must preserve it. The remaining distinction between profile coverage and a direct assignment
 /// proof is explicit here; it is not silently treated as calibration evidence.
-pub fn vae_full_res_channels(model: &str, lane: VideoLane) -> Option<u32> {
+pub fn vae_full_res_channels(model: &str, _lane: VideoLane) -> Option<u32> {
     if is_ltx_model(model) {
         return Some(8);
     }
@@ -1191,16 +1243,7 @@ pub fn vae_full_res_channels(model: &str, lane: VideoLane) -> Option<u32> {
         // The dense TI2V-5B, and only it, decodes through the z48 vae22.
         "wan_2_2" => Some(64),
         // The Wan2.1 z16 VAE: the A14B grid and every renderer built on it.
-        "wan_2_2_t2v_14b"
-        | "wan_2_2_i2v_14b"
-        | "wan_2_2_vace_fun_14b"
-        | "bernini"
-        | "scail2_14b"
-        | "krea_realtime_14b" => Some(96),
-        "svd" => match lane {
-            VideoLane::Mlx => None,
-            VideoLane::Candle => Some(256),
-        },
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "scail2_14b" => Some(96),
         _ => None,
     }
 }
@@ -1234,7 +1277,7 @@ pub fn single_pass_decode_frame_cap(
 /// The largest number of frames the provider sends through one VAE decode invocation.
 ///
 /// A request-level `decode_chunk_size` bounds each invocation; it does not change the clip's total
-/// frame count. Zero is normalized to one exactly as both SVD providers normalize it, and a chunk
+/// frame count. Zero is normalized to one, and a chunk
 /// larger than the clip collapses to the clip. Callers that do not expose a chunk pass `None`,
 /// which means the whole clip is the largest known pass.
 pub fn largest_decode_pass_frames(frames: u32, decode_chunk_size: Option<u32>) -> u32 {
@@ -1817,6 +1860,54 @@ mod tests {
         assert_eq!(
             request.options().steps.as_ref().map(|bound| bound.value),
             Some(8)
+        );
+    }
+
+    /// SW-7523: video requests carry `advanced.nag` like images and resolve it against the
+    /// capability of their own mode (the catalog's `nagModes`, or the engine's descriptor).
+    #[test]
+    fn resolved_video_binds_and_resolves_nag_per_mode() {
+        let entry = crate::registry::builtin_model_spec("wan_2_2")
+            .expect("shipped wan_2_2")
+            .project(None);
+        let request = |mode: &str, advanced: Value| {
+            let effective = payload(json!({
+                "model": "wan_2_2", "mode": mode, "prompt": "a tree",
+                "modelManifestEntry": entry, "advanced": advanced,
+            }));
+            VideoRequest::from_resolved(&effective, &effective).unwrap()
+        };
+        let nag = json!({"negativePrompt": "flicker", "phi": 3, "tau": 2, "alpha": 0.5});
+        let req = request("text_to_video", json!({"nag": nag, "guidanceScale": 1}));
+        let bound = &req.options().nag.as_ref().expect("bound nag").value;
+        assert_eq!(bound.negative_prompt, "flicker");
+        assert_eq!(
+            req.declared_nag_capability()
+                .unwrap()
+                .unwrap()
+                .cfg_off_guidance,
+            1.0
+        );
+        let cfg = req
+            .resolved_nag(Some(1.0))
+            .unwrap()
+            .expect("NAG runs at CFG off");
+        assert_eq!((cfg.phi, cfg.tau, cfg.alpha), (3.0, 2.0, 0.5));
+        // CFG on (the route default 5) is refused by the shared policy.
+        assert!(req.resolved_nag(None).unwrap_err().contains("CFG off"));
+        // An engine without NAG refuses an active config with the typed reason.
+        assert!(req
+            .resolved_nag_with_capability(None, Some(1.0))
+            .unwrap_err()
+            .contains("unsupported"));
+        // No config, or an inactive one, is NAG off.
+        assert_eq!(
+            request("text_to_video", json!({})).resolved_nag(None),
+            Ok(None)
+        );
+        assert_eq!(
+            request("text_to_video", json!({"nag": {"phi": 0}})).resolved_nag(None),
+            Ok(None)
         );
     }
 
@@ -2497,26 +2588,12 @@ mod tests {
     /// own constraint, so the advertised bucket is what actually renders.
     #[test]
     fn declared_multiple_honors_each_engines_true_stride() {
-        // --- 16: bernini renders through a Wan2.2-T2V-A14B snapshot (patch 2 × vae_stride
-        // 8). Its OWN default bucket, 848x480, used to floor to 832x480 under the blanket
-        // 32 — silently, because 832 % 16 == 0 passed the engine's own check.
-        let bernini = VideoRequest::from_payload(&payload(json!({
-            "projectId": "p", "model": "bernini", "width": 848, "height": 480,
-            "modelManifestEntry": { "family": "bernini", "limits": { "requiresDimensionsMultipleOf": 16 } }
-        })));
-        assert_eq!((bernini.width, bernini.height), (848, 480));
-
-        // The grid-16 14B family (bernini + the Wan trio) renders TRUE 720p: `720 = 45·16` is on
+        // --- 16: the grid-16 14B family (the Wan trio) renders TRUE 720p: `720 = 45·16` is on
         // its lattice and `1280×720 = 921,600` is exactly its area cap (upstream's own
         // `MAX_AREA_CONFIGS` for t2v/i2v-A14B and vace-14B). It must survive the ÷16 floor AND the
         // area fit untouched. This bucket was previously advertised at 1280x704 — the TI2V-5B's
         // geometry — because the cap wrongly carried the 5B's 901,120 (sc-12308).
-        for model in [
-            "bernini",
-            "wan_2_2_t2v_14b",
-            "wan_2_2_i2v_14b",
-            "wan_2_2_vace_fun_14b",
-        ] {
+        for model in ["wan_2_2_t2v_14b", "wan_2_2_i2v_14b", "wan_2_2_vace_fun_14b"] {
             let req = VideoRequest::from_payload(&payload(json!({
                 "projectId": "p", "model": model, "width": 1280, "height": 720,
                 "modelManifestEntry": { "limits": {
@@ -2548,10 +2625,10 @@ mod tests {
             );
         }
 
-        // --- 64: ltx hard-errors below ÷64 (stage-1 runs at //2//32) and svd's UNet needs
-        // VAE 8× × 8×. A declared 32 was too LOOSE — 736 is ÷32 but the engine rejects it.
-        // 64 floors it onto the lattice the engine actually accepts.
-        for model in ["ltx_2_3", "ltx_2_3_eros", "ltx_2_5", "svd"] {
+        // --- 64: ltx hard-errors below ÷64 (stage-1 runs at //2//32). A declared 32 was too
+        // LOOSE — 736 is ÷32 but the engine rejects it. 64 floors it onto the lattice the engine
+        // actually accepts.
+        for model in ["ltx_2_3", "ltx_2_3_eros", "ltx_2_5"] {
             let req = VideoRequest::from_payload(&payload(json!({
                 "projectId": "p", "model": model, "width": 1280, "height": 736,
                 "modelManifestEntry": { "limits": { "requiresDimensionsMultipleOf": 64 } }
@@ -2567,11 +2644,6 @@ mod tests {
         // Each model's advertised buckets are fixed points under its own stride — that is
         // the whole invariant sc-12294 restores: what is advertised is what renders.
         for (model, multiple, buckets) in [
-            (
-                "bernini",
-                16,
-                vec![(848, 480), (480, 848), (1280, 704), (704, 1280)],
-            ),
             (
                 "wan_2_2_t2v_14b",
                 16,
@@ -2597,7 +2669,6 @@ mod tests {
                 64,
                 vec![(768, 512), (512, 768), (640, 640), (1280, 704), (704, 1280)],
             ),
-            ("svd", 64, vec![(1024, 576), (576, 1024)]),
             // Genuinely-32 engines: the advertisement was corrected to the 704 they render.
             ("wan_2_2", 32, vec![(832, 480), (1280, 704), (704, 1280)]),
             (
@@ -2634,17 +2705,16 @@ mod tests {
     /// **The backends now agree** — sc-12308 reconciled them, so the table is simply each
     /// engine's cap rather than the stricter of two answers. Both measure the same rendered,
     /// lattice-aligned geometry and reject it when it exceeds that cap. The relevant validation
-    /// paths are candle's Wan `validate` methods, Bernini's `validate_bernini_geometry`, and
-    /// SCAIL-2's `reject_over_area`; mlx validation reaches `reject_over_area`,
-    /// `validate_bernini_geometry`, or SCAIL-2's `reject_unrenderable_geometry` →
+    /// paths are candle's Wan `validate` methods and SCAIL-2's `reject_over_area`; mlx validation
+    /// reaches `reject_over_area`, or SCAIL-2's `reject_unrenderable_geometry` →
     /// `reject_over_area_dims`.
     ///
     /// Before that they disagreed three ways on one manifest entry, and the table had to carry
-    /// the strictest: mlx T2V/VACE/bernini/scail2 were **uncapped**, mlx I2V/5B **silently
+    /// the strictest: mlx T2V/VACE/scail2 were **uncapped**, mlx I2V/5B **silently
     /// refit** (1280×720 → 1264×704, off every advertised bucket), and candle **hard-errored**
     /// — except candle's own 5B, which had no area check at all and ran to an opaque OOM. The
     /// values themselves were wrong too: the whole 14B family carried the TI2V-5B's 901,120.
-    /// * `ltx_2_3` / `ltx_2_3_eros` / `ltx_2_5` / `svd` / `mochi_1` — no
+    /// * `ltx_2_3` / `ltx_2_3_eros` / `ltx_2_5` / `mochi_1` — no
     ///   `maxPixels`-expressible area cap in
     ///   either backend, so no cap is declared. Not literally "no checks": candle-LTX caps
     ///   **latent tokens** through `config::max_latent_tokens` (`t_lat·h_lat·w_lat > 131_072`), which
@@ -2660,7 +2730,6 @@ mod tests {
         ("ltx_2_3", Some(64), None),
         ("ltx_2_3_eros", Some(64), None),
         ("ltx_2_5", Some(64), None),
-        ("svd", Some(64), None),
         // The 5B keeps 901,120 — upstream gives `ti2v-5B` exactly `1280*704` / `704*1280`, and its
         // z48 VAE's 32-px grid is why 704, not 720, is its real 720p.
         ("wan_2_2", None, Some(901_120)),
@@ -2669,20 +2738,10 @@ mod tests {
         ("wan_2_2_t2v_14b", Some(16), Some(921_600)),
         ("wan_2_2_i2v_14b", Some(16), Some(921_600)),
         ("wan_2_2_vace_fun_14b", Some(16), Some(921_600)),
-        ("bernini", Some(16), Some(921_600)),
         // SCAIL-2 shares the 14B cap, but its buckets stay 704-tall for an unrelated reason: its
         // own `DIM_ALIGN = 32` tiling grid (mlx-gen-scail2/src/generate.rs:73) — NOT the VAE stride
         // — so 720 is off ITS lattice even though the area now fits.
         ("scail2_14b", None, Some(921_600)),
-        // Krea Realtime 14B (epic 8431) renders on the Wan-14B ÷16 lattice — its z16 Wan 2.1 VAE's
-        // 8px spatial stride × the DiT's patch 2 (`mlx-gen-krea-realtime/src/t2v.rs` derives the
-        // latent size as `pixels / SPATIAL_STRIDE` and then requires the patch to divide it; the
-        // descriptor's `min_size: 16` agrees) — but it declares NO area cap: unlike the
-        // wan/bernini/scail2 engines it has no `reject_over_area`, and gen-core's
-        // `validate_request` has no area term either. Only each EDGE is bounded
-        // (`max_size: 1280`). So `None` here is the load-bearing half: the manifest must not
-        // borrow the 14B family's 921,600 just because the backbone is a Wan 14B.
-        ("krea_realtime_14b", Some(16), None),
         // MiniMax-H3 (epic 17137, sc-17158), both partitions. `SIZE_MULTIPLE = 32` — the VAE's 16x
         // spatial stride times the DiT's width patch 2 — which core's default floor already
         // matches, so `None` here is a DECLARATION that the manifest must stay silent: writing 32
@@ -2703,7 +2762,7 @@ mod tests {
     ///
     /// The earlier revision of this suite hardcoded the manifest values it claimed to verify
     /// (`"limits": { "requiresDimensionsMultipleOf": 16 }` written straight into the payload),
-    /// so it only re-tested `normalized_dimensions`' arithmetic — reverting bernini's manifest
+    /// so it only re-tested `normalized_dimensions`' arithmetic — reverting a Wan-14B manifest
     /// declaration to 32 (restoring the original sc-12294 bug) left the whole suite GREEN.
     /// This test loads the shipped manifest and checks it against [`ENGINE_GEOMETRY`], so that
     /// mutation is RED.
@@ -2817,17 +2876,11 @@ mod tests {
         ("ltx_2_3", 15.0),
         ("ltx_2_3_eros", 15.0),
         ("ltx_2_5", 15.0),
-        ("svd", 4.0),
         ("wan_2_2", 8.0),
         ("wan_2_2_t2v_14b", 5.0),
         ("wan_2_2_i2v_14b", 5.0),
         ("wan_2_2_vace_fun_14b", 5.0),
-        ("bernini", 5.0),
         ("scail2_14b", 5.0),
-        // Krea Realtime's 5 s ceiling is a STABILITY bound, not a memory one: the shipped
-        // checkpoint runs `sink_size = 0`, so a bounded-window AR clip drifts as it lengthens
-        // (sc-15127). 5 s = 10 AR blocks, just past the reference driver's 9-block example.
-        ("krea_realtime_14b", 5.0),
         // H3 exposes 481 frames at 24 fps: the first lattice rung at or above twenty seconds.
         ("minimax_h3", 20.0417),
         ("minimax_h3_ref", 20.0417),
@@ -2918,135 +2971,6 @@ mod tests {
             });
             assert!(message.contains(id), "{id}: names the model: {message}");
         }
-    }
-
-    /// sc-8444 (epic 8431) — Krea Realtime's advertised fps + durations must land on its
-    /// AUTOREGRESSIVE BLOCK lattice, and that is why it ships at 24 fps.
-    ///
-    /// The engine renders `num_frames_per_block = 3` LATENT frames per autoregressive block, and its
-    /// z16 Wan VAE makes a clip's latent count `(frames - 1) / 4 + 1` (core floors an off-lattice
-    /// request to `4k + 1` via [`wan_frame_count`]). So a whole number of blocks needs that latent
-    /// count to be a multiple of 3.
-    ///
-    /// At 24 fps — the model's own cadence, per its reference driver's `export_to_video(..., fps=24)`
-    /// — `wan_frame_count(24·d) = 24d − 3 = 12·(2d) − 3` for every integer `d`, i.e. exactly `2d`
-    /// blocks, with no partial trailing block: 2 s → 45 frames / 4 blocks, 3 s → 69 / 6, 4 s → 93 / 8,
-    /// 5 s → 117 / 10.
-    ///
-    /// DISCRIMINATING, which is the point — the rehost's emitted `config.json` inherits Wan's
-    /// `sample_fps: 16`, and adopting it would pass a "does the manifest say something" check while
-    /// putting half the dropdown off-lattice (at 16 fps, 4 s → 61 frames → 16 latent frames → 5
-    /// blocks plus a 1-frame remainder). This test fails on that value, and on 16 appearing in the
-    /// advertised `fps` menu at all.
-    #[test]
-    fn krea_realtime_durations_are_on_the_ar_block_lattice() {
-        /// The engine's `num_frames_per_block` (`mlx-gen-krea-realtime` `config.rs`, from the
-        /// reference `modular_model_index.json`). Latent frames per autoregressive block.
-        const FRAMES_PER_BLOCK: u32 = 3;
-
-        let models = builtin_video_models();
-        let entry = models
-            .iter()
-            .find(|m| m.get("id").and_then(Value::as_str) == Some("krea_realtime_14b"))
-            .expect("krea_realtime_14b present in builtin.models.jsonc")
-            .as_object()
-            .expect("model entry object");
-        let limits = entry
-            .get("limits")
-            .and_then(Value::as_object)
-            .expect("krea_realtime_14b has limits");
-
-        // Exactly one advertised cadence, and it is the model's, not the config's.
-        let fps: Vec<u64> = limits
-            .get("fps")
-            .and_then(Value::as_array)
-            .expect("krea_realtime_14b advertises fps")
-            .iter()
-            .map(|f| f.as_u64().expect("integer fps"))
-            .collect();
-        assert_eq!(
-            fps,
-            vec![24],
-            "Krea Realtime is a 24 fps model; the rehost's config.json carries Wan's inherited 16 \
-             and must NOT be adopted here"
-        );
-        let default_fps = entry
-            .get("defaults")
-            .and_then(Value::as_object)
-            .and_then(|d| d.get("fps"))
-            .and_then(Value::as_u64)
-            .expect("krea_realtime_14b has a default fps");
-        assert_eq!(
-            default_fps, 24,
-            "the shipped default must be the one advertised cadence"
-        );
-
-        // `limits.fps` is BINDING (the API and worker reject an off-menu request), so this is also
-        // the assertion that 16 fps cannot reach the engine.
-        assert_eq!(allowed_fps(entry), Some(vec![24]));
-        assert!(
-            fps_limit_error("krea_realtime_14b", 16, entry).is_some(),
-            "16 fps must be rejected — it is Wan's cadence, not Krea Realtime's"
-        );
-        assert_eq!(fps_limit_error("krea_realtime_14b", 24, entry), None);
-
-        let durations: Vec<f64> = limits
-            .get("durations")
-            .and_then(Value::as_array)
-            .expect("krea_realtime_14b advertises durations")
-            .iter()
-            .map(|d| d.as_f64().expect("numeric duration"))
-            .collect();
-        let default_duration = entry
-            .get("defaults")
-            .and_then(Value::as_object)
-            .and_then(|d| d.get("duration"))
-            .and_then(Value::as_f64)
-            .expect("krea_realtime_14b has a default duration");
-        assert!(
-            durations.contains(&default_duration),
-            "the default duration must be one of the advertised buckets"
-        );
-
-        for duration in durations.iter().copied().chain([default_duration]) {
-            let raw = (duration * default_fps as f64).round() as u32;
-            let frames = wan_frame_count(raw);
-            // The z16 VAE lattice core already enforces...
-            assert_eq!(
-                (frames - 1) % 4,
-                0,
-                "{duration}s → {frames} frames must satisfy the Wan 4k+1 rule"
-            );
-            // ...and the AR block lattice this model adds on top of it.
-            let latent_frames = (frames - 1) / 4 + 1;
-            assert_eq!(
-                latent_frames % FRAMES_PER_BLOCK,
-                0,
-                "{duration}s at {default_fps}fps → {frames} frames → {latent_frames} latent \
-                 frames, which is not a whole number of {FRAMES_PER_BLOCK}-frame autoregressive \
-                 blocks; the trailing partial block renders frames the clip then trims"
-            );
-            // The closed form the fps choice rests on: `24d − 3 = 12·(2d) − 3`.
-            assert_eq!(frames, 24 * (duration as u32) - 3);
-            assert_eq!(latent_frames / FRAMES_PER_BLOCK, 2 * duration as u32);
-        }
-
-        // MUTATION CHECK: the lattice is a real constraint, not something every cadence satisfies.
-        // At Wan's inherited 16 fps the same dropdown goes off-lattice, so a future edit that
-        // "harmonizes" the fps with the sibling Wan entries cannot pass the loop above.
-        let off_lattice = durations
-            .iter()
-            .copied()
-            .filter(|duration| {
-                let frames = wan_frame_count((duration * 16.0).round() as u32);
-                !((frames - 1) / 4 + 1).is_multiple_of(FRAMES_PER_BLOCK)
-            })
-            .count();
-        assert!(
-            off_lattice > 0,
-            "the 24fps choice must be load-bearing: at 16fps some advertised duration has to fall \
-             off the AR block lattice, else this test proves nothing"
-        );
     }
 
     /// Re-derive the supported frame set from H3's temporal lattice and the extended duration policy.
@@ -3224,14 +3148,11 @@ mod tests {
         ("ltx_2_3", None),
         ("ltx_2_3_eros", None),
         ("ltx_2_5", None),
-        ("svd", None),
         ("wan_2_2", None),
         ("wan_2_2_t2v_14b", None),
         ("wan_2_2_i2v_14b", None),
         ("wan_2_2_vace_fun_14b", None),
-        ("bernini", None),
         ("scail2_14b", None),
-        ("krea_realtime_14b", None),
         // 124 / 24. The only family in the catalog whose engine REFUSES below its floor instead of
         // padding up to it — `resolve_geometry` rejects, so the app must too (sc-17152).
         ("minimax_h3", Some(5.1667)),
@@ -3574,7 +3495,7 @@ mod tests {
     fn absent_or_unhonorable_hard_min_duration_means_no_floor() {
         let bare = payload(json!({}));
         assert_eq!(hard_min_duration(&bare), None);
-        assert_eq!(duration_limit_error("bernini", 0.5, &bare), None);
+        assert_eq!(duration_limit_error("wan_2_2", 0.5, &bare), None);
 
         for bad in [
             json!(0),
@@ -3662,19 +3583,19 @@ mod tests {
                 "undeclared entry must keep the historical caps: {empty}"
             );
             // 8 images and 8 clips still admit — the exact pre-story ceiling, unchanged.
-            assert_eq!(reference_limit_error("bernini", 8, 8, 0, &entry), None);
+            assert_eq!(reference_limit_error("wan_2_2", 8, 8, 0, &entry), None);
             // ...and a 9th image is still refused, one layer down from the raised blanket.
             assert!(
-                reference_limit_error("bernini", 9, 0, 0, &entry).is_some(),
+                reference_limit_error("wan_2_2", 9, 0, 0, &entry).is_some(),
                 "the raised API blanket must not let a 9th reference through: {empty}"
             );
             // 16 files in total admit: an undeclared model has NO combined ceiling, so the new
-            // combined cap cannot retroactively narrow a shape bernini accepts today.
-            assert_eq!(reference_limit_error("bernini", 8, 8, 0, &entry), None);
+            // combined cap cannot retroactively narrow a shape an undeclared model accepts today.
+            assert_eq!(reference_limit_error("wan_2_2", 8, 8, 0, &entry), None);
             // A single audio reference is refused outright — the new field is inert here.
-            let audio = reference_limit_error("bernini", 0, 0, 1, &entry)
+            let audio = reference_limit_error("wan_2_2", 0, 0, 1, &entry)
                 .expect("an undeclared model takes no audio references");
-            assert!(audio.contains("bernini"), "names the model: {audio}");
+            assert!(audio.contains("wan_2_2"), "names the model: {audio}");
             assert!(
                 audio.contains("takes no audio references"),
                 "says the model takes none rather than quoting a cap of 0: {audio}"
@@ -4031,8 +3952,8 @@ mod tests {
         // The blanket duration was over-cap for a MAJORITY of shipped models — the same shape as
         // the fps blanket, and the reason this is a generalized invariant rather than two
         // coincidences. Pinned as a number so reintroducing a blanket default fails here.
-        // 7 of 10 as of sc-8444 (krea_realtime_14b joined the 5s-capped group). Still 7 of 12 after
-        // sc-17158: MiniMax-H3's 20.0417 s ceiling is well past the blanket, so neither partition
+        // 4 of 10 after SW-7541 retired Bernini, Krea Realtime and SVD (it was 7 of 12 after
+        // sc-17158). MiniMax-H3's 20.0417 s ceiling is well past the blanket, so neither partition
         // joins this set — but both are caught by the FLOOR instead (`hardMinDuration` 5.1667 s is
         // under the blanket 6.0 s, so the blanket is admitted, just off their lattice).
         let over_cap: Vec<&str> = FPS_MENUS
@@ -4047,12 +3968,13 @@ mod tests {
             .collect();
         assert_eq!(
             over_cap.len(),
-            7,
+            4,
             "the blanket {DEFAULT_DURATION}s is past the cap of these models: {over_cap:?} — if this \
              count moved, re-read why resolve_duration consults defaults.duration before changing it"
         );
 
-        // …and the geometry blanket is UNADVERTISED — not merely un-declared — for 8 of the 10:
+        // …and the geometry blanket is UNADVERTISED — not merely un-declared — for 7 of the 10 (after
+        // SW-7541's retirements):
         // 768x512 is absent from their `limits.resolutions` entirely, so the API was rendering a
         // size the model never offered anywhere. Pinned so reintroducing a blanket fails here.
         let unadvertised: Vec<&str> = FPS_MENUS
@@ -4075,7 +3997,7 @@ mod tests {
             .collect();
         assert_eq!(
             unadvertised.len(),
-            10,
+            7,
             "the blanket {DEFAULT_WIDTH}x{DEFAULT_HEIGHT} is not advertised by these models: \
              {unadvertised:?}"
         );
@@ -4140,18 +4062,11 @@ mod tests {
         ("ltx_2_3", &[24, 25, 30], 25),
         ("ltx_2_3_eros", &[24, 25, 30], 25),
         ("ltx_2_5", &[24, 25, 30], 25),
-        ("svd", &[6, 7, 8, 10, 12, 25], 7),
         ("wan_2_2", &[16, 24], 24),
         ("wan_2_2_t2v_14b", &[16], 16),
         ("wan_2_2_i2v_14b", &[16], 16),
         ("wan_2_2_vace_fun_14b", &[16], 16),
-        ("bernini", &[16], 16),
         ("scail2_14b", &[16], 16),
-        // The one 24-only menu among the Wan-derived engines: Krea Realtime is a 24 fps model, and
-        // 24 is also the only cadence that keeps every advertised duration on its 3-latent-frame
-        // autoregressive block lattice — see
-        // [`krea_realtime_durations_are_on_the_ar_block_lattice`].
-        ("krea_realtime_14b", &[24], 24),
         // MiniMax-H3's single cadence. Not a curation choice: the `17n + 5` lattice, the 5–15 s
         // clamp and every measured render are all at 24 fps, and the duration menu is literally
         // `frames / 24`, so any other rate puts the whole dropdown off-lattice.
@@ -4176,7 +4091,6 @@ mod tests {
         ("ltx_2_3", 768, 512),
         ("ltx_2_3_eros", 768, 512),
         ("ltx_2_5", 768, 512),
-        ("svd", 1024, 576),
         ("wan_2_2", 832, 480),
         // 720, not 704: sc-12308 (#1581) restored TRUE 720p to the A14B pair by lifting maxPixels
         // to the 14B's real 921,600 (sc-12294 had walked the manifest down to the 5B's 901,120).
@@ -4186,11 +4100,7 @@ mod tests {
         ("wan_2_2_t2v_14b", 1280, 720),
         ("wan_2_2_i2v_14b", 1280, 720),
         ("wan_2_2_vace_fun_14b", 832, 480),
-        ("bernini", 848, 480),
         ("scail2_14b", 832, 480),
-        // The reference bucket: 832x480 is exactly the 52x30 = 1560 tokens/frame the shipped
-        // AR config bakes as `frame_seq_length` (the engine still recomputes it per request).
-        ("krea_realtime_14b", 832, 480),
         // Upstream's own default canvas: `resolve_canvas_size` yields 1344x768 for a 16:9 request
         // with the 768 shorter side the model card specifies. It is EXACTLY the 1,032,192 px area
         // budget, so it is the largest legal bucket rather than a middle one — which is also why it
@@ -4294,7 +4204,7 @@ mod tests {
             .collect();
         assert_eq!(
             rejecting_the_blanket.len(),
-            9,
+            7,
             "the blanket {THE_BLANKET_FPS} fps is off-menu for these models: {rejecting_the_blanket:?} \
              — if this count moved, re-read why resolve_fps consults defaults.fps before changing it"
         );
@@ -4804,11 +4714,11 @@ mod tests {
     fn parses_reference_asset_ids_dropping_blanks() {
         let request = VideoRequest::from_payload(&payload(json!({
             "projectId": "p",
-            "mode": "reference_video_to_video",
+            "mode": "animate_character",
             "sourceClipAssetId": "clip-a",
             "referenceAssetIds": ["ref-1", "  ", "ref-2", 42]
         })));
-        assert_eq!(request.mode, "reference_video_to_video");
+        assert_eq!(request.mode, "animate_character");
         assert_eq!(request.source_clip_asset_id.as_deref(), Some("clip-a"));
         assert_eq!(request.reference_asset_ids, vec!["ref-1", "ref-2"]);
 
@@ -4818,26 +4728,27 @@ mod tests {
     }
 
     #[test]
-    fn parses_mv2v_and_ads2v_multi_source_fields() {
-        // mv2v: multiple source clips, blanks/non-strings dropped.
-        let mv2v = VideoRequest::from_payload(&payload(json!({
+    fn parses_multi_source_fields() {
+        // Reference video clips (MiniMax-H3 References): blanks/non-strings dropped.
+        let refs = VideoRequest::from_payload(&payload(json!({
             "projectId": "p",
-            "mode": "multi_video_to_video",
+            "mode": "reference_to_video",
             "sourceClipAssetIds": ["clip-a", "  ", "clip-b", 7]
         })));
-        assert_eq!(mv2v.source_clip_asset_ids, vec!["clip-a", "clip-b"]);
+        assert_eq!(refs.source_clip_asset_ids, vec!["clip-a", "clip-b"]);
 
-        // ads2v: source clip + reference clip + reference images.
-        let ads2v = VideoRequest::from_payload(&payload(json!({
+        // A historical job's recorded reference clip still parses, so its sidecar stays viewable.
+        let historical = VideoRequest::from_payload(&payload(json!({
             "projectId": "p",
             "mode": "ads2v",
             "sourceClipAssetId": "clip-src",
             "referenceClipAssetId": "clip-ref",
             "referenceAssetIds": ["ref-1"]
         })));
-        assert_eq!(ads2v.source_clip_asset_id.as_deref(), Some("clip-src"));
-        assert_eq!(ads2v.reference_clip_asset_id.as_deref(), Some("clip-ref"));
-        assert_eq!(ads2v.reference_asset_ids, vec!["ref-1"]);
+        assert_eq!(
+            historical.reference_clip_asset_id.as_deref(),
+            Some("clip-ref")
+        );
 
         // Absent → empty / None, never a panic.
         let bare = VideoRequest::from_payload(&payload(json!({ "projectId": "p" })));
@@ -5008,8 +4919,8 @@ mod tests {
     }
 
     /// sc-12371: the ladder's fallback arm is the WAN stride, and that is load-bearing — NOT the
-    /// "unknown model" default it reads as. `bernini`, `scail2_14b` and the in-place ComfyUI
-    /// `external_base_*` ids are all Wan engines that `is_wan_model` does not match, and their
+    /// "unknown model" default it reads as. `scail2_14b` and the in-place ComfyUI
+    /// `external_base_*` ids are both Wan engines that `is_wan_model` does not match, and their
     /// generation arms hand the engine `wan_frame_count(raw)`. Reverting this arm to the raw count
     /// (its pre-sc-12371 shape) makes each one's sidecar record a clip length the rendered file does
     /// not have.
@@ -5025,7 +4936,7 @@ mod tests {
             "the probe must discriminate: 150 has to be OFF the 4k+1 lattice or this test \
              passes with the fallback reverted to `raw`"
         );
-        for model in ["bernini", "scail2_14b", "external_base_wan22_comfyui"] {
+        for model in ["scail2_14b", "external_base_wan22_comfyui"] {
             assert_eq!(
                 video_frame_count(model, 150),
                 wan_frame_count(150),
@@ -5048,7 +4959,7 @@ mod tests {
     /// implementations used to disagree (149 rendered vs 150 recorded).
     #[test]
     fn frame_count_is_the_shared_ladder_for_wan_engines_off_the_prefix() {
-        for model in ["bernini", "scail2_14b", "external_base_wan22_comfyui"] {
+        for model in ["scail2_14b", "external_base_wan22_comfyui"] {
             let request = VideoRequest::from_payload(&payload(json!({
                 "projectId": "p", "model": model, "duration": 6.0, "fps": 25
             })));
@@ -5116,7 +5027,7 @@ mod tests {
     /// coverage entirely (sc-18814 review).
     /// 13 = the ten pre-17137 families plus the MiniMax-H3 pair (`minimax_h3`,
     /// `minimax_h3_ref`) and LTX-2.5.
-    const EXPECTED_SHIPPED_VIDEO_COUNT: usize = 13;
+    const EXPECTED_SHIPPED_VIDEO_COUNT: usize = 10;
 
     /// Every video model id plus its declared generation modes in the shipped manifest. Keeping the
     /// modes beside the id is load-bearing for the routing-surface check: probing arbitrary generic
@@ -5225,16 +5136,7 @@ mod tests {
              exists to express is vacuous: {candle:?}"
         );
 
-        // The two asymmetric families, named.
-        assert!(
-            !video_admission_surface("krea_realtime_14b", VideoLane::Candle).routed,
-            "krea_realtime_14b has no candle engine at all (catalog.rs:936)"
-        );
-        assert!(
-            video_admission_surface("krea_realtime_14b", VideoLane::Mlx).routed,
-            "krea_realtime_14b IS MLX-routed, so the candle answer above is a lane difference, \
-             not an unknown model"
-        );
+        // The asymmetric family, named.
         assert!(
             video_admission_surface("scail2_14b", VideoLane::Candle).routed,
             "scail2_14b reaches candle through its own distinct engine (sc-6837) even though its \
@@ -5311,7 +5213,6 @@ mod tests {
             let candle_predicate = [&t2v, &i2v, &animate, &ref2va].into_iter().any(|payload| {
                 crate::jobs_store::video_request_candle_eligible(model, payload)
                     || crate::jobs_store::scail2_animate_candle_eligible(model, payload)
-                    || crate::jobs_store::bernini_video_candle_eligible(model, payload)
             });
             assert_eq!(
                 video_admission_surface(model, VideoLane::Candle).routed,
@@ -5327,27 +5228,28 @@ mod tests {
         );
     }
 
-    /// `svd` is candle image→video ONLY (`catalog.rs:894`) — the conditionality is per MODE, not
-    /// only per model, and the predicate this surface is pinned against knows it.
+    /// `wan_2_2_i2v_14b` is candle image→video ONLY — the conditionality is per MODE, not only per
+    /// model, and the predicate this surface is pinned against knows it.
     #[test]
-    fn svd_is_candle_image_to_video_only() {
+    fn wan_i2v_14b_is_candle_image_to_video_only() {
         assert!(
             !crate::jobs_store::video_request_candle_eligible(
-                "svd",
-                &payload(json!({ "model": "svd", "mode": "text_to_video" })),
+                "wan_2_2_i2v_14b",
+                &payload(json!({ "model": "wan_2_2_i2v_14b", "mode": "text_to_video" })),
             ),
-            "svd has no candle txt2video route"
+            "wan_2_2_i2v_14b has no candle txt2video route"
         );
         assert!(
             crate::jobs_store::video_request_candle_eligible(
-                "svd",
+                "wan_2_2_i2v_14b",
                 &payload(json!({
-                    "model": "svd",
+                    "model": "wan_2_2_i2v_14b",
                     "mode": "image_to_video",
                     "sourceAssetId": "asset_1",
                 })),
             ),
-            "svd IS candle-routed for image_to_video, so the line above is a mode difference"
+            "wan_2_2_i2v_14b IS candle-routed for image_to_video, so the line above is a mode \
+             difference"
         );
     }
 
@@ -5387,7 +5289,7 @@ mod tests {
         // A denser VAE caps far earlier at the same area — the bound is per-model, never a
         // hardcoded LTX number.
         assert_eq!(
-            single_pass_decode_frame_cap("krea_realtime_14b", VideoLane::Mlx, 768, 512),
+            single_pass_decode_frame_cap("scail2_14b", VideoLane::Mlx, 768, 512),
             Some(56),
             "the Wan z16 VAE's 96 full-res channels cap 12x earlier than LTX's 8"
         );
@@ -5446,7 +5348,7 @@ mod tests {
         // state a cap the engine does not enforce. MLX remains terminal-campaign-owned, and the
         // Ref2VA joins the same unmodelled Candle set in sc-20756.
         for (lane, deliberately_unmodelled) in [
-            (VideoLane::Mlx, &["svd", "minimax_h3", "minimax_h3_ref"][..]),
+            (VideoLane::Mlx, &["minimax_h3", "minimax_h3_ref"][..]),
             (VideoLane::Candle, &["minimax_h3", "minimax_h3_ref"][..]),
         ] {
             let mut modelled = 0_usize;
@@ -5476,49 +5378,23 @@ mod tests {
         }
     }
 
-    /// SVD is modelled only where a provider-owned write bound is load-bearing, and classification
-    /// follows the largest actual decode call rather than the total clip length.
+    /// Classification follows the largest actual decode call rather than the total clip length: a
+    /// request-level decode chunk bounds each invocation without changing the clip's frame count.
     #[test]
-    fn svd_is_lane_specific_and_uses_the_resolved_decode_chunk() {
-        assert_eq!(vae_full_res_channels("svd", VideoLane::Mlx), None);
-        assert_eq!(vae_full_res_channels("svd", VideoLane::Candle), Some(256));
-        assert!(!video_admission_surface("svd", VideoLane::Mlx).decode_cap_modelled);
-        assert!(
-            video_admission_surface("svd", VideoLane::Candle).decode_cap_modelled,
-            "the Candle decoder consumes its exported authority"
-        );
-        for (width, height) in [(1024, 576), (576, 1024)] {
-            assert_eq!(
-                single_pass_decode_frame_cap("svd", VideoLane::Candle, width, height),
-                Some(14),
-                "{width}x{height}"
-            );
-        }
+    fn the_graded_decode_pass_uses_the_resolved_decode_chunk() {
+        let chunked =
+            video_admission_geometries("ltx_2_3", VideoLane::Mlx, 1280, 704, 305, Some(64));
+        assert_eq!(chunked.len(), 1);
+        assert_eq!(chunked[0].frames, 305);
+        assert_eq!(chunked[0].decode_pass_frames, 64);
+        assert_eq!(chunked[0].decode_pass, VideoDecodePass::SinglePass);
 
-        let mlx = video_admission_geometries("svd", VideoLane::Mlx, 1024, 576, 25, Some(8));
-        assert_eq!(mlx.len(), 1);
-        assert_eq!(mlx[0].frames, 25);
-        assert_eq!(mlx[0].decode_pass_frames, 8);
-        assert_eq!(mlx[0].decode_pass, VideoDecodePass::Unmodelled);
-
-        let product_default =
-            video_admission_geometries("svd", VideoLane::Candle, 1024, 576, 25, Some(8));
-        assert_eq!(product_default.len(), 1);
-        assert_eq!(product_default[0].frames, 25);
-        assert_eq!(product_default[0].decode_pass_frames, 8);
-        assert_eq!(product_default[0].estimate_frames(), 25);
-        assert_eq!(product_default[0].decode_pass, VideoDecodePass::SinglePass);
-
-        let library_default =
-            video_admission_geometries("svd", VideoLane::Candle, 1024, 576, 25, None);
-        assert_eq!(library_default.len(), 2);
-        assert_eq!(library_default[0].decode_pass_frames, 25);
-        assert_eq!(library_default[0].estimate_frames(), 25);
-        assert_eq!(library_default[0].decode_pass, VideoDecodePass::Tiled);
-        assert_eq!(library_default[1].frames, 25);
-        assert_eq!(library_default[1].decode_pass_frames, 14);
-        assert_eq!(library_default[1].estimate_frames(), 14);
-        assert_eq!(library_default[1].decode_pass, VideoDecodePass::SinglePass);
+        let whole = video_admission_geometries("ltx_2_3", VideoLane::Mlx, 1280, 704, 305, None);
+        assert_eq!(whole.len(), 2);
+        assert_eq!(whole[0].decode_pass_frames, 305);
+        assert_eq!(whole[0].decode_pass, VideoDecodePass::Tiled);
+        assert_eq!(whole[1].decode_pass_frames, 297);
+        assert_eq!(whole[1].decode_pass, VideoDecodePass::SinglePass);
 
         assert_eq!(largest_decode_pass_frames(25, Some(0)), 1);
         assert_eq!(largest_decode_pass_frames(25, Some(64)), 25);
@@ -5627,11 +5503,11 @@ mod tests {
             ])
         };
 
-        // `svd`'s VAE is deliberately unmodelled, so `video_admission_geometries` yields the
+        // `minimax_h3`'s VAE is deliberately unmodelled, so `video_admission_geometries` yields the
         // request alone — the counterfactual "grade only what the caller typed".
         let mut request_only = script();
         let understated = video_admission(
-            "svd",
+            "minimax_h3",
             VideoLane::Mlx,
             1280,
             704,
@@ -5791,7 +5667,7 @@ mod tests {
         let mut selector = ScriptedSelector::new(vec![(49, selected(StrategyRung::Resident, 1.0))]);
         assert_eq!(
             video_admission(
-                "krea_realtime_14b",
+                "wan_2_2_vace_fun_14b",
                 VideoLane::Candle,
                 768,
                 512,
@@ -5809,7 +5685,7 @@ mod tests {
         // is about the LANE and not about the model being unknown.
         assert!(matches!(
             video_admission(
-                "krea_realtime_14b",
+                "wan_2_2_vace_fun_14b",
                 VideoLane::Mlx,
                 768,
                 512,

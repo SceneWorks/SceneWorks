@@ -64,6 +64,20 @@ For edits, say what to preserve first, then what to change. Keep the edit instru
 - Cramming too many competing sections into one image; fewer, clearly bounded sections render more reliably.
 - Generic quality tags like `masterpiece` or `best quality`; describe concrete content and structure instead.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, distorted hands, watermark`.
+
+- Set **Guidance** to **1** (CFG off). The NAG negative prompt is the only negative prompt this
+  model has.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Example Prompts
 
 `Create a vertical educational infographic titled "RAIN GARDENS AT WORK". Use a clean flat vector style with a blue and green palette. Top section: a city street with rain falling. Middle section: a cutaway soil diagram with arrows labeled "runoff", "plant roots", and "filtered water". Bottom section: three benefit cards reading "Less flooding", "Cleaner rivers", and "More habitat". Large readable sans-serif text, clear margins, no overlapping elements.`

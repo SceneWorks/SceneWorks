@@ -1318,6 +1318,7 @@ fn route_structure(
         supports_produced_reference_multipass: multiphase,
         supports_expert_switching: false,
         supports_pag: true,
+        supports_nag: false,
         supports_guidance: true,
         default_executed_steps: Some(20),
         pixel_stride: Some(16),

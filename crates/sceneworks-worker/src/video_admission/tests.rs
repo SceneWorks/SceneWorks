@@ -2,11 +2,9 @@
 //! `sceneworks-core` transcribed from gen-core still match the pinned bundle.
 
 use gen_core::{
-    Generator, LoadShape, LoadSpec, MemoryBackendRealization, MemoryCalibrationIdentity,
-    MemoryComponentKind, MemoryComponentResidency, MemoryFormulaKind, MemoryFormulaVariable,
-    MemoryLifecycleCapabilities, MemoryParameterRanges, MemoryPhase, MemoryResidentComponent,
-    MemoryStrategyCapability, MemoryStrategySupport, MemoryWindowMaterialization, Precision, Quant,
-    VaeTiling, WeightsSource,
+    LoadShape, LoadSpec, MemoryBackendRealization, MemoryCalibrationIdentity,
+    MemoryLifecycleCapabilities, MemoryParameterRanges, MemoryPhase, MemoryStrategyCapability,
+    MemoryStrategySupport, MemoryWindowMaterialization, Precision, Quant, VaeTiling, WeightsSource,
 };
 use sceneworks_core::video_memory_curves::VideoCurveHullPoint;
 use sceneworks_core::video_request::{
@@ -387,7 +385,7 @@ fn decoder_substitution_profile(
 /// `sceneworks-core`'s `EXPECTED_SHIPPED_VIDEO_COUNT` and `pinned_engine_geometry`'s
 /// `EXPECTED_VIDEO_IDS`. Adding a video model without updating it trips
 /// [`core_transcribes_the_pinned_vae_write_bounds`].
-const EXPECTED_SHIPPED_VIDEO_COUNT: usize = 13;
+const EXPECTED_SHIPPED_VIDEO_COUNT: usize = 10;
 
 /// Every video model id in the shipped manifest. The ONE list the transcription pin is driven
 /// from, so a newly shipped family cannot be transcribed in core and left unpinned here.
@@ -439,32 +437,20 @@ fn shipped_video_model_ids() -> Vec<String> {
 ///
 /// The assignments cite the decode path each engine takes; see `vae_full_res_channels`' doc for
 /// the citations and for what these tests do NOT pin (sc-19117).
-fn expected_vae_tiling(id: &str, lane: VideoLane) -> Option<VaeTiling> {
+fn expected_vae_tiling(id: &str) -> Option<VaeTiling> {
     match id {
         "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5" => Some(VaeTiling::LTX),
         // The dense TI2V-5B is welded to the z48 vae22 (`mlx-gen-wan/src/pipeline.rs:235`).
         "wan_2_2" => Some(VaeTiling::WAN22),
         // The A14B grid and every Wan-derived renderer decode through the Wan2.1 z16 VAE.
-        "wan_2_2_t2v_14b"
-        | "wan_2_2_i2v_14b"
-        | "wan_2_2_vace_fun_14b"
-        | "bernini"
-        | "scail2_14b"
-        | "krea_realtime_14b" => Some(VaeTiling::WAN),
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "scail2_14b" => {
+            Some(VaeTiling::WAN)
+        }
         // MiniMax-H3 remains deliberately unmodelled on both lanes. Its Candle provider uses the
         // reference-parity fixed 256/64 spatial tiler rather than gen-core's writable-element
         // VaeTiling planner; inventing a VaeTiling transcription would claim a decode cap the
         // provider does not consume.
         "minimax_h3" | "minimax_h3_ref" => None,
-        "svd" => match lane {
-            VideoLane::Mlx => None,
-            VideoLane::Candle => Some(VaeTiling {
-                spatial_scale: 8,
-                temporal_scale: 1,
-                causal_temporal: false,
-                full_res_channels: 256,
-            }),
-        },
         other => panic!(
             "shipped video model {other:?} is not mapped to a pinned VaeTiling — read the \
              VaeTiling its decoder passes to `budgeted_plan` out of that engine's crate and add \
@@ -479,7 +465,7 @@ fn core_transcribes_the_pinned_vae_write_bounds() {
         let mut modelled = 0_usize;
         let mut unmodelled = 0_usize;
         for model in shipped_video_model_ids() {
-            match expected_vae_tiling(&model, lane) {
+            match expected_vae_tiling(&model) {
                 Some(vae) => {
                     assert_eq!(
                         vae_full_res_channels(&model, lane),
@@ -502,9 +488,8 @@ fn core_transcribes_the_pinned_vae_write_bounds() {
         }
         assert_eq!(modelled + unmodelled, EXPECTED_SHIPPED_VIDEO_COUNT);
         assert!(modelled > 0);
-        // MiniMax-H3's pair is unmodelled on both lanes for the provider-specific reason above;
-        // SVD is additionally unmodelled on MLX.
-        assert_eq!(unmodelled, 2 + usize::from(lane == VideoLane::Mlx));
+        // MiniMax-H3's pair is unmodelled on both lanes for the provider-specific reason above.
+        assert_eq!(unmodelled, 2);
     }
 
     // The three constants are genuinely different, so the per-family loop above is not comparing
@@ -519,39 +504,13 @@ fn core_transcribes_the_pinned_vae_write_bounds() {
     );
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn mlx_svd_remains_unmodelled_in_core() {
-    assert_eq!(vae_full_res_channels("svd", VideoLane::Mlx), None);
-}
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn candle_svd_transcription_is_pinned_to_the_provider_owned_runtime_authority() {
-    let provider = crate::inference_runtime::cuda::vae_tiling("svd_xt")
-        .expect("advance the SceneWorks inference pin to the sc-19104 Candle SVD authority");
-    assert_eq!(
-        provider,
-        VaeTiling {
-            spatial_scale: 8,
-            temporal_scale: 1,
-            causal_temporal: false,
-            full_res_channels: 256,
-        }
-    );
-    assert_eq!(
-        vae_full_res_channels("svd", VideoLane::Candle),
-        Some(provider.full_res_channels as u32)
-    );
-}
-
 #[test]
 fn the_core_frame_cap_equals_gen_cores_writable_frame_cap() {
     for (width, height) in [(1280_u32, 704_u32), (768, 512), (512, 512), (1920, 1080)] {
         for (model, vae) in [
             ("ltx_2_3", VaeTiling::LTX),
             ("wan_2_2", VaeTiling::WAN22),
-            ("krea_realtime_14b", VaeTiling::WAN),
+            ("scail2_14b", VaeTiling::WAN),
         ] {
             let engine = vae.writable_frame_cap(height as i32, width as i32);
             assert_eq!(
@@ -561,13 +520,10 @@ fn the_core_frame_cap_equals_gen_cores_writable_frame_cap() {
             );
         }
     }
+    // A retired or unmodelled family reports no cap rather than inheriting one.
     assert_eq!(
-        single_pass_decode_frame_cap("svd", VideoLane::Mlx, 1024, 576),
+        single_pass_decode_frame_cap("minimax_h3", VideoLane::Candle, 1024, 576),
         None
-    );
-    assert_eq!(
-        single_pass_decode_frame_cap("svd", VideoLane::Candle, 1024, 576),
-        Some(14)
     );
 }
 
@@ -796,11 +752,9 @@ impl gen_core::Generator for FixtureGenerator {
     }
 }
 
-/// A generator whose declared strategy admits only the request shapes the pinned MLX Krea Realtime
-/// gate admits (`mlx-gen-krea-realtime/src/memory_strategy.rs:686-694` at inference `3b922bac6`):
-/// `image_to_video`/`video_to_video` carrying exactly one reference, and every other request mode
-/// refused by name. Bernini and SCAIL-2 refuse other shapes the same way; this fixture stands for
-/// the class, not for one model id.
+/// A generator whose declared strategy admits only one request shape — `image_to_video` carrying
+/// exactly one reference — and refuses every other request mode by name. SCAIL-2 refuses other
+/// shapes the same way; this fixture stands for the class, not for one model id.
 struct ShapeGatedGenerator {
     inner: FixtureGenerator,
 }
@@ -837,7 +791,7 @@ impl gen_core::Generator for ShapeGatedGenerator {
         context: &gen_core::MemoryRunContext,
     ) -> gen_core::MemorySafetyDecision {
         match (context.mode.as_key(), context.geometry.reference_count) {
-            ("image_to_video" | "video_to_video", 1) => gen_core::MemorySafetyDecision::Accept,
+            ("image_to_video", 1) => gen_core::MemorySafetyDecision::Accept,
             _ => gen_core::MemorySafetyDecision::Reject {
                 reason: "crossed resident request mode".to_owned(),
             },
@@ -876,7 +830,7 @@ fn shape_gate_request<'a>(mode: &'a str, reference_count: u32) -> VideoAdmission
 ///
 /// `memory_strategy::generate_with_scope` refuses the whole generation when the provider rejects
 /// the run context, so a covered `text_to_video` request against a provider that admits only
-/// `image_to_video`/`video_to_video` must reach the engine with the input it got before this gate
+/// `image_to_video` must reach the engine with the input it got before this gate
 /// existed. The refusal path is untouched: bounds and curves keep gating.
 #[test]
 fn a_request_shape_the_provider_refuses_reaches_the_engine_without_a_context() {
@@ -962,22 +916,8 @@ fn inputs<'a>(
         overlay_bytes: 0,
         manifest_entry: None,
         exact_replay_pinned: false,
+        nag_workspace_bytes: 0,
     }
-}
-
-fn bernini_inputs<'a>(overlay: Option<&'a str>) -> VideoAdmissionInputs<'a> {
-    let mut request = inputs(45, budget(128.0), 0);
-    request.model_id = "bernini";
-    request.model_family = "bernini";
-    request.route = "bernini";
-    request.mode = "video_to_video";
-    request.reference_count = 1;
-    request.reference_shape = "video";
-    request.width = 848;
-    request.height = 480;
-    request.fps = 16;
-    request.overlay = overlay;
-    request
 }
 
 #[test]
@@ -1002,512 +942,6 @@ fn a_generator_with_no_contract_leaves_the_request_untouched() {
         Some(sceneworks_core::admission::MemoryWarningPhase::Run),
         "below-minimum fail-open without a contract still surfaces a Run-phase warning"
     );
-}
-
-/// sc-22512 (epic 22505, E8) split the old
-/// `bernini_v2v_is_refused_for_missing_or_crossed_evidence` in two. Bernini was the ONE video lane
-/// that turned a MISSING measurement into a refusal, while every other provider abstains on the
-/// same branch. This test keeps the half that is decidable without any measurement — a request
-/// outside the supported surface — and the companion below asserts the half that changed.
-#[test]
-fn bernini_v2v_is_refused_for_an_unsupported_request_surface() {
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[MemoryStrategy::Resident])));
-    let mut exact = inputs(45, budget(128.0), 0);
-    exact.model_id = "bernini";
-    exact.model_family = "bernini";
-    exact.route = "bernini";
-    exact.mode = "video_to_video";
-    exact.reference_count = 1;
-    exact.reference_shape = "video";
-    exact.width = 848;
-    exact.height = 480;
-    exact.fps = 16;
-    exact.overlay = Some("provider_video_mode:no_audio");
-    let outcome = admit_video_generation(&generator, exact);
-    assert!(outcome
-        .refusal
-        .as_deref()
-        .is_some_and(|message| message.contains("exact surface")));
-
-    let mut crossed = inputs(45, budget(128.0), 0);
-    crossed.model_id = "bernini";
-    crossed.model_family = "bernini";
-    crossed.route = "bernini";
-    crossed.mode = "video_to_video";
-    crossed.reference_count = 1;
-    crossed.reference_shape = "image";
-    crossed.width = 640;
-    crossed.height = 640;
-    crossed.fps = 24;
-    let outcome = admit_video_generation(&generator, crossed);
-    assert!(outcome
-        .refusal
-        .as_deref()
-        .is_some_and(|message| message.contains("exact surface")));
-
-    // ...but a generator publishing NO contract fails open, even on the surface that refuses above.
-    // `bernini_surface_is_exact` answers `false` for a missing contract because there is no declared
-    // surface to compare against — that is absence, not an unsupported request, and every branch
-    // below the evidence check fails open for exactly this case. Without `contract.is_some()` in the
-    // predicate, this same request would be surface-refused and the gate would contradict itself.
-    let contractless = fixture_generator(None);
-    let mut exact = inputs(45, budget(128.0), 0);
-    exact.model_id = "bernini";
-    exact.model_family = "bernini";
-    exact.route = "bernini";
-    exact.mode = "video_to_video";
-    exact.reference_count = 1;
-    exact.reference_shape = "video";
-    exact.width = 848;
-    exact.height = 480;
-    exact.fps = 16;
-    exact.overlay = Some("provider_video_mode:no_audio");
-    let outcome = admit_video_generation(&contractless, exact);
-    assert_eq!(
-        outcome,
-        VideoAdmissionOutcome::default(),
-        "a Bernini request against a contractless generator must FAIL OPEN, not be surface-refused: \
-         {outcome:?}"
-    );
-}
-
-/// sc-22512 (epic 22505, E8): a WELL-FORMED Bernini request on a coordinate nobody has calibrated
-/// is no longer denied — the gate abstains, exactly as it already did for every other provider
-/// reaching the same branch.
-///
-/// This is the leg that changed. The request below is on Bernini's exact supported surface (V2V,
-/// FPS16, 45 frames, a public geometry, a supported tier, the `provider_video_mode:v2v` overlay
-/// receipt) and the packaged corpus carries no evidence covering it. That used to produce
-/// "Bernini video_to_video memory admission refused: no current calibrated evidence matches
-/// route=…", so the absence of a measurement blocked the job outright rather than widening its
-/// estimate. Absence never blocks; runtime catching (E6) is the failure posture.
-///
-/// The negative control is the sibling test above: an unsupported SURFACE still refuses, which is
-/// decidable without any measurement at all. Without that pairing this test would pass just as well
-/// against a gate that had been deleted outright.
-#[test]
-fn an_uncalibrated_but_well_formed_bernini_request_is_not_refused_for_missing_evidence() {
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[MemoryStrategy::Resident])));
-    let mut exact = inputs(45, budget(128.0), 0);
-    exact.model_id = "bernini";
-    exact.model_family = "bernini";
-    exact.route = "bernini";
-    exact.mode = "video_to_video";
-    exact.reference_count = 1;
-    exact.reference_shape = "video";
-    exact.width = 848;
-    exact.height = 480;
-    exact.fps = 16;
-    exact.overlay = Some("provider_video_mode:v2v");
-    let outcome = admit_video_generation(&generator, exact);
-    assert_eq!(
-        outcome,
-        VideoAdmissionOutcome::default(),
-        "an uncalibrated coordinate on the supported surface must ABSTAIN, not refuse: {outcome:?}"
-    );
-}
-
-#[test]
-fn bernini_v2v_consumes_the_loaded_adapter_receipt_without_reconstructing_it() {
-    const RECEIPT: &str = "adapters:[artifact=safetensors;path_hex=2f746d702f612e7361666574656e736f7273;digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;kind=Lora;scale_bits=3f000001;pass_scale_bits=3e800000/3f400000;expert=Some(High);verified_bytes=12345;stable=true]";
-    let contract_with_receipt = |resident_bytes| {
-        let mut contract = fixture_contract(20, 4, &[MemoryStrategy::Resident]);
-        contract.asset_facts.overlay_bytes = resident_bytes;
-        contract.formula = MemoryFormulaKind::ComponentPhaseEnvelope {
-            phases: contract.lifecycle.phases.clone(),
-            variables: vec![MemoryFormulaVariable::OverlayBytes],
-            resident_components: vec![MemoryResidentComponent {
-                id: RECEIPT.to_owned(),
-                kind: MemoryComponentKind::AdapterStack,
-                resident_bytes,
-                bounded_by: None,
-                residency: MemoryComponentResidency::WholeRender,
-            }],
-        };
-        contract
-    };
-    let exact_axis = bernini_adapter_receipt_axis(RECEIPT);
-    let exact_overlay = format!("{exact_axis}+provider_video_mode:v2v");
-    let exact = bernini_inputs(Some(&exact_overlay));
-
-    for resident_bytes in [0, 12_345] {
-        let contract = contract_with_receipt(resident_bytes);
-        assert!(
-            bernini_surface_is_exact(&exact, Some(&contract)),
-            "dense-folded zero-byte and packed-additive receipts are both identity-bearing"
-        );
-    }
-
-    // These mutations cover every receipt axis the provider sealed. The worker does not parse or
-    // round any of them; it compares the complete typed provider receipt carried by the contract.
-    for crossed in [
-        RECEIPT.replace("scale_bits=3f000001", "scale_bits=3f000000"),
-        RECEIPT.replace("pass_scale_bits=3e800000/3f400000", "pass_scale_bits=none"),
-        RECEIPT.replace("kind=Lora", "kind=Lokr"),
-        RECEIPT.replace("expert=Some(High)", "expert=Some(Low)"),
-        RECEIPT.replace("verified_bytes=12345", "verified_bytes=12346"),
-        RECEIPT.replace("digest=sha256:aa", "digest=sha256:ba"),
-    ] {
-        let contract = contract_with_receipt(12_345);
-        let crossed_axis = bernini_adapter_receipt_axis(&crossed);
-        let crossed_overlay = format!("{crossed_axis}+provider_video_mode:v2v");
-        let crossed_request = bernini_inputs(Some(&crossed_overlay));
-        assert!(
-            !bernini_surface_is_exact(&crossed_request, Some(&contract)),
-            "crossed receipt was accepted: {crossed}"
-        );
-    }
-    assert!(!bernini_surface_is_exact(&exact, None));
-}
-
-fn r2v_conditioning() -> Vec<gen_core::Conditioning> {
-    vec![gen_core::Conditioning::MultiReference {
-        images: vec![
-            gen_core::Image {
-                width: 640,
-                height: 360,
-                pixels: vec![11; 640 * 360 * 3],
-            },
-            gen_core::Image {
-                width: 360,
-                height: 640,
-                pixels: vec![29; 360 * 640 * 3],
-            },
-        ],
-    }]
-}
-
-fn rv2v_conditioning() -> Vec<gen_core::Conditioning> {
-    let mut conditioning = r2v_conditioning();
-    let [gen_core::Conditioning::MultiReference { images }] = conditioning.as_mut_slice() else {
-        unreachable!()
-    };
-    let images = std::mem::take(images);
-    let frame = gen_core::Image {
-        width: 848,
-        height: 480,
-        pixels: vec![7; 848 * 480 * 3],
-    };
-    vec![
-        gen_core::Conditioning::VideoClip {
-            frames: vec![frame; 45],
-            frame_idx: 0,
-            strength: 1.0,
-        },
-        gen_core::Conditioning::MultiReference { images },
-    ]
-}
-
-fn mv2v_conditioning() -> Vec<gen_core::Conditioning> {
-    let first = gen_core::Image {
-        width: 848,
-        height: 480,
-        pixels: vec![7; 848 * 480 * 3],
-    };
-    let second = gen_core::Image {
-        width: 848,
-        height: 480,
-        pixels: vec![13; 848 * 480 * 3],
-    };
-    [first, second]
-        .into_iter()
-        .map(|frame| gen_core::Conditioning::VideoClip {
-            frames: vec![frame; 45],
-            frame_idx: 0,
-            strength: 1.0,
-        })
-        .collect()
-}
-
-#[test]
-fn bernini_r2v_worker_receipts_bind_backend_specific_effective_shapes() {
-    let conditioning = r2v_conditioning();
-    let mlx = bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &conditioning).unwrap();
-    assert_eq!(mlx, "bernini-r2v-references-v2:backend-mlx:source-preprocess-full-vae624-v1:count-2:0:native-640x360;vit-280x168;vae-624x352|1:native-360x640;vit-168x280;vae-352x624+bernini-r2v-request-seal-v1-cd11cf62ec83e85860e1790538062a88b39ae384d2956fd1dc54c0e45d6fa8f5");
-    let candle = bernini_r2v_reference_receipt(VideoLane::Candle, 848, 480, &conditioning).unwrap();
-    assert_eq!(candle, "bernini-r2v-references-v2:backend-candle:source-preprocess-full-vae624-v1:count-2:0:native-640x360;vit-280x168;vae-624x352|1:native-360x640;vit-168x280;vae-352x624+bernini-r2v-request-seal-v1-cd11cf62ec83e85860e1790538062a88b39ae384d2956fd1dc54c0e45d6fa8f5");
-
-    let mut duplicate = r2v_conditioning();
-    let [gen_core::Conditioning::MultiReference { images }] = duplicate.as_mut_slice() else {
-        unreachable!()
-    };
-    images[1] = images[0].clone();
-    assert!(
-        bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &duplicate).is_ok(),
-        "distinct public asset ids may legitimately resolve to identical pixels"
-    );
-}
-
-#[test]
-fn bernini_r2v_curve_identity_reuses_shapes_while_request_seal_binds_pixels() {
-    let first = r2v_conditioning();
-    let mut second = first.clone();
-    let [gen_core::Conditioning::MultiReference { images }] = second.as_mut_slice() else {
-        unreachable!()
-    };
-    images[0].pixels[0] ^= 1;
-
-    let first_receipt = bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &first).unwrap();
-    let second_receipt = bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &second).unwrap();
-    assert_ne!(
-        first_receipt, second_receipt,
-        "the post-admission byte seal changes"
-    );
-
-    let first_overlay = format!("provider_video_mode:r2v+{first_receipt}");
-    let second_overlay = format!("provider_video_mode:r2v+{second_receipt}");
-    let first_curve = video_curve_overlay(Some(&first_overlay)).unwrap();
-    let second_curve = video_curve_overlay(Some(&second_overlay)).unwrap();
-    assert_eq!(
-        first_curve, second_curve,
-        "same ordered native/effective shapes must reuse one fitted curve"
-    );
-    assert!(!first_curve.contains("request-seal"));
-}
-
-#[test]
-fn bernini_mv2v_curve_identity_excludes_only_the_request_seal() {
-    let first = mv2v_conditioning();
-    let mut changed_bytes = first.clone();
-    let [gen_core::Conditioning::VideoClip { frames, .. }, ..] = changed_bytes.as_mut_slice()
-    else {
-        unreachable!()
-    };
-    frames[0].pixels[0] ^= 1;
-    let mut reordered = first.clone();
-    reordered.reverse();
-    let mut different_surface = first.clone();
-    different_surface.push(first[0].clone());
-
-    let receipt = bernini_mv2v_clip_receipt(VideoLane::Mlx, 848, 480, &first).unwrap();
-    let changed_bytes_receipt =
-        bernini_mv2v_clip_receipt(VideoLane::Mlx, 848, 480, &changed_bytes).unwrap();
-    let reordered_receipt =
-        bernini_mv2v_clip_receipt(VideoLane::Mlx, 848, 480, &reordered).unwrap();
-    let different_surface_receipt =
-        bernini_mv2v_clip_receipt(VideoLane::Mlx, 848, 480, &different_surface).unwrap();
-    assert_ne!(
-        receipt, changed_bytes_receipt,
-        "full receipt binds clip bytes"
-    );
-    assert_ne!(
-        receipt, reordered_receipt,
-        "full receipt binds ordered clips"
-    );
-
-    let curve = video_curve_overlay(Some(&format!("provider_video_mode:mv2v+{receipt}"))).unwrap();
-    let changed_bytes_curve = video_curve_overlay(Some(&format!(
-        "provider_video_mode:mv2v+{changed_bytes_receipt}"
-    )))
-    .unwrap();
-    let reordered_curve = video_curve_overlay(Some(&format!(
-        "provider_video_mode:mv2v+{reordered_receipt}"
-    )))
-    .unwrap();
-    let different_surface_curve = video_curve_overlay(Some(&format!(
-        "provider_video_mode:mv2v+{different_surface_receipt}"
-    )))
-    .unwrap();
-    assert_eq!(
-        curve, changed_bytes_curve,
-        "request bytes are not a curve axis"
-    );
-    assert_eq!(
-        curve, reordered_curve,
-        "equal source surfaces reuse one curve"
-    );
-    assert_ne!(
-        curve, different_surface_curve,
-        "source count and source-ID schedule remain curve axes"
-    );
-    assert!(!curve.contains(BERNINI_MV2V_SEAL_DOMAIN));
-}
-
-#[test]
-fn bernini_ads2v_receipt_binds_distinct_clip_roles_images_and_three_to_four_source_boundary() {
-    let clip = |pixel| gen_core::Conditioning::VideoClip {
-        frames: vec![
-            gen_core::Image {
-                width: 848,
-                height: 480,
-                pixels: vec![pixel; 848 * 480 * 3]
-            };
-            45
-        ],
-        frame_idx: 0,
-        strength: 1.0,
-    };
-    let mut first = vec![
-        clip(7),
-        clip(13),
-        gen_core::Conditioning::MultiReference {
-            images: vec![gen_core::Image {
-                width: 640,
-                height: 360,
-                pixels: vec![29; 640 * 360 * 3],
-            }],
-        },
-    ];
-    let receipt = bernini_ads2v_source_receipt(VideoLane::Mlx, 848, 480, &first).unwrap();
-    assert!(receipt.contains("count-3:"));
-    assert!(receipt.contains("source-ids-1,2,3"));
-    assert!(
-        receipt.contains("source-video:")
-            && receipt.contains("reference-video:")
-            && receipt.contains("image-1:")
-    );
-    let curve = video_curve_overlay(Some(&format!("provider_video_mode:ads2v+{receipt}"))).unwrap();
-    assert!(!curve.contains(BERNINI_ADS2V_SEAL_DOMAIN));
-    let mut swapped = first.clone();
-    swapped.swap(0, 1);
-    assert_ne!(
-        receipt,
-        bernini_ads2v_source_receipt(VideoLane::Mlx, 848, 480, &swapped).unwrap()
-    );
-    let gen_core::Conditioning::MultiReference { images } = &mut first[2] else {
-        unreachable!()
-    };
-    images.push(gen_core::Image {
-        width: 360,
-        height: 640,
-        pixels: vec![31; 360 * 640 * 3],
-    });
-    let four = bernini_ads2v_source_receipt(VideoLane::Candle, 848, 480, &first).unwrap();
-    assert!(four.contains("count-4:") && four.contains("source-ids-1,1.666667,2.333333,3"));
-}
-
-#[test]
-fn bernini_full_vae_shape_matches_providers_two_stage_bankers_rounding() {
-    assert_eq!(bernini_full_vae_shape(24, 625), (32, 624));
-}
-
-#[test]
-fn bernini_r2v_exact_surface_reaches_the_shared_selector_with_flattened_count() {
-    let mut contract = fixture_contract(20, 4, &[MemoryStrategy::BoundedDecode]);
-    contract.provider_id = "bernini".to_owned();
-    let receipt =
-        bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &r2v_conditioning()).unwrap();
-    let overlay = format!("provider_video_mode:r2v+{receipt}");
-    let generator = fixture_generator(Some(contract));
-    for cache_state in [MemoryCacheState::Cold, MemoryCacheState::Warm] {
-        let mut request = bernini_inputs(Some(&overlay));
-        request.mode = "reference_to_video";
-        request.reference_count = 2;
-        request.reference_shape = "multi_image";
-        request.runtime.as_mut().unwrap().cache_state = cache_state;
-        assert!(bernini_surface_is_exact(
-            &request,
-            generator.memory_strategy_contract()
-        ));
-
-        let outcome = admit_video_generation_with_curves(&generator, request, None);
-        assert!(
-            outcome.context.is_some(),
-            "shared selector context: {outcome:?}"
-        );
-        let context = outcome.context.unwrap();
-        assert_eq!(context.mode.as_key(), "reference_to_video");
-        assert_eq!(context.geometry.reference_count, 2);
-        assert_eq!(context.overlay.as_deref(), Some(overlay.as_str()));
-        assert_eq!(context.selection.strategy, MemoryStrategy::Resident);
-        assert_eq!(context.cache_state, cache_state);
-    }
-
-    for (count, shape, mode) in [
-        (1, "multi_image", "reference_to_video"),
-        (2, "video", "reference_to_video"),
-        (2, "multi_image", "video_to_video"),
-    ] {
-        let mut crossed = bernini_inputs(Some(&overlay));
-        crossed.mode = mode;
-        crossed.reference_count = count;
-        crossed.reference_shape = shape;
-        assert!(!bernini_surface_is_exact(
-            &crossed,
-            generator.memory_strategy_contract()
-        ));
-    }
-}
-
-#[test]
-fn bernini_rv2v_seals_the_combined_source_tokens_and_distinguishes_clip_plus_image() {
-    let contract = {
-        let mut contract = fixture_contract(20, 4, &[MemoryStrategy::BoundedDecode]);
-        contract.provider_id = "bernini".to_owned();
-        contract
-    };
-    let conditioning = rv2v_conditioning();
-    for (lane, packed_tokens, image_tokens) in [
-        (VideoLane::Mlx, 12_012_u64, 858_u64),
-        (VideoLane::Candle, 12_012_u64, 858_u64),
-    ] {
-        let receipt = bernini_r2v_reference_receipt(lane, 848, 480, &conditioning).unwrap();
-        assert!(receipt.contains(&format!("count-2:packed-source-tokens-{packed_tokens}:")));
-        assert!(receipt.contains("source-preprocess-full-vae624-v1"));
-        assert!(receipt.contains("video-1:frames-45;native-848x480;vae-12x78x44;tokens-10296"));
-        assert!(receipt.contains(&format!(";tokens-{image_tokens}")));
-
-        let overlay = format!("provider_video_mode:rv2v+{receipt}");
-        let exact = || {
-            let mut request = bernini_inputs(Some(&overlay));
-            request.lane = lane;
-            request.mode = "reference_video_to_video";
-            request.reference_count = 3;
-            request.reference_shape = "video+multi_image";
-            request
-        };
-        assert!(bernini_surface_is_exact(&exact(), Some(&contract)));
-
-        let mut crossed = exact();
-        crossed.reference_count = 2;
-        assert!(!bernini_surface_is_exact(&crossed, Some(&contract)));
-        crossed = exact();
-        crossed.width = 1280;
-        crossed.height = 720;
-        assert!(!bernini_surface_is_exact(&crossed, Some(&contract)));
-        crossed = exact();
-        crossed.reference_shape = "multi_image";
-        assert!(!bernini_surface_is_exact(&crossed, Some(&contract)));
-        crossed = exact();
-        crossed.mode = "reference_to_video";
-        assert!(!bernini_surface_is_exact(&crossed, Some(&contract)));
-        crossed = exact();
-        let crossed_overlay = crossed.overlay.unwrap().replace(
-            "source-preprocess-full-vae624-v1",
-            "source-preprocess-renderer-output-v1",
-        );
-        crossed.overlay = Some(&crossed_overlay);
-        assert!(
-            !bernini_surface_is_exact(&crossed, Some(&contract)),
-            "full Bernini must reject renderer preprocessing evidence"
-        );
-    }
-
-    let r2v_receipt =
-        bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &r2v_conditioning()).unwrap();
-    assert!(!r2v_receipt.contains("video-1"));
-    assert!(!r2v_receipt.contains("packed-source-tokens"));
-
-    let receipt = bernini_r2v_reference_receipt(VideoLane::Mlx, 848, 480, &conditioning).unwrap();
-    let overlay = format!("provider_video_mode:rv2v+{receipt}");
-    let mut selector_contract = fixture_contract(20, 4, &[MemoryStrategy::BoundedDecode]);
-    selector_contract.provider_id = "bernini".to_owned();
-    let generator = fixture_generator(Some(selector_contract));
-    for cache_state in [MemoryCacheState::Cold, MemoryCacheState::Warm] {
-        let mut request = bernini_inputs(Some(&overlay));
-        request.mode = "reference_video_to_video";
-        request.reference_count = 3;
-        request.reference_shape = "video+multi_image";
-        request.runtime.as_mut().unwrap().cache_state = cache_state;
-        let outcome = admit_video_generation_with_curves(&generator, request, None);
-        assert!(outcome.refusal.is_none(), "{outcome:?}");
-        let context = outcome.context.expect("exact RV2V selector context");
-        assert_eq!(context.mode.as_key(), "reference_video_to_video");
-        assert_eq!(context.geometry.reference_count, 3);
-        assert_eq!(context.overlay.as_deref(), Some(overlay.as_str()));
-        assert_eq!(context.selection.strategy, MemoryStrategy::Resident);
-        assert_eq!(context.cache_state, cache_state);
-    }
 }
 
 #[test]
@@ -1768,7 +1202,7 @@ fn an_uncalibrated_encode_is_never_classified_as_encoding_nothing() {
     );
     // A calibrated provider's own "nothing" stays nothing, even for a conditioning mode (Wan
     // answers nothing for an unlisted mode with no references) and with a profile on offer.
-    for provider in ["wan2_2_ti2v_5b", "wan2_2_i2v_14b", "bernini"] {
+    for provider in ["wan2_2_ti2v_5b", "wan2_2_i2v_14b", "scail2_14b"] {
         assert_eq!(
             classify_uncalibrated(
                 provider,
@@ -1833,19 +1267,9 @@ fn an_uncalibrated_encode_prices_the_frames_each_engine_encodes() {
         ("wan_vace", "video_bridge", 0, F),
         ("wan_vace", "replace_person", 1, F),
         ("wan2_2_vace_fun_14b", "replace_person", 1, F),
-        // Bernini: reference stills one at a time; every clip-carrying mode encodes F-frame clips,
-        // ads2v's source and reference clips included (shape "ads2v").
-        ("bernini", "reference_to_video", 3, 1),
-        ("bernini_renderer", "reference_to_video", 3, 1),
-        ("bernini", "video_to_video", 1, F),
-        ("bernini", "reference_video_to_video", 2, F),
-        ("bernini", "multi_video_to_video", 3, F),
-        ("bernini", "ads2v", 3, F),
-        ("bernini_renderer", "ads2v", 3, F),
         // SCAIL-2 encodes the driving clip.
         ("scail2_14b", "animate_character", 1, F),
         ("scail2_14b", "replace_person", 1, F),
-        ("svd_xt", "image_to_video", 1, 1),
     ];
     for &(provider, mode, references, frames) in rows {
         assert_eq!(
@@ -1876,8 +1300,10 @@ fn an_unknown_provider_or_mode_prices_the_full_clip() {
         ("minimax_h3", "reference_to_video"),
         ("wan2_2_t2v_14b", "image_to_video"),
         ("ltx_2_3", "future_mode"),
-        ("bernini", "future_mode"),
-        ("svd_xt", "future_mode"),
+        ("scail2_14b", "future_mode"),
+        // SW-7541: a retired provider id is no longer a table row; it prices as the full clip.
+        ("bernini", "reference_to_video"),
+        ("svd_xt", "image_to_video"),
     ] {
         assert_eq!(
             classify_uncalibrated(
@@ -2986,7 +2412,7 @@ fn an_unrouted_family_never_reaches_the_shared_selector() {
     );
     assert_eq!(
         video_admission(
-            "krea_realtime_14b",
+            "future_provider",
             VideoLane::Candle,
             1280,
             704,
@@ -5329,8 +4755,9 @@ fn a_contract_stating_no_architecture_facts_yields_the_default_core_facts() {
 // Measured lower bounds (sc-22738, epic 22723 E4)
 // --------------------------------------------------------------------------------------------
 
-/// The fixture store carrying tonight's Bernini stop, and a contract whose provider it names.
-fn bernini_bound_store(
+/// A fixture store carrying one measured stop (the sc-22738 shape, re-keyed to the retained
+/// SCAIL-2 MLX route by SW-7541), and a contract whose provider it names.
+fn measured_bound_store(
     observed_footprint_bytes: u64,
 ) -> sceneworks_core::memory_anchor::MemoryAnchorStore {
     use sceneworks_core::memory_anchor as anchor;
@@ -5345,11 +4772,11 @@ fn bernini_bound_store(
         llm_vlm_anchors: Vec::new(),
         audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
-            id: "exceeded:bernini:mlx:q8:base:base:fp:exc-0".to_owned(),
-            model_id: "bernini".to_owned(),
-            model_family: "bernini".to_owned(),
-            route: "bernini".to_owned(),
-            provider: "bernini".to_owned(),
+            id: "exceeded:scail2_14b:mlx:q8:base:base:fp:exc-0".to_owned(),
+            model_id: "scail2_14b".to_owned(),
+            model_family: "scail2".to_owned(),
+            route: "scail2_14b".to_owned(),
+            provider: "scail2_14b".to_owned(),
             backend: anchor::AnchorBackend::Mlx,
             tier: "q8".to_owned(),
             transformer_variant: None,
@@ -5370,12 +4797,11 @@ fn bernini_bound_store(
             host_memory_bytes: 137_438_953_472,
             reason: "physical_footprint_at_or_above_94822600832:observed_97147294328".to_owned(),
             source: anchor::AnchorSource {
-                path: "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json"
-                    .to_owned(),
+                path: "docs/calibration/fixture/scail2-mlx-exceeded-evidence.json".to_owned(),
                 sha256: "0".repeat(64),
                 record_id: "exc-0".to_owned(),
                 calibration_fingerprint: "fp".to_owned(),
-                // The currency key the PACKAGED closures declare for `bernini:mlx` — the stamp a
+                // The currency key the PACKAGED closures declare for `scail2_14b:mlx` — the stamp a
                 // fresh capture would carry. Under sc-22738 the runtime never grades it; the
                 // flipped test below proves a digest the ledger does NOT declare refuses the same.
                 loader_closure_digest: anchor::load_anchor_loader_closures(
@@ -5384,41 +4810,42 @@ fn bernini_bound_store(
                 .ok()
                 .and_then(|closures| {
                     closures
-                        .digest_for("bernini", anchor::AnchorBackend::Mlx)
+                        .digest_for("scail2_14b", anchor::AnchorBackend::Mlx)
                         .map(str::to_owned)
                 })
-                .expect("the packaged closures declare bernini:mlx"),
+                .expect("the packaged closures declare scail2_14b:mlx"),
                 currency_attestation: None,
             },
         }],
     }
 }
 
-fn bernini_t2v_inputs<'a>(frames: u32, total_gb: f64) -> VideoAdmissionInputs<'a> {
+fn measured_t2v_inputs<'a>(frames: u32, total_gb: f64) -> VideoAdmissionInputs<'a> {
     let mut request = inputs(frames, budget(total_gb), 16 * GIB);
-    request.model_id = "bernini";
-    request.model_family = "bernini";
-    request.route = "bernini";
+    request.model_id = "scail2_14b";
+    request.model_family = "scail2";
+    request.route = "scail2_14b";
     request.mode = "text_to_video";
     request.reference_count = 0;
     request.reference_shape = "none";
     request.width = 848;
     request.height = 480;
     request.fps = 16;
-    // The Bernini plan states no LTX pipeline axes; a fixture that left the LTX-2.5 defaults in
+    // The SCAIL-2 plan states no LTX pipeline axes; a fixture that left the LTX-2.5 defaults in
     // place would be grading a coordinate the bound was never measured on.
     request.transformer_variant = None;
     request.decoder = None;
     request
 }
 
-fn bernini_contract() -> MemoryProviderContract {
+fn measured_contract() -> MemoryProviderContract {
     let mut contract = fixture_contract(20, 4, &[MemoryStrategy::Resident]);
-    contract.provider_id = "bernini".to_owned();
+    contract.provider_id = "scail2_14b".to_owned();
     contract
 }
 
-/// THE story (sc-22738). `bernini:bf16:mlx` at 848x480x49 was ADMITTED by production — the cell
+/// THE story (sc-22738, originally measured on the since-retired Bernini route). A render at
+/// 848x480x49 was ADMITTED by production — the cell
 /// carries no anchor and no curve, so `packaged_video_evidence_covers_request` answered false and
 /// admission abstained before it ever looked at a budget — and the render then ran 72 minutes and
 /// reached 97,147,294,328 bytes of physical footprint before the capture guard had to kill it.
@@ -5427,14 +4854,14 @@ fn bernini_contract() -> MemoryProviderContract {
 /// a host that cannot carry it, and admitted unchanged on one that can.
 #[test]
 fn a_measured_lower_bound_refuses_the_request_that_took_the_host_down() {
-    let generator = fixture_generator(Some(bernini_contract()));
-    let refusal = with_injected_exceeded_bound_store(bernini_bound_store(97_147_294_328), || {
-        admit_video_generation(&generator, bernini_t2v_inputs(49, 128.0)).refusal
+    let generator = fixture_generator(Some(measured_contract()));
+    let refusal = with_injected_exceeded_bound_store(measured_bound_store(97_147_294_328), || {
+        admit_video_generation(&generator, measured_t2v_inputs(49, 128.0)).refusal
     });
     let refusal = refusal.expect("the 128 GiB host that could not finish this render is refused");
     assert!(refusal.contains("measurement"), "refusal reads: {refusal}");
     assert!(
-        refusal.contains("bernini"),
+        refusal.contains("scail2_14b"),
         "refusal names the route: {refusal}"
     );
     assert!(
@@ -5444,8 +4871,8 @@ fn a_measured_lower_bound_refuses_the_request_that_took_the_host_down() {
 
     // A host FOUR TIMES the size is admitted: the bound refuses a render this class of machine
     // cannot finish, never the request itself.
-    let admitted = with_injected_exceeded_bound_store(bernini_bound_store(97_147_294_328), || {
-        admit_video_generation(&generator, bernini_t2v_inputs(49, 512.0)).refusal
+    let admitted = with_injected_exceeded_bound_store(measured_bound_store(97_147_294_328), || {
+        admit_video_generation(&generator, measured_t2v_inputs(49, 512.0)).refusal
     });
     assert_eq!(
         admitted, None,
@@ -5459,13 +4886,13 @@ fn a_measured_lower_bound_refuses_the_request_that_took_the_host_down() {
 /// assertion ever fails, the refusal above is coming from something other than the bound.
 #[test]
 fn without_the_bound_the_same_request_is_admitted_again() {
-    let generator = fixture_generator(Some(bernini_contract()));
+    let generator = fixture_generator(Some(measured_contract()));
     let empty = sceneworks_core::memory_anchor::MemoryAnchorStore {
         exceeded_bounds: Vec::new(),
-        ..bernini_bound_store(97_147_294_328)
+        ..measured_bound_store(97_147_294_328)
     };
     let outcome = with_injected_exceeded_bound_store(empty, || {
-        admit_video_generation(&generator, bernini_t2v_inputs(49, 128.0))
+        admit_video_generation(&generator, measured_t2v_inputs(49, 128.0))
     });
     assert_eq!(
         outcome,
@@ -5478,19 +4905,19 @@ fn without_the_bound_the_same_request_is_admitted_again() {
 /// was measured on. A shorter clip and a foreign lane both take nothing from it.
 #[test]
 fn a_bound_refuses_only_at_and_above_its_own_measured_coordinate() {
-    let generator = fixture_generator(Some(bernini_contract()));
+    let generator = fixture_generator(Some(measured_contract()));
     assert_eq!(
-        with_injected_exceeded_bound_store(bernini_bound_store(97_147_294_328), || {
-            admit_video_generation(&generator, bernini_t2v_inputs(25, 128.0))
+        with_injected_exceeded_bound_store(measured_bound_store(97_147_294_328), || {
+            admit_video_generation(&generator, measured_t2v_inputs(25, 128.0))
         })
         .refusal,
         None,
         "a 25-frame clip is below the measured point; the inequality says nothing about it",
     );
-    let mut candle = bernini_t2v_inputs(49, 128.0);
+    let mut candle = measured_t2v_inputs(49, 128.0);
     candle.lane = VideoLane::Candle;
     assert_eq!(
-        with_injected_exceeded_bound_store(bernini_bound_store(97_147_294_328), || {
+        with_injected_exceeded_bound_store(measured_bound_store(97_147_294_328), || {
             admit_video_generation(&generator, candle)
         })
         .refusal,
@@ -5510,16 +4937,16 @@ fn a_bound_refuses_only_at_and_above_its_own_measured_coordinate() {
 /// ledger does not declare, so the bound would abstain and the request would be admitted again.
 #[test]
 fn a_stale_bound_still_refuses_a_host_no_larger_than_the_one_that_failed() {
-    let generator = fixture_generator(Some(bernini_contract()));
-    let declared = with_injected_exceeded_bound_store(bernini_bound_store(97_147_294_328), || {
-        admit_video_generation(&generator, bernini_t2v_inputs(49, 128.0)).refusal
+    let generator = fixture_generator(Some(measured_contract()));
+    let declared = with_injected_exceeded_bound_store(measured_bound_store(97_147_294_328), || {
+        admit_video_generation(&generator, measured_t2v_inputs(49, 128.0)).refusal
     })
     .expect("the declared-digest bound refuses this host");
 
-    let mut store = bernini_bound_store(97_147_294_328);
+    let mut store = measured_bound_store(97_147_294_328);
     store.exceeded_bounds[0].source.loader_closure_digest = "d".repeat(64);
     let stale = with_injected_exceeded_bound_store(store, || {
-        admit_video_generation(&generator, bernini_t2v_inputs(49, 128.0)).refusal
+        admit_video_generation(&generator, measured_t2v_inputs(49, 128.0)).refusal
     })
     .expect("a stale bound refuses the same host: currency never widens what the runtime admits");
     assert_eq!(
@@ -5530,11 +4957,11 @@ fn a_stale_bound_still_refuses_a_host_no_larger_than_the_one_that_failed() {
 
     // The same differential the declared-digest test makes: a host four times the size is still
     // admitted, so this is the bound deciding, not the fixture contract.
-    let mut roomy = bernini_bound_store(97_147_294_328);
+    let mut roomy = measured_bound_store(97_147_294_328);
     roomy.exceeded_bounds[0].source.loader_closure_digest = "d".repeat(64);
     assert_eq!(
         with_injected_exceeded_bound_store(roomy, || {
-            admit_video_generation(&generator, bernini_t2v_inputs(49, 512.0))
+            admit_video_generation(&generator, measured_t2v_inputs(49, 512.0))
         })
         .refusal,
         None,
@@ -5700,11 +5127,16 @@ fn the_packaged_mlx_encode_profile_prices_what_each_provider_encodes() {
             ),
             "{strategy:?}"
         );
-        // SVD publishes neither an encode calibration nor a conservative VAE profile on MLX: its
-        // still is refused on every rung, never admitted unpriced.
-        let refused =
-            packaged_video_encode_profile(VideoLane::Mlx, "svd_xt", still, geometry, selection)
-                .expect_err("an unpriceable encode fails closed on every rung");
+        // A provider that publishes neither an encode calibration nor a conservative VAE profile
+        // on MLX has its still refused on every rung, never admitted unpriced.
+        let refused = packaged_video_encode_profile(
+            VideoLane::Mlx,
+            "future_provider",
+            still,
+            geometry,
+            selection,
+        )
+        .expect_err("an unpriceable encode fails closed on every rung");
         assert!(
             refused.contains("encodes conditioning"),
             "{strategy:?} {refused}"
@@ -5715,9 +5147,9 @@ fn the_packaged_mlx_encode_profile_prices_what_each_provider_encodes() {
 /// sc-20688, through the production resolver on CUDA, where no provider calibrates its encoder:
 /// every `(provider, mode)` is priced at the conservative single-pass profile for its largest
 /// encode pass -- one frame for an LTX still, the full clip for Wan I2V-14B's `[image, zeros…]`
-/// clip, Wan-VACE's control clip, Bernini ads2v's source/reference clips -- on a bounded-decode
-/// candidate exactly as on a resident one. SVD publishes no conservative profile, so its encode
-/// is refused rather than admitted unpriced.
+/// clip, Wan-VACE's control clip -- on a bounded-decode candidate exactly as on a resident one. A
+/// provider that publishes no conservative profile has its encode refused rather than admitted
+/// unpriced.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn the_packaged_cuda_encode_profile_prices_each_engines_encode_on_every_rung() {
@@ -5740,7 +5172,6 @@ fn the_packaged_cuda_encode_profile_prices_each_engines_encode_on_every_rung() {
             ("wan2_2_i2v_14b", "image_to_video", 1, 97),
             ("wan_vace", "extend_clip", 0, 97),
             ("wan_vace", "video_bridge", 0, 97),
-            ("bernini", "ads2v", 3, 97),
         ] {
             assert_eq!(
                 packaged_video_encode_profile(
@@ -5758,7 +5189,7 @@ fn the_packaged_cuda_encode_profile_prices_each_engines_encode_on_every_rung() {
         }
         let refused = packaged_video_encode_profile(
             VideoLane::Candle,
-            "svd_xt",
+            "future_provider",
             encode_request("image_to_video", 1),
             geometry,
             selection,
@@ -6074,6 +5505,7 @@ fn native_quant_request<'a>(conditioning: &'a [gen_core::Conditioning]) -> Nativ
         shape: gen_core_h3::veda::workspace::Request {
             refmods: None,
             checkpoint: None,
+            nag_negative_prompt: None,
             veda: None,
             // The real selector must replace this placeholder with each admitted geometry.
             width: 32,
@@ -7513,6 +6945,38 @@ fn mma4_d4_post_load_admits_optimized_composition_at_minimum_plus_one_and_keeps_
     );
 }
 
+/// SW-7523: packaged video anchors are NAG-off measurements, so the resolved minimum the ladder
+/// grades charges the provider-priced NAG workspace exactly once when NAG is active, and nothing
+/// when it is not.
+#[test]
+fn video_minimum_charges_the_active_nag_workspace_once() {
+    let mut req = inputs(177, None, 18 * GIB);
+    req.model_id = "ltx_2_5";
+    req.route = "ltx_2_5";
+    req.tier = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    req.mode = "image_to_video";
+    req.reference_count = 1;
+    req.reference_shape = "image";
+    let nag_off = resolve_video_request_minimum(&req)
+        .expect("LTX I2V resolves a minimum")
+        .minimum_bytes;
+    let nag_bytes = 3 * GIB + 12_345;
+    req.nag_workspace_bytes = nag_bytes;
+    let nag_on = resolve_video_request_minimum(&req)
+        .expect("LTX I2V resolves a minimum with NAG")
+        .minimum_bytes;
+    assert_eq!(nag_on, nag_off + nag_bytes);
+    req.nag_workspace_bytes = 0;
+    assert_eq!(
+        resolve_video_request_minimum(&req).unwrap().minimum_bytes,
+        nag_off
+    );
+}
+
 #[tokio::test]
 async fn mma4_ac2_wan_and_ltx_fail_open_below_minimum_record_memory_context_and_stamp_strategy() {
     use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
@@ -7743,7 +7207,7 @@ async fn mma4_ac2_wan_and_ltx_fail_open_below_minimum_record_memory_context_and_
 }
 
 #[test]
-fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_at_minus_one() {
+fn mma4_e10_mochi_and_candle_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_at_minus_one() {
     use sceneworks_core::admission::{
         BudgetDomain, ComputedMinimum, EvidenceBasis, MinimumJobKind, MinimumReserveRule,
     };
@@ -7803,16 +7267,16 @@ fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_
     );
 
     // Candle D4 boundary helper: anchor-backed minimum supersedes at minimum + 1 and delegates at
-    // minimum - 1; a pre-campaign `Floor` (SVD 18 GiB) never suppresses over-envelope checks.
+    // minimum - 1; a pre-campaign `Floor` never suppresses over-envelope checks.
     let candle_min = ComputedMinimum {
         job_kind: MinimumJobKind::Video,
-        model_id: "svd".to_owned(),
+        model_id: "wan_2_2".to_owned(),
         tier: "fp16".to_owned(),
         backend: "candle".to_owned(),
         domain: BudgetDomain::DeviceVram,
         minimum_bytes: 16 * GIB,
         basis: EvidenceBasis::Measured,
-        source_anchor_id: Some("svd:candle:fp16:fixture".to_owned()),
+        source_anchor_id: Some("wan_2_2:candle:fp16:fixture".to_owned()),
         reserve_rule: MinimumReserveRule::BackendDefault,
         exact_replay_pinned: false,
         unpriced_overlay: false,
@@ -7837,17 +7301,17 @@ fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_
             }),
         )
     );
-    let mut svd_floor = candle_min.clone();
-    svd_floor.basis = EvidenceBasis::Floor;
+    let mut candle_floor = candle_min.clone();
+    candle_floor.basis = EvidenceBasis::Floor;
     assert!(
         !crate::admission::video::video_minimum_covers_candle_budget(
-            Some(&svd_floor),
+            Some(&candle_floor),
             Some(crate::fit_gate::VramBudget {
                 free_gb: 30.0,
                 total_gb: 32.0,
             }),
         ),
-        "SVD pre-campaign Floor must never suppress over-envelope 32 GiB card validation"
+        "a pre-campaign Floor must never suppress over-envelope 32 GiB card validation"
     );
 
     // Exact-replay-pinned requests must never trigger D4 refusal suppression in either pre-load

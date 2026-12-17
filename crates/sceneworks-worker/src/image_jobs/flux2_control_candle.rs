@@ -461,6 +461,7 @@ impl AdmittedCandleStrictControl for Flux2StrictControl {
         on_progress: &mut dyn FnMut(Progress),
     ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
         let req = Flux2ControlRequest {
+            nag: None,
             prompt: self.prompt.clone(),
             width: self.width,
             height: self.height,

@@ -133,6 +133,32 @@ describe("BatchOperationsPanel (sc-6112)", () => {
     expect(document.body.textContent).toContain("Cannot restore: over the 8192px-per-side limit");
   });
 
+  it("exposes creativity control for Kandinsky ImageSR 2.0 and forwards it on Run (SW-7281)", async () => {
+    const onRun = vi.fn();
+    await mount({
+      onRun,
+      upscaleEngines: [
+        ...upscaleEngines,
+        { key: "kandinsky-imagesr", label: "Kandinsky ImageSR 2.0", factors: [2, 4], creativity: true },
+      ],
+    });
+    const engineSelect = document.body.querySelector(".batch-ops-params select");
+    await act(async () => {
+      engineSelect.value = "kandinsky-imagesr";
+      engineSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const slider = document.body.querySelector('input[aria-label="Kandinsky ImageSR creativity"]');
+    expect(slider).toBeTruthy();
+    expect(slider.value).toBe("4");
+    await act(async () => setValue(slider, "7"));
+    await act(async () => runButton().click());
+    expect(onRun).toHaveBeenCalledWith("upscale", expect.objectContaining({
+      engine: "kandinsky-imagesr",
+      factor: 4,
+      creativity: 7,
+    }));
+  });
+
   it("requires a prompt for the edit op, then passes the prompt + model", async () => {
     const onRun = vi.fn();
     await mount({ onRun });

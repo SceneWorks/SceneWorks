@@ -703,6 +703,8 @@ pub(crate) fn encode_workspace_bytes(
         reference_image_resize_mode: Some(gen_core::ReferenceImageResizeMode::Max),
         refmods: None,
         checkpoint: None,
+        // Encode pricing reads only the reference geometry; NAG caption rows never apply here.
+        nag_negative_prompt: None,
     };
     gen_core_h3::h3_conditioning_memory::workspace(&shape, facts)
         .map(|workspace| workspace.conditioning_bytes)
@@ -740,6 +742,8 @@ pub(crate) fn clip_workspace_bytes(
         reference_image_resize_mode: None,
         refmods: None,
         checkpoint: None,
+        // Encode pricing reads only the clip geometry; NAG caption rows never apply here.
+        nag_negative_prompt: None,
     };
     let canvas = gen_core_h3::h3_conditioning_memory::workspace(&shape, facts)
         .map(|workspace| workspace.conditioning_bytes)

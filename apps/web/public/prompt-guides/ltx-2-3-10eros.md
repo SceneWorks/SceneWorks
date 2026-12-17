@@ -29,6 +29,19 @@ Aim for 4 to 8 present-tense sentences. Spell out every beat of motion you want 
 
 Avoid overloaded scenes, many simultaneous actions, conflicting lighting, and relying on readable text or logos. Keep physics simple.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as
+`flicker, warped hands, subtitles`.
+
+- The checkpoint already runs CFG off, so NAG is the way to push something away.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Sources
 
 - [LTX official prompting guide](https://docs.ltx.video/api-documentation/guides/prompting-guide)

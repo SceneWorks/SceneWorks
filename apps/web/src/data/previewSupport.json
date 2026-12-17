@@ -20,10 +20,6 @@
       "candle": true,
       "mlx": true
     },
-    "bernini_image": {
-      "candle": false,
-      "mlx": false
-    },
     "chatterbox_tts": {
       "candle": false
     },

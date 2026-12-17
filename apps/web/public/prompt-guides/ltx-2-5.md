@@ -24,6 +24,23 @@ Treat the input image as the exact first frame. Begin by faithfully describing i
 
 Use **Conv VAE** for the fast default decode. Choose **DiffVAE** when detail in faces, textures, or on-screen elements matters more than render time. The optional duration head chooses a length from the prompt only when no manual duration is sent; set a range when you want it to choose within a bounded clip length. Temporal upsampling is off by default and increases frame count after generation.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as
+`flicker, warped hands, subtitles`.
+
+- NAG runs on the **distilled** transformer (the default), which already runs CFG off, so NAG takes
+  the place of a negative prompt. While NAG is on, the ordinary Negative prompt is hidden and not
+  sent.
+- The **dev** transformer keeps its fixed CFG + STG guider, which cannot be turned off, so a NAG
+  request on dev is refused. Switch back to the distilled transformer to use NAG.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Sources
 
 - [Lightricks LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5)

@@ -116,13 +116,13 @@ weights are downloaded on first use. The catalog includes these models and utili
 - **Image** — Z-Image / Z-Image-Edit, Qwen-Image (+ Edit), FLUX.1 [schnell/dev],
   FLUX.2 [klein 9B / dev], Krea 2 (Raw/Turbo), Ideogram 4, SenseNova-U1, Anima 2B, Chroma1, Kolors,
   Stable Diffusion 3.5 (Large/Medium), SANA / SANA-Sprint, SDXL / RealVisXL /
-  Illustrious-XL, Bernini, plus identity models InstantID and PuLID-FLUX.
+  Illustrious-XL, plus identity models InstantID and PuLID-FLUX.
 - **Video** — LTX-2.3 (and 10Eros), Wan 2.2 (TI2V-5B, T2V/I2V-14B, VACE-Fun
-  A14B), Stable Video Diffusion, Bernini, SCAIL-2.
+  A14B), SCAIL-2, MiniMax-H3.
 - **Audio** — Kokoro 82M and MOSS-TTS-Realtime speech, MOSS-TTSD v0.5
   multi-speaker dialogue, ACE-Step v1.5 XL Turbo music, MOSS SoundEffect v2 SFX,
   and Chatterbox / OpenVoice V2 for cloned voices.
-- **Utility** — Real-ESRGAN and AuraSR v2 upscalers, JoyCaption and Qwen3-VL
+- **Utility** — Real-ESRGAN and SeedVR2 upscalers, JoyCaption and Qwen3-VL
   vision captioners, an Anubis-8B prompt refiner, an SDXL tile ControlNet for
   detail enhance, CLIP and CLAP embedders, MMAudio video-to-audio, Whisper
   transcription, and PiD pixel decoders for high-resolution output.

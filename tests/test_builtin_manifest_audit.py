@@ -200,8 +200,17 @@ def _load_builtin_models_manifest() -> dict:
     return manifest
 
 
-def test_builtin_catalog_excludes_retired_image_models():
+RETIRED_VIDEO_MODES = {
+    "video_to_video",
+    "reference_video_to_video",
+    "multi_video_to_video",
+    "ads2v",
+}
+
+
+def test_builtin_catalog_excludes_retired_models():
     retired_ids = {
+        # SW-F384 (image)
         "boogu_image",
         "boogu_image_turbo",
         "boogu_image_edit",
@@ -214,10 +223,28 @@ def test_builtin_catalog_excludes_retired_image_models():
         "mage_flow_edit",
         "mage_flow_edit_turbo",
         "taef2",
+        # SW-F407 (video, image and utility)
+        "bernini",
+        "bernini_image",
+        "krea_realtime_14b",
+        "svd",
+        "aura_sr_v2",
     }
-    model_ids = {model["id"] for model in _load_builtin_models_manifest()["models"]}
+    retired_families = {"bernini", "krea-realtime", "svd", "aura-sr"}
+    models = _load_builtin_models_manifest()["models"]
+    model_ids = {model["id"] for model in models}
     assert not (reintroduced := model_ids & retired_ids), sorted(reintroduced)
-    assert "krea_2_turbo" in model_ids
+    for model in models:
+        identities = {model.get(key) for key in ("family", "adapter")}
+        assert not (identities & retired_families), (model["id"], identities & retired_families)
+        assert not (set(model.get("loraCompatibility", {}).get("families", [])) & retired_families), model["id"]
+        offered = set(model.get("capabilities", [])) | set(model.get("ui", {}).get("recommendedFor", []))
+        assert not (offered & RETIRED_VIDEO_MODES), (model["id"], sorted(offered & RETIRED_VIDEO_MODES))
+    # Retained families stay offered: representative image and video models remain.
+    for retained in ("krea_2_turbo", "z_image_turbo", "wan_2_2", "ltx_2_3", "minimax_h3_ref"):
+        assert retained in model_ids, retained
+    reference = next(model for model in models if model["id"] == "minimax_h3_ref")
+    assert "reference_to_video" in reference["capabilities"]
 
 
 def test_v2_product_manifest_keeps_memory_evidence_out_of_authored_rows() -> None:
@@ -1440,7 +1467,7 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
 
     raw = MANIFEST_PATH.read_text(encoding="utf-8")
     scail_section = raw.split('"id": "scail2_14b"', 1)[1].split(
-        "// Krea Realtime 14B", 1
+        "// MiniMax-H3 / Hailuo 3.0", 1
     )[0]
     for exact_evidence in [
         "3174984b20334bb029170e367be234de0b3f8753",

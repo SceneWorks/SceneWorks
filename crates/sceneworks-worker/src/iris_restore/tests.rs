@@ -195,7 +195,7 @@ fn the_transform_request_carries_only_the_iris_controls() {
 // ---------------------------------------------------------------------------------------------
 
 /// A JPEG carrying an EXIF `Orientation = 6` (Rotate90) APP1 segment.
-fn rotated_jpeg(width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn rotated_jpeg(width: u32, height: u32) -> Vec<u8> {
     let mut plain = Vec::new();
     image::RgbImage::from_fn(width, height, |x, _| image::Rgb([(x % 255) as u8, 40, 90]))
         .write_to(

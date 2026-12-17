@@ -59,6 +59,7 @@ import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
 import {
   DEFAULT_CAPABILITIES,
+  VIDEO_MODES,
   activeGatingBackend,
   wanLightningAvailable,
 } from "../modelEligibility.js";
@@ -91,6 +92,8 @@ import { pickClosestResolution } from "../resolutionMatch.js";
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
+import { nagCapabilityForModel, nagDefaults, nagGuidanceOff, resolveNag } from "../nagControls.js";
+import { declaresNagVariantField, nagVariantBlock, nagVariantSelection, nagVariantUnavailableReason } from "../nagVariants.js";
 import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 
@@ -180,6 +183,9 @@ export function VideoStudio() {
   // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
   // Off by default; never auto-enabled.
   const [stepCache, setStepCache] = useState(stepCacheDefaults);
+  // SW-7523: Normalized Attention Guidance, offered from the selected model's declared capability
+  // (`model.nag`). The draft persists with the workspace snapshot like the Image Studio's.
+  const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
   // Memoize the per-type catalog splits (sc-8939): both feed a dozen pickers/trays and
   // re-filtering the full catalog on every render (including unrelated state churn) is
   // needless. Recompute only when the catalog changes; stable identities also keep the
@@ -194,7 +200,10 @@ export function VideoStudio() {
   const audioAssets = useMemo(() => assets.filter((asset) => asset.type === "audio"), [assets]);
   // Open on Text→Video for parity with Image Studio's Text→Image default and the
   // launch-request fallback below (sc-5716); the prior image_to_video default was the odd one out.
-  const [mode, setMode] = useState(saved.mode ?? "text_to_video");
+  // A persisted mode the studio no longer offers (the video-edit modes retired with Bernini and
+  // Krea Realtime, SW-7541) is session state, not a recipe: it folds to Text → Video. A replayed
+  // recipe's retired mode is kept and named instead (useVideoRecipeReplay).
+  const [mode, setMode] = useState(VIDEO_MODES.includes(saved.mode) ? saved.mode : "text_to_video");
   const [prompt, setPrompt] = useState(saved.prompt ?? "Camera slowly pushes in while the scene comes alive");
   // Style Catalog selection (sc-13136): an entry id from styles.json (a group id or a sub-style id)
   // or null for "None"/pass-through. The id is opaque here; styleTextForId resolves it to the
@@ -204,9 +213,9 @@ export function VideoStudio() {
 
   // MLX generation tier (sc-12165).
   // The explicit pick is persisted per (video, model), outside the workspace settings snapshot.
-  // The model a replayed recipe asked for, when it isn't installed (sc-12324). Its settings still
-  // restore; the mode-snap effect moves the picker to a model that serves the mode. Named rather
-  // than silent so the swap doesn't read as the recipe's own choice.
+  // The model a replayed recipe asked for, when it isn't available here (sc-12324; retired models,
+  // SW-7541). Its settings still restore and the picker keeps the recorded id as an unavailable
+  // choice; Generate stays blocked until the user explicitly picks a supported model.
   const [recipeModelNotice, setRecipeModelNotice] = useState("");
   // A recorded native tier is an exact replay request, not a preference. Keep it separate from the
   // picker state so an unavailable/disallowed replay can block instead of being clamped to whatever
@@ -248,6 +257,7 @@ export function VideoStudio() {
     defaultVideoModelId,
     model,
     setModel,
+    preservedRecipeModel,
     expectedImportedModelRef,
     setExpectedImportedModelRef,
     replayReferenceResize,
@@ -266,6 +276,7 @@ export function VideoStudio() {
   } = useVideoModelSelection({
     videoModels,
   saved,
+  recipeModelNotice,
   setRecipeModelNotice,
   setRecipeTierRequest,
   macCapabilities,
@@ -330,7 +341,7 @@ export function VideoStudio() {
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
     if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
-  // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
+  // The builder opens only for models that take a prompt, so a promptless model never offers
   // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
   // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
   const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
@@ -416,14 +427,11 @@ export function VideoStudio() {
       : (selectedAsset?.type === "video" ? selectedAsset.id : ""),
   );
   const [bridgeRightClipAssetId, setBridgeRightClipAssetId] = useState(saved.bridgeRightClipAssetId ?? "");
-  // Subject reference images for Bernini's reference-driven video modes
-  // (reference_to_video / reference_video_to_video / ads2v, sc-4703 / sc-5425). 1–N images.
+  // Subject reference images for the reference-driven video mode (reference_to_video, sc-4703)
+  // and SCAIL-2 character animation. 1–N images.
   const [referenceAssetIds, setReferenceAssetIds] = useState(saved.referenceAssetIds ?? []);
-  // Multiple source clips for Bernini's multi-source-video edit (multi_video_to_video, sc-5425).
+  // Reference clips for a reference→video model that declares a reference-clip cap (sc-17160).
   const [sourceClipAssetIds, setSourceClipAssetIds] = useState(saved.sourceClipAssetIds ?? []);
-  // Reference video for Bernini's ads2v mode (sc-5425): a second source clip distinct from the
-  // edited source clip (sourceClipAssetId).
-  const [referenceClipAssetId, setReferenceClipAssetId] = useState(saved.referenceClipAssetId ?? "");
   // Reference AUDIO clips for a multi-modal reference mode (sc-17160). Held and replayed here so a
   // re-run rebuilds the same conditioning; the picker that populates it is sc-17161's.
   const [referenceAudioAssetIds, setReferenceAudioAssetIds] = useState(
@@ -478,31 +486,9 @@ export function VideoStudio() {
   const showLightning = wanLightningAvailable(selectedModel);
   const lightningActive = showLightning && lightning;
   // Clip-conditioning strength (`advanced.videoConditioningStrength`). The LTX/Wan IC-LoRA clip
-  // modes always honor it, so those two modes show it for whichever model serves them. The
-  // `video_to_video` tab is different: the key is honored there ONLY by Krea Realtime, whose v2v
-  // drives a strength-controlled autoregressive init (`FewStepSchedule::for_strength`, wired in
-  // `video_jobs/krea_realtime.rs::krea_realtime_conditioning`). Bernini — the other v2v model —
-  // never reads the key, so gating on the ADAPTER keeps the control off a model that would
-  // silently ignore it, the same shape as the `adapter === "ltx_video"` guidance knobs below.
-  //
-  // Krea's image_to_video deliberately gets NO strength control: an i2v reference still only warms
-  // the AR KV cache and the engine reads the image alone, never `strength` — a documented no-op
-  // (sc-8440 / sc-8443), pinned worker-side by `krea_realtime_conditioning` emitting
-  // `strength: None`. Showing it there would be a knob that does nothing.
+  // modes always honor it, so those two modes show it for whichever model serves them.
   const showClipStrength =
-    (["extend_clip", "video_bridge"].includes(mode) && !isMinimaxH3CatalogModel(model)) ||
-    (mode === "video_to_video" && selectedModel?.adapter === "krea_realtime");
-  // `quality` (fast/balanced/best) is read by exactly ONE adapter: `svd_steps` (video_jobs/svd.rs)
-  // maps it to 15/25/30 inference steps. Every other video engine — LTX, Wan, Bernini, Krea
-  // Realtime — never reads the key, so this gates on the ADAPTER for the same reason
-  // `showClipStrength` does: a knob that does nothing on the selected model shouldn't be shown
-  // (sc-15398). The field itself stays in the payload, the snapshot, and preset defaults —
-  // recipe replay round-trips it — so this hides the control, it does not drop the value.
-  //
-  // Note the manifest `steps[quality]` override `svd_steps` documents is dead: every `steps` in
-  // builtin.models.jsonc is a scalar, so the builtin ladder always wins. And an explicit
-  // `advanced.steps` beats quality outright, which is why the control says so.
-  const showQualitySegment = selectedModel?.adapter === "svd_video";
+    ["extend_clip", "video_bridge"].includes(mode) && !isMinimaxH3CatalogModel(model);
   // Which generation axes the selected engine actually has, declared in the manifest `video`
   // sub-block (sc-8445) — the video-lane mirror of how Audio Studio reads `audio.supportsGuidance`
   // / `audio.supportsNegativePrompt`. Neither an id check nor an engine link: the catalog says it.
@@ -510,9 +496,7 @@ export function VideoStudio() {
   // ⚠️ ABSENT MEANS TRUE, the opposite polarity to the audio block. Every other video model takes
   // both a CFG scale and a negative prompt and declares nothing, so `!== false` is what keeps them
   // byte-identical to their pre-sc-8445 behaviour; only an engine that genuinely lacks the axis
-  // declares it false. Krea Realtime is the one that does: it is CFG-free (Self-Forcing baked
-  // guidance out), so `generate_krea_realtime` runs a single batch-1 forward, sets
-  // `negative_prompt: None`, and never forwards a guidance scale.
+  // declares it false.
   //
   // HIDDEN, not disabled: the lightning precedent below disables Steps/Guidance because that
   // inertness is TRANSIENT (turn Lightning off and the control works again). A missing axis is
@@ -525,10 +509,50 @@ export function VideoStudio() {
     ? rawSchedulerShift ?? selectedModel?.defaults?.schedulerShift ?? "" : "";
   const isLtx25 = isLtx25VideoModel(selectedModel);
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
+  // SW-7523: NAG runs with classifier-free guidance off, from the model's declared capability. A
+  // blank Guidance takes the route default, except under Lightning, whose 4-step recipe runs CFG off.
+  // The capability is the selected mode's (`model.nagModes[mode]`), the one the server validates
+  // against; a mode the model does not declare NAG on offers no control. On a model that declares NAG
+  // per checkpoint variant (`model.nagVariants`), it is the selected variant's: the checkpoint-variant
+  // options this request sends select it (`nagVariantSelection` reads the field the model declares
+  // from `outgoingCheckpointVariants`, the same object the submission spreads into `advanced`), and a
+  // variant declaring no NAG shows the control disabled with that reason. The variant picker's value
+  // is sent on an LTX-2.5 entry (whose picker it is) and on any entry that declares it as its NAG
+  // variant axis, so a declared axis is never dropped from the request the offer was judged on.
+  const outgoingCheckpointVariants = isLtx25 || declaresNagVariantField(selectedModel, "transformerVariant")
+    ? { transformerVariant }
+    : {};
+  const nagSelectedVariants = nagVariantSelection(selectedModel, outgoingCheckpointVariants);
+  const nagCapability = nagCapabilityForModel(selectedModel, mode, nagSelectedVariants);
+  const nagBlockedVariant = nagVariantBlock(selectedModel, nagSelectedVariants);
+  const nagCfgOff = nagGuidanceOff(nagCapability, supportsGuidance ? guidanceOverride : "",
+    lightningActive ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance);
+  // The server judges a blank Guidance by the mode's declared default, which knows nothing of the
+  // Lightning recipe, so an active NAG request whose CFG-off regime comes from that recipe sends the
+  // CFG-off value explicitly (the Lightning sampler honors an explicit guidance).
+  const nagGuidanceScale =
+    supportsGuidance &&
+    nagCapability &&
+    (guidanceOverride === "" || guidanceOverride == null) &&
+    nagCapability.defaultGuidance !== nagCapability.cfgOffGuidance
+      ? nagCapability.cfgOffGuidance
+      : null;
+  const { block: outgoingNag, preset: presetNag, error: nagBlockMessage } = resolveNag({
+    options: nag,
+    capability: nagCapability,
+    supported: true,
+    blockedVariant: nagBlockedVariant,
+    cfgOff: nagCfgOff,
+    pagActive: false,
+  });
+  // While NAG is on with CFG off, the ordinary CFG negative prompt is inert, so it is neither shown
+  // nor sent (the server refuses both together); its draft returns with CFG or with NAG off.
+  const nagEngaged = Boolean(outgoingNag || (nagBlockMessage && nagCfgOff));
   const supportsNegativePrompt =
-    isLtx25
+    !nagEngaged &&
+    (isLtx25
       ? ltx25Dev
-      : selectedModel?.video?.supportsNegativePrompt !== false;
+      : selectedModel?.video?.supportsNegativePrompt !== false);
   // `limits.steps` — the exact set of step counts the model can render (sc-19502). Distilled models
   // bake their sigma waypoints into training: LTX-2.3 runs 8 and nothing else, and BOTH backends now
   // refuse anything off the menu, so an unpinned Steps box here would let the user type a number the
@@ -579,13 +603,19 @@ export function VideoStudio() {
     "extend_clip",
     "video_bridge",
     "replace_person",
-    "video_to_video",
     "reference_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
     "animate_character",
   ].includes(mode);
+  // A replayed recipe keeps its recorded identity until the user explicitly replaces it (SW-7541):
+  // a mode the studio no longer offers (the video-edit modes retired with Bernini and Krea
+  // Realtime) and a model that is not available here both block Generate with their own reason,
+  // never a silent switch to Text → Video or to another model.
+  const unsupportedModeMessage = VIDEO_MODES.includes(mode)
+    ? null
+    : `This clip was made in a mode SceneWorks no longer supports (${mode}). Choose a mode to re-run it.`;
+  const unavailableModelMessage = preservedRecipeModel
+    ? `${model} is no longer available. Choose a supported model to re-run this clip.`
+    : null;
   const {
     availablePresets,
     selectedPreset,
@@ -621,6 +651,8 @@ export function VideoStudio() {
     model,
     setModel,
     fallbackModelId: defaultVideoModelId,
+    // A replayed recipe's unavailable model keeps its identity until the user picks (SW-7541).
+    preserveMissingModel: preservedRecipeModel,
     characters,
     characterId,
     setCharacterId,
@@ -705,7 +737,6 @@ export function VideoStudio() {
   assetCatalogComplete,
   setLastFrameAssetId,
   setBridgeRightClipAssetId,
-  setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
@@ -758,6 +789,7 @@ export function VideoStudio() {
   setFlashAttn,
   setLossyAttention,
   setStepCache,
+  setNag,
   setTextEncoderModel,
   model,
   setLightning,
@@ -776,7 +808,6 @@ export function VideoStudio() {
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
-  setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
   setCharacterLookId,
@@ -792,7 +823,8 @@ export function VideoStudio() {
   modelsForMode,
   model,
   setModel,
-  videoModels
+  videoModels,
+  preservedRecipeModel
   });
 
   const {
@@ -837,6 +869,11 @@ export function VideoStudio() {
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
+  setNag,
+  nag,
+  presetNag,
+  nagError: nagBlockMessage,
+  nagGuidanceScale: outgoingNag ? nagGuidanceScale : null,
   prompt,
   negativePrompt,
   resolution,
@@ -891,7 +928,6 @@ export function VideoStudio() {
   h3AnchorFrames,
   h3TrimOverlap,
   sourceClipAssetIds,
-  referenceClipAssetId,
   characterId,
   characterLookId,
   personTrackId,
@@ -920,15 +956,9 @@ export function VideoStudio() {
     ["extend_clip", "Extend"],
     ["video_bridge", "Bridge"],
     ["replace_person", "Replace person"],
-    // Bernini planner editing / reference-driven video modes (sc-4703) + multi-source
-    // modes (sc-5425). Enabled only on models whose capabilities include them (today:
-    // Bernini); disabled elsewhere, the same per-model gating as Replace person / the
-    // LTX clip modes.
-    ["video_to_video", "Video → Video"],
+    // Reference-driven video (sc-4703): enabled only on models whose capabilities include it
+    // (today: the MiniMax-H3 reference entry), the same per-model gating as Replace person.
     ["reference_to_video", "Reference → Video"],
-    ["reference_video_to_video", "Reference + Video"],
-    ["multi_video_to_video", "Multi-Clip → Video"],
-    ["ads2v", "Clip + Ref Video"],
     // SCAIL-2 character animation (epic 5439 / sc-5449): a reference character image + a driving
     // video → the character animated with the driving motion. Enabled only on the model whose
     // capabilities include it (today: scail2_14b); the same per-model gating as the others.
@@ -982,7 +1012,7 @@ export function VideoStudio() {
   // only mode serving multi-modal references when MiniMax-H3 Ref2VA arrived; the audio picker keys
   // on the declared cap alone (default 0) because no other model takes audio references, and the
   // clip picker keys on the cap being DECLARED, not merely non-zero — the blanket default is 8, so
-  // a value check would offer reference clips on Bernini's r2v, whose engine encodes images only.
+  // a value check would offer reference clips on a model whose engine encodes images only.
   // SW-6060: on the MiniMax-H3 reference entry the native references also ride on a clip
   // continuation, and Reference to Video takes optional first/last keyframes beside them (or no
   // reference at all — a text render on the reference checkpoint).
@@ -998,14 +1028,11 @@ export function VideoStudio() {
   // same single-expression rule `videoStudioValidation.js` exists to keep.
   const outgoingReferenceAssetIds = [
     "reference_to_video",
-    "reference_video_to_video",
-    "ads2v",
     "animate_character",
   ].includes(mode) || takesReferences
     ? referenceAssetIds
     : [];
-  const outgoingSourceClipAssetIds =
-    mode === "multi_video_to_video" || showReferenceClips ? sourceClipAssetIds : [];
+  const outgoingSourceClipAssetIds = showReferenceClips ? sourceClipAssetIds : [];
   // The audio references the selected MODEL will carry, gated on its declared
   // `limits.maxReferenceAudioAssets` (default 0) rather than a hardcoded mode list — which modes
   // take audio references is a model fact, which is why the payload slot was never mode-gated.
@@ -1129,8 +1156,6 @@ export function VideoStudio() {
     (mode === "extend_clip" && sourceClipAssetId) ||
     (mode === "video_bridge" && sourceClipAssetId && bridgeRightClipAssetId) ||
     (mode === "replace_person" && sourceClipAssetId && personTrackId && characterId) ||
-    // Bernini editing / reference-driven modes (sc-4703).
-    (mode === "video_to_video" && sourceClipAssetId) ||
     // `reference_to_video` needs at least one VISUAL reference — an image or a video clip. Audio
     // references ride along and can never be the only one.
     //
@@ -1141,9 +1166,6 @@ export function VideoStudio() {
     // unconditioned — and the worker refuses it too (sc-19508). Enabling Generate for a shape three
     // layers down rejects is exactly the "the product offers it and then says no" gap this closes;
     // `validate_video_job` now 400s the same shape with the same rule.
-    //
-    // Bernini is unaffected: it declares no clip or audio caps, so `outgoingSourceClipAssetIds` is
-    // empty there and this stays "needs an image".
     // A saved RefMod (SW-6056) is a stored VISUAL reference, so it conditions the render on its own.
     (mode === "reference_to_video" &&
       (referenceAssetIds.length > 0 ||
@@ -1155,11 +1177,6 @@ export function VideoStudio() {
     // SW-6060: the MiniMax-H3 reference entry renders text-only (and zero-strength RefMod)
     // requests on its own checkpoint; the composition rule above refuses an audio-only set.
     (mode === "reference_to_video" && h3ReferenceEntry) ||
-    (mode === "reference_video_to_video" && sourceClipAssetId && referenceAssetIds.length > 0) ||
-    // Bernini multi-source modes (sc-5425): mv2v needs >=2 clips; ads2v needs a source
-    // clip, a reference video, and >=1 reference image.
-    (mode === "multi_video_to_video" && sourceClipAssetIds.length >= 2) ||
-    (mode === "ads2v" && sourceClipAssetId && referenceClipAssetId && referenceAssetIds.length > 0) ||
     // SCAIL-2 character animation (sc-5449): a driving video + a reference character image.
     // Once the paired multi-reference descriptor is live, its source-position table admits 1–6
     // ordered character images. Keep all seven in state to show a rejection; never truncate one.
@@ -1171,7 +1188,7 @@ export function VideoStudio() {
   // Don't let Replace Person queue a job the readiness endpoint says no live
   // worker can run — that would sit unclaimable instead of honoring the gate.
   const replaceReady = mode !== "replace_person" || personReadiness?.replace?.ready !== false;
-  // Image-conditioned models (e.g. Stable Video Diffusion) take no text prompt;
+  // Image-conditioned models (a manifest `promptless` flag) take no text prompt;
   // they animate the source image, so don't gate submission on prompt text.
   const promptless = Boolean(selectedModel?.promptless);
   const [width, height] = resolution.split("x").map((value) => Number(value));
@@ -1255,12 +1272,15 @@ export function VideoStudio() {
       styleActive: styleApplied,
       composedPrompt: composedStylePrompt ?? "",
       implementedMode,
+      unsupportedModeMessage,
+      unavailableModelMessage,
       hasInputs,
       replaceReady,
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
+      nagBlockMessage,
       refModBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
@@ -1274,12 +1294,15 @@ export function VideoStudio() {
       styleApplied,
       composedStylePrompt,
       implementedMode,
+      unsupportedModeMessage,
+      unavailableModelMessage,
       hasInputs,
       replaceReady,
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
+      nagBlockMessage,
       refModBlockMessage,
       selectedModel,
       presetValidationResult,
@@ -1310,6 +1333,8 @@ export function VideoStudio() {
     flashAttn,
     lossyAttention: outgoingLossyAttention,
     stepCache: outgoingStepCache,
+    nag: outgoingNag,
+    nagGuidanceScale: outgoingNag ? nagGuidanceScale : null,
   executionTierBlockMessage,
   setSubmitting,
   stackActive,
@@ -1349,7 +1374,6 @@ export function VideoStudio() {
   h3Keyframes,
   h3Continuing,
   h3ContinuationAdvanced,
-  referenceClipAssetId,
   personTrackId,
   replacementMode,
   selectedLoras,
@@ -1366,7 +1390,7 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  transformerVariant,
+  checkpointVariants: outgoingCheckpointVariants,
   vaeDecoder,
   autoDuration,
   autoDurationMinSeconds,
@@ -1503,10 +1527,12 @@ export function VideoStudio() {
     samplingOverrides.length ? samplingOverrides.join(" · ") : "Model defaults",
     showLightning ? (lightning ? "Lightning on" : "Lightning off") : null,
     showTurbo && activeTurboVariant ? "Turbo" : null,
+    outgoingNag ? "NAG" : null,
   ].filter(Boolean).join(" · ");
   const samplingChanged =
     samplingOverrides.length > 0 ||
     schedulerShiftExplicit ||
+    nag.enabled ||
     (supportsNegativePrompt && Boolean(negativePrompt?.trim()));
 
   const panelValidationIssues = portableRefusal
@@ -1607,8 +1633,6 @@ export function VideoStudio() {
             bridgeRightClipAssetId={bridgeRightClipAssetId}
             setSourceClipAssetIds={setSourceClipAssetIds}
             sourceClipAssetIds={sourceClipAssetIds}
-            setReferenceClipAssetId={setReferenceClipAssetId}
-            referenceClipAssetId={referenceClipAssetId}
             setReferenceAssetIds={setReferenceAssetIds}
             referenceAssetIds={referenceAssetIds}
             showReferenceClips={showReferenceClips}
@@ -1851,9 +1875,6 @@ export function VideoStudio() {
                     videoConditioningStrength={videoConditioningStrength}
                     setBridgeRightVideoConditioningStrength={setBridgeRightVideoConditioningStrength}
                     bridgeRightVideoConditioningStrength={bridgeRightVideoConditioningStrength}
-                    showQualitySegment={showQualitySegment}
-                    quality={quality}
-                    setQuality={setQuality}
                     seed={seed}
                     setSeed={setSeed}
                     sampler={sampler}
@@ -1881,6 +1902,11 @@ export function VideoStudio() {
                     stepCache={stepCache}
                     setStepCache={setStepCache}
                     stepCacheError={stepCacheBlockMessage}
+                    showNag={Boolean(nagCapability || nagBlockedVariant) || nag.enabled}
+                    nag={nag}
+                    setNag={setNag}
+                    nagCapability={nagCapability}
+                    nagUnavailableReason={nagVariantUnavailableReason(nagBlockedVariant)}
                     validationSummary={panelValidationSummary}
                   />
                 ),

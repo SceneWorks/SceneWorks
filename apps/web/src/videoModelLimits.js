@@ -38,9 +38,9 @@ function declaredCap(limits, key) {
  * The per-model reference-media caps, plus whether the model DECLARED a source-clip cap.
  *
  * `clipsDeclared` is not the same question as `clips > 0`: every model resolves to a non-zero
- * clip cap through the blanket default, so `clips > 0` would offer a reference-clip picker on
- * Bernini's reference→video — a mode whose engine encodes reference IMAGES and would silently
- * ignore the clips. Only a model that says it takes reference clips gets the picker.
+ * clip cap through the blanket default, so `clips > 0` would offer a reference-clip picker on a
+ * reference→video engine that encodes reference IMAGES only and would silently ignore the
+ * clips. Only a model that says it takes reference clips gets the picker.
  */
 export function referenceCaps(model) {
   const limits = model?.limits;

@@ -17,7 +17,7 @@ import { guidanceDefaultFromModel } from "../../samplerOptions.js";
 import { activeLayerOf, identityTransform } from "../../imageLayers.js";
 import { CurveEditor } from "../../components/CurveEditor.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../../components/StudioUpdateNotice.jsx";
-import { upscaleEngineIsRestoration, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../../imageJobs.js";
+import { upscaleEngineIsRestoration, upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../../imageJobs.js";
 import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
 import { COLOR_ADJUSTMENTS } from "./colorGradeMath.js";
 import { BOX_PALETTE, MAX_BOX_PALETTE, addPaletteColor, boxMetadataGaps, removePaletteColor } from "./boxGeometry.js";
@@ -277,6 +277,8 @@ function EditorUpscalePanel({
   irisRestore,
   upscaleSoftness,
   setUpscaleSoftness,
+  upscaleCreativity = 4,
+  setUpscaleCreativity,
   irisPlanStatus,
   runUpscale,
   setTool
@@ -355,6 +357,25 @@ function EditorUpscalePanel({
                     value={upscaleSoftness}
                   />
                   <p className="ie-note">Higher restores more texture from a degraded source; 0 stays faithful to the original.</p>
+                </div>
+              ) : null}
+              {upscaleEngineHasCreativity(upscaleEngine) ? (
+                <div className="ie-field">
+                  <div className="ie-field-top">
+                    <span className="ie-field-label">Creativity</span>
+                    <span className="ie-field-val">{upscaleCreativity}</span>
+                  </div>
+                  <input
+                    aria-label="Kandinsky ImageSR creativity"
+                    className="ie-range"
+                    max={8}
+                    min={0}
+                    onChange={(event) => setUpscaleCreativity?.(Number(event.target.value))}
+                    step={1}
+                    type="range"
+                    value={upscaleCreativity}
+                  />
+                  <p className="ie-note">0 stays faithful; 4 is balanced; 8 adds the most detail.</p>
                 </div>
               ) : null}
               <div className="ie-readout">

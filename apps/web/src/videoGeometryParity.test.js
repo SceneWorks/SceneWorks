@@ -124,10 +124,10 @@ describe("video geometry ↔ manifest parity (sc-12294)", () => {
     //
     //   1. The stride was hardcoded to 32. That is only the DEFAULT (`DEFAULT_DIMENSION_MULTIPLE`);
     //      the real floor is per-model, and sc-12294 itself established the floor "is not one number".
-    //      Hardcoding 32 gets ÷16 models BACKWARDS — it would fail `bernini`'s correct native 848x480
-    //      (`848 % 32 == 16`, and bernini declares 16 + carries a cap) the moment the mirror carried it,
+    //      Hardcoding 32 gets ÷16 models BACKWARDS — it would have failed the (since retired) `bernini`'s
+    //      correct native 848x480 (`848 % 32 == 16`; it declared 16 + carried a cap) had the mirror carried it,
     //      flagging a truthful row as broken. `mochi_1` advertises the same 848x480 bucket.
-    //   2. It `continue`d past every UNCAPPED model, so ltx_2_3 / ltx_2_3_eros / svd / mochi_1 got no
+    //   2. It `continue`d past every UNCAPPED model, so ltx_2_3 / ltx_2_3_eros / mochi_1 got no
     //      stride check at all — the cap was doing double duty as the trigger for an orthogonal
     //      assertion. Verified before the fix: putting `1280x720` back on ltx_2_3 (stride 64, uncapped)
     //      in BOTH the manifest and the mirror still passed this suite, even though that is precisely
@@ -157,7 +157,7 @@ describe("video geometry ↔ manifest parity (sc-12294)", () => {
 
   it("every manifest video model present in fallbackModels mirrors its geometry", () => {
     // Reverse guard: a manifest video model the mirror DOES carry must not diverge. Models absent from
-    // the seed list (bernini/scail2_14b load from the live catalog) are intentionally skipped.
+    // the seed list (scail2_14b loads from the live catalog) are intentionally skipped.
     // `mochi_1` JOINED the seed list in sc-11994, so it is now covered by this guard rather than skipped.
     for (const manifest of manifestModels.filter((model) => model.type === "video")) {
       const fallback = fallbackVideo.find((model) => model.id === manifest.id);

@@ -161,8 +161,6 @@ fn helper_key(name: &str) -> Option<usize> {
         | "advanced_float"
         | "advanced_opt_f32"
         | "advanced_opt_u32"
-        | "svd_f32"
-        | "svd_i32"
         | "resolve_advanced_or_manifest_u32"
         | "resolve_advanced_or_manifest_f32"
         | "resolve_advanced_or_manifest_u32_with"
@@ -873,7 +871,6 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                     if it.path.segments.iter().any(|part| part.ident == "advanced"));
                 let request_helper = called.starts_with("resolve_advanced_or_manifest")
                     || called.starts_with("checkpoint_plan_")
-                    || called.starts_with("svd_")
                     || called.starts_with("advanced_opt_")
                     || matches!(
                         called.as_str(),
@@ -1588,14 +1585,8 @@ fn production_execution_has_no_raw_advanced_reads() {
                     "crates/sceneworks-worker/src/sensenova_jobs.rs",
                     "write_interleaved_document"
                 ) | (
-                    "crates/sceneworks-worker/src/video_jobs/bernini.rs",
-                    "bernini_raw_settings"
-                ) | (
                     "crates/sceneworks-worker/src/video_jobs/candle.rs",
                     "candle_video_raw_settings"
-                ) | (
-                    "crates/sceneworks-worker/src/video_jobs/krea_realtime.rs",
-                    "krea_realtime_raw_settings"
                 ) | (
                     "crates/sceneworks-worker/src/video_jobs/ltx.rs",
                     "ltx_raw_settings"
@@ -1608,9 +1599,6 @@ fn production_execution_has_no_raw_advanced_reads() {
                 ) | (
                     "crates/sceneworks-worker/src/video_jobs/scail2.rs",
                     "scail2_raw_settings"
-                ) | (
-                    "crates/sceneworks-worker/src/video_jobs/svd.rs",
-                    "svd_raw_settings"
                 ) | (
                     "crates/sceneworks-worker/src/video_jobs/vace.rs",
                     "wan_vace_extend_raw_settings"
@@ -2022,7 +2010,18 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "write_interleaved_document",
             "PREFIX_KV_CACHE_RESULT_KEY",
         ),
-        // Strip client-supplied step-cache receipt keys before attaching the fresh video worker receipt.
+        // Strip client-supplied NAG and step-cache receipt keys before attaching the fresh video
+        // worker receipts (SW-7523: video NAG receipts mirror the image ones above).
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "NAG_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "NAG_REPORT_SNAKE_KEY",
+        ),
         (
             "crates/sceneworks-worker/src/video_jobs/mod.rs",
             "video_workflow_metadata",

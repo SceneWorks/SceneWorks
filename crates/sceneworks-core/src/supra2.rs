@@ -136,7 +136,14 @@ mod tests {
     fn nag_refuses_active_requests_and_preserves_the_baseline_for_disabled_guidance() {
         let input = |nag: Value| json!({"prompt": "a fox", "advanced": {"nag": nag}});
         let baseline = validate(json!({"prompt": "a fox"})).unwrap().unwrap();
-        for inactive in [Value::Null, json!({"phi": 0}), json!({"alpha": 0})] {
+        // The shared policy (SW-7522) checks only finiteness on an inactive config: `phi` 0 is the
+        // exact bypass even beside an out-of-range `tau`.
+        for inactive in [
+            Value::Null,
+            json!({"phi": 0}),
+            json!({"alpha": 0}),
+            json!({"phi": 0, "tau": -1}),
+        ] {
             assert_eq!(validate(input(inactive)).unwrap().unwrap(), baseline);
         }
         let refusal = validate(input(json!({"negativePrompt": "glasses"}))).unwrap_err();
@@ -144,7 +151,25 @@ mod tests {
             refusal.contains("advanced.nag ") && refusal.contains("unsupported"),
             "{refusal}"
         );
-        assert!(validate(input(json!({"phi": 0, "tau": -1}))).is_err());
+        assert!(validate(input(json!({"phi": 1, "tau": -1}))).is_err());
+        assert!(validate(input(json!({"phi": 0, "tau": "x"}))).is_err());
+    }
+
+    /// SW-7523: the shipped entry declares the Supra2 provider's NAG capability, so an active
+    /// config is admitted at its CFG-off guidance (1) and refused under the CFG default (3).
+    #[test]
+    fn nag_is_admitted_from_the_declared_capability() {
+        let entry = crate::registry::builtin_model_spec("supra2_img")
+            .expect("shipped supra2_img")
+            .project(None);
+        let entry = entry.as_object().expect("projected entry");
+        let request = |advanced: Value| {
+            object(json!({"model": "supra2_img", "prompt": "a fox", "advanced": advanced}))
+        };
+        let nag = json!({"negativePrompt": "glasses"});
+        assert!(validate_request(&request(json!({"nag": nag, "guidanceScale": 1})), entry).is_ok());
+        let refusal = validate_request(&request(json!({"nag": nag})), entry).unwrap_err();
+        assert!(refusal.contains("CFG off"), "{refusal}");
     }
 
     /// CFG <= 1 evaluates no unconditional context; CFG > 1 uses the bundle's stored conditioning

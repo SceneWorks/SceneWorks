@@ -14,6 +14,21 @@ import { isFlux3ImageModel } from "./modelEligibility.js";
 // call, submitting-state). Behavior is preserved exactly: every conditional, guard, and
 // omit-when-default rule (which keeps existing recipes byte-identical) is unchanged.
 //
+// The strict-control carriers exactly as `buildImageJobAdvanced` emits them (epic 8236): the pose
+// set, the non-pose control type, the use-as-is control map and the trained overlay. Image Studio's
+// NAG gate (SW-7523, `nagBlockingConditioning`) reads this same object, so the gate and the request
+// agree on what is strict control. `controlScale` rides beside these but is not one of them.
+export function imageStrictControlAdvanced({
+  posePayload, controlActive, activeControlMode, controlPassthroughId, controlOverlayId,
+}) {
+  return {
+    ...(posePayload?.length ? { poses: posePayload } : {}),
+    ...(controlActive && activeControlMode !== "pose" ? { controlMode: activeControlMode } : {}),
+    ...(controlPassthroughId ? { controlImage: controlPassthroughId } : {}),
+    ...(controlActive && controlOverlayId ? { controlWeights: { overlayId: controlOverlayId } } : {}),
+  };
+}
+
 // The worker clones `advanced` verbatim into the asset's rawAdapterSettings, so omitting a
 // key when it equals the engine default is load-bearing — it keeps saved recipes stable
 // across releases. Do not "simplify" a spread into an always-present key.
@@ -110,12 +125,9 @@ export function buildImageJobAdvanced(state) {
     // Pose library.
     posePayload,
     faceRestore,
-    // Strict-control conditioning (epic 8236).
+    // Strict-control conditioning (epic 8236); its carriers come from `imageStrictControlAdvanced`.
     controlActive,
-    activeControlMode,
-    controlPassthroughId,
     effectiveControlScale,
-    controlOverlayId,
     // Style Catalog recipe round-trip (sc-13132). Both are undefined unless a style is applied.
     styleId,
     styleUserPrompt,
@@ -140,6 +152,7 @@ export function buildImageJobAdvanced(state) {
   const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
   const flowTurbo = dmd && mossFlowSampling(state.mossImage);
   const effectiveSteps = dmd ? state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8) : stepsOverride;
+  const strictControl = imageStrictControlAdvanced(state);
   return {
     ...(appearance ? { appearance, appearancePrompt: appearanceUserPrompt ?? "", appearanceNegativePrompt: appearanceUserNegative ?? "", ...(appearanceUserPromptBatch?.length ? { appearancePromptBatch: appearanceUserPromptBatch } : {}) } : {}),
     ...(!flowTurbo && pag ? { pag } : {}),
@@ -348,22 +361,20 @@ export function buildImageJobAdvanced(state) {
       : {}),
     // Pose library (InstantID) — one image per selected pose; faceRestore toggles
     // the full-body face-restoration pass.
-    ...(posePayload.length ? { poses: posePayload, faceRestore } : {}),
+    ...("poses" in strictControl ? { poses: strictControl.poses, faceRestore } : {}),
     // Strict-control conditioning (epic 8236, sc-8245). The control type the worker's shared
     // strict-control driver reads (strict_control.rs `requested_control_kind`). Pose is the
     // engine default (omitted → byte-preserved), so only non-pose modes ride the payload. The
     // control-lock strength (`advanced.controlScale`) is sent whenever the panel is active.
-    ...(controlActive && activeControlMode !== "pose" ? { controlMode: activeControlMode } : {}),
+    ...("controlMode" in strictControl ? { controlMode: strictControl.controlMode } : {}),
     // Use-as-is passthrough: a pre-made canny/depth map fed verbatim
     // (strict_control.rs `resolve_user_control_map`). Derive mode uses request.sourceAssetId.
-    ...(controlPassthroughId ? { controlImage: controlPassthroughId } : {}),
+    ...("controlImage" in strictControl ? { controlImage: strictControl.controlImage } : {}),
     ...(controlActive ? { controlScale: effectiveControlScale } : {}),
     // Trained ControlNet overlay selection (sc-10165 B4): the picked overlay id (pose backbones that
     // apply a registered overlay, e.g. Krea 2 Turbo). The API resolves it to the overlay's weights path
     // (`resolve_control_overlay_selection`); the worker strict-control lane loads that.
-    ...(controlActive && controlOverlayId
-      ? { controlWeights: { overlayId: controlOverlayId } }
-      : {}),
+    ...("controlWeights" in strictControl ? { controlWeights: strictControl.controlWeights } : {}),
     // Style Catalog recipe round-trip (sc-13132): when a catalog style is applied client-side, the
     // outgoing top-level `prompt` is the COMPOSED string (styleComposer wraps it into a `Style:` /
     // `Subject:` template — see imageJobRequest.js). Recording only the composed prompt would lose

@@ -1,11 +1,5 @@
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::resolve_weights_dir;
-#[cfg(target_os = "macos")]
-use super::bernini::bernini_image_available;
-#[cfg(not(target_os = "macos"))]
-use super::bernini::bernini_image_candle_available;
-#[cfg(not(target_os = "macos"))]
-use super::bernini::CANDLE_BERNINI_IMAGE_ADAPTER;
 #[cfg(all(test, native_lane))]
 use super::checkpoint_plan::prepare_checkpoint_plan_sources;
 use super::checkpoint_plan::PreparedCheckpointPlanSources;
@@ -362,7 +356,6 @@ pub(crate) enum ImageRoute {
     PulidFlux,
     SdxlAdvanced,
     SensenovaEdit,
-    Bernini,
     /// A strict-pose job on a WIRED MLX pose family (one with a `…_control_available` lane, i.e. a
     /// MLX wired pose id) whose control base/overlay is NOT installed — its
     /// `…_control_available` gate failed, so it reached the fall-through. Reject loudly instead of
@@ -607,12 +600,6 @@ fn resolve_image_route_with_imported_availability(
         Some(ImageRoute::SdxlAdvanced)
     } else if sensenova_edit_available(request, settings) {
         Some(ImageRoute::SensenovaEdit)
-    } else if bernini_image_available(request, settings) {
-        // Bernini still-image companion (sc-5424): t2i / i2i on the `bernini_image` id. Must win
-        // over the generic `mlx_available` arm below — `bernini_image` is in MODEL_TABLE (so
-        // `mlx_available` would match it), but the generic `generate_stream` leaves `frames`/
-        // `video_mode` unset, which the engine treats as a multi-frame video request.
-        Some(ImageRoute::Bernini)
     } else if request.mode != "edit_image"
         && execution.map_or_else(
             || !pose_entries(request).is_empty(),
@@ -620,8 +607,8 @@ fn resolve_image_route_with_imported_availability(
         )
         && (wired_pose_family(&request.model, "mlx") || mlx_available(request, settings))
     {
-        // A strict-pose job that fell past every `…_control_available` lane above (and the edit / identity /
-        // bernini lanes) must be REJECTED, not silently rendered as plain txt2img with the poses dropped —
+        // A strict-pose job that fell past every `…_control_available` lane above (and the edit / identity
+        // lanes) must be REJECTED, not silently rendered as plain txt2img with the poses dropped —
         // the MLX twin of the candle fall-through reject (base.rs, sc-11171/F-008 + sc-5968). Two sub-cases,
         // distinguished by whether the family has a wired MLX pose lane at all:
         //  - WIRED MLX pose family (derived wired MLX pose family): its control lane exists but the base/overlay
@@ -845,13 +832,12 @@ impl ImageRoute {
                 EditGrouping::Poses(_) | EditGrouping::Plain => request.count,
             },
             // PuLID-FLUX is one identity image per seed (no angle/pose grouping) — like the base
-            // MLX + SDXL-advanced + Bernini paths, the effective count is the requested count. Krea
+            // MLX + SDXL-advanced paths, the effective count is the requested count. Krea
             // edit (epic 10871) is likewise plain per-image: `count` edits of the one source. The
             // pose reject arms (`PoseControlBaseMissing` / `PoseReject`) error before generation, so
             // their count is inert.
             ImageRoute::PulidFlux
             | ImageRoute::SdxlAdvanced
-            | ImageRoute::Bernini
             | ImageRoute::KreaEdit
             // Turbo-on-Raw is plain per-image (like Krea edit + the base MLX path): `count` renders of
             // the base prompt, each its own seed. No angle/pose grouping.
@@ -973,12 +959,6 @@ impl ImageRoute {
             ImageRoute::KreaMultiPhase => (
                 ImageRouteClass::TextToImage,
                 Some("krea_2_raw".to_owned()),
-                None,
-                true,
-            ),
-            ImageRoute::Bernini => (
-                ImageRouteClass::TextToImage,
-                Some("bernini".to_owned()),
                 None,
                 true,
             ),
@@ -1175,12 +1155,6 @@ pub(crate) enum CandleImageRoute {
     /// `generate_candle_flux2_comfyui_stream` (epic 10451 Phase 2e, sc-10680). Not an `is_candle_engine`
     /// id — routed off the forwarded row.
     Flux2Comfyui,
-    /// Bernini still-image companion (`bernini_image`, engine id `bernini`, `frames:1`) → the dedicated
-    /// `generate_candle_bernini_image_stream` (sc-10996, epic 6562). NOT an `is_candle_engine` txt2img id
-    /// (the engine is `Modality::Video`, reached with `frames:1`), so — like the MLX `ImageRoute::Bernini`
-    /// arm — it is routed on the model id BEFORE the generic txt2img arm; both t2i and i2i (`edit_image`)
-    /// route here.
-    Bernini,
     /// A plain candle txt2img engine id → `generate_candle_stream`.
     CandleTxt2Img,
 }
@@ -1206,7 +1180,6 @@ impl CandleImageRoute {
             | CandleImageRoute::Flux2Edit
             | CandleImageRoute::ZimageComfyui
             | CandleImageRoute::Flux2Comfyui
-            | CandleImageRoute::Bernini
             | CandleImageRoute::QwenEdit
             | CandleImageRoute::QwenImageComfyui
             | CandleImageRoute::ZimageEdit
@@ -1232,6 +1205,50 @@ impl CandleImageRoute {
             }
             _ => false,
         }
+    }
+
+    /// True for routes whose lane resolves `advanced.nag` against the selected provider's DECLARED
+    /// [`gen_core::NagCapability`] and forwards the resolved config to that provider (SW-7523).
+    ///
+    /// This names lanes, never models: each route listed here builds its `GenerationRequest` through
+    /// a lane that calls `ImageRequest::resolved_nag_with_capability` with the loaded descriptor's
+    /// `capabilities.nag`, so a model whose provider declares no capability is refused there with
+    /// the shared policy's typed reason. Every generic registry stream (`generate_candle_stream`) is
+    /// included, so a newly declared capability needs no worker change. The bespoke edit and
+    /// reference lanes (Qwen edit, SDXL edit, FLUX.2 edit, the SDXL/Kolors/FLUX IP-Adapter lanes,
+    /// PuLID and the MOSS stream) and the imported single-file SDXL lane
+    /// resolve the config against the model's declared capability themselves, set it on their
+    /// provider request, and charge its workspace once in their own admission. Lanes whose typed
+    /// request does not carry the resolved config (strict control, InstantID, ComfyUI) are
+    /// excluded, and an active request is refused before any load rather than silently dropping
+    /// NAG; the catalog offers no NAG on them either (strict-control carriers, or no projected
+    /// capability for a ComfyUI tree source), which the image-route coverage tests pin.
+    pub(crate) fn forwards_nag(self) -> bool {
+        matches!(
+            self,
+            CandleImageRoute::CandleTxt2Img
+                | CandleImageRoute::QwenImage21Edit
+                | CandleImageRoute::Ideogram46Reference
+                | CandleImageRoute::MinimaxH3ImageEdit
+                | CandleImageRoute::Flux3Reference
+                | CandleImageRoute::SenseNovaEdit
+                | CandleImageRoute::KolorsEdit
+                | CandleImageRoute::MossImageEdit
+                | CandleImageRoute::QwenEdit
+                | CandleImageRoute::SdxlEdit
+                | CandleImageRoute::Flux2Edit
+                | CandleImageRoute::SdxlIpAdapter
+                | CandleImageRoute::KolorsIpAdapter
+                | CandleImageRoute::FluxIpAdapter
+                | CandleImageRoute::Pulid
+                | CandleImageRoute::ZimageEdit
+                | CandleImageRoute::CheckpointPlan
+                | CandleImageRoute::KreaImported
+                | CandleImageRoute::KreaEdit
+                | CandleImageRoute::KreaMultiPhase
+                | CandleImageRoute::KreaTurboOnRaw
+                | CandleImageRoute::SdxlImported
+        )
     }
 
     /// The real image total this candle route produces, baked into the plan's `expectedCount` so the
@@ -1267,7 +1284,7 @@ impl CandleImageRoute {
             CandleImageRoute::CandleTxt2Img
             | CandleImageRoute::MossImageEdit
             | CandleImageRoute::CheckpointPlan => request.image_count(),
-            // Every other lane (plain txt2img, the edit/reference/identity/comfyui/bernini lanes, and the
+            // Every other lane (plain txt2img, the edit/reference/identity/comfyui lanes, and the
             // pose-reject arms — which error before generation) produces the requested count.
             _ => request.count,
         }
@@ -1340,7 +1357,6 @@ impl CandleImageRoute {
             CandleImageRoute::ZimageComfyui => zimage_comfyui_candle::ZIMAGE_COMFYUI_CANDLE_ENGINE,
             CandleImageRoute::QwenImageComfyui => qwen_comfyui_candle::QWEN_COMFYUI_CANDLE_ENGINE,
             CandleImageRoute::Flux2Comfyui => flux2_comfyui_candle::FLUX2_COMFYUI_CANDLE_ENGINE,
-            CandleImageRoute::Bernini => CANDLE_BERNINI_IMAGE_ADAPTER,
             CandleImageRoute::MossImageEdit
             | CandleImageRoute::QwenImage21Edit
             | CandleImageRoute::Ideogram46Reference
@@ -1412,12 +1428,6 @@ impl CandleImageRoute {
             CandleImageRoute::KreaMultiPhase => (
                 ImageRouteClass::TextToImage,
                 Some("krea_2_raw".to_owned()),
-                None,
-                true,
-            ),
-            CandleImageRoute::Bernini => (
-                ImageRouteClass::TextToImage,
-                Some("bernini".to_owned()),
                 None,
                 true,
             ),
@@ -1795,15 +1805,6 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // In-place ComfyUI FLUX.2-dev base (sc-10680): sibling of the Qwen-Image comfyui lane — an
         // `external_base_*` id routed off the forwarded row (family=="flux2", usable).
         Some(CandleImageRoute::Flux2Comfyui)
-    } else if bernini_image_candle_available(request) {
-        // Bernini still-image companion (sc-10996, epic 6562): t2i / i2i on the `bernini_image` id,
-        // routed to the same `engine_id:"bernini"` planner+renderer with `frames:1`. Must win over the
-        // generic `is_candle_engine` txt2img arm below — `bernini_image` is NOT an `is_candle_engine` id
-        // (its engine is `Modality::Video`, reached with `frames:1`), so it would otherwise fall through
-        // to `None` and stub. Routed on the model id alone (like the sdxl txt2img arm) — a missing
-        // `SceneWorks/bernini` snapshot fails loud at load, never silently stubs (the MLX
-        // `ImageRoute::Bernini` weight-gates instead only because it must fall through to `mlx_available`).
-        Some(CandleImageRoute::Bernini)
     } else if is_candle_engine(&request.model)
         && request.mode != "edit_image"
         && execution.map_or_else(
@@ -2008,14 +2009,11 @@ pub(super) struct PreparedFileDispatch<'a, Sources> {
 
 /// Whether `model` is served by the Candle backend's generic built-in image lane.
 ///
-/// The scheduler's generated catalog is the source of truth. `bernini_image` is the sole built-in
-/// exception: the scheduler routes it to Candle, but [`prepare_candle_image_route`] sends it through
-/// the dedicated still-image Bernini lane before reaching this gate. Dynamic `external_base_*` ids
-/// are likewise claimed by manifest-driven bespoke routes and never appear in the built-in catalog.
+/// The scheduler's generated catalog is the source of truth. Dynamic `external_base_*` ids
+/// are claimed by manifest-driven bespoke routes and never appear in the built-in catalog.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn is_candle_engine(model: &str) -> bool {
-    model != "bernini_image"
-        && sceneworks_core::jobs_store::candle_routed_image_models().contains(&model)
+    sceneworks_core::jobs_store::candle_routed_image_models().contains(&model)
 }
 
 /// The per-asset `adapter` id recorded for a candle image engine (`candle_<family>`), the candle
@@ -2072,9 +2070,6 @@ pub(super) fn candle_adapter_label(model: &str) -> &'static str {
         "anima_base" | "anima_aesthetic" | "anima_turbo" => "candle_anima",
         // Iris-3B (sc-25680): the off-Mac sibling of the `mlx_iris` label.
         "iris_3b" => "candle_iris",
-        // Bernini's production stream stamps this via its own route; the request-only fallback
-        // (`adapter_id`) reaches it through here.
-        "bernini_image" => CANDLE_BERNINI_IMAGE_ADAPTER,
         // sdxl / realvisxl share the candle "sdxl" engine.
         _ => CANDLE_ADAPTER,
     }

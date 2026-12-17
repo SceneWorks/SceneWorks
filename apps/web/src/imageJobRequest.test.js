@@ -241,6 +241,40 @@ describe("buildImageJobRequest", () => {
       }),
     );
     expect(esrgan.upscale).toEqual({ enabled: true, factor: 4, engine: "real-esrgan" });
+
+    const kandinsky = buildImageJobRequest(
+      img2imgPidState({
+        img2imgReferenceAssetId: "",
+        usePid: false,
+        upscaleEnabled: true,
+        upscaleEngine: "kandinsky-imagesr",
+        upscaleFactor: 4,
+        upscaleSoftness: 0.7,
+        upscaleCreativity: 6,
+      }),
+    );
+    expect(kandinsky.upscale).toEqual({ enabled: true, factor: 4, engine: "kandinsky-imagesr", creativity: 6 });
+
+    const kandinskyRawT = buildImageJobRequest(
+      img2imgPidState({
+        img2imgReferenceAssetId: "",
+        usePid: false,
+        upscaleEnabled: true,
+        upscaleEngine: "kandinsky-imagesr",
+        upscaleFactor: 2,
+        upscaleCreativity: 8,
+        upscaleKandinsky: { oneStepT: 0.21, overlap: 0.25, tileBatchSize: 2, tileSize: 1024 },
+      }),
+    );
+    expect(kandinskyRawT.upscale).toEqual({
+      enabled: true,
+      factor: 2,
+      engine: "kandinsky-imagesr",
+      oneStepT: 0.21,
+      overlap: 0.25,
+      tileBatchSize: 2,
+      tileSize: 1024,
+    });
   });
 
   it("routes the img2img reference to the top-level referenceAssetId on an img2img model", () => {

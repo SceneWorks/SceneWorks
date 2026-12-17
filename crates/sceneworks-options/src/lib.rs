@@ -377,6 +377,7 @@ pub mod ids;
 pub mod image_limits;
 pub mod image_restoration;
 pub mod image_sampling_controls;
+pub mod kandinsky_imagesr;
 pub mod limits;
 pub mod payload_util;
 pub mod ref_mods;

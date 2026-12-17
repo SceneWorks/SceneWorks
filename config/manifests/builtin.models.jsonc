@@ -415,7 +415,7 @@
     {
       "id": "z_image_turbo",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Z-Image Turbo keeps CFG off by default; both native lanes allow experimental CFG and negatives.
+      // `video` sub-block added by sc-8445. Z-Image Turbo keeps CFG off by default; both native lanes allow experimental CFG and negatives.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -734,7 +734,7 @@
     {
       "id": "z_image_edit",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. The edit variant runs on the `z_image_turbo` ENGINE (engines.rs MODEL_TABLE), so it
+      // `video` sub-block added by sc-8445. The edit variant runs on the `z_image_turbo` ENGINE (engines.rs MODEL_TABLE), so it
       // inherits the distilled turbo capability surface verbatim.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -2309,7 +2309,7 @@
     {
       "id": "sensenova_u1_8b",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. SenseNova U1 takes a guidance scale but no negative prompt (`sensenova.rs` never
+      // `video` sub-block added by sc-8445. SenseNova U1 takes a guidance scale but no negative prompt (`sensenova.rs` never
       // reads one); the descriptor is supports_guidance=true / supports_negative_prompt=false.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -2502,7 +2502,7 @@
       // yet (pending on-device A/B vs V1). Full capability surface, identical to V1.
       "id": "sensenova_u1_8b_infographic_v2",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Same `sensenova_u1_8b` engine, same capability surface.
+      // `video` sub-block added by sc-8445. Same `sensenova_u1_8b` engine, same capability surface.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -2655,7 +2655,7 @@
       // recipes/replays that pin V2 keep their output.
       "id": "sensenova_u1_8b_infographic_v3",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Same `sensenova_u1_8b` engine, same capability surface.
+      // `video` sub-block added by sc-8445. Same `sensenova_u1_8b` engine, same capability surface.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -2799,7 +2799,7 @@
     {
       "id": "sensenova_u1_8b_fast",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. The `sensenova_u1_8b_fast` engine advertises the same guidance-yes / negative-no surface.
+      // `video` sub-block added by sc-8445. The `sensenova_u1_8b_fast` engine advertises the same guidance-yes / negative-no surface.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -2985,7 +2985,7 @@
       // sensenova_u1_8b_fast engine. T2I / edit / character only (no VQA / interleave), 8 steps / cfg 1.0.
       "id": "sensenova_u1_8b_infographic_v2_fast",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Same `sensenova_u1_8b_fast` engine, same capability surface.
+      // `video` sub-block added by sc-8445. Same `sensenova_u1_8b_fast` engine, same capability surface.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -3145,7 +3145,7 @@
       // from V2's result).
       "id": "sensenova_u1_8b_infographic_v3_fast",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Same `sensenova_u1_8b_fast` engine, same capability surface.
+      // `video` sub-block added by sc-8445. Same `sensenova_u1_8b_fast` engine, same capability surface.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -4320,7 +4320,7 @@
       // for this row are owned by config/manifests/registry; the native projection test checks equality.
       "id": "flux_schnell",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. FLUX.1 [schnell] is the 4-step timestep-distilled student: the `flux1_schnell`
+      // `video` sub-block added by sc-8445. FLUX.1 [schnell] is the 4-step timestep-distilled student: the `flux1_schnell`
       // descriptor is false/false on both lanes.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -4462,7 +4462,7 @@
     {
       "id": "flux_dev",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. FLUX.1 [dev] carries EMBEDDED (distilled) guidance — the scale is real, so Guidance
+      // `video` sub-block added by sc-8445. FLUX.1 [dev] carries EMBEDDED (distilled) guidance — the scale is real, so Guidance
       // stays — but it has no unconditional branch, so `supports_negative_prompt` is false.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -5044,7 +5044,7 @@
     {
       "id": "ideogram_4",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Embedded-guidance DiT: a real guidance scale, no negative branch.
+      // `video` sub-block added by sc-8445. Embedded-guidance DiT: a real guidance scale, no negative branch.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -5258,7 +5258,7 @@
     {
       "id": "ideogram_4_turbo",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. The turbo student is guidance-distilled; `ideogram_4_turbo`'s descriptor is false/false.
+      // `video` sub-block added by sc-8445. The turbo student is guidance-distilled; `ideogram_4_turbo`'s descriptor is false/false.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -5461,7 +5461,7 @@
     {
       "id": "krea_2_turbo",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Krea 2 Turbo is the distilled single-forward regime — `krea_turbo_raw.rs` even
+      // `video` sub-block added by sc-8445. Krea 2 Turbo is the distilled single-forward regime — `krea_turbo_raw.rs` even
       // hard-sets `guidance: None` / `negative_prompt: None` on the turbo-on-Raw path.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -6628,7 +6628,7 @@
     {
       "id": "flux2_dev",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. FLUX.2 [dev] uses embedded guidance (`uses_embedded_guidance`), so no negative branch.
+      // `video` sub-block added by sc-8445. FLUX.2 [dev] uses embedded guidance (`uses_embedded_guidance`), so no negative branch.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -7514,7 +7514,7 @@
     {
       "id": "sd3_5_large_turbo",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. SD3.5 Large Turbo is the ADD-distilled student; `sd3_5_large_turbo` is false/false.
+      // `video` sub-block added by sc-8445. SD3.5 Large Turbo is the ADD-distilled student; `sd3_5_large_turbo` is false/false.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
       "image": {
@@ -7986,7 +7986,7 @@
     {
       "id": "sana_sprint_1600m",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. SANA-Sprint keeps its guidance scale but drops the negative branch (unlike the
+      // `video` sub-block added by sc-8445. SANA-Sprint keeps its guidance scale but drops the negative branch (unlike the
       // non-distilled `sana_1600m`, which is a true-CFG family and declares nothing).
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -8478,7 +8478,7 @@
     {
       "id": "anima_turbo",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. Anima Turbo is the merged CFG-free student (`Variant::Turbo.uses_cfg() == false`),
+      // `video` sub-block added by sc-8445. Anima Turbo is the merged CFG-free student (`Variant::Turbo.uses_cfg() == false`),
       // unlike Base/Aesthetic which run true classifier-free guidance.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -9753,7 +9753,7 @@
     {
       "id": "pulid_flux_dev",
       // Which generation AXES this engine actually has (sc-15299), the image-lane sibling of the
-      // `video` sub-block sc-8445 added for Krea Realtime. The PuLID identity lane hard-sets `negative_prompt: None` (image_jobs/pulid.rs);
+      // `video` sub-block added by sc-8445. The PuLID identity lane hard-sets `negative_prompt: None` (image_jobs/pulid.rs);
       // its FLUX.1 [dev] backbone still takes an embedded-guidance scale.
       // ⚠️ Polarity matches `video` and is the OPPOSITE of `audio`: an ABSENT key means TRUE, so
       // every entry that declares nothing here is byte-identical to its pre-sc-15299 behaviour.
@@ -10457,89 +10457,6 @@
           "sources": [
             { "label": "LTX official prompting guide", "url": "https://docs.ltx.video/api-documentation/guides/prompting-guide" },
             { "label": "TenStrip LTX2.3-10Eros model card", "url": "https://huggingface.co/TenStrip/LTX2.3-10Eros" }
-          ]
-        }
-      }
-    },
-    {
-      "id": "svd",
-      "name": "Stable Video Diffusion",
-      "family": "svd",
-      "type": "video",
-      "adapter": "svd_video",
-      "capabilities": ["image_to_video"],
-      // SVD is image-conditioned only — it animates a source image and ignores
-      // any text prompt. The Video Studio keys off this to drop the prompt
-      // requirement (the prompt field stays hidden/optional).
-      "promptless": true,
-      // Same story as the text prompt, for the other two axes (sc-8445): `generate_svd`
-      // (video_jobs/svd.rs) hard-sets `negative_prompt: None` and `guidance: None` because the
-      // engine drives its own frame-wise CFG ramp — there is no scale to set and no unconditional
-      // branch to steer. `promptless` already hid the prompt field; without this block the Guidance
-      // and Negative prompt controls stayed visible and permanently dead.
-      "video": {
-        "supportsSchedulerShift": false,
-        "supportsGuidance": false,
-        "supportsNegativePrompt": false
-      },
-      "downloads": [
-        {
-          // Diffusers checkpoint (img2vid-XT): UNet + VAE + CLIP image encoder.
-          // Stability AI Community License — commercial use free under $1M annual
-          // revenue, ungated (no HF token). Worker loads the fp16 variant.
-          "provider": "huggingface",
-          "repo": "stabilityai/stable-video-diffusion-img2vid-xt",
-          "revision": "9e43909513c6714f1bc78bcb44d96e733cd242aa",
-          "files": [],
-          "estimatedSizeBytes": 9560000000
-        }
-      ],
-      "paths": {
-        "model": "${HF_CACHE}/stabilityai/stable-video-diffusion-img2vid-xt"
-      },
-      "defaults": {
-        "duration": 4,
-        "fps": 7,
-        "resolution": "1024x576",
-        "quality": "balanced"
-      },
-      "limits": {
-        // SVD-XT emits a fixed ~25-frame burst; "duration" only sets playback
-        // pacing (export fps), so the duration choice is single-valued.
-        "durations": [4],
-        "recommendedMaxDuration": 4,
-        "hardMaxDuration": 4,
-        "fps": [6, 7, 8, 10, 12, 25],
-        // The SVD UNet needs W×H divisible by **64** (VAE 8× spatial, then the UNet's 3
-        // stride-2 downsamples = another 8×): `SIZE_ALIGN = VAE_SCALE * 8`
-        // (mlx-gen-svd/src/model.rs:57 + validate at :175; candle-gen-svd/src/config.rs:128
-        // agrees). Both advertised buckets are already ÷64 (576 = 64·9, 1024 = 64·16), so
-        // this changes no shipped geometry — it stops core's looser default-32 floor from
-        // handing the engine a ÷32-but-not-÷64 custom size, which SVD hard-rejects (sc-12294).
-        "requiresDimensionsMultipleOf": 64,
-        "resolutions": ["1024x576", "576x1024"],
-        // Epic 7114 curated sampler menu (sc-7296): both backends' SVD engine advertises the
-        // full curated set. No scheduler axis. Same menu both backends (no per-backend override).
-        "samplers": ["default", "euler", "euler_ancestral", "heun", "dpmpp_2m", "dpmpp_sde", "uni_pc", "lcm", "ddim"]
-      },
-      "loraCompatibility": {
-        // No SVD LoRA ecosystem (generation-only); declare the family so the
-        // picker never offers cross-architecture LoRAs (per sc-1927).
-        "families": ["svd"],
-        "types": []
-      },
-      "ui": {
-        "label": "Stable Video Diffusion",
-        "description": "Stability AI Stable Video Diffusion (img2vid-XT) — animates a single source image into a short ~25-frame clip; image-conditioned only, no text prompt. Stability AI Community License: commercial use free under $1M annual revenue (paid Enterprise above), ungated. ~9.5GB fp16; motion strength + conditioning fps tunable in advanced settings.",
-        "recommendedFor": ["image_to_video"],
-        "durationHint": "Produces a fixed ~25-frame clip from one image; adjust playback fps for pacing.",
-        "promptGuide": {
-          "title": "Stable Video Diffusion Guide",
-          "path": "/prompt-guides/svd.md",
-          "sources": [
-            { "label": "SVD img2vid-XT model card", "url": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt" },
-            { "label": "Stability AI Community License", "url": "https://stability.ai/community-license-agreement" },
-            { "label": "Diffusers SVD pipeline docs", "url": "https://huggingface.co/docs/diffusers/main/en/api/pipelines/svd" }
           ]
         }
       }
@@ -11384,7 +11301,7 @@
       // (high/low-noise MoE) control model on the Wan2.2-T2V-A14B base — controllable
       // video (replace_person / pose-depth control / extend-bridge) via a masked control
       // clip + reference images. NATIVE-ONLY, no Torch path (the epic's native-first
-      // decision; mirrors bernini). macOS = native MLX (mlx-gen-wan engine id
+      // decision). macOS = native MLX (mlx-gen-wan engine id
       // "wan2_2_vace_fun_14b", sc-6604, dual-expert sibling of "wan_vace"); Windows/Linux =
       // native candle ("wan2_2_vace_fun_14b", sc-6605). The runtime loads BOTH experts
       // (transformer/ high-noise + transformer_2/ low-noise), switched at boundary 0.875.
@@ -11507,376 +11424,6 @@
             { "label": "Wan2.2 VACE-Fun model card", "url": "https://huggingface.co/alibaba-pai/Wan2.2-VACE-Fun-A14B" },
             { "label": "VideoX-Fun (VACE-Fun) GitHub", "url": "https://github.com/aigc-apps/VideoX-Fun" },
             { "label": "Wan2.2 GitHub repo", "url": "https://github.com/Wan-Video/Wan2.2" }
-          ]
-        }
-      }
-    },
-    // Bernini (epic 4699): ByteDance's full pipeline — a Qwen2.5-VL-7B semantic
-    // planner (Latent Semantic Planning / MAR loop) driving a Wan2.2-T2V-A14B
-    // dual-expert renderer. Native MLX on macOS (mlx-gen-bernini, engine id "bernini") and native
-    // Candle on Windows/Linux (candle-gen-bernini); no legacy Torch path. Distributed the SceneWorks/*-mlx way (YOLO11 /
-    // SAM2 / SAM3 pattern): the full 179 GB diffusers package is converted ONCE
-    // (`assemble_bernini_snapshot`, ~93 GB bf16) and published as the turnkey
-    // `SceneWorks/bernini-mlx` repo, downloaded on first use (no in-app conversion
-    // — engine quantizes to Q8 at load). This entry covers the planner video task
-    // surface — text_to_video plus the editing (`video_to_video`), reference-driven
-    // (`reference_to_video` / `reference_video_to_video`, sc-4703), and multi-source
-    // (`multi_video_to_video` / `ads2v`, sc-5425) modes. The t2i/i2i still-image companion
-    // is the separate image-typed `bernini_image` catalog id below (sc-5424) — same
-    // `engine_id:"bernini"`, mirroring `z_image_edit → z_image_turbo`.
-    {
-      "id": "bernini",
-      "name": "Bernini",
-      "family": "bernini",
-      "type": "video",
-      "adapter": "bernini",
-      "capabilities": [
-        "text_to_video",
-        "video_to_video",
-        "reference_to_video",
-        "reference_video_to_video",
-        "multi_video_to_video",
-        "ads2v"
-      ],
-      "downloads": [
-        // Bernini quant matrix (sc-9945, epic 8506): self-contained q4/ (default) + q8/ + bf16/ tier
-        // subdirs on SceneWorks/bernini-mlx. Each tier is a COMPLETE composite snapshot — the Qwen2.5-VL
-        // planner (backbone packed q4/q8, vision tower + connector + clip-diff dense) + both Wan renderer
-        // experts (packed q4/q8) + the shared dense T5/VAE/tokenizer + config sidecars. Pre-packed tiers
-        // load with no dense-staging peak (the flat layout staged ~82 GiB bf16 then quantized at load).
-        // The dense T5 repeats per tier (epic decision #3: storage non-issue; keeps the load path a
-        // single self-contained dir). The worker fetches a toggled-but-not-downloaded tier on demand
-        // (ensure_bernini_tier_present, video_jobs.rs), so advanced.mlxQuantize works without a pre-pick.
-        // The legacy flat root files stay hosted for already-shipped workers that resolve the repo root;
-        // a new worker only ever resolves the tier subdirs. Shared by bernini + bernini_image (one repo,
-        // HF cache dedupes). estimatedSizeBytes/footprint are measured from the built tiers.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "q4",
-          "default": true,
-          "files": ["q4/*"],
-          "platforms": ["macos"],
-          // ~35.2 GiB measured (experts + planner backbone at 4-bit; dense T5/VAE/vision shared).
-          "estimatedSizeBytes": 37815703819,
-          "footprint": { "diskSizeBytes": 37815703819 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "q8",
-          "files": ["q8/*"],
-          "platforms": ["macos"],
-          // ~51.3 GiB measured (experts + planner backbone at 8-bit; dense T5/VAE/vision shared).
-          "estimatedSizeBytes": 55129270617,
-          "footprint": { "diskSizeBytes": 55129270617 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "bf16",
-          "files": ["bf16/*"],
-          "platforms": ["macos"],
-          // Dense bf16 tier: the same content as the legacy flat root (lean ≈ 82 GiB — the diffusers-format
-          // t5_text_encoder/t5_tokenizer/vae/scheduler dirs the engine never loads are excluded), hosted
-          // under bf16/ for the uniform tier layout (~81.6 GiB measured).
-          "estimatedSizeBytes": 87591990679,
-          "footprint": { "diskSizeBytes": 87591990679 }
-        },
-        {
-          // Windows/Linux candle (sc-10997 video / sc-10996 image, epic 6562): the candle `bernini`
-          // engine (candle-gen-bernini) reads a DISTINCT turnkey — the converted full-Bernini candle tree
-          // (transformer/ + transformer_2/ + text_encoder/ + vae/ + tokenizer/ + mllm/ + connector/ +
-          // vit_decoder/), a different tensor layout than the MLX `-mlx` repo — published PUBLIC at
-          // `SceneWorks/bernini` with bf16/Q8/Q4 tiers (sc-11003). Whole-repo download (empty files list);
-          // the candle worker resolves it by string from the HF cache (`CANDLE_BERNINI_REPO`,
-          // image_jobs/bernini.rs; overridable via SCENEWORKS_CANDLE_BERNINI_DIR), independent of
-          // `paths.model`, and the video lane reuses the same resolver. Without this entry the off-Mac
-          // candle Bernini lane dead-ended with no way to install the snapshot. Shared by bernini +
-          // bernini_image (one repo, HF cache dedupes). The worker selects the published bf16/q8/q4
-          // subdirectory from this whole-repo snapshot. Size remains the bf16 tier estimate.
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini",
-          "revision": "f9f95e0ff3d7940664ab8163ebf71bf0c8018b27",
-          "files": [],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 87591990679
-        }
-      ],
-      "paths": {
-        "model": "${HF_CACHE}/SceneWorks/bernini-mlx"
-      },
-      "defaults": {
-        "duration": 5,
-        "fps": 16,
-        "resolution": "848x480",
-        "quality": "balanced",
-        "sampler": "default",
-        "scheduler": "default"
-      },
-      "limits": {
-        "durations": [3, 4, 5],
-        "recommendedMaxDuration": 5,
-        "hardMaxDuration": 5,
-        "fps": [16],
-        // Renderer aligns W×H to the patch stride (16); engine max_size 1280.
-        // The renderer is a Wan2.2-T2V-A14B snapshot: mlx aligns via `align_dim(patch.2 = 2,
-        // vae_stride.2 = 8)` = 16 (mlx-gen-bernini/src/bernini.rs:646) and candle enforces
-        // `SIZE_MULTIPLE_14B = 16` via `is_multiple_of` (candle-gen-bernini/src/config.rs:155).
-        // (The descriptor `min_size` agrees by convention, but it is a lower BOUND, not a
-        // lattice.) Declaring it stops core's default-32 floor from silently rewriting THIS
-        // model's own default 848x480 → 832x480 (sc-12294).
-        //
-        // Separately, the **area** cap: candle-gen-bernini/src/config.rs:164 rejects a multi-frame
-        // request above MAX_AREA_14B. Bernini is a Wan2.2-T2V-A14B snapshot, so it carries the 14B
-        // family's `1280*720` = 921,600 budget, and 720 is on its ÷16 stride — 1280x720 is at the
-        // cap and renders as advertised. 848x480 (407,040) is far under it.
-        //
-        // These buckets read 1280x704 until sc-12308, when MAX_AREA_14B still carried the TI2V-5B's
-        // 901,120 — a 5B geometry advertised for a 14B model. `maxPixels` is what makes the cap
-        // real: declaring 16 REMOVES the accidental ÷32 protection that used to floor a stored
-        // 1280x720, so the cap has to be enforced, not just advertised.
-        "requiresDimensionsMultipleOf": 16,
-        "maxPixels": 921600,
-        "resolutions": ["848x480", "480x848", "1280x720", "720x1280"],
-        // MLX path is default-only (UniPC flow). Sampler/scheduler menus are
-        // pinned on mlx.limits to mirror the other native-MLX video models.
-        "samplers": ["default"],
-        "schedulers": ["default"]
-      },
-      "loraCompatibility": {
-        // MLX reports supports_lora/supports_lokr false; the off-Mac Candle descriptor reports both
-        // true. Keep the global picker types empty so MLX never exposes a no-op. The capability
-        // matrix preserves the exact Candle-only LoRA/LoKr cells from runtime descriptors.
-        "families": ["bernini"],
-        "types": []
-      },
-      "mlx": {
-        // Turnkey pre-converted MLX repo (no requiresConversion). The worker resolves
-        // env override (SCENEWORKS_MLX_BERNINI_DIR) → local <data>/models/mlx/bernini →
-        // this download-on-first-use snapshot, mirroring wan_2_2_t2v_14b's AITRADER path.
-        // minMemoryGb + quant from real-weight Mac smokes (sc-4709): t2i 512², a t2v
-        // 832×480/20-frame clip, AND the v2v/r2v/rv2v editing modes (256²) ALL peaked
-        // ~44 GB RSS at Q4 — the footprint is weight-bound, not resolution/frame-bound.
-        // Q4 is the default (fits 64 GB-class Macs, faster). Q8 (higher quality) is opt-in
-        // via the advanced `mlxQuantize: 8` control but runs CLOSE to the ceiling: a 256²
-        // Q8 t2v peaked ~98 GB memory-footprint on a 128 GB Mac — it passes in isolation,
-        // but aborts the Metal allocation under memory pressure (back-to-back loads) and
-        // OOMs at 512², so it is ample-RAM + small-clip only. Note: bernini video is
-        // minutes-per-clip (the 7B planner runs up front, then dual-14B denoise) — slow by
-        // design, not a bug.
-
-        "repo": "SceneWorks/bernini-mlx",
-        "quantize": 4,
-        // sc-22513: re-homed from the deleted rung-4 applicability survey (family 15528, mlx).
-        // The MLX Bernini engine streams a single 80-block global window across the two 40-block
-        // Wan expert stacks; the block stream refuses adapter-bearing loads, so only the no-overlay
-        // routes are claimed. Verified against the pinned capability dump: every
-        // `deferred_materialization` surface of `bernini` lists `bounded_transformer_residency`
-        // as implemented (config/engine-capabilities/capabilities.mlx.json#memoryContracts/bernini).
-
-        "limits": {
-          "samplers": ["default"],
-          "schedulers": ["default"]
-        }
-      },
-      "ui": {
-        "label": "Bernini",
-        "description": "ByteDance Bernini full pipeline: a Qwen2.5-VL semantic planner driving a Wan2.2 A14B text-to-video renderer. Highest-quality, planner-guided generation — but very large (≈179 GB) and slow (the 7B planner runs many passes per clip). Native MLX on macOS and Candle on Windows/Linux; needs ample accelerator memory.",
-        "recommendedFor": ["text_to_video"],
-        "durationHint": "Heavy planner + dual 14B experts — keep clips at 5s or less. Generates at 16fps.",
-        "promptGuide": {
-          "title": "Bernini Prompt Guide",
-          "path": "/prompt-guides/bernini.md",
-          "sources": [
-            { "label": "Bernini full model card", "url": "https://huggingface.co/ByteDance/Bernini-Diffusers" },
-            { "label": "Bernini GitHub repo", "url": "https://github.com/bytedance/Bernini" }
-          ]
-        }
-      }
-    },
-    // Bernini still-image companion (epic 4699 / sc-5424). The Bernini engine is
-    // `Modality::Both`: t2i (text→image) and i2i (source-image edit) map to the SAME
-    // `engine_id:"bernini"` planner+renderer the video `bernini` id uses, but SceneWorks
-    // models are typed image|video, so the still-image surface needs its own image-typed
-    // catalog id routed through Image Studio + `image_jobs` (mirroring the
-    // `z_image_edit → z_image_turbo` two-id/one-engine pattern). Weights are the SAME
-    // turnkey `SceneWorks/bernini-mlx` snapshot (downloaded once; the HF cache dedupes the
-    // shared repo, like z_image_edit reusing the Z-Image-Turbo weights). The worker forces
-    // `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns a single still
-    // (`GenerationOutput::Images`), and i2i feeds the source as `Conditioning::Reference`.
-    // Native MLX on macOS and native Candle on Windows/Linux; no legacy Torch path. NOTE: routing a 7B planner + dual-14B renderer
-    // to make ONE still is minutes-per-image at ~44 GB peak (Q4) — slow by design; the fast
-    // native image models (z-image / flux / sdxl / kolors / lens / chroma / qwen / sensenova)
-    // remain the default for stills. This id exists for planner-driven still images.
-    {
-      "id": "bernini_image",
-      "name": "Bernini (Image)",
-      "family": "bernini",
-      // This native route has no flow-schedule Shift parameter.
-      "image": { "supportsSchedulerShift": false },
-      "type": "image",
-      "adapter": "bernini",
-      "capabilities": ["text_to_image", "edit_image"],
-      "downloads": [
-        // Bernini quant matrix (sc-9945, epic 8506) — the SAME q4/ (default) + q8/ + bf16/ tier subdirs
-        // on SceneWorks/bernini-mlx the video `bernini` id uses (one repo, HF cache dedupes even with
-        // both ids installed). Per-tier layout + on-demand fetch (ensure_bernini_tier_present) mirror the
-        // video entry; the image lane resolves through the same tier machinery. estimatedSizeBytes/footprint are measured from the built tiers.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "q4",
-          "default": true,
-          "files": ["q4/*"],
-          "platforms": ["macos"],
-          "estimatedSizeBytes": 37815703819,
-          "footprint": { "diskSizeBytes": 37815703819 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "q8",
-          "files": ["q8/*"],
-          "platforms": ["macos"],
-          "estimatedSizeBytes": 55129270617,
-          "footprint": { "diskSizeBytes": 55129270617 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini-mlx",
-          "revision": "533d688f16c8f33dc832890c1e16c11921a2019a",
-          "variant": "bf16",
-          "files": ["bf16/*"],
-          "platforms": ["macos"],
-          "estimatedSizeBytes": 87591990679,
-          "footprint": { "diskSizeBytes": 87591990679 }
-        },
-        {
-          // Windows/Linux candle (sc-10996, epic 6562): the SAME distinct candle turnkey the video `bernini`
-          // id installs — the converted full-Bernini candle tree published PUBLIC at `SceneWorks/bernini`
-          // with bf16/Q8/Q4 tiers (sc-11003), a different tensor layout than the MLX `-mlx` repo. Whole-repo
-          // download (empty files list); the candle worker's `resolve_candle_bernini_model_dir` resolves it
-          // by string from the HF cache (`CANDLE_BERNINI_REPO`, image_jobs/bernini.rs; overridable via
-          // SCENEWORKS_CANDLE_BERNINI_DIR), independent of `paths.model`. One repo shared with the video id
-          // (HF cache dedupes). The worker selects the published bf16/q8/q4 subdirectory.
-          "provider": "huggingface",
-          "repo": "SceneWorks/bernini",
-          "revision": "f9f95e0ff3d7940664ab8163ebf71bf0c8018b27",
-          "files": [],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 87591990679
-        }
-      ],
-      "paths": {
-        "model": "${HF_CACHE}/SceneWorks/bernini-mlx"
-      },
-      "defaults": {
-        "resolution": "1024x1024",
-        "steps": 40,
-        "guidanceScale": 4.0,
-        "count": 1,
-        "sampler": "default",
-        "scheduler": "default"
-      },
-      "limits": {
-        // Renderer aligns W×H to the patch stride (16); engine max_size 1280. 512² is the
-        // validated lightweight smoke size (sc-4709, ~44 GB Q4 peak — weight-bound).
-        "resolutions": ["512x512", "768x768", "1024x1024", "1280x720", "720x1280"],
-        // Each still is minutes (the planner runs up front) — keep batches small.
-        "count": [1, 2, 4],
-        // MLX path is default-only (UniPC flow), like the video entry.
-        "samplers": ["default"],
-        "schedulers": ["default"]
-      },
-      "loraCompatibility": {
-        // MLX reports supports_lora/supports_lokr false; the off-Mac Candle descriptor reports both
-        // true. Keep the global picker types empty so MLX never exposes a no-op. The capability
-        // matrix preserves the exact Candle-only LoRA/LoKr cells from runtime descriptors.
-        "families": ["bernini"],
-        "types": []
-      },
-      "mlx": {
-        // Turnkey pre-converted MLX repo (no requiresConversion). The worker resolves the
-        // same env override (SCENEWORKS_MLX_BERNINI_DIR) → local <data>/models/mlx/bernini →
-        // download-on-first-use snapshot the video id uses. Q4 default (fits 64 GB-class Macs);
-        // Q8 opt-in via the advanced `mlxQuantize: 8` control. minMemoryGb + quant from the
-        // sc-4709 real-weight Mac smoke (t2i 512² peaked ~44 GB at Q4 — weight-bound).
-
-        "repo": "SceneWorks/bernini-mlx",
-        "quantize": 4,
-        "limits": {
-          "samplers": ["default"],
-          "schedulers": ["default"]
-        }
-        // END generated-from-engine-capabilities
-      },
-      // sc-20799 gap 1: the Candle/CUDA Bernini STILL-image memory ladder, previously undeclared.
-      // `provider` is `bernini`, not `bernini_image`: the MODEL_TABLE row maps sceneworks id
-      // `bernini_image` onto `engine_id: "bernini"`, and `evaluate_shared_image` looks the
-      // declaration up by ENGINE id. That is `crate::bernini::MODEL_ID` in candle-gen-bernini, i.e.
-      // the provider behind FULL_MEMORY_REGISTRATION (the sibling `bernini_renderer` /
-      // `crate::pipeline::MODEL_ID` provider is the renderer-only route and is not this entry).
-      //
-      // Engine truth at pinned inference ebcdc7da79612d19dfe1dbc748c55a9ffe8336e6,
-      // crates/media/candle-gen/candle-gen-bernini/src/memory_strategy.rs:
-      //  - `strategies()` marks Resident and BoundedDecode Implemented and leaves StagedResidency,
-      //    BoundedAttention and BoundedTransformerResidency MISSING. The file header states why, and
-      //    it is a deliberate non-inheritance from the MLX claims: the CUDA provider has a real tiled
-      //    Wan z16 VAE decode seam, but the older unconditional phase staging is NOT a
-      //    request-selected StagedResidency lever, and Bernini has no Candle deferred transformer
-      //    loader or attention-chunking seam. Missing is not StructurallyNotApplicable, so those
-      //    three rungs are simply absent below — no structural-exemption block is warranted.
-      //  - BoundedDecode parameters come straight from the crate: `DECODE_TILE_EDGES`
-      //    [512, 448, 384, 320, 256, 192] and `DECODE_OVERLAP` 64, kept in lockstep with the merged
-      //    Wan z16 implementation. `validate_decode` rejects any edge outside that list or any
-      //    overlap but 64.
-      //  - Still route (`route_ok`, mode key "text_to_image" | "edit"): reference_count must be
-      //    exactly 0 for text_to_image and exactly 1 for edit, batch 1, frames 1, no PiD, no phases,
-      //    and the geometry must be one of `ADVERTISED_STILL_GEOMETRIES`
-      //    [(512,512), (768,768), (1024,1024), (1280,720), (720,1280)] — which is byte-for-byte this
-      //    entry's `limits.resolutions` above, so the catalog cannot present an inadmissible frame.
-      //    The overlay must be absent or exactly "lora".
-      //  - `expected_packing` accepts None/Q4/Q8, giving the bf16/q8/q4 published tier subdirs the
-      //    worker's `resolve_candle_bernini_tier_dir_and_quant` selects.
-      //  - The "lora" overlay is declared because the off-Mac Candle descriptor really does serve
-      //    LoRA/LoKr (see this entry's `loraCompatibility` note: the empty `types` list keeps the
-      //    global MLX picker from exposing a no-op, while the capability matrix preserves the exact
-      //    Candle-only LoRA/LoKr cells). `resolve_adapters` on the bernini still lane installs that
-      //    stack through the generator load spec.
-      //  - ⚠️ FINGERPRINT SCOPE — read before treating these rows as measurement. The PRODUCTION
-      //    registration (`FULL_MEMORY_REGISTRATION` -> `memory_strategy_contract`) builds a contract
-      //    with `calibration: None`; the crate's own test asserts `contract.calibration == None`,
-      //    because production calibration is deliberately absent until the Windows/CUDA real-weight
-      //    campaign exists. There is therefore NO captured still-lane calibration identity to quote.
-      //    The authoring schema nevertheless REQUIRES `fingerprint` on every hand-authored
-      //    (`source: "inference:…"`) row — only generator-written
-      //    `config/engine-capabilities/…` rows may omit it — so these rows carry the crate's single
-      //    calibration constant `STATIC_CALIBRATION`, verbatim and unmodified. Two caveats it must
-      //    not be read past: that constant is attached to the WEIGHTS-FREE contract
-      //    (`weights_free_memory_strategy_contract`), not to production loads; and its "rv2v" name is
-      //    historical — the constant is applied route-independently for both Bernini providers, not
-      //    only to the reference-video-to-video route. It stands here as the declaration's identity
-      //    for the pinned provider code, NOT as evidence that this still route has been calibrated.
-      //    Replace it with a real still-lane identity when that campaign mints one.
-      "candle": {
-
-      },
-      "ui": {
-        "label": "Bernini (Image)",
-        "description": "ByteDance Bernini full pipeline as a still-image generator: a Qwen2.5-VL semantic planner driving a Wan2.2 A14B renderer to produce a single image (text-to-image) or edit a source image (image-to-image). Highest-quality, planner-guided — but very large (≈179 GB) and slow (the 7B planner runs many passes per image). Native MLX on macOS and Candle on Windows/Linux; needs ample accelerator memory. For everyday stills the fast native image models are recommended.",
-        "recommendedFor": ["text_to_image", "edit_image"],
-        "promptGuide": {
-          "title": "Bernini Image Prompt Guide",
-          "path": "/prompt-guides/bernini-image.md",
-          "sources": [
-            { "label": "Bernini full model card", "url": "https://huggingface.co/ByteDance/Bernini-Diffusers" },
-            { "label": "Bernini GitHub repo", "url": "https://github.com/bytedance/Bernini" }
           ]
         }
       }
@@ -12033,7 +11580,7 @@
       "mlx": {
         // Turnkey pre-converted MLX repo (no requiresConversion). The worker resolves
         // env override (SCENEWORKS_MLX_SCAIL2_DIR) → local <data>/models/mlx/scail2 →
-        // this download-on-first-use snapshot, mirroring bernini.
+        // this download-on-first-use snapshot.
         // minMemoryGb MEASURED under sc-5681 (mlx-gen #463). The real production bucket is
         // 832x480/5s (81-frame segment): the full pipeline runs f32 DiT compute (bf16
         // overflowed to NaN at that sequence length) and a temporal-tiled VAE decode, with a
@@ -12075,313 +11622,6 @@
           "sources": [
             { "label": "SCAIL-2 model card", "url": "https://huggingface.co/zai-org/SCAIL-2" },
             { "label": "SCAIL-2 GitHub repo", "url": "https://github.com/zai-org/SCAIL-2" }
-          ]
-        }
-      }
-    },
-    // Krea Realtime 14B (epic 8431, sc-8444 S11): krea/krea-realtime-video, Apache-2.0 — the
-    // Wan 2.1 T2V 14B backbone distilled via Self-Forcing into an AUTOREGRESSIVE generator. It
-    // renders frame-blocks left-to-right against a rolling causal KV cache at ~6 few-step
-    // denoises per block instead of one whole-clip diffusion, which is why it is its own engine
-    // (mlx-gen-krea-realtime) rather than a Wan variant. macOS-only native MLX; there is no
-    // candle path (the worker fails a non-mac job loudly, `video_jobs/mod.rs`).
-    //
-    // Distinct from the existing `krea_*` IMAGE lane (Krea 2 Turbo / Raw, engine `mlx-gen-krea`).
-    // Same vendor, unrelated architecture — do not merge their ids, families, or LoRA families.
-    {
-      "id": "krea_realtime_14b",
-      "name": "Krea Realtime 14B",
-      "family": "krea-realtime",
-      "type": "video",
-      "adapter": "krea_realtime",
-      // The engine routes purely on the conditioning the worker hands it (`pipeline::run`):
-      // nothing → t2v, a Reference still → i2v (VAE-encoded to warm the AR KV cache), a
-      // VideoClip source → v2v (a strength-controlled AR init). Those are exactly the three
-      // capabilities declared here; the descriptor advertises no first/last-frame, clip-extend,
-      // bridge, or person-replace surface, so none is claimed.
-      "capabilities": [
-        "text_to_video",
-        "image_to_video",
-        "video_to_video"
-      ],
-      // Which generation AXES this engine actually has (sc-8445), the video-lane sibling of the
-      // `audio` sub-block. Krea Realtime is CFG-FREE: the Self-Forcing distillation baked guidance
-      // out, so `generate_krea_realtime` runs a single batch-1 forward, sets `negative_prompt: None`
-      // and never forwards a guidance scale (video_jobs/krea_realtime.rs). Declaring that here lets
-      // Video Studio HIDE both controls instead of offering knobs the worker discards — and makes
-      // this entry's own `ui.description` ("CFG-off, so there is no negative prompt or guidance
-      // control") a true statement about the shipped UI rather than an aspiration.
-      //
-      // ⚠️ Polarity is the OPPOSITE of the `audio` block's: an ABSENT key here means TRUE. Of the
-      // ten video entries, EIGHT genuinely take both (the Wan family, both LTX entries, SCAIL-2 and
-      // Bernini) and declare nothing; the two that do not — this entry and `svd`, whose engine
-      // drives its own frame-wise CFG ramp — declare it false right here. So absent-means-supported
-      // is the correct default for the majority AND leaves those eight behaving exactly as they did
-      // before this block existed. The schema says the same thing.
-      "video": {
-        "supportsSchedulerShift": false,
-        "supportsGuidance": false,
-        "supportsNegativePrompt": false
-      },
-      "downloads": [
-        // macOS quant matrix (epic 8506 shape, mirroring scail2_14b): each tier is a SEPARATE
-        // user-selectable artifact tagged with a `variant`; `q4` (default) installs when no tier
-        // is chosen. Every tier subdir is fully self-contained — the Krea DiT at that tier's
-        // precision plus the STOCK Wan 2.1 companions the engine reuses verbatim (z16 VAE, UMT5
-        // text encoder, tokenizer) and a `config.json` carrying the AR fields — so the dense
-        // companions repeat per tier and a tier dir is a complete `from_snapshot` tree.
-        // Companions are byte-identical across all three tiers: t5_encoder 11,361,845,504 ·
-        // vae 507,591,212 · tokenizer 16,837,417. Sizes below are the exact hosted byte counts
-        // read back from the published repo tree, so `estimatedSizeBytes` is not an estimate.
-        //
-        // ⚠️ `files` are EXPLICIT PATHS, deliberately not a `<tier>/*` glob. The worker's glob
-        // (`imports.rs::pattern_matches`, Rust `glob` with default MatchOptions) lets `*` cross
-        // `/`, so `bf16/*` WOULD reach the nested `bf16/transformer/` shards — the download
-        // itself is not the exposure. The exposure is CACHE HEALTH: `snapshot_contains_pattern`
-        // (apps/rust-api/src/models.rs) treats a glob as satisfied by ANY one matching file, and
-        // this repo ships no `model_index.json`, so the diffusers per-component augmentation is
-        // a no-op for it — a tier that lost 6 of its 7 DiT shards would still read `installed`
-        // and then die at load. Explicit paths make every file its own presence check (exact
-        // `path_is_readable_file`) and its own download-time claim (sc-12283's per-pattern
-        // hard-fail), so a torn tier reports `incomplete` and names the missing shard.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/krea-realtime-14b-mlx",
-          "revision": "e68e9a3d98187fdf6936838ffcf6df5aa48d6626",
-          "variant": "q4",
-          "default": true,
-          "files": [
-            "q4/config.json",
-            "q4/dit.safetensors",
-            "q4/t5_encoder.safetensors",
-            "q4/tokenizer.json",
-            "q4/vae.safetensors"
-          ],
-          "platforms": ["macos"],
-          // Q4 DiT 8,378,982,809 + the shared dense companions. The default tier for this dense
-          // 14B video engine (sc-10750's dense-video convention) — a bf16 DiT is ~28 GB resident
-          // before the AR KV cache, so the quantized tiers are the practically usable ones.
-          "estimatedSizeBytes": 20265258499,
-          // MEASURED on-device by sc-8446 (S13), Apple M5 Max, 832x480 / 81 frames / 24 fps, the
-          // shipped Self-Forcing schedule. `resident` is the steady-state AR-loop MLX-active
-          // plateau (Q4 DiT ~7.8 GiB + the 7.14 GiB KV cache + the z16 VAE + per-step
-          // activations); `peak` is the whole-run MLX-active high-water mark, which the terminal
-          // VAE decode sets (+10.5 GiB over the AR loop). Both are MLX **active** — the
-          // allocator's reclaimable buffer cache took the same run to ~90 GiB and is deliberately
-          // not counted (see mlx.minMemoryGb).
-          "footprint": { "diskSizeBytes": 20265258499 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/krea-realtime-14b-mlx",
-          "revision": "e68e9a3d98187fdf6936838ffcf6df5aa48d6626",
-          "variant": "q8",
-          "files": [
-            "q8/config.json",
-            "q8/dit.safetensors",
-            "q8/t5_encoder.safetensors",
-            "q8/tokenizer.json",
-            "q8/vae.safetensors"
-          ],
-          "platforms": ["macos"],
-          // Q8 DiT 15,404,443,762 + the shared dense companions.
-          "estimatedSizeBytes": 27290719452,
-          // DERIVED from the measured Q4 figures by weight-size substitution (the only term that
-          // changes between tiers): the Q8 DiT is 15,404,443,762 B vs Q4's 8,378,982,809, i.e.
-          // +6.54 GiB resident. The KV cache does NOT change — it holds bf16 activations, so it is
-          // 7.14 GiB on every tier. Marked derived, not measured: only Q4 was run on-device.
-          "footprint": { "diskSizeBytes": 27290719452 }
-        },
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/krea-realtime-14b-mlx",
-          "revision": "e68e9a3d98187fdf6936838ffcf6df5aa48d6626",
-          "variant": "bf16",
-          // The bf16 DiT is SHARDED one level deeper (`bf16/transformer/dit-0000N-of-00007`),
-          // because a single 28.58 GB bf16 file is above the practical single-blob limit the
-          // rehost emits; the q4/q8 DiTs are packed small enough to stay flat as `dit.safetensors`.
-          // The engine handles either layout (`t2v::open_transformer_weights` takes a flat
-          // `dit.safetensors` OR a `transformer/` dir), so this is a hosting shape, not a second
-          // load path. All 7 shards are listed individually — see the glob note above.
-          "files": [
-            "bf16/config.json",
-            "bf16/t5_encoder.safetensors",
-            "bf16/tokenizer.json",
-            "bf16/vae.safetensors",
-            "bf16/transformer/dit-00001-of-00007.safetensors",
-            "bf16/transformer/dit-00002-of-00007.safetensors",
-            "bf16/transformer/dit-00003-of-00007.safetensors",
-            "bf16/transformer/dit-00004-of-00007.safetensors",
-            "bf16/transformer/dit-00005-of-00007.safetensors",
-            "bf16/transformer/dit-00006-of-00007.safetensors",
-            "bf16/transformer/dit-00007-of-00007.safetensors"
-          ],
-          "platforms": ["macos"],
-          // 7 DiT shards totalling 28,577,095,227 + the shared dense companions.
-          "estimatedSizeBytes": 40463370856,
-          // DERIVED the same way: the bf16 DiT is 28,577,095,227 B, i.e. +18.81 GiB over Q4.
-          // This tier is what sets `mlx.minMemoryGb` — its ~47 GiB active peak is the largest any
-          // installable tier reaches, and a single per-model floor has to admit it.
-          "footprint": { "diskSizeBytes": 40463370856 }
-        }
-      ],
-      "paths": {
-        "model": "${HF_CACHE}/SceneWorks/krea-realtime-14b-mlx"
-      },
-      "defaults": {
-        // 24 fps: the model's own cadence (the card's reference driver exports at
-        // `fps=24`), NOT the 16 the rehost's emitted `config.json` inherits from Wan.
-        // See the limits note for why 24 is also the only cadence that keeps every
-        // advertised duration on the AR block lattice.
-        "duration": 4,
-        "fps": 24,
-        "resolution": "832x480",
-        "quality": "balanced",
-        // 6 few-step denoises per frame-block — the reference driver's own
-        // `num_inference_steps=6`, exposed through the Advanced steps control.
-        "steps": 6,
-        "sampler": "default",
-        "scheduler": "default"
-      },
-      "limits": {
-        // ---- fps + duration lattice (DERIVED, not inherited) --------------------------------
-        // Three facts compose into the lattice:
-        //   1. The z16 Wan VAE is 4x temporal, so an output frame count must satisfy
-        //      `frames = 4k + 1` (core's `wan_frame_count` FLOORS to the largest such value).
-        //   2. The AR loop consumes `num_frames_per_block = 3` LATENT frames per block, and a
-        //      latent count is `(frames - 1) / 4 + 1`. A whole number of blocks therefore wants
-        //      that latent count to be a multiple of 3 — i.e. `frames = 12k - 3`. A partial
-        //      trailing block is handled (`generate.rs::chunk_frame_counts`), it is just wasted
-        //      work rendering frames the clip then trims.
-        //   3. Krea Realtime is a 24 fps model.
-        // At 24 fps, `wan_frame_count(24 * d) = 24d - 3 = 12(2d) - 3` for every integer d — so
-        // EVERY advertised duration lands on an exact 2d-block boundary: 2s -> 45 frames / 4
-        // blocks, 3s -> 69 / 6, 4s -> 93 / 8, 5s -> 117 / 10. At the config's inherited 16 fps
-        // it does not: 4s -> 61 frames -> 16 latent frames, which is 5 blocks plus a 1-frame
-        // remainder. That is the derivation, and `krea_realtime_durations_are_on_the_ar_block_
-        // lattice` (video_request.rs) pins it.
-        //
-        // `hardMaxDuration` 5 is a stability ceiling, not a memory one: the shipped checkpoint
-        // runs `sink_size = 0`, so a bounded-window AR clip drifts as it lengthens (sc-15127
-        // tracks the non-zero-sink fix). 5s / 10 blocks is just past the reference driver's own
-        // 9-block example.
-        "durations": [2, 3, 4, 5],
-        "recommendedMaxDuration": 5,
-        "hardMaxDuration": 5,
-        "fps": [24],
-        // ---- geometry -----------------------------------------------------------------------
-        // Stride 16 = the z16 Wan 2.1 VAE's 8px spatial stride x the DiT's patch 2, the same
-        // lattice the rest of the Wan-14B family renders on. The engine derives its per-frame
-        // token count from the REQUESTED size (`t2v::resolve_request_config` recomputes
-        // `frame_seq_length` from the latent dims), so the reference's baked 1560 (= 52x30 for
-        // 832x480) is a default, not a constraint — every bucket below is genuinely renderable.
-        //
-        // NO `maxPixels`: unlike the Wan/bernini/scail2 14B engines, mlx-gen-krea-realtime
-        // declares no area check — its descriptor bounds each EDGE (`max_size: 1280`) and
-        // gen-core's `validate_request` has no area term. A model with no engine cap must not
-        // invent one (the `ENGINE_GEOMETRY` contract), so this stays absent rather than
-        // borrowing the 14B family's 921,600.
-        //
-        // 832x480 is the reference bucket and the default. The 720p pair is legal geometry and
-        // renders, but it is ~2.3x the tokens per frame and therefore ~2.3x the AR KV cache
-        // (~17.7 GB vs ~7.7 GB bf16) — see mlx.minMemoryGb.
-        "requiresDimensionsMultipleOf": 16,
-        "resolutions": ["832x480", "480x832", "1280x720", "720x1280"],
-        // Sealed sampler surface: the engine advertises exactly one sampler, its fixed
-        // Self-Forcing few-step renoise schedule (`SELF_FORCING_SAMPLER`), and no scheduler
-        // axis at all. There is nothing to choose, so this declares the sealed-adapter
-        // `["default"]` (the schema's own convention) rather than inventing a `self_forcing`
-        // menu entry the worker would never send — it passes `sampler: None` / `scheduler: None`.
-        "samplers": ["default"],
-        "schedulers": ["default"]
-      },
-      "loraCompatibility": { "sizeClass": "14b", "imageConditionedBackbone": false,
-        // Krea Realtime gets its OWN family token. The DiT is Wan 2.1 T2V 14B weight-for-weight,
-        // so Wan-family style/motion LoRAs do install on it (sc-15015 wired the dense
-        // forward-time residual path, tier-agnostic over the packed Q4/Q8 bases) — but declaring
-        // `wan-video` HERE would make this entry a member of the Wan family for every other
-        // family-keyed gate too (training bases, tier layout, repo resolution), which it is not.
-        // The one-directional "also accepts wan-video LoRAs" relation belongs in the
-        // `extra_compatible_lora_families` registry (sceneworks-core `lora_family.rs`), where it
-        // is now declared, and which is the same registry that lets a checkpoint DETECTED as
-        // `wan-video` satisfy this declared family (it is, byte-for-byte).
-        "families": ["krea-realtime"],
-        "types": ["style", "motion", "character", "enhance"]
-      },
-      "mlx": {
-        // Turnkey pre-converted MLX repo (no requiresConversion). The worker resolves env
-        // override (SCENEWORKS_MLX_KREA_REALTIME_DIR) -> app-managed <data>/models/mlx/
-        // krea_realtime -> this download-on-first-use snapshot, mirroring bernini/scail2.
-        //
-        // minMemoryGb 64 — a CLOSED DERIVATION as of sc-8446 (S13), measured on-device. It keeps the
-        // same value it had as a placeholder, but for a materially different reason.
-        //
-        // MEASURED (Apple M5 Max, Q4 tier, 832x480 / 81 frames / 24 fps, shipped Self-Forcing
-        // schedule). Cumulative MLX **active** peak by phase:
-        //     through the first denoise step   9.6 GiB
-        //     after the AR denoise loop       17.4 GiB
-        //     after the terminal VAE decode   27.9 GiB   <- the whole-run ceiling
-        // The AR plateau closes against the components: Q4 DiT ~7.8 + KV 7.14 + VAE ~0.5 = ~15.4 GiB.
-        // The KV figure is measured, not modelled: 40 layers x 9360 tokens (a 6-latent-frame window at
-        // 1560 tok/frame) x 40 heads x 128 dims x {k,v} x bf16 = 7.14 GiB, flat from chunk 2 on. It
-        // holds ACTIVATIONS, so it does not shrink with the weight tier.
-        //
-        // The transient this comment used to hedge against is now quantified, and it is SMALLER than
-        // feared: the VAE decode adds +10.5 GiB over the AR loop, not the ~2x assumed from the scail2
-        // case. It also does not grow with clip length (33- and 81-frame clips both peak at 27.6-27.9
-        // GiB), because the decode is temporally tiled.
-        //
-        // So what justifies 64 is the TIER LADDER, not the decode. A single per-model floor must admit
-        // the heaviest INSTALLABLE tier, and bf16 swaps a 7.8 GiB DiT for a 26.6 GiB one (exact hosted
-        // byte counts) => ~47 GiB active peak. 64 covers that with OS/app headroom. Per tier it would
-        // be Q4 ~40 / Q8 ~48 / bf16 64 — the per-download `footprint` blocks now carry those numbers;
-        // this single field cannot express them.
-        //
-        // ⚠️ One caveat plus sc-15325's settled decode result:
-        //   * They are MLX **active**. The allocator's reclaimable buffer cache took the same run to
-        //     ~90 GiB on a 128 GB host. Active is the right basis for a floor (MLX frees cache under
-        //     pressure), but `get_peak_memory` must never be quoted as "the memory this uses".
-        //   * sc-15325 (inference PR #292 / 51d65a1a) added spatial tiling to the corrected decode
-        //     policy. The decode-phase floor fell from ~20 GiB to ~7.5 GiB (192 px spatial tile,
-        //     +0.17/255), so the measured 27.90 / 34.44 / 46.71 GiB ladder is conservative rather
-        //     than at risk of a raise.
-        //
-        // The 720p buckets add ~9.4 GiB of KV (3600 vs 1560 tokens/frame) on top of any tier — that,
-        // not the weight tier, is the memory-relevant resolution jump. The UMT5 text encoder (11.4 GB
-        // bf16) is NOT additive: loaded, used and freed before the DiT stages, and floored to Q8
-        // (~5.7 GB) whenever the DiT tier is quantized, so it never sets the peak on q4/q8.
-
-        "repo": "SceneWorks/krea-realtime-14b-mlx",
-        // Declares Q4 as this model's default tier, matching the `default: true` q4 download.
-        // ⚠️ This key is DOCUMENTATION on a video entry, not the mechanism. `mlx.quantize` is read
-        // by the IMAGE lane (`resolve_quant`, image_jobs/base.rs); the video lane never consults it
-        // — and deliberately so. sc-10859 made the video lane's Q4-first default an owned carve-out
-        // from the app-wide Q8 default (there is no MLX video Q8 lever, so a silent Q8 only risks a
-        // video-runtime OOM), and letting a manifest key flip it would quietly undo that. What
-        // actually picks the tier is `krea_realtime_tier_order` (`video_jobs/krea_realtime.rs`,
-        // sc-15258), which reads `advanced.mlxQuantize` through the shared `resolve_mlx_dense_quant`
-        // and independently defaults to `q4`-first, then descends into the installed `<tier>/`
-        // subdir. The 4 here therefore AGREES with the resolver rather than driving it; a future
-        // edit to this number would NOT move the video lane. (bernini and scail2_14b declare the
-        // same thing for the same reason.)
-        "quantize": 4,
-        "limits": {
-          "samplers": ["default"],
-          "schedulers": ["default"]
-        }
-      },
-      "ui": {
-        "label": "Krea Realtime 14B",
-        "description": "Krea Realtime 14B: a Wan 2.1 14B backbone distilled with Self-Forcing into an autoregressive video generator. It renders frame-blocks left-to-right against a rolling causal KV cache at ~6 steps per block, so it produces a finished clip in far fewer total denoises than a whole-clip 14B diffusion. Text-to-video, image-to-video (a reference still warms the cache), and video-to-video (a source clip drives the init). macOS native MLX only; CFG-off, so there is no negative prompt or guidance control.",
-        "recommendedFor": ["text_to_video", "video_to_video"],
-        "durationHint": "Generates at 24fps on a 3-frame autoregressive block lattice — every duration here lands on a whole number of blocks (2s = 45 frames, 5s = 117). Keep clips at 5s or less: the shipped checkpoint has no attention sink, so longer clips drift.",
-        "promptGuide": {
-          "title": "Krea Realtime 14B Prompt Guide",
-          "path": "/prompt-guides/krea-realtime.md",
-          "sources": [
-            { "label": "Krea Realtime 14B model card", "url": "https://huggingface.co/krea/krea-realtime-video" },
-            { "label": "Krea Realtime technical blog post", "url": "https://www.krea.ai/blog/krea-realtime-14b" },
-            { "label": "krea-ai/realtime-video inference code", "url": "https://github.com/krea-ai/realtime-video" }
           ]
         }
       }
@@ -13370,7 +12610,7 @@
     // per-tier `files` predicate, so a per-tier delete on one reclaims exactly its own subtree.
     // (Whole-model delete resolves the repo cache path, so removing either entry can strand the
     // other's bytes — a pre-existing, repo-wide characteristic of the twelve shared-repo groups
-    // already in this catalog, e.g. bernini / bernini_image, not something this pair introduces.)
+    // already in this catalog, not something this pair introduces.)
     {
       "id": "minimax_h3_ref",
       "name": "MiniMax-H3 References",
@@ -14409,6 +13649,65 @@
       }
     },
     {
+      // Kandinsky ImageSR 2.0 (epic SW-F380, story SW-7280) — baked zero-text one-step diffusion
+      // super-resolution (`kandinskylab/Kandinsky-ImageSR-2.0`), served by the `kandinsky_imagesr_2`
+      // transform registered by BOTH native bundles (`mlx-gen-kandinsky-imagesr` on Apple Silicon,
+      // `candle-gen-kandinsky-imagesr` on Windows/Linux NVIDIA).
+      //
+      // CLOSURE. Exactly the six pinned files of `kandinskylab/Kandinsky-ImageSR-2.0` @ `124c46dec91d`:
+      // `model_index.json`, `SOURCE.json`, `transformer/config.json`, the baked transformer weights
+      // (`transformer/diffusion_pytorch_model.safetensors`, which embed the zero-text conditioning
+      // tables — no separate text encoder), `vae/config.json`, and the bundled FLUX.1-schnell VAE
+      // (`vae/diffusion_pytorch_model.safetensors`, Apache-2.0). The worker resolves all six files
+      // strictly from installed local paths with zero runtime downloads (`kandinsky_imagesr::resolve_kandinsky_imagesr_dir`).
+      //
+      // MEMORY. Memory evidence lives in `config/manifests/registry/evidence.json` (APPREG-4):
+      // conservative floors grounded in real-weight MLX peak (~15.90 GiB BF16 with staged VAE eval ->
+      // 16 GiB floor + 2 GiB reserve = 18 GiB unified memory) and Candle CUDA BF16 (~12 GiB floor +
+      // 2 GiB reserve = 14 GiB VRAM), with `staged_residency` and `bounded_decode` structurally N/A.
+      "id": "kandinsky_imagesr_2",
+      "name": "Kandinsky ImageSR 2.0",
+      "family": "kandinsky-imagesr",
+      "type": "utility",
+      "macOnly": false,
+      "capabilities": [],
+      "downloads": [
+        {
+          // Upstream public repo, MIT (transformer/pipeline) + Apache-2.0 (bundled FLUX.1-schnell VAE).
+          // Exact byte sum of the six pinned files (~7.54 GiB).
+          "provider": "huggingface",
+          "repo": "kandinskylab/Kandinsky-ImageSR-2.0",
+          "revision": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+          "files": [
+            "model_index.json",
+            "SOURCE.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "estimatedSizeBytes": 8097600763
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/kandinskylab/Kandinsky-ImageSR-2.0"
+      },
+      "defaults": {},
+      "limits": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "mlx": {},
+      "candle": {},
+      "ui": {
+        "label": "Kandinsky ImageSR 2.0",
+        // No `promptGuide`: utility entries never reach a Studio prompt-guide surface.
+        "description": "Kandinsky ImageSR 2.0 one-step tiled image super-resolution (1×, 2×, 4×) with baked zero-text conditioning and bundled FLUX.1-schnell VAE. Runs natively on MLX (Apple Silicon) and Candle/CUDA (NVIDIA); downloads ~7.54 GB with no text encoder and requires ~18 GB unified memory on Mac or ~14 GB VRAM on NVIDIA.",
+        "recommendedFor": ["image_upscale"]
+      }
+    },
+    {
       // sc-25688 — LPIPS VGG16 trunk (torchvision IMAGENET1K_V1 `features.*`, bit-identical in timm's safetensors).
       "id": "iris_restore_train_vgg16",
       "name": "Iris Restoration Training — VGG16 (LPIPS trunk)",
@@ -14715,38 +14014,6 @@
         // About→Licenses `dwpose` component instead.
         "description": "Whole-body pose and keypoint detection (person boxes + 133-point COCO-WholeBody). Required by the Pose Library \"create from photo\" flow, OpenPose control conditioning, ControlNet pose training and catalog pose analysis.",
         "recommendedFor": []
-      }
-    },
-    {
-      "id": "aura_sr_v2",
-      "name": "AuraSR v2 Upscaler",
-      "family": "aura-sr",
-      "type": "utility",
-      "adapter": "aura-sr",
-      "capabilities": [],
-      // Retained only so stale saved selections/install records normalize cleanly. AuraSR has no
-      // live MLX or Candle route, so the catalog must not offer a dead download or capability chip.
-      "downloads": [],
-      "paths": {},
-      "defaults": {},
-      "limits": {},
-      "loraCompatibility": {
-        "families": [],
-        "types": []
-      },
-      "ui": {
-        "label": "AuraSR v2 Upscaler",
-        "description": "Retired AuraSR v2 catalog identity retained only to normalize stale saved selections. No current SceneWorks backend routes AuraSR; use Real-ESRGAN or SeedVR2 instead.",
-        "recommendedFor": [],
-        "promptGuide": {
-          "title": "AuraSR Upscaling Guide",
-          "path": "/prompt-guides/aura-sr.md",
-          "sources": [
-            { "label": "AuraSR v2 model card", "url": "https://huggingface.co/fal/AuraSR-v2" },
-            { "label": "AuraSR v2 announcement", "url": "https://blog.fal.ai/aurasr-v2/" },
-            { "label": "AuraSR GitHub", "url": "https://github.com/fal-ai/aura-sr" }
-          ]
-        }
       }
     },
     {

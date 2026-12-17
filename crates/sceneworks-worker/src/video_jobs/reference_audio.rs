@@ -48,8 +48,7 @@ pub(super) const REFERENCE_AUDIO_CHANNELS: u16 = 2;
 /// Resolve a video request's `referenceAudioAssetIds` (sc-17160) into the engine conditioning:
 /// one [`gen_core::Conditioning::ReferenceAudio`] per id, in submission order.
 ///
-/// The audio sibling of [`super::bernini::resolve_bernini_conditioning`]'s reference-image handling, and
-/// deliberately built on the SAME primitives the rest of the crate uses
+/// Deliberately built on the SAME primitives the rest of the crate uses
 /// ([`super::ltx::resolve_clip_media_path`] + an ffmpeg normalization + [`crate::audio_jobs::read_wav_pcm16`])
 /// rather than a second implementation of any of them.
 ///

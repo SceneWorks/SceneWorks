@@ -293,6 +293,7 @@ impl FluxIpRequests {
         cancel: &gen_core::CancelFlag,
     ) -> IpAdapterFluxRequest {
         IpAdapterFluxRequest {
+            nag: self.sampling.features.nag.clone(),
             prompt,
             width: self.width,
             height: self.height,
@@ -401,9 +402,14 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     let likeness_source = face_stack_dir.as_ref().map(|_| reference.clone());
     let likeness_source_ref = reference_id.to_owned();
 
-    let sampling = super::sampling::explicit_sampling_request(request);
+    let mut sampling = super::sampling::explicit_sampling_request(request);
     let steps = flux_ipadapter_steps(request);
     let guidance = flux_ipadapter_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load. Its workspace is charged once below through
+    // `request_pag_workspace_bytes`, which carries the active NAG term.
+    sampling.features.nag =
+        super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let ip_scale = super::sampling::resolved_f32_clamped(
         request,
         "ipAdapterScale",
@@ -720,6 +726,10 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
                     super::lane_controls::record_pag_execution_report(
                         &mut facts,
                         completed.generation.pag.as_ref(),
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Clone paid

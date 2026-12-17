@@ -3,7 +3,7 @@ import { resolveAppearance, composeNegativePrompt } from "./data/appearanceCatal
 import { mossPositivePromptIssue } from "./mossImageAdvancedValidation.js";
 import { buildImageJobAdvanced } from "./imageJobAdvanced.js";
 import { effectiveFitMode } from "./fitMode.js";
-import { upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngines.js";
+import { DEFAULT_UPSCALE_CREATIVITY, kandinskyRequestControls, upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleEngines.js";
 import { irisRestoreControls } from "./irisRestore.js";
 import { isMossEdit, mossEditReferenceIds } from "./mossImage.js";
 import { composeStyledPrompt } from "./styleComposer.js";
@@ -135,6 +135,8 @@ export function buildImageJobRequest(state) {
     upscaleFactor,
     upscaleEngine,
     upscaleSoftness,
+    upscaleCreativity = DEFAULT_UPSCALE_CREATIVITY,
+    upscaleKandinsky,
     upscaleRestore,
     hiresFixEnabled,
     hiresFixSteps,
@@ -301,6 +303,11 @@ export function buildImageJobRequest(state) {
                 engine: upscaleEngine,
                 // SeedVR2-only detail/softness knob (sc-4815); omitted for engines that ignore it.
                 ...(upscaleEngineHasSoftness(upscaleEngine) ? { softness: upscaleSoftness } : {}),
+                // Kandinsky ImageSR-only controls (creativity or raw oneStepT, plus optional
+                // overlap/tileBatchSize/tileSize; creativity and oneStepT stay mutually exclusive).
+                ...(upscaleEngineHasCreativity(upscaleEngine)
+                  ? kandinskyRequestControls(upscaleCreativity, upscaleKandinsky)
+                  : {}),
               },
         }
       : {}),

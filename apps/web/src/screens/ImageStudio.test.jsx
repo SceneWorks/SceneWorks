@@ -3742,7 +3742,8 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
     await render(baseContext({ imageModels: [KREA_RAW_MP], loras: [TURBO_LORA] }));
     expect(multiPhaseSection()).toBeTruthy();
     expect(multiPhaseSection().closest(".studio-settings-group")?.textContent).toContain("For this model");
-    expect(multiPhaseSection().textContent).toContain("Enable multi-phase denoise");
+    // The editor body is lazy-loaded (route budget), so wait for its chunk to resolve.
+    await vi.waitFor(() => expect(multiPhaseSection().textContent).toContain("Enable multi-phase denoise"));
     expect(multiPhaseSection().querySelector('input[type="checkbox"]').checked).toBe(false);
 
     // Switching to Edit mode hides it — multi-phase renders from pure noise (worker rejects edits).
@@ -3761,7 +3762,7 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
 
     // Open the Sampling tab's multi-phase editor and apply the Turbo finish (4+4) preset.
     await openSettingsTab("Sampling");
-    expect(document.body.textContent).toContain("Enable multi-phase denoise");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Enable multi-phase denoise"));
     await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Turbo finish (4+4)"));
 
     // Generate — the request must carry the phase list the worker parses, unchanged.
@@ -3790,7 +3791,7 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
 // ----------------------------------------------------------------------------------------------
 // sc-15299 — the manifest `image` sub-block gates the Guidance / Negative prompt axes.
 //
-// The image-lane sibling of the `video` block sc-8445 shipped for Krea Realtime, with the SAME
+// The image-lane sibling of the `video` block sc-8445 shipped for (the since-retired) Krea Realtime, with the SAME
 // absent-means-TRUE polarity. Both directions are pinned here: a declaring model loses the
 // controls and stops sending the values, an undeclared model keeps everything, and the two keys
 // are independent (an embedded-guidance engine keeps Guidance while losing Negative prompt).

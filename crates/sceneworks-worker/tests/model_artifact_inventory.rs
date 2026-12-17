@@ -78,7 +78,6 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/artifact_resolution.rs",
             "crates/sceneworks-worker/src/image_jobs/load_spec.rs",
             "crates/sceneworks-worker/src/image_jobs/memory.rs",
-            "crates/sceneworks-worker/src/image_jobs/bernini.rs",
             "crates/sceneworks-worker/src/image_jobs/checkpoint_plan.rs",
             "crates/sceneworks-worker/src/image_jobs/detail.rs",
             "crates/sceneworks-worker/src/image_jobs/flux1_control.rs",
@@ -130,14 +129,11 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
     ModelConsumerInventoryEntry {
         source_files: &[
             "crates/sceneworks-worker/src/video_jobs/mod.rs",
-            "crates/sceneworks-worker/src/video_jobs/bernini.rs",
             "crates/sceneworks-worker/src/video_jobs/candle.rs",
-            "crates/sceneworks-worker/src/video_jobs/krea_realtime.rs",
             "crates/sceneworks-worker/src/video_jobs/ltx.rs",
             "crates/sceneworks-worker/src/video_jobs/minimax_h3.rs",
             "crates/sceneworks-worker/src/video_jobs/mochi.rs",
             "crates/sceneworks-worker/src/video_jobs/scail2.rs",
-            "crates/sceneworks-worker/src/video_jobs/svd.rs",
             "crates/sceneworks-worker/src/video_jobs/vace.rs",
             "crates/sceneworks-worker/src/video_jobs/wan.rs",
         ],
@@ -292,6 +288,14 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
     // `iris_3b_restore` snapshot (cache-only), like the other upscaler weights.
     ModelConsumerInventoryEntry {
         source_files: &["crates/sceneworks-worker/src/iris_restore.rs"],
+        categories: &[Category::Image, Category::OptionalComponent],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::PinnedComponent,
+        },
+    },
+    // SW-7280: Kandinsky ImageSR 2.0 resolves its pinned 6-file snapshot cache-only.
+    ModelConsumerInventoryEntry {
+        source_files: &["crates/sceneworks-worker/src/kandinsky_imagesr.rs"],
         categories: &[Category::Image, Category::OptionalComponent],
         resolution: Resolution::SharedContract {
             entrypoint: TypedResolverEntrypoint::PinnedComponent,
@@ -613,7 +617,6 @@ mod tests {
     // production runtime consumers. Keep the list exact: a newly added harness or production file
     // must still be classified by this audit.
     const TEST_ONLY_MODEL_SURFACES: &[&str] = &[
-        "crates/sceneworks-worker/src/bernini_tier_build.rs",
         "crates/sceneworks-worker/src/footprint_measure.rs",
         // Shared smoke HF-layout helpers remain behind cfg(all(test, native_lane)); the root
         // declaration is verified by inventory_covers_every_required_category_and_has_real_entrypoints.

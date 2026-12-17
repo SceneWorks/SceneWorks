@@ -174,8 +174,6 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
     ("image_jobs/conditioning.rs", DownloadRole::JobTime),
     ("image_jobs/mlx.rs", DownloadRole::JobTime),
     ("image_jobs/candle.rs", DownloadRole::JobTime),
-    ("video_jobs/bernini.rs", DownloadRole::JobTime),
-    ("video_jobs/krea_realtime.rs", DownloadRole::JobTime),
     ("video_jobs/ltx.rs", DownloadRole::JobTime),
     ("video_jobs/mochi.rs", DownloadRole::JobTime),
     ("video_jobs/scail2.rs", DownloadRole::JobTime),
@@ -234,8 +232,6 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
     ("image_jobs/kolors.rs", DownloadRole::JobTime),
     ("image_jobs/sdxl.rs", DownloadRole::JobTime),
     ("image_jobs/sensenova.rs", DownloadRole::JobTime),
-    // Bernini tier staging, reached from the image lane as well as the video one.
-    ("image_jobs/bernini.rs", DownloadRole::JobTime),
     // The candle video dispatcher stages Mochi/Wan tiers.
     ("video_jobs/candle.rs", DownloadRole::JobTime),
     // The two module-level dispatchers. They contain no download of their own; they call the lane
@@ -256,7 +252,8 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
 /// the former image base's existing calls now reside in artifact_resolution/conditioning/mlx/candle.
 /// The exact current file set and role ratchet remain enforced; there is no logical-owner alias.
 // F16 adds two physical executor files (44→46), with identical route/fetch call edges.
-const JOB_TIME_DOWNLOAD_SITES_REMAINING: usize = 46;
+// SW-7541 retired Bernini (video + still) and Krea Realtime, deleting their three sites (46→43).
+const JOB_TIME_DOWNLOAD_SITES_REMAINING: usize = 43;
 
 /// What a `<data_dir>/cache/<subdir>` destination holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

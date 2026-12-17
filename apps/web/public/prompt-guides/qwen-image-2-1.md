@@ -67,6 +67,20 @@ prompt has little to push against. Raise the guidance scale as soon as you start
 A negative prompt is for what must be absent, not for quality adjectives:
 `extra fingers, watermark, cropped text, motion blur`.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, distorted hands, warped lettering`.
+
+- At the default Guidance of **1.0** CFG is off, so NAG adds a negative without raising Guidance.
+  Keep Guidance at **1**; while NAG is on, the ordinary Negative prompt is hidden and not sent.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Editing with reference images
 
 2.1 has **one pipeline**. Text-to-image is that pipeline with no reference attached; editing,

@@ -73,6 +73,7 @@ import {
 } from "../promptSeed.js";
 import { emptyCaption, injectStyleIntoCaption, serializeCaption, validateCaption } from "../ideogramCaption.js";
 import { composeImageJobPrompt, imageJobReferences, imageRewriteReferenceIds } from "../imageJobRequest.js";
+import { imageStrictControlAdvanced } from "../imageJobAdvanced.js";
 import { reconcileDecoderSelection } from "../imageDecoderSelection.js";
 import { usePoseLibrary, useUserPoseLoader, poseRecordToPayload, WORKFLOW_POSE_CATEGORY } from "../poseLibrary.js";
 
@@ -142,9 +143,11 @@ import {
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
   lowResStartFromRecipe,
+  nagBlockingConditioning,
   nagCapabilityForModel,
   nagDefaults,
   nagFromRecipe,
+  nagGuidanceOff,
   pagDefaults,
   pagFromRecipe,
   resolveCfgInterval,
@@ -208,7 +211,7 @@ import {
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
-import { availableUpscaleEngines as upscaleEnginesForPlatform, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
+import { availableUpscaleEngines as upscaleEnginesForPlatform, isOfferedUpscaleEngine, kandinskyControlsFromRecord, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
 import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
@@ -760,6 +763,16 @@ export function ImageStudio() {
   const [upscaleEngine, setUpscaleEngine] = useState(saved.upscaleEngine ?? "real-esrgan");
   // SeedVR2 detail/softness knob (0..1, sc-4815) — only used by the seedvr2 engine.
   const [upscaleSoftness, setUpscaleSoftness] = useState(saved.upscaleSoftness ?? 0);
+  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281) plus optional
+  // advanced controls (`oneStepT`, `overlap`, `tileBatchSize`, `tileSize`) preserved on replay.
+  const [upscaleCreativity, setUpscaleCreativity] = useState(saved.upscaleCreativity ?? 4);
+  const [upscaleKandinsky, setUpscaleKandinsky] = useState(() =>
+    kandinskyControlsFromRecord(saved.upscaleKandinsky),
+  );
+  const handleUpscaleCreativityChange = useCallback((v) => {
+    setUpscaleCreativity(v);
+    setUpscaleKandinsky((p) => (p?.oneStepT == null ? p : kandinskyControlsFromRecord({ ...p, oneStepT: null })));
+  }, []);
   // Iris restoration controls (sc-25683) — only used by the `iris` engine, which is sized by `scale`.
   const [upscaleRestore, setUpscaleRestore] = useState(() =>
     irisRestoreControls(saved.upscaleRestore ?? IRIS_RESTORE_DEFAULTS),
@@ -854,12 +867,16 @@ export function ImageStudio() {
     }
   }, [upscaleFactor]);
 
-  // Engines offered in the picker; AuraSR is dropped on every platform (sc-3668 / sc-5499).
+  // Engines offered in the picker on this platform.
   // Iris restoration (sc-25683) is offered only once its own `iris_3b_restore` task is installed.
   const availableUpscaleEngines = upscaleEnginesForPlatform(macCapabilities, models);
   const irisUpscale = upscaleEnabled && upscaleEngineIsRestoration(upscaleEngine);
-  // If a restored/saved engine is gated out (e.g. a stale saved AuraSR selection), fall back to the
-  // default real-esrgan engine so the user never submits an aura-sr job the native workers refuse (sc-8853).
+  // A saved or replayed engine SceneWorks no longer ships (the retired `aura-sr`, SW-7541) keeps its
+  // recorded identity rather than being swapped for another upscaler; the run stays blocked until
+  // the user picks a supported engine.
+  const retiredUpscaleEngine = upscaleEnabled && !isOfferedUpscaleEngine(upscaleEngine);
+  // If a restored/saved shipped engine is gated out on this platform, fall back to the default
+  // real-esrgan engine so the user never submits a job the native workers refuse (sc-8853).
   useUpscaleEngineFallback({
     macCapabilities,
     models,
@@ -2074,9 +2091,9 @@ export function ImageStudio() {
     : selectedLoraIds;
 
   // ---- Krea 2 multi-phase denoise (epic 13879 S5, sc-13885) ----
-  // Shown only for the model that advertises the "acceleration" LoRA compat (krea_2_raw, sc-13882)
-  // AND in text-to-image mode — matching the worker gate (`request.model == krea_2_raw`, t2i only;
-  // multi-phase renders from pure noise, so edit/pose/reference are rejected). `multiPhaseActive`
+  // Shown only for a model whose `loraCompatibility.types` declares "acceleration" (sc-13882) AND
+  // in text-to-image mode (multi-phase renders from pure noise, so edit/pose/reference are
+  // rejected). No model id decides it. `multiPhaseActive`
   // additionally requires the editor toggle to be on: only then does `advanced.phases` ride the
   // request, so every other job is byte-for-byte unchanged. The per-phase LoRA toggles reference the
   // job's OWN selected LoRAs (`buildLorasPayload` order == `request.loras` == the worker's
@@ -2105,20 +2122,32 @@ export function ImageStudio() {
   const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
     ? serializedPhases.map(({ guidance }) => guidance)
     : [guidanceOverride];
-  const showCfgNegativePrompt = supportsNegativePrompt && !samplingGuidanceOverrides.every((value) =>
-    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
-  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
+  // SW-7523: NAG is blocked only by the strict-control carriers this request actually emits (the
+  // dedicated control lanes carry no NAG); every other mode and reference/identity input is left to
+  // the model's declared capability, exactly as the server validates it.
+  const nagBlockedBy = nagBlockingConditioning(imageStrictControlAdvanced({
+    posePayload, controlActive, activeControlMode, controlPassthroughId, controlOverlayId,
+  }));
+  const nagRouteSupported = !nagBlockedBy;
+  // The accelerator regime's sampler defaults CFG off, so a blank guidance means the CFG-off value.
+  const nagCfgOff = samplingGuidanceOverrides.every((value) => nagGuidanceOff(nagCapability, supportsGuidance ? value : "",
+    acceleratorRegime ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
   const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
     options: nag,
     capability: nagCapability,
-    supported: (mode === "text_to_image" || mode === "edit_image") && !strictConditioning,
-    cfgOff: nagCapability && samplingGuidanceOverrides.every((value) =>
-      guidanceIsOff(selectedModel, supportsGuidance ? value : "", {
-        offValue: nagCapability.cfgOffGuidance,
-        defaultValue: acceleratorRegime ? nagCapability.cfgOffGuidance : nagCapability.defaultGuidance,
-      })),
+    supported: nagRouteSupported,
+    blockedBy: nagBlockedBy,
+    cfgOff: nagCfgOff,
     pagActive: Boolean(outgoingPag),
   });
+  // NAG replaces the CFG negative prompt: while it is on with CFG off, the ordinary field is hidden
+  // and sends nothing (the server refuses both together); the typed draft returns with CFG or with
+  // NAG off. Models whose negative prompt stays live at CFG off (no `negativePromptRequiresGuidance`)
+  // would otherwise carry a seeded default negative into every NAG request.
+  const nagEngaged = Boolean(outgoingNag || (nagError && nagCfgOff));
+  const showCfgNegativePrompt = supportsNegativePrompt && !nagEngaged && !samplingGuidanceOverrides.every((value) =>
+    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
+  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
   const applyTurboFinishPreset = useCallback(() => {
     setMultiPhasePhases(buildTurboFinishPhases(selectedLoras));
     setMultiPhaseEnabled(true);
@@ -2262,6 +2291,8 @@ export function ImageStudio() {
   setUpscaleFactor,
   handleUpscaleEngineChange,
   setUpscaleSoftness,
+  setUpscaleCreativity,
+  setUpscaleKandinsky,
   setUpscaleRestore,
   setHiresFixEnabled,
   setHiresFixSteps,
@@ -2626,6 +2657,19 @@ export function ImageStudio() {
       ["upscaleFactor", setUpscaleFactor],
       ["upscaleEngine", setUpscaleEngine],
       ["upscaleSoftness", setUpscaleSoftness],
+      ["upscaleCreativity", setUpscaleCreativity],
+      ["upscaleKandinsky", (updater) => setUpscaleKandinsky((current) => {
+        const next = typeof updater === "function" ? updater(current) : updater;
+        if (next === current) return current;
+        const normalized = kandinskyControlsFromRecord(next);
+        if (normalized && next && typeof next === "object") {
+          const keys = Object.keys(normalized);
+          if (Object.keys(next).length === keys.length && keys.every((k) => Object.is(next[k], normalized[k]))) {
+            return next;
+          }
+        }
+        return normalized;
+      })],
       ["upscaleRestore", (value) => setUpscaleRestore(irisRestoreControls(value))],
       ["hiresFixEnabled", setHiresFixEnabled],
       ["hiresFixSteps", setHiresFixSteps],
@@ -2695,6 +2739,8 @@ export function ImageStudio() {
       upscaleFactor,
       upscaleEngine,
       upscaleSoftness,
+      upscaleCreativity,
+      ...(upscaleKandinsky ? { upscaleKandinsky } : {}),
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -2766,6 +2812,8 @@ export function ImageStudio() {
     upscaleFactor,
     upscaleEngine,
     upscaleSoftness,
+    upscaleCreativity,
+    upscaleKandinsky,
     upscaleRestore,
     hiresFixEnabled,
     hiresFixSteps,
@@ -3035,6 +3083,8 @@ export function ImageStudio() {
       upscaleFactor,
       upscaleEngine,
       upscaleSoftness,
+      upscaleCreativity,
+      ...(upscaleKandinsky ? { upscaleKandinsky } : {}),
       upscaleRestore,
       hiresFixEnabled,
       hiresFixSteps,
@@ -3431,6 +3481,7 @@ export function ImageStudio() {
     !selectedModelServesMode ||
     !generateValidity.ready ||
     (structuredActive && !captionValidation?.ok) ||
+    retiredUpscaleEngine ||
     Boolean(macActiveModeBlock);
 
   // The Structure tool's reveal contract (formerly the ControlPanel disclosure's own): a workflow
@@ -4306,6 +4357,8 @@ export function ImageStudio() {
                     showNag={Boolean(nagCapability) || nag.enabled}
                     nag={nag}
                     setNag={setNag}
+                    nagCapability={nagCapability}
+                    nagSupported={nagRouteSupported}
                     multiPhaseAvailable={multiPhaseAvailable}
                     multiPhaseEnabled={multiPhaseEnabled}
                     applyTurboFinishPreset={applyTurboFinishPreset}
@@ -4360,6 +4413,8 @@ export function ImageStudio() {
                     upscaleRestore={upscaleRestore}
                     setUpscaleSoftness={setUpscaleSoftness}
                     upscaleSoftness={upscaleSoftness}
+                    setUpscaleCreativity={handleUpscaleCreativityChange}
+                    upscaleCreativity={upscaleCreativity}
                     hiresFixDisabledReason={hiresFixDisabledReason}
                     hiresFixDisabled={hiresFixDisabled}
                     setHiresFixSteps={setHiresFixSteps}

@@ -124,6 +124,7 @@ fn sensenova_edit_raw_settings(
 /// Generate one SenseNova it2i image conditioned on `conditioning` (the reference set). Dual CFG:
 /// `guidance` carries the text CFG, `true_cfg` the image guidance; `scheduler_shift` the
 /// flow-match timestep shift. No negative prompt.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sensenova_edit_generate_one(
     generator: &dyn Generator,
@@ -140,7 +141,55 @@ pub(super) fn sensenova_edit_generate_one(
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<(u32, u32, Vec<u8>, gen_core::generator::ExecutionIdentity)> {
-    let request = GenerationRequest {
+    sensenova_edit_generate_one_with_nag(
+        generator,
+        prompt,
+        width,
+        height,
+        seed,
+        steps,
+        guidance,
+        img_cfg,
+        timestep_shift,
+        conditioning,
+        None,
+        preview,
+        cancel,
+        on_progress,
+    )
+    .map(|(w, h, pixels, execution, _)| (w, h, pixels, execution))
+}
+
+/// One SenseNova it2i output plus the provider's NAG execution receipt (SW-7523), `None` when NAG
+/// did not run.
+type SensenovaGeneratedOne = (
+    u32,
+    u32,
+    Vec<u8>,
+    gen_core::generator::ExecutionIdentity,
+    Option<gen_core::NagExecutionReport>,
+);
+
+/// [`sensenova_edit_generate_one`] carrying the NAG config the lane resolved against the model's
+/// declared capability (SW-7523).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sensenova_edit_generate_one_with_nag(
+    generator: &dyn Generator,
+    prompt: &str,
+    width: u32,
+    height: u32,
+    seed: i64,
+    steps: u32,
+    guidance: Option<f32>,
+    img_cfg: f32,
+    timestep_shift: f32,
+    conditioning: Vec<Conditioning>,
+    nag: Option<gen_core::NagConfig>,
+    preview: gen_core::PreviewSink,
+    cancel: &CancelFlag,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<SensenovaGeneratedOne> {
+    let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         width,
         height,
@@ -155,15 +204,23 @@ pub(super) fn sensenova_edit_generate_one(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    request.features.nag = nag;
     let completed = generator
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("SenseNova edit generation failed", error))?;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("SenseNova edit produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
+            Ok((
+                image.width,
+                image.height,
+                image.pixels,
+                completed.execution,
+                nag,
+            ))
         }
         _ => Err(WorkerError::Engine(
             "SenseNova edit returned non-image output".to_owned(),
@@ -200,6 +257,10 @@ pub(super) async fn generate_sensenova_edit_stream(
     // Dual CFG: the text CFG flows through `guidance` (Some — SenseNova `supports_guidance`); the
     // image-conditioning guidance through `true_cfg`.
     let guidance = resolve_guidance(request, &model);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the text CFG
+    // this lane sends; the twin of the Candle SenseNova edit route. CFG left on, or a model
+    // without NAG, is the shared policy's typed refusal before the weights load.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
     let img_cfg = resolve_sensenova_img_cfg(request);
     let timestep_shift = resolve_sensenova_timestep_shift(request);
     let repo = model_repo(request, &model);
@@ -307,25 +368,31 @@ pub(super) async fn generate_sensenova_edit_stream(
                 tx.clone(),
                 seeds.into_iter().zip(prompts),
                 move |index, (seed, prompt), preview, on_progress| {
-                    let (w, h, pixels, execution) = sensenova_edit_generate_one(
-                        generator,
-                        &prompt,
-                        out_w,
-                        out_h,
-                        seed,
-                        steps,
-                        guidance,
-                        img_cfg,
-                        timestep_shift,
-                        conditioning.clone(),
-                        preview,
-                        &cancel,
-                        on_progress,
-                    )?;
+                    let (w, h, pixels, execution, nag_report) =
+                        sensenova_edit_generate_one_with_nag(
+                            generator,
+                            &prompt,
+                            out_w,
+                            out_h,
+                            seed,
+                            steps,
+                            guidance,
+                            img_cfg,
+                            timestep_shift,
+                            conditioning.clone(),
+                            nag.clone(),
+                            preview,
+                            &cancel,
+                            on_progress,
+                        )?;
                     let mut facts = crate::JsonObject::new();
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        nag_report.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4409 angles /

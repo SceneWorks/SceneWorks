@@ -1,13 +1,22 @@
 import React from "react";
 import { StudioLoraImportPanel } from "../../components/StudioLoraImportPanel.jsx";
 import { noPresetId } from "../../presetUtils.js";
-import { LoraPickerSection, PresetStackPreview, SavePresetPanel } from "../../components/generationStudio.jsx";
+import { LoraPickerSection, PresetStackPreview, SavePresetPanel, StyleAxisRow } from "../../components/generationStudio.jsx";
 import { StyledPromptPreview } from "../../components/StyledPromptPreview.jsx";
 import { STYLE_GROUPS } from "../../data/styleCatalog.js";
 import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
 import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
-import { IMAGE_CUSTOM_RENDERERS } from "./imageOptionRenderers.jsx";
+
+function AppearanceMenuRenderer({ binding }) {
+  return <StyleAxisRow {...binding.styleAxisProps} />;
+}
+
+// Local appearance-only renderer map keeps the lazy ImageLookSettings chunk decoupled from
+// ImageStudio's full custom-renderer bundle (SW-7281).
+const LOOK_CUSTOM_RENDERERS = {
+  appearanceMenu: AppearanceMenuRenderer,
+};
 
 // Settings tab › LoRAs: the add-on-demand LoRA picker with the in-place Import LoRA form.
 export function ImageLoraSettings({
@@ -168,7 +177,7 @@ export function ImageStyleSettings({
     <GeneratedOptionPanel
       className="image-style-settings"
       context={optionContext}
-      customRenderers={IMAGE_CUSTOM_RENDERERS}
+      customRenderers={LOOK_CUSTOM_RENDERERS}
       items={items}
       registry={IMAGE_OPTION_REGISTRY}
     />

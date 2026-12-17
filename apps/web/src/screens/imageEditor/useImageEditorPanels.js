@@ -51,17 +51,19 @@ export function useUpscaleToolPanel({
   token,
   irisRestore,
   upscaleSoftness,
+  upscaleCreativity,
   irisPlanStatus,
   setUpscaleEngine,
   setUpscaleFactor,
   setIrisRestore,
   setIrisPlanStatus,
   setUpscaleSoftness,
+  setUpscaleCreativity,
   runUpscale,
   setTool
 }) {
-  const actions = useEditorPanelActions({ setUpscaleEngine, setUpscaleFactor, setIrisRestore, setIrisPlanStatus, setUpscaleSoftness, runUpscale, setTool });
-  return { availableUpscaleEngines, upscaleEngine, upscaleFactor, aiOp, working, token, irisRestore, upscaleSoftness, irisPlanStatus, ...actions };
+  const actions = useEditorPanelActions({ setUpscaleEngine, setUpscaleFactor, setIrisRestore, setIrisPlanStatus, setUpscaleSoftness, setUpscaleCreativity, runUpscale, setTool });
+  return { availableUpscaleEngines, upscaleEngine, upscaleFactor, aiOp, working, token, irisRestore, upscaleSoftness, upscaleCreativity, irisPlanStatus, ...actions };
 }
 
 export function useDetailToolPanel({

@@ -22,7 +22,6 @@ export function useVideoReferences({
   assetCatalogComplete = true,
   setLastFrameAssetId,
   setBridgeRightClipAssetId,
-  setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
@@ -173,10 +172,9 @@ export function useVideoReferences({
     dropMissing(setLastFrameAssetId);
     dropMissing(setSourceClipAssetId);
     dropMissing(setBridgeRightClipAssetId);
-    dropMissing(setReferenceClipAssetId);
     setReferenceAssetIds((current) => (current.some((id) => !assetExists(id)) ? current.filter(assetExists) : current));
     setSourceClipAssetIds((current) => (current.some((id) => !assetExists(id)) ? current.filter(assetExists) : current));
-  }, [assetCatalogComplete, assets, setBridgeRightClipAssetId, setLastFrameAssetId, setReferenceAssetIds, setReferenceClipAssetId, setSourceAssetId, setSourceClipAssetId, setSourceClipAssetIds]);
+  }, [assetCatalogComplete, assets, setBridgeRightClipAssetId, setLastFrameAssetId, setReferenceAssetIds, setSourceAssetId, setSourceClipAssetId, setSourceClipAssetIds]);
 
   // Same restore-time validation for the restored person-track selection (sc-11964): once the
   // person-track catalog first lands, drop personTrackId if it no longer resolves to a real track.

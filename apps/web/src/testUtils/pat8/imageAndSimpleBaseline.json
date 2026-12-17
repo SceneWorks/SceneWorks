@@ -380,7 +380,7 @@
           },
           {
             "role": "combobox",
-            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "label": "EngineReal-ESRGANSeedVR2Kandinsky ImageSR 2.0Iris restore",
             "value": "real-esrgan",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -392,6 +392,10 @@
               {
                 "id": "seedvr2",
                 "label": "SeedVR2"
+              },
+              {
+                "id": "kandinsky-imagesr",
+                "label": "Kandinsky ImageSR 2.0"
               },
               {
                 "id": "iris",
@@ -786,7 +790,7 @@
           },
           {
             "role": "combobox",
-            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "label": "EngineReal-ESRGANSeedVR2Kandinsky ImageSR 2.0Iris restore",
             "value": "real-esrgan",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -798,6 +802,10 @@
               {
                 "id": "seedvr2",
                 "label": "SeedVR2"
+              },
+              {
+                "id": "kandinsky-imagesr",
+                "label": "Kandinsky ImageSR 2.0"
               },
               {
                 "id": "iris",
@@ -1222,7 +1230,7 @@
           },
           {
             "role": "combobox",
-            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "label": "EngineReal-ESRGANSeedVR2Kandinsky ImageSR 2.0Iris restore",
             "value": "real-esrgan",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -1234,6 +1242,10 @@
               {
                 "id": "seedvr2",
                 "label": "SeedVR2"
+              },
+              {
+                "id": "kandinsky-imagesr",
+                "label": "Kandinsky ImageSR 2.0"
               },
               {
                 "id": "iris",
@@ -1537,6 +1549,13 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           }
         ]
       },
@@ -1772,6 +1791,13 @@
             "min": "16",
             "max": "9408",
             "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "combobox",
@@ -2119,6 +2145,13 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
             "role": "number",
             "label": "Context limit",
             "value": "4096",
@@ -2408,6 +2441,13 @@
             "role": "textbox",
             "label": "Negative prompt",
             "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
@@ -2808,6 +2848,13 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
             "role": "number",
             "label": "PAG scale",
             "value": "",
@@ -2874,7 +2921,7 @@
           },
           {
             "role": "combobox",
-            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "label": "EngineReal-ESRGANSeedVR2Kandinsky ImageSR 2.0Iris restore",
             "value": "real-esrgan",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -2886,6 +2933,10 @@
               {
                 "id": "seedvr2",
                 "label": "SeedVR2"
+              },
+              {
+                "id": "kandinsky-imagesr",
+                "label": "Kandinsky ImageSR 2.0"
               },
               {
                 "id": "iris",
@@ -3145,6 +3196,13 @@
             "min": "64",
             "max": "4096",
             "step": "16"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "number",
@@ -3507,6 +3565,13 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           }
         ],
         "Upscale & finish": [
@@ -3536,7 +3601,7 @@
           },
           {
             "role": "combobox",
-            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "label": "EngineReal-ESRGANSeedVR2Kandinsky ImageSR 2.0Iris restore",
             "value": "real-esrgan",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -3548,6 +3613,10 @@
               {
                 "id": "seedvr2",
                 "label": "SeedVR2"
+              },
+              {
+                "id": "kandinsky-imagesr",
+                "label": "Kandinsky ImageSR 2.0"
               },
               {
                 "id": "iris",
@@ -4604,7 +4673,6 @@
         "sourceClipAssetIds": [],
         "bridgeRightClipAssetId": null,
         "referenceAssetIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -4783,7 +4851,6 @@
         "sourceClipAssetIds": [],
         "bridgeRightClipAssetId": null,
         "referenceAssetIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -4969,7 +5036,6 @@
         "sourceClipAssetIds": [],
         "bridgeRightClipAssetId": null,
         "referenceAssetIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],

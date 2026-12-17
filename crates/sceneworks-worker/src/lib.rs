@@ -189,6 +189,11 @@ mod transform_cache;
 // the rust-api plan endpoint calls it), the cache-only install resolver, admission and the run.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub mod iris_restore;
+// Kandinsky ImageSR 2.0 (epic SW-F380, story SW-7280/SW-7281): cache-only local snapshot
+// resolver, structural validation, LoadSpec construction, checked per-lane memory bounds, and
+// native execution driver.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub mod kandinsky_imagesr;
 // sc-21027: MiniMax-H3's FL2VA provider labels its two conditioning-force boundaries. A Metal
 // watchdog timeout there poisons this process's command queue, so record the first timeout, refuse
 // the next claim, and clean-exit exactly once for the existing auto-worker supervisor to replace.
@@ -825,13 +830,6 @@ mod wan_i2v_14b_tier_build;
 // for `SceneWorks/wan2.2-ti2v-5b-mlx`; not exercised in CI (needs the native checkpoint).
 #[cfg(all(test, target_os = "macos"))]
 mod wan_ti2v_5b_tier_build;
-// On-device build helper for the Bernini quant matrix (sc-9945, epic 8506). Composite model: derives
-// all three tiers (bf16/q8/q4) worker-side from the already-hosted lean bf16 snapshot — copy the dense
-// remainder, quantize the planner backbone (`runtime_macos::providers::bernini::convert::quantize_qwen_planner_backbone`)
-// + both renderer experts (`runtime_macos::providers::wan::convert::quantize_wan_transformer`), patch the two config
-// sidecars. Run one-off to build the artifacts for `SceneWorks/bernini-mlx`; not exercised in CI.
-#[cfg(all(test, target_os = "macos"))]
-mod bernini_tier_build;
 // The DWPose skeleton rasterizer is consumed only by the macOS Z-Image strict-pose
 // control path; on Mac AND the off-Mac candle DWPose lane (sc-5496) it backs the
 // `pose_jobs` skeleton render; on a candle-disabled box off Mac it still builds +

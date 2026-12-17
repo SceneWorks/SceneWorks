@@ -268,14 +268,6 @@
       "candleQuantLora": true
     },
     {
-      "id": "bernini_image",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": false,
-      "candleLora": false,
-      "candleQuantLora": true
-    },
-    {
       "id": "ideogram_4_6_dev",
       "mlxRouted": true,
       "candleRouted": true,
@@ -480,20 +472,6 @@
       "candleVideoVace": true
     },
     {
-      "id": "svd",
-      "videoMlxRouted": true,
-      "candleVideoRouted": true,
-      "candleVideoI2v": true,
-      "candleVideoVace": false
-    },
-    {
-      "id": "bernini",
-      "videoMlxRouted": true,
-      "candleVideoRouted": true,
-      "candleVideoI2v": false,
-      "candleVideoVace": false
-    },
-    {
       "id": "scail2_14b",
       "videoMlxRouted": true,
       "candleVideoRouted": false,
@@ -507,13 +485,6 @@
       "candleVideoI2v": false,
       "candleVideoVace": false,
       "legacyAlias": true
-    },
-    {
-      "id": "krea_realtime_14b",
-      "videoMlxRouted": true,
-      "candleVideoRouted": false,
-      "candleVideoI2v": false,
-      "candleVideoVace": false
     },
     {
       "id": "wan_2_2_vace_fun_14b",

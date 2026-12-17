@@ -194,12 +194,10 @@ fn predicate_mentions_video_only(predicate: Predicate) -> bool {
         Predicate::Modality("video")
         | Predicate::Family("ltx-video")
         | Predicate::Family("minimax-h3")
-        | Predicate::Family("svd")
         | Predicate::Generator("ltx_2_5")
         | Predicate::Generator("ltx_2_5_distilled")
         | Predicate::Capability("extend_clip")
         | Predicate::Capability("video_bridge")
-        | Predicate::Capability("video_to_video")
         | Predicate::Capability("replace_person")
         | Predicate::Operation("personTrack")
         | Predicate::Operation("personDetect")
@@ -229,7 +227,6 @@ fn predicate_mentions_image_only(predicate: Predicate) -> bool {
         | Predicate::Feature("decoders")
         | Predicate::Feature("supports_alpha_output")
         | Predicate::ModelField("supportsAlphaOutput")
-        | Predicate::ModelField("nag")
         | Predicate::ModelField("pag")
         | Predicate::ModelField("ui.pid")
         | Predicate::ModelField("ui.poseLibrary")
@@ -271,7 +268,6 @@ fn domain_of(spec: &OptionSpec) -> &'static str {
                 || spec.location.starts_with("advanced.structuredPrompt")
                 || spec.location.starts_with("advanced.flux3_layout")
                 || spec.location.starts_with("advanced.lowResStart")
-                || spec.location.starts_with("advanced.nag")
                 || spec.location.starts_with("advanced.pag")
                 || spec.location.starts_with("advanced.phases")
                 || spec.location.starts_with("advanced.poses")
@@ -373,7 +369,13 @@ pub fn document_schema() -> DocumentPanelSchema {
     DocumentPanelSchema {
         schema_version: full.schema_version,
         custom_renderers: full.custom_renderers,
-        shared: full.shared,
+        // NAG is shared by image and video generation only: document (interleave) requests
+        // refuse it (`nag::requested_nag_for_kind`), so the document panel never offers it.
+        shared: full
+            .shared
+            .into_iter()
+            .filter(|spec| !spec.id.starts_with("advanced.nag"))
+            .collect(),
         document,
     }
 }

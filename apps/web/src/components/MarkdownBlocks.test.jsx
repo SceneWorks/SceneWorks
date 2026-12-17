@@ -68,8 +68,8 @@ describe("Markdown wrapped and nested list items (SW-7491)", () => {
 
 describe("Markdown blockquotes (SW-7491)", () => {
   it("joins wrapped quote lines, including an unmarked lazy line, into one paragraph", () => {
-    const out = html("> Bernini is heavy: the planner runs\n> many passes\nbefore rendering.");
-    expect(out).toBe('<div class="markdown-body"><blockquote><p>Bernini is heavy: the planner runs many passes before rendering.</p></blockquote></div>');
+    const out = html("> This model is heavy: the planner runs\n> many passes\nbefore rendering.");
+    expect(out).toBe('<div class="markdown-body"><blockquote><p>This model is heavy: the planner runs many passes before rendering.</p></blockquote></div>');
   });
 
   it("keeps paragraphs and lists inside a quote", () => {

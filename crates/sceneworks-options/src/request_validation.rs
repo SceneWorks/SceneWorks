@@ -440,7 +440,7 @@ pub fn validate(
         crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
         validate_feature_bool_options(model, advanced, entry)?;
         crate::pag::requested_pag(model, advanced, entry)?;
-        crate::nag::requested_nag(model,payload,advanced,entry)?;
+        crate::nag::requested_nag_for_kind(kind, model, payload, advanced, entry)?;
         crate::step_cache::requested_step_cache(model, advanced, entry)?;
         // SW-6132: a generation job is admitted against its model's catalog capability. A
         // standalone engine job (`videoUpscale`; image upscale has no kind) names an engine, not a
@@ -573,11 +573,7 @@ pub fn validate(
                     &Value::Object(entry.clone()),
                 )?;
                 let request: VideoJobRequest = decode(payload)?;
-                let promptless = model == "svd"
-                    && request.mode == "image_to_video"
-                    && entry.get("id").and_then(Value::as_str) == Some(model)
-                    && entry.get("promptless") == Some(&Value::Bool(true));
-                if request.prompt.trim().is_empty() && !promptless {
+                if request.prompt.trim().is_empty() {
                     return Err(ValidationRefusal::new("prompt", "prompt must be between 1 and 4000 characters"));
                 }
                 let auto = crate::video_request::normalize_ltx25_generation_controls(

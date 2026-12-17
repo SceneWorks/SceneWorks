@@ -27,8 +27,6 @@ export function VideoSourcePanel({
   bridgeRightClipAssetId,
   setSourceClipAssetIds,
   sourceClipAssetIds,
-  setReferenceClipAssetId,
-  referenceClipAssetId,
   setReferenceAssetIds,
   referenceAssetIds,
   showReferenceClips,
@@ -204,51 +202,7 @@ export function VideoSourcePanel({
               </>
             ) : null}
 
-            {["video_to_video", "reference_video_to_video", "ads2v"].includes(mode) ? (
-              <VideoSourcePickerField
-                assets={videoAssets}
-                buttonLabel="Select clip"
-                characters={characters}
-                emptyLabel="No source clip selected"
-                importAsset={importAsset}
-                label="Source clip"
-                onChange={setSourceClipAssetId}
-                projectId={activeProject?.id}
-                value={sourceClipAssetId}
-              />
-            ) : null}
-
-            {mode === "multi_video_to_video" ? (
-              <VideoSourcePickerField
-                assets={videoAssets}
-                buttonLabel="Select clips"
-                characters={characters}
-                changeLabel="Edit clips"
-                emptyLabel="No source clips selected"
-                importAsset={importAsset}
-                label="Source clips"
-                multiple
-                onChange={setSourceClipAssetIds}
-                projectId={activeProject?.id}
-                values={sourceClipAssetIds}
-              />
-            ) : null}
-
-            {mode === "ads2v" ? (
-              <VideoSourcePickerField
-                assets={videoAssets}
-                buttonLabel="Select clip"
-                characters={characters}
-                emptyLabel="No reference video selected"
-                importAsset={importAsset}
-                label="Reference video"
-                onChange={setReferenceClipAssetId}
-                projectId={activeProject?.id}
-                value={referenceClipAssetId}
-              />
-            ) : null}
-
-            {["reference_to_video", "reference_video_to_video", "ads2v"].includes(mode) || showReferenceImages ? (
+            {mode === "reference_to_video" || showReferenceImages ? (
               <ImageEditSourcePickerField
                 assets={imageAssets}
                 buttonLabel="Select images"
@@ -268,7 +222,7 @@ export function VideoSourcePanel({
 
             {/* Reference VIDEO clips (sc-17160 / sc-17161). Only for a model that declares a
                 reference-clip cap: MiniMax-H3 Ref2VA conditions on motion and pacing from up to 3
-                clips, where Bernini's r2v encodes reference images alone and would silently ignore
+                clips, where a model that encodes reference images alone would silently ignore
                 them — the invisible-in-the-output failure the per-model caps exist to prevent. */}
             {showReferenceClips ? (
               <VideoSourcePickerField

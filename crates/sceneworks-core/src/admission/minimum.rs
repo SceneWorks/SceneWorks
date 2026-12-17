@@ -44,13 +44,6 @@ use super::{
 
 const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
 
-/// Smallest physical-card class (GiB) that can contain the measured SVD-XT default-profile peak
-/// (17.521 GiB in UNet on RTX PRO 4500, sc-14625).
-///
-/// Retained as the input of today's Candle SVD refusal rule (`E10`) and as the pre-campaign
-/// `EvidenceBasis::Floor` fallback when no SVD anchor exists in the packaged store yet.
-pub const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 = 18.0;
-
 /// Job kind axis for minimum providers (`REQUIREMENTS.md` §4, `E2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -862,7 +855,7 @@ impl MinimumProvider for ImageMinimumProvider {
             _ => "text_to_image",
         };
 
-        Some(compute_image_cell_minimum(
+        let resolution = compute_image_cell_minimum(
             &ImageCellMinimumRequest {
                 model_id: &model_id,
                 imported_family: imported_family.as_deref(),
@@ -880,7 +873,41 @@ impl MinimumProvider for ImageMinimumProvider {
                 unpriced_overlay,
             },
             store,
-        ))
+        );
+        if matches!(resolution, MinimumResolution::None { .. })
+            && model_id == crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID
+        {
+            if let Some(backend_key) = normalize_backend(ctx.backend) {
+                let floor_gb = manifest_entry
+                    .and_then(|entry| entry.get(backend_key))
+                    .and_then(|lane| lane.get("minMemoryGb"))
+                    .and_then(Value::as_f64)
+                    .filter(|gb| gb.is_finite() && *gb > 0.0);
+                if let Some(floor_gb) = floor_gb {
+                    let domain = if backend_key == "mlx" {
+                        BudgetDomain::UnifiedMemory
+                    } else {
+                        BudgetDomain::DeviceVram
+                    };
+                    return Some(MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::Image,
+                        model_id,
+                        tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: gib_to_bytes(floor_gb),
+                        basis: EvidenceBasis::Floor,
+                        source_anchor_id: None,
+                        reserve_rule: MinimumReserveRule::IncludedInMinimum,
+                        exact_replay_pinned,
+                        unpriced_overlay,
+                        optimized_strategy: MemoryStrategy::Resident,
+                        optimized_parameters: MemoryStrategyParameters::default(),
+                    }));
+                }
+            }
+        }
+        Some(resolution)
     }
 }
 
@@ -1105,8 +1132,7 @@ pub fn resolve_video_minimum_from_store_with_manifest(
 /// Video-lane [`MinimumProvider`] (`SW-7420` / `MMA-4`, `E1`, `E2`, `D5`, `E7`, `E10`).
 ///
 /// Covers every video route (`VideoGenerate`, `VideoExtend`, `VideoBridge`, `VideoUpscale`) —
-/// Wan, LTX-2.3, LTX-2.5, MiniMax-H3, SCAIL-2, VACE-Fun, Bernini, Krea Realtime, Mochi, SVD,
-/// ComfyUI Wan (external Wan checkpoints via the `wan_2_2_t2v_14b` family cell), and SeedVR2 video
+/// Wan, LTX-2.3, LTX-2.5, MiniMax-H3, SCAIL-2, VACE-Fun, Mochi, ComfyUI Wan (external Wan checkpoints via the `wan_2_2_t2v_14b` family cell), and SeedVR2 video
 /// upscale — from catalog and anchor-store data alone with zero model-file reads.
 pub struct VideoMinimumProvider;
 
@@ -1191,31 +1217,6 @@ impl MinimumProvider for VideoMinimumProvider {
                     optimized_parameters: MemoryStrategyParameters::default(),
                 }));
             }
-        }
-
-        // Pre-campaign Candle SVD floor (`E3`, `E10`): when no SVD anchor is retained in the store
-        // yet, expose the 18 GiB validated-profile physical-card floor (`EvidenceBasis::Floor`) so
-        // pre-guard admission can refuse impossible cards before resolving or downloading the
-        // 9.56 GB SVD snapshot. As soon as an SVD anchor exists in the store, the anchor above
-        // supersedes this floor automatically and the 18 GiB constant stays strictly inside
-        // today's SVD refusal rule.
-        if model_id == "svd" && anchor_backend == AnchorBackend::Candle {
-            return Some(MinimumResolution::Resolved(ComputedMinimum {
-                job_kind: MinimumJobKind::Video,
-                model_id,
-                tier,
-                backend: backend_key.to_owned(),
-                domain,
-                minimum_bytes: gib_to_bytes(SVD_VALIDATED_PROFILE_MIN_VRAM_GB),
-                basis: EvidenceBasis::Floor,
-                source_anchor_id: None,
-                reserve_rule: MinimumReserveRule::IncludedInMinimum,
-                exact_replay_pinned,
-                unpriced_overlay,
-
-                optimized_strategy: MemoryStrategy::Resident,
-                optimized_parameters: MemoryStrategyParameters::default(),
-            }));
         }
 
         Some(MinimumResolution::None {
@@ -1304,7 +1305,7 @@ fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
         }
     }
     match model_id {
-        "svd" | "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
+        "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
         "wan_2_2_vace_fun_14b" | "wan_vace" => "bf16".to_owned(),
         _ => "q4".to_owned(),
     }
@@ -1393,9 +1394,8 @@ fn extract_video_dimensions(
         }
     }
     let (default_w, default_h) = match model_id {
-        "svd" => (1024, 576),
-        "mochi_1" | "bernini" => (848, 480),
-        "wan_2_2" | "scail2_14b" | "wan_2_2_vace_fun_14b" | "krea_realtime_14b" => (832, 480),
+        "mochi_1" => (848, 480),
+        "wan_2_2" | "scail2_14b" | "wan_2_2_vace_fun_14b" => (832, 480),
         "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" => (1280, 720),
         "minimax_h3" | "minimax_h3_ref" => (1344, 768),
         _ => (768, 512),
@@ -1419,36 +1419,11 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
     }
 
     let facts = RouteOptionFacts::from_payload_syntax(payload);
-    if model_id == "svd" {
-        let adv_num_frames = match facts.num_frames {
-            RouteField::Valid(v) => Some(v),
-            _ => None,
-        };
-        let num_frames = adv_num_frames
-            .or_else(|| {
-                payload
-                    .get("frames")
-                    .or_else(|| {
-                        payload
-                            .get("modelManifestEntry")
-                            .and_then(|e| e.get("numFrames"))
-                    })
-                    .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
-            })
-            .unwrap_or(25)
-            .clamp(1, 25);
-        return num_frames as u32;
-    }
-
     if let Some(explicit_frames) = payload
         .get("frames")
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v > 0)
-        .or_else(|| match facts.num_frames {
-            RouteField::Valid(v) if v > 0 => u32::try_from(v).ok(),
-            _ => None,
-        })
     {
         return video_frame_count(model_id, explicit_frames);
     }
@@ -1459,12 +1434,9 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
     let (default_dur, default_fps) = match model_id {
         "ltx_2_5" | "ltx_2_3" | "ltx_2_3_eros" => (6.0, 25u32),
         "wan_2_2" => (5.0, 24u32),
-        "wan_2_2_t2v_14b"
-        | "wan_2_2_i2v_14b"
-        | "wan_2_2_vace_fun_14b"
-        | "scail2_14b"
-        | "bernini" => (5.0, 16u32),
-        "krea_realtime_14b" => (4.0, 24u32),
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "scail2_14b" => {
+            (5.0, 16u32)
+        }
         "minimax_h3" | "minimax_h3_ref" => (5.1667, 24u32),
         "mochi_1" => (5.0, 30u32),
         _ => (5.0, 24u32),
@@ -1521,11 +1493,10 @@ fn extract_video_mode(job_type: &JobType, payload: &JsonObject, model_id: &str) 
     {
         return canonical_video_anchor_mode(model_id, mode).to_owned();
     }
-    if model_id == "svd"
-        || payload
-            .get("sourceAssetId")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
+    if payload
+        .get("sourceAssetId")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
     {
         "image_to_video".to_owned()
     } else {
@@ -3671,7 +3642,7 @@ fn compute_model_convert_minimum(payload: &JsonObject, backend: &str) -> Minimum
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreGuardRefusalEligibility {
     /// Today's refusal rule reads only catalog data and can refuse before the source guard
-    /// (e.g. Iris training, Qwen3.8 describer, Loop, SenseNova, SVD).
+    /// (e.g. Iris training, Qwen3.8 describer, Loop, SenseNova).
     CatalogOnly,
     /// Today's refusal rule reads model files, installed tiers, or a loaded model — or the lane
     /// has no refusal today — so pre-guard warns only and defers refusal to today's point (`D8`,
@@ -4026,7 +3997,17 @@ fn extract_image_model_id_for_job_type(job_type: &JobType, payload: &JsonObject)
         return Some(id);
     }
     match job_type {
-        JobType::ImageUpscale => Some("iris_3b_restore".to_owned()),
+        JobType::ImageUpscale => {
+            let engine = payload
+                .get("engine")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                Some(crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID.to_owned())
+            } else {
+                Some("iris_3b_restore".to_owned())
+            }
+        }
         JobType::ImageDepth => Some("iris_3b_depth".to_owned()),
         JobType::ImageDlss5 => Some("dlss5".to_owned()),
         _ => None,
@@ -4182,7 +4163,18 @@ fn extract_image_tier_for_job_type(
         }
     }
     match job_type {
-        JobType::ImageUpscale | JobType::ImageDepth => Some("fp16".to_owned()),
+        JobType::ImageUpscale => {
+            let engine = payload
+                .get("engine")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                Some("bf16".to_owned())
+            } else {
+                Some("fp16".to_owned())
+            }
+        }
+        JobType::ImageDepth => Some("fp16".to_owned()),
         JobType::ImageDlss5 => Some("native".to_owned()),
         JobType::VectorGenerate => Some("bf16".to_owned()),
         _ => None,
@@ -6280,7 +6272,7 @@ mod tests {
     }
 
     #[test]
-    fn e2_video_provider_covers_comfyui_wan_family_delta_video_upscale_and_svd_floor() {
+    fn e2_video_provider_covers_comfyui_wan_family_delta_and_video_upscale() {
         let mut fixture_store = packaged_memory_anchors().expect("packaged store").clone();
         let template = fixture_store
             .anchors
@@ -6366,60 +6358,6 @@ mod tests {
         assert_eq!(upscale_min.model_id, "seedvr2_upscaler");
         assert_eq!(upscale_min.basis, EvidenceBasis::Measured);
         assert_eq!(upscale_min.minimum_bytes, 14 * BYTES_PER_GIB);
-
-        // SVD Candle pre-campaign floor when unanchored; anchor supersedes immediately when added.
-        let svd_payload = json_obj(json!({
-            "model": "svd",
-            "mode": "image_to_video",
-            "width": 1024,
-            "height": 576
-        }));
-        let svd_floor = registry
-            .compute(&MinimumLookupContext::new(
-                &JobType::VideoGenerate,
-                &svd_payload,
-                "candle",
-                Some(&fixture_store),
-            ))
-            .resolved()
-            .expect("SVD Candle pre-campaign floor")
-            .clone();
-        assert_eq!(svd_floor.basis, EvidenceBasis::Floor);
-        assert_eq!(svd_floor.minimum_bytes, 18 * BYTES_PER_GIB);
-        assert_eq!(
-            svd_floor.reserve_rule,
-            MinimumReserveRule::IncludedInMinimum
-        );
-
-        // Add an SVD optimized anchor -> anchor immediately replaces the 18 GiB floor (E10).
-        fixture_store.anchors.push(synthetic_video_optimized_anchor(
-            &template,
-            "svd",
-            "svd",
-            AnchorBackend::Candle,
-            "fp16",
-            "image_to_video",
-            1024,
-            576,
-            25,
-            16 * BYTES_PER_GIB,
-        ));
-        let svd_measured = registry
-            .compute(&MinimumLookupContext::new(
-                &JobType::VideoGenerate,
-                &svd_payload,
-                "candle",
-                Some(&fixture_store),
-            ))
-            .resolved()
-            .expect("SVD measured anchor supersedes floor")
-            .clone();
-        assert_eq!(svd_measured.basis, EvidenceBasis::Measured);
-        assert_eq!(svd_measured.minimum_bytes, 16 * BYTES_PER_GIB);
-        assert_eq!(
-            svd_measured.reserve_rule,
-            MinimumReserveRule::BackendDefault
-        );
 
         // Real VideoUpscalePanel payload shape ("model": "seedvr2_3b", "engine": "seedvr2",
         // "factor": 4) resolves "seedvr2_upscaler" at "fp16" with factor-scaled dimensions.
@@ -7092,6 +7030,40 @@ mod tests {
             .expect("ImageDetail resolves sdxl minimum")
             .clone();
         assert!(detail_min.minimum_bytes > 0);
+
+        let kandinsky_payload = json_obj(json!({
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "creativity": 4,
+            "sourceAssetId": "src-1"
+        }));
+        let kandinsky_mlx = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageUpscale,
+                &kandinsky_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Kandinsky ImageUpscale resolves MLX floor")
+            .clone();
+        assert_eq!(kandinsky_mlx.model_id, "kandinsky_imagesr_2");
+        assert_eq!(kandinsky_mlx.tier, "bf16");
+        assert_eq!(kandinsky_mlx.minimum_bytes, gib_to_bytes(18.0));
+
+        let kandinsky_candle = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageUpscale,
+                &kandinsky_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Kandinsky ImageUpscale resolves Candle floor")
+            .clone();
+        assert_eq!(kandinsky_candle.model_id, "kandinsky_imagesr_2");
+        assert_eq!(kandinsky_candle.tier, "bf16");
+        assert_eq!(kandinsky_candle.minimum_bytes, gib_to_bytes(14.0));
     }
 
     #[test]

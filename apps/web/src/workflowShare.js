@@ -929,7 +929,7 @@ export const ADVANCED_PREFILL = {
   nagExecutionReport: {
     label: "NAG execution receipt",
     prefill: PREFILL_NONE,
-    detail: "The receipt describes the exported image. A new generation computes its own receipt.",
+    detail: "The receipt describes the exported image or clip. A new generation computes its own receipt.",
   },
   pagExecutionReport: {
     label: "PAG execution receipt",
@@ -1112,7 +1112,8 @@ function prefillDisposition(key, share, report = null, options = null) {
       (share.sceneworksWorkflow !== "image" || !isIdeogram46(share.model))) return PREFILL_NONE;
   if ((key === "flux3_layout" || key === "flux3_reference_ids") &&
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
-  if (key === "nag" && share.sceneworksWorkflow !== "image") return PREFILL_NONE;
+  // NAG has a control in both generation studios (SW-7523); each restores it from the recipe.
+  if (key === "nag" && !["image", "video"].includes(share.sceneworksWorkflow)) return PREFILL_NONE;
   return key === "veda" && share.sceneworksWorkflow !== "video"
     ? PREFILL_NONE
     : (ADVANCED_PREFILL[key]?.prefill ?? PREFILL_NONE);

@@ -47,11 +47,7 @@ const ENHANCER: Predicate = Any(&[
 const INTERLEAVE: Predicate = Capability("interleave");
 const DETAIL: Predicate = Capability("image_detail");
 const PULID: Predicate = Adapter("pulid_flux");
-const CLIP: Predicate = Any(&[
-    Capability("extend_clip"),
-    Capability("video_bridge"),
-    Capability("video_to_video"),
-]);
+const CLIP: Predicate = Any(&[Capability("extend_clip"), Capability("video_bridge")]);
 const NUMBER_INPUT: &str = "Native numeric readers accept a JSON number or a trimmed numeric string; malformed values use the route fallback. Strict enqueue checks apply first.";
 const LEGACY_FLAG: &str = "Legacy image flag accepts true, nonzero numbers and nonempty strings/arrays; strict route checks apply first.";
 
@@ -589,11 +585,6 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("referenceImageShortEdge", Integer, Literal("2048"), H3, WhatToMake, "reference-image encoding short edge").limits(&["REFERENCE_IMAGE_SHORT_EDGE_MIN..=REFERENCE_IMAGE_SHORT_EDGE_MAX"]),
     opt!("referenceImageResizeMode", OneOf("match | max | diffusers"), Literal("\"match\""), H3, WhatToMake, "ReferenceImageResizeMode")
         .compat("New omission resolves to match; a historical attempt without a recorded mode replays as diffusers."),
-    opt!("conditioningFps", Integer, Model("condFps"), Family("svd"), WhatToMake, "VideoGenInput.conditioning_fps").limits(&["clamp 1..=30"]).compat("Manifest condFps fallback, then 7; JSON integer or numeric string."),
-    opt!("numFrames", Integer, Model("numFrames"), Family("svd"), WhatToMake, "VideoGenInput.frames").limits(&["clamp 1..=25"]).compat("Manifest fallback, then 25; JSON integer or numeric string."),
-    opt!("motionBucketId", Integer, Model("motionBucketId"), Family("svd"), WhatToMake, "VideoGenInput.motion_bucket_id").limits(&["clamp 1..=255"]).compat("Manifest fallback, then 127; JSON integer or numeric string."),
-    opt!("noiseAugStrength", Number, Model("noiseAugStrength"), Family("svd"), WhatToMake, "VideoGenInput.noise_aug_strength").compat("Manifest fallback, then 0.02; JSON number or numeric string, no clamp."),
-    opt!("decodeChunkSize", Integer, Model("decodeChunkSize"), Family("svd"), MachineBudget, "VideoGenInput.decode_chunk_size").limits(&["clamp 1..=64"]).compat("Manifest fallback, then 8; JSON integer or numeric string."),
     opt!("segment", Bool, Literal("true"), Operation("personTrack"), WhatToMake, "SAM2 person-track segmentation"),
     opt!("confidence", Number, Literal("0.25"), Any(&[Operation("personTrack"), Operation("personDetect")]), WhatToMake, "person detection/tracking confidence threshold").limits(&["clamp 0.01..=1"]).compat("JSON number or numeric string; whitespace-padded strings are invalid."),
     opt!("timelineAction", OneOf("extend | replace | bridge"), Absent, VIDEO, Context, "timeline operation"),
@@ -611,7 +602,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     context!("mossOrdinarySettings", Object("ordinary studio settings"), MOSS, "restore inactive ordinary controls").recorded(),
     context!("mossImageExecutionReport", Object("MossImageExecutionReport"), MOSS, "MOSS provider receipt").aliases(&["moss_image_execution_report"]),
     context!("mossImageEditExecutionReport", Object("MossImageEditExecutionReport"), MOSS, "MOSS edit receipt").aliases(&["moss_image_edit_execution_report"]),
-    context!("nagExecutionReport", Object("NagExecutionReport"), IMAGE, "NAG provider execution receipt").aliases(&["nag_execution_report"]),
+    context!("nagExecutionReport", Object("NagExecutionReport"), VISUAL,"NAG provider execution receipt").aliases(&["nag_execution_report"]),
     context!("pagExecutionReport", Object("PagExecutionReport"), IMAGE, "PAG provider execution receipt").aliases(&["pag_execution_report"]),
     // SW-7444: worker-owned diffusion step-cache telemetry receipt (`rawAdapterSettings.stepCacheExecutionReport`).
     context!("stepCacheExecutionReport", Object("StepCacheTelemetry"), VISUAL, "GenerationReport.step_cache execution receipt").aliases(&["step_cache_execution_report"]),

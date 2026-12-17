@@ -1859,6 +1859,100 @@ pub fn admit_iris_restoration_with_minimum(
     )
 }
 
+/// Admit Kandinsky ImageSR 2.0 through [`AdmissionPipeline`] (`SW-7281`, admits probe-unavailable).
+pub fn admit_kandinsky_imagesr(
+    backend: &'static str,
+    needed_gb: f64,
+    reserve_gb: f64,
+    total_gb: Option<f64>,
+) -> AdmissionDecision {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let total_needed = needed_gb + reserve_gb;
+    let (need_b, probe) = match total_gb {
+        Some(avail) => {
+            let (need_b, avail_b) = gib_pair_to_exact_bytes(total_needed, avail);
+            (
+                need_b,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, avail_b, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+            )
+        }
+        None => (
+            gib_to_bytes_rounded(total_needed),
+            Err(BudgetUnavailable::new(
+                domain,
+                "kandinsky_imagesr_budget_unavailable",
+                format!("Kandinsky ImageSR 2.0 {backend} total memory is unavailable"),
+            )),
+        ),
+    };
+    let budget = SnapshotBackendBudget::single(backend, probe, 0, MarginPolicy::ZERO);
+    admit_single_stage_bytes(
+        AdmissionRouteFamily::IrisRestoration,
+        AdmissionPhase::Plan,
+        sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID,
+        backend,
+        "bf16",
+        "kandinsky_imagesr",
+        domain,
+        Some(need_b),
+        EvidenceBasis::Floor,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Minimum-aware Kandinsky ImageSR 2.0 admission (`SW-7281`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_kandinsky_imagesr_with_minimum(
+    backend: &'static str,
+    needed_gb: f64,
+    reserve_gb: f64,
+    total_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_kandinsky_imagesr(backend, needed_gb, reserve_gb, total_gb);
+    let effective_live_bytes = live_budget_bytes.or_else(|| {
+        total_gb.map(|total| {
+            let total_b = gib_to_bytes_rounded(total);
+            let default_reserve = gib_to_bytes_rounded(reserve_gb);
+            let reserve = minimum.map_or(default_reserve, |m| {
+                m.reserve_rule.resolve_reserve_bytes(default_reserve)
+            });
+            total_b.saturating_sub(reserve)
+        })
+    });
+    apply_image_minimum_policy(
+        legacy,
+        sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID,
+        backend,
+        "bf16",
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
 /// Minimum-aware Iris-3B Monocular Depth admission (`IrisDepth`, `D4`, `D8`, `E5`, `E6`, preserving
 /// fail-closed on unavailable budget probe per `E10`).
 pub fn admit_iris_depth_with_minimum(
