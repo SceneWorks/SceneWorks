@@ -826,6 +826,30 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
     }
   });
 
+  it("replays mute against the resolved or explicitly substituted video model", () => {
+    const video = share({
+      sceneworksWorkflow: "video", mode: "text_to_video", model: "ltx_2_3",
+      advanced: { noAudio: true },
+    });
+    const mlx = { macCapabilities: { macGatingActive: true } };
+    const missing = report({ model: { state: "missing", catalogId: "ltx_2_3" } });
+    const resolvedLtx = report({ model: { state: "resolved", catalogId: "ltx_2_3" } });
+    const resolvedOther = report({ model: { state: "resolved", catalogId: "ltx_2_5" } });
+    for (const [resolution, substituteModelId, expectedModel, restored] of [
+      [resolvedLtx, "ltx_2_5", "ltx_2_3", true],
+      [resolvedOther, "ltx_2_3", "ltx_2_5", false],
+      [missing, "ltx_2_3", "ltx_2_3", true],
+      [missing, "ltx_2_5", "ltx_2_5", false],
+      [missing, null, undefined, false],
+    ]) {
+      const options = { ...mlx, substituteModelId };
+      const recipe = recipeFromWorkflowShare(video, resolution, options);
+      expect(recipe.model).toBe(expectedModel);
+      expect(recipe.rawAdapterSettings.noAudio).toBe(restored ? true : undefined);
+      expect(workflowSettingRows(video, resolution, options)[0].restored).toBe(restored);
+    }
+  });
+
   // `styleId` is the one CONDITIONAL entry: it is applied, but only when this install has the
   // style — so its row follows the report rather than the table's optimism.
   it("marks a styleId this install does not have, and restores one it does", () => {

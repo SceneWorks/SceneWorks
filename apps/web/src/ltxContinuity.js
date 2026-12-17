@@ -1,6 +1,6 @@
 import { quantizeTier } from "./quantTier.js";
 
-export const LTX23_CONTINUITY_MODEL = "ltx_2_3";
+export { LTX23_CONTINUITY_MODEL } from "./constants.js";
 export const LTX23_AUDIO_RATE = 48_000;
 export const LTX23_MAX_FRAMES = 1025;
 export const LTX23_CONTINUITY_FPS = [24, 25, 30];
