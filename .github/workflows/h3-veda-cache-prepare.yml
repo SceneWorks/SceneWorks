@@ -19,7 +19,7 @@ on:
         description: Narrow source-declared existing cache root, read-only.
         type: string
         required: false
-        default: /Volumes/Models/huggingface
+        default: /Volumes/Models/huggingface # dev-host: allow-path models mount, E2
       binary_attestation_path:
         description: Existing host-local cpu-download-build.json produced by build mode.
         type: string

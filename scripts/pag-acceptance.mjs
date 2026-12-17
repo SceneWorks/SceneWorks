@@ -652,17 +652,16 @@ export function selectPagRoutes(value, suite = "pag-acceptance") {
   return ids.map((id) => routeMap[id]);
 }
 
-export function pagDefaultHubs(backend, home = os.homedir(), env = process.env) {
-  const base = defaultHubs(backend, home, env);
+export function pagDefaultHubs(backend, home = os.homedir(), env = process.env) { // dev-host: allow-path huggingface_hub default (the Windows CUDA fallback hub below)
+  const base = defaultHubs(backend, env);
   if (backend === "cuda") {
-    const extra = ["D:\\.cache\\huggingface\\hub", "D:\\huggingface\\hub", path.win32.join(home, ".cache\\huggingface\\hub")];
+    const extra = ["D:\\.cache\\huggingface\\hub", "D:\\huggingface\\hub", path.win32.join(home, ".cache\\huggingface\\hub")]; // dev-host: allow-path Windows host path until SW-F409
     return [...new Set([...base, ...extra])];
   }
-  const rw = path.posix.join(home, "sceneworks-rw-weights/hub");
-  return base.includes(rw) ? base : [...base, rw];
+  return base;
 }
 
-export function resolvePagConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
+export function resolvePagConfig(env, { platform = process.platform, home = os.homedir() } = {}) { // dev-host: allow-path home only feeds the Windows CUDA huggingface_hub default
   const paths = pathsFor(platform);
   const suite = env.PAG_ACCEPTANCE_SUITE || "pag-acceptance";
   const backend = env.PAG_ACCEPTANCE_BACKEND;

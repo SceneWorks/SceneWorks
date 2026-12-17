@@ -41,17 +41,17 @@ jobs:
       SCENEWORKS_GPU_ID: "0"
       CUDA_COMPUTE_CAP: "120"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
-      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       SHARED_FORMAT_PROFILE: ${{ inputs.format }}
       SHARED_FORMAT_FEATURES: ${{ inputs.format == 'sdxl-fp8-reference' && 'model-inference-proof' || 'backend-candle' }}
       SHARED_FORMAT_INFERENCE_ROOT: ${{ github.workspace }}/inference
-      SCENEWORKS_SCALAR_FP8_CHECKPOINT: 'C:\Users\Michael\AppData\Roaming\SceneWorks\data\models\imports\muse_fp8\Muse__By__Stable__Yogi__Krea2__V4.0__Extended__CIV__fp8-scaled__C86.safetensors'
-      SCENEWORKS_CONVROT_CHECKPOINT: 'C:\Users\Michael\AppData\Roaming\SceneWorks\data\models\imports\muse_int8\Muse__By__Stable__Yogi__Krea2__V4.0__Extended__CIV__INT8-ConvRot__C86.safetensors'
-      SCENEWORKS_NVFP4_CHECKPOINT: 'E:\huggingface\hub\models--Comfy-Org--Krea-2\snapshots\952f49d49653cb42e7d6cf7cbfad74738073ec7d\diffusion_models\krea2_turbo_nvfp4.safetensors'
-      SCENEWORKS_IMPORTED_FP8_ADAPTER: 'C:\Users\Michael\AppData\Roaming\SceneWorks\data\projects\training-tests.sceneworks\loras\imports\krea_2_mova\nova_lora-step003500.safetensors'
-      SCENEWORKS_IMPORTED_SDXL_FP8_CHECKPOINT: 'E:\huggingface\hub\models--icefog72--IceBlubery-SDXL-FP8\snapshots\2c477db63dc95a8b93cfb6197b7596495f6593e1\IceBlubery-SDXL-FP8.safetensors'
+      SCENEWORKS_SCALAR_FP8_CHECKPOINT: 'E:\huggingface\hub\sceneworks-imports\muse_fp8\Muse__By__Stable__Yogi__Krea2__V4.0__Extended__CIV__fp8-scaled__C86.safetensors' # dev-host: allow-path Windows models drive
+      SCENEWORKS_CONVROT_CHECKPOINT: 'E:\huggingface\hub\sceneworks-imports\muse_int8\Muse__By__Stable__Yogi__Krea2__V4.0__Extended__CIV__INT8-ConvRot__C86.safetensors' # dev-host: allow-path Windows models drive
+      SCENEWORKS_NVFP4_CHECKPOINT: 'E:\huggingface\hub\models--Comfy-Org--Krea-2\snapshots\952f49d49653cb42e7d6cf7cbfad74738073ec7d\diffusion_models\krea2_turbo_nvfp4.safetensors' # dev-host: allow-path models mount, E2
+      SCENEWORKS_IMPORTED_FP8_ADAPTER: 'E:\huggingface\hub\sceneworks-imports\krea_2_mova\nova_lora-step003500.safetensors' # dev-host: allow-path Windows models drive
+      SCENEWORKS_IMPORTED_SDXL_FP8_CHECKPOINT: 'E:\huggingface\hub\models--icefog72--IceBlubery-SDXL-FP8\snapshots\2c477db63dc95a8b93cfb6197b7596495f6593e1\IceBlubery-SDXL-FP8.safetensors' # dev-host: allow-path models mount, E2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,7 +151,7 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '4'
       CUDA_COMPUTE_CAP: '120'
-      SCENEWORKS_BF16_CHECKPOINT: 'C:\Users\Michael\AppData\Roaming\SceneWorks\data\models\imports\sick_ollie\sickOllie_krea2_full_bf16.safetensors' # dev-host: allow-path existing installed checkpoint, read-only and explicitly supplied by the user
+      SCENEWORKS_BF16_CHECKPOINT: 'E:\huggingface\hub\sceneworks-imports\sick_ollie\sickOllie_krea2_full_bf16.safetensors' # dev-host: allow-path Windows models drive
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

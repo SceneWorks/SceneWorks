@@ -94,7 +94,7 @@ export function jobEndedError(label, job) {
 // contracts.rs JobStatus: the states a job never leaves (`interrupted` included: retry makes a new job).
 export const TERMINAL_JOB_STATUSES = Object.freeze(["completed", "failed", "canceled", "interrupted"]);
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
-const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
+const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p); // dev-host: allow-path user-supplied path (the operator config and its entries)
 
 /**
  * Read the runner-local private asset config: {asset_root, selection?, lora_files?}. Never logged.

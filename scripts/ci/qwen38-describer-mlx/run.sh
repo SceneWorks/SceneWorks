@@ -17,8 +17,9 @@
 # one production prompt_refine expand job on the selected MLX tier (q4 or q8 only), with only that
 # tier's folder and the upstream prompt/ files fetched, under the same guards and caps (the same
 # 27B model at the same bit widths). QWEN38_FRESH_HUB=true (expander only) fetches them into a new
-# hub scoped to this run (<weights root>/fresh-hubs/<run id>-<attempt>/hub), removed on exit, so the
-# smoke records tier_isolated=true: nothing but the selected tier was there to load.
+# hub scoped to this run in the job's scratch ($RUNNER_TEMP/qwen38-fresh-hub-<run id>-<attempt>/hub),
+# removed on exit, so the smoke records tier_isolated=true: nothing but the selected tier was there
+# to load.
 # QWEN38_EXPANDER_MODEL = abliterated (expander only, SW-7208; default minimax) runs the expansion with
 # the abliterated describer's own MLX tier folder (q4-full/ or q8-full/ of
 # SceneWorks/qwen3.8-27b-abliterated-mlx) and the same upstream prompt files instead.
@@ -106,7 +107,7 @@ mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 } | tee "$out/host.txt"
 selected="${QWEN38_MAC_RUNNER:?}"
 case "$selected" in
-  cv-validation|nax-macos-2) weights_root="$HOME/sceneworks-rw-weights" ;;
+  cv-validation|nax-macos-2) ;;
   *) echo "::error::QWEN38_MAC_RUNNER must be cv-validation or nax-macos-2, got $selected"; exit 1 ;;
 esac
 if (( mem_gib < 128 )); then
@@ -130,18 +131,23 @@ if [[ "$job" == compare || "$job" == compare_gemma4 ]]; then
   case "$tier" in q4) cap_gib=40 ;; q8) cap_gib=60 ;; bf16) cap_gib=90 ;; esac
 fi
 
-# ---- the pinned tier, from the catalog row (registry specs.json), into the task-owned hub ----------
+# ---- the pinned tier, from the catalog row (registry specs.json), into the shared hub ---------------
+# The shared Hugging Face hub is HF_HUB_CACHE, else the Tower SMB share mounted on both Macs.
 if [[ "$fresh_hub" == true ]]; then
-  fresh_root="$weights_root/fresh-hubs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+  fresh_root="${RUNNER_TEMP:?}/qwen38-fresh-hub-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
   [[ ! -e "$fresh_root" ]] || { echo "::error::the run-scoped hub $fresh_root already exists"; exit 1; }
   # Only this run's own hub, by its exact run-scoped path.
   trap 'rm -rf "$fresh_root"' EXIT
   hub="$fresh_root/hub"
   echo "fresh run-scoped hub: $hub" | tee -a "$out/host.txt"
+  mkdir -p "$hub"
 else
-  hub="$weights_root/hub"
+  hub="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
+  if [[ ! -d "$hub" ]]; then
+    echo "::error::the Hugging Face hub $hub is not present (is the Tower models share mounted?); no GPU work was started"
+    exit 1
+  fi
 fi
-mkdir -p "$hub"
 python3.12 -m venv "$RUNNER_TEMP/qwen38-hf-venv"
 "$RUNNER_TEMP/qwen38-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
 free_gb=$(( $(df -k "$hub" | awk 'NR==2 {print $4}') / 1048576 ))

@@ -158,6 +158,7 @@ test("the owned API gets isolated state, an explicit library when given, never i
   assert.equal(env.SCENEWORKS_ACCESS_TOKEN, undefined);
   assert.equal(env.SCENEWORKS_METAL_EXECUTION_LOCK_FD, undefined);
   assert.equal(env.SCENEWORKS_DATA_DIR, "/tmp/s/data");
+  assert.equal(env.SCENEWORKS_CREDENTIALS_DIR, "/tmp/s/credentials", "credentials never fall back to the OS app-config folder");
   assert.equal(env.SCENEWORKS_API_PORT, "0");
   assert.equal(env.SCENEWORKS_RUN_UTILITY_INPROCESS, "1");
   const ambient = apiEnv({ HF_HUB_CACHE: "/runner/hub", SCENEWORKS_API_PORT: "8000" }, { state: "/tmp/s" });
@@ -533,7 +534,8 @@ test("the tile workflow is manual-only, defaults to nax-macos-2, takes the dev M
     workflow,
     /runs-on: \$\{\{ inputs\.runner_target == 'primary' && fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","signing"\]'\) \|\| fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","cv-validation"\]'\) \}\}\n/,
   );
-  assert.match(workflow, /PB_TILES_HF_HOME: \$\{\{ inputs\.runner_target == 'primary' && '\/Volumes\/Models\/huggingface' \|\| '' \}\}\n/);
+  // Every Mac target reads the same model library, so the runner a job lands on cannot change the hub.
+  assert.match(workflow, /PB_TILES_HF_HOME: \/Volumes\/Models\/huggingface(?: # dev-host: allow-path [^\n]+)?\n/);
   assert.doesNotMatch(workflow, /'any'/);
   assert.match(workflow, /group: prompt-builder-tiles-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n/);
   assert.match(workflow, /cancel-in-progress: false/);

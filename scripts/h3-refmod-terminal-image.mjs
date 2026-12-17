@@ -587,7 +587,7 @@ async function finishReport({ evidence, receipt, secrets }) {
   await enforceEvidence(evidence, secrets);
 }
 
-const secretsOf = (env) => [env.H3RM_WORK, env.H3RM_EVIDENCE, env.H3RM_MODEL_LIBRARY, env.H3RM_STAGE, env.RUNNER_TEMP, ROOT, os.homedir()].filter(Boolean).map((p) => path.resolve(p));
+const secretsOf = (env) => [env.H3RM_WORK, env.H3RM_EVIDENCE, env.H3RM_MODEL_LIBRARY, env.H3RM_STAGE, env.RUNNER_TEMP, ROOT, os.homedir()].filter(Boolean).map((p) => path.resolve(p)); // dev-host: allow-path redaction
 
 // ── phases ───────────────────────────────────────────────────────────────────────────────────
 export async function preflight(env, { modelCheck = true } = {}) {

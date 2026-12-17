@@ -108,8 +108,8 @@ jobs:
       PB_TILES_OPTIONS: ${{ inputs.options_json }}
       PB_TILES_RUNNER_TARGET: ${{ inputs.runner_target }}
       PB_TILES_BACKEND: ${{ inputs.backend }}
-      # The dev Mac's runner keeps no HF cache setting; its model library is the shared volume.
-      PB_TILES_HF_HOME: ${{ inputs.runner_target == 'primary' && '/Volumes/Models/huggingface' || '' }}
+      # Both Macs read the one model library on the shared models volume, whichever runner takes the job.
+      PB_TILES_HF_HOME: /Volumes/Models/huggingface # dev-host: allow-path models mount, E2
       # Preserve unstripped Mach-O proc-macro dylibs on the pinned toolchain (as the app-lifecycle lanes).
       CARGO_PROFILE_RELEASE_STRIP: "none"
     steps:
@@ -260,8 +260,8 @@ jobs:
       CUDA_VISIBLE_DEVICES: "1"
       NVIDIA_VISIBLE_DEVICES: "1"
       # The box's model library (same root as the Candle catalog lane and tier2-ab's cuda hub).
-      HF_HUB_CACHE: 'E:\huggingface\hub'
-      HUGGINGFACE_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
+      HUGGINGFACE_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       # The heavy Candle lane builds rustc-direct (sccache drops its socket here; windows-candle.yml).
       RUSTC_WRAPPER: ""
       CARGO_INCREMENTAL: "0"

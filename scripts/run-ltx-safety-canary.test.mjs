@@ -72,7 +72,9 @@ import {
   boundedCarrierSuccessPath,
   boundedCarrierSuccessReceipt,
   canonicalPublicationClaimPath,
+  acquireContainedCampaignExecutionClaim,
   containedCampaignExecutionClaimTarget,
+  containedCampaignRoot,
   canaryWatchdogEnvironment,
   canaryRequest,
   cargoSourceStatusIsClean,
@@ -1186,9 +1188,12 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
   t.after(() => cleanupCanaryScratch(root));
   const stagedOutput = path.join(root, "sc-20191", "staged.json");
   const boundedOutput = path.join(root, "sc-20318", "bounded.json");
+  const productionRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  assert.equal(productionRoot, path.join(root, "campaigns", "sceneworks", "sc-18946-ltx-safety-canary"));
+  assert.throws(() => containedCampaignRoot({}), /DEV_HOST_ROOT/);
   assert.equal(
-    containedCampaignExecutionClaimTarget(stagedOutput),
-    containedCampaignExecutionClaimTarget(boundedOutput),
+    containedCampaignExecutionClaimTarget(stagedOutput, productionRoot),
+    containedCampaignExecutionClaimTarget(boundedOutput, productionRoot),
     "production containment must not depend on each story's distinct output directory",
   );
   const stagedTarget = containedCampaignExecutionClaimTarget(stagedOutput, root);
@@ -1199,6 +1204,18 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
     /live contained LTX run/);
   await owner.release();
   const successor = await acquireCanonicalPublicationClaim(boundedTarget);
+  await successor.release();
+});
+
+test("the contained execution claim creates the campaign folder on a fresh host", posixIdentityFixture, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "sc18946-fresh-host-"));
+  t.after(() => cleanupCanaryScratch(root));
+  const campaignRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  const owner = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "a.json"), undefined, campaignRoot);
+  await assert.rejects(() => acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot),
+    /live contained LTX run/);
+  await owner.release();
+  const successor = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot);
   await successor.release();
 });
 

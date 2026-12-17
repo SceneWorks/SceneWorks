@@ -25,7 +25,6 @@ import {
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CONTAINED_CAMPAIGN_ROOT = "/Volumes/Data/sceneworks-safety-canary";
 export const MAX_FOOTPRINT_BYTES = 53_347_146_863;
 export const MAX_RUNTIME_SECONDS = 1_800;
 export const CHILD_ATTESTATION_TIMEOUT_SECONDS = 30;
@@ -3999,10 +3998,31 @@ export function canonicalPublicationClaimPath(canonicalOutput) {
   );
 }
 
+/** The host's contained-campaign root: $DEV_HOST_ROOT/campaigns/sceneworks/sc-18946-ltx-safety-canary. */
+export function containedCampaignRoot(env = process.env) {
+  const root = env.DEV_HOST_ROOT;
+  if (!root || !path.isAbsolute(root)) {
+    throw new Error("DEV_HOST_ROOT (absolute) is required: the contained LTX campaign claim lives under DEV_HOST_ROOT/campaigns/sceneworks");
+  }
+  return path.join(root, "campaigns", "sceneworks", "sc-18946-ltx-safety-canary");
+}
+
 export function containedCampaignExecutionClaimTarget(
-  _output, containmentRoot = CONTAINED_CAMPAIGN_ROOT,
+  _output, containmentRoot = containedCampaignRoot(),
 ) {
   return path.join(path.resolve(containmentRoot), ".sc-18946-contained-execution");
+}
+
+/**
+ * Take the contained-campaign execution claim. The campaign folder may not exist yet on a fresh
+ * host, so it is created first; the claim's own mkdir stays non-recursive because it is the lock.
+ */
+export async function acquireContainedCampaignExecutionClaim(
+  output, signal, containmentRoot = containedCampaignRoot(),
+) {
+  const target = containedCampaignExecutionClaimTarget(output, containmentRoot);
+  await mkdir(path.dirname(target), { recursive: true });
+  return acquireCanonicalPublicationClaim(target, signal);
 }
 
 const CANONICAL_RECLAMATION_LOCK_HELPER = String.raw`
@@ -4452,9 +4472,7 @@ async function runCampaignEntryController({
       sceneWorksRevision, inferenceRevision,
     });
   }
-  const executionClaim = await acquireCanonicalPublicationClaim(
-    containedCampaignExecutionClaimTarget(output), signal,
-  );
+  const executionClaim = await acquireContainedCampaignExecutionClaim(output, signal);
   let canonicalClaim;
   try {
     canonicalClaim = await acquireCanonicalPublicationClaim(output, signal);
@@ -4573,9 +4591,7 @@ async function runBoundedCarrierController({
   sceneWorksTree, inferenceTree, identity, preparationKey, preparationRoot,
   prepared, hostMemoryBytes, signal, setActiveWatchdog,
 }) {
-  const executionClaim = await acquireCanonicalPublicationClaim(
-    containedCampaignExecutionClaimTarget(output), signal,
-  );
+  const executionClaim = await acquireContainedCampaignExecutionClaim(output, signal);
   let canonicalClaim;
   try {
     canonicalClaim = await acquireCanonicalPublicationClaim(output, signal);

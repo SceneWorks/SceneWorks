@@ -2,7 +2,7 @@ name: Prepare Rust toolchain on self-hosted runner
 description: >
   Make the self-hosted Windows/CUDA runner build against the REAL rustup toolchain
   bin for the repo's PINNED channel (the actual cargo/rustc/clippy binaries + their
-  sibling DLLs) instead of the fragile %USERPROFILE%\.cargo\bin rustup proxies, and
+  sibling DLLs) instead of the fragile rustup proxies in the user profile's .cargo\bin, and
   fail loudly with an actionable message if no usable toolchain is installed. See
   sc-13166.
 
@@ -75,7 +75,7 @@ runs:
         $ErrorActionPreference = 'Stop'
 
         # rustup's homes are overridable by env; honor them, else the rustup defaults.
-        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' } # dev-host: allow-path toolchain install folder
         $toolchainsDir = Join-Path $rustupHome 'toolchains'
 
         # WHERE rustup.exe ACTUALLY LIVES — do NOT derive it from $env:CARGO_HOME.
@@ -90,7 +90,7 @@ runs:
         # (1) below — every job has been falling through to the directory scan in (2) —
         # and made the closing .cargo\bin check report "rustup was deleted" on every
         # single run of a box whose rustup is present and healthy.
-        $userCargoBin = Join-Path (Join-Path $env:USERPROFILE '.cargo') 'bin'
+        $userCargoBin = Join-Path (Join-Path $env:USERPROFILE '.cargo') 'bin' # dev-host: allow-path toolchain install folder
         $rustupProbe = New-Object System.Collections.Generic.List[string]
         if ($env:CARGO_HOME) { $rustupProbe.Add((Join-Path $env:CARGO_HOME 'bin\rustup.exe')) }
         $rustupProbe.Add((Join-Path $userCargoBin 'rustup.exe'))

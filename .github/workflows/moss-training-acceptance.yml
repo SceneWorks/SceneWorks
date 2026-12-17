@@ -52,7 +52,7 @@ jobs:
       MOSS_WORKFLOW_SOURCE: ${{ inputs.workflowSource }}
       MOSS_INFERENCE_PIN: ${{ inputs.inference_sha }}
       MOSS_INFERENCE_SOURCE_ROOT: ${{ github.workspace }}/inference-source
-      HF_HUB_CACHE: E:/huggingface/hub
+      HF_HUB_CACHE: E:/huggingface/hub # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       HF_DATASETS_OFFLINE: "1"

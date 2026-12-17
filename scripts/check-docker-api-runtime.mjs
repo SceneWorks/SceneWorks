@@ -129,7 +129,7 @@ async function main() {
       // Exercise the image default separately: Compose's numeric user override
       // would otherwise mask a regression to a root image.
       execFileSync("docker", ["run", "--rm", "--entrypoint", "sh", image, "-ec",
-        'test "$(id -u)" = 1000; test "$(id -g)" = 1000; test "$HOME" = /home/sceneworks; touch "$HOME/.docker-smoke"; rm "$HOME/.docker-smoke"'],
+        'test "$(id -u)" = 1000; test "$(id -g)" = 1000; test "$HOME" = /home/sceneworks; touch "$HOME/.docker-smoke"; rm "$HOME/.docker-smoke"'], // dev-host: allow-path container path
         { stdio: "inherit" });
       // The API has now populated the bind. A different UID must fail before
       // the initializer can inspect or re-own its stored secrets.
@@ -150,7 +150,7 @@ async function main() {
       // The mounted data tree is the home/cache root for arbitrary host UID/GID
       // overrides. Prove the effective identity and a real bind-mounted write.
       execFileSync("docker", [...compose, "exec", "-T", "api", "sh", "-ec",
-        'test "$(id -u)" = "$1"; test "$(id -g)" = "$2"; test "$HOME" = /sceneworks/data; touch "$HOME/cache/.docker-smoke"; rm "$HOME/cache/.docker-smoke"; test -w /sceneworks/credentials; test "$(stat -c %u /sceneworks/credentials)" = "$1"; test "$(stat -c %u /sceneworks/credentials/worker-source-proof-master)" = "$1"; test "$(stat -c %a /sceneworks/credentials)" = 700; test "$(stat -c %a /sceneworks/credentials/worker-source-proof-master)" = 600',
+        'test "$(id -u)" = "$1"; test "$(id -g)" = "$2"; test "$HOME" = /sceneworks/data; touch "$HOME/cache/.docker-smoke"; rm "$HOME/cache/.docker-smoke"; test -w /sceneworks/credentials; test "$(stat -c %u /sceneworks/credentials)" = "$1"; test "$(stat -c %u /sceneworks/credentials/worker-source-proof-master)" = "$1"; test "$(stat -c %a /sceneworks/credentials)" = 700; test "$(stat -c %a /sceneworks/credentials/worker-source-proof-master)" = 600', // dev-host: allow-path container path
         "sh", env.SCENEWORKS_UID ?? "1000", env.SCENEWORKS_GID ?? "1000"], { env, stdio: "inherit" });
       console.log("Docker API image, Compose UID/GID, and persisted proof-key checks passed.");
     } catch (error) {

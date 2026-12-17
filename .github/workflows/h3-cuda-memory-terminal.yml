@@ -77,7 +77,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'cannot verify immutable runtime inference ancestry' }
           }
           $scope = if ($p.mode -eq 'matched-resident-control') { 'matched-resident-control' } else { 'acceptance' }
-          $root = "D:\Codex\work\sw-f329-$scope-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $root = "D:\Codex\work\sw-f329-$scope-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" # dev-host: allow-path Windows host path until SW-F409
           if (Test-Path -LiteralPath $root) { throw 'refusing to overwrite prior acceptance output' }
           $tempRoot = "$root-temp"
           New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null

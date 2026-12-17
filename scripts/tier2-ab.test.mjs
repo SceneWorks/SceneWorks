@@ -19,8 +19,8 @@ import {
   workspaceMemberPackageNames, sharedTargetWorkspaceCleanArgs,
 } from "./tier2-ab.mjs";
 
-// A simulated Mac host needs a simulated home: the default Mac hubs are built from it, and the
-// real os.homedir() is not a POSIX path on a Windows dev box.
+// A simulated Mac host needs a simulated home: the real os.homedir() is not a POSIX path on a
+// Windows dev box.
 const MAC_HOME = "/Users/runner";
 
 const BASE = "d3f7b05bf22826e44fd43da19cff0985fb17d68b", HEAD = "d2b0c76c9b9b9e00b5174aceec61c11a186dac68";
@@ -30,8 +30,7 @@ const env = (changes = {}) => ({ TIER2_AB_BACKEND: "mlx", TIER2_AB_BASE_SHA: BAS
 test("inputs: exact 40-hex SHAs, distinct sides, absolute paths, known backend-matched routes", () => {
   const cfg = resolveConfig(env(), { platform: "darwin", home: MAC_HOME });
   assert.deepEqual(cfg.routes.map((route) => route.id), DEFAULT_ROUTE_IDS.mlx);
-  assert.equal(cfg.hubs[0], `${MAC_HOME}/.cache/huggingface/hub`);
-  assert.ok(cfg.hubs.includes("/Volumes/Models/huggingface/hub"));
+  assert.deepEqual(cfg.hubs, ["/Volumes/Models/huggingface/hub"]);
   for (const bad of [{ TIER2_AB_BASE_SHA: "main" }, { TIER2_AB_HEAD_SHA: HEAD.slice(0, 39) }, { TIER2_AB_HEAD_SHA: HEAD.toUpperCase() }, { TIER2_AB_HEAD_SHA: BASE }, { TIER2_AB_BACKEND: "candle" }, { TIER2_AB_BASE_DIR: "relative" }, { TIER2_AB_HEAD_DIR: "/w/base" }, { TIER2_AB_WORK: "/w/base/work" }, { TIER2_AB_INFERENCE_SHA: "abc" }, { TIER2_AB_ROUTES: "cuda-sdxl-q4-t2i" }, { TIER2_AB_ROUTES: "nope" }, { TIER2_AB_ROUTES: "mlx-moss-image-t2i,mlx-moss-image-t2i" }, { TIER2_AB_HUBS: "relative/hub" }]) {
     assert.throws(() => resolveConfig(env(bad), { platform: "darwin", home: MAC_HOME }), undefined, JSON.stringify(bad));
   }

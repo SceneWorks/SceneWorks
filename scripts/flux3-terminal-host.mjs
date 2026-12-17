@@ -1,7 +1,7 @@
 import { fileSha256 } from "./lib/file-sha256.mjs";
 import { sha256 as digest } from "./lib/file-sha256.mjs";
 // sc-26243: per-host MLX terminal steps behind the manual `flux3-image-klein-terminal-host` workflow.
-// Runs ONLY on the Mac the dispatch names, under a fixed $HOME/sc26243-run, from a hash-pinned local
+// Runs ONLY on the Mac the dispatch names, under $DEV_HOST_ROOT/campaigns/sceneworks/sc26243, from a hash-pinned local
 // control file. Nothing is uploaded: the repository and its Actions logs are PUBLIC, so this script
 // prints hashes and counts only, and every child's own output goes to a local log file.
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ const execFile = promisify(execFileCb);
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STEPS = Object.freeze(['prepare', 'self-test', 'run']);
 export const NONE = 'none';
-export const HOST_DIRECTORY = 'sc26243-run';
+export const HOST_DIRECTORY = 'sc26243';
 // Personal inputs live ONLY on the dataset host and are verified against this manifest first.
 export const DATASET_HOST = 'nax-macos';
 export const DATASET_INPUTS_MANIFEST_SHA256 = 'a9551ff98b7088c3653052079ba19e00644190f0f7aac878b58d8835e886f0d9';
@@ -44,8 +44,9 @@ export function resolveDispatch(env) {
 /** Wrong-host refusal: the job's actual runner must be the dispatched host (a label is not a name). */
 export function hostRoot(dispatch, env) {
   if (env.RUNNER_NAME !== dispatch.host) throw blocked(`dispatched for ${dispatch.host} but running on ${env.RUNNER_NAME ?? 'an unnamed runner'}; refusing before any work`);
-  if (!path.isAbsolute(env.HOME ?? '')) throw blocked('absolute HOME required');
-  return path.join(env.HOME, HOST_DIRECTORY);
+  // Campaign work outlives a job, so it lives in the dev-host campaigns folder.
+  if (!path.isAbsolute(env.DEV_HOST_ROOT ?? '')) throw blocked(`DEV_HOST_ROOT (absolute) is required to derive the campaign root $DEV_HOST_ROOT/campaigns/sceneworks/${HOST_DIRECTORY}`);
+  return path.join(env.DEV_HOST_ROOT, 'campaigns', 'sceneworks', HOST_DIRECTORY);
 }
 /** The hash-pinned local control file for exactly this host and step. */
 export async function readControl(root, dispatch) {

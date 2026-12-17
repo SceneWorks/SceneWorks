@@ -3,8 +3,13 @@
 // through the ordinary typed Model Manager routes, and retain the resulting
 // source-produced receipts/Hugging Face cache for offline provisioning. This is
 // preparation only: it never invokes a model or emits campaign evidence.
+// The service's own state (app-data with its SQLite jobs database, config,
+// credentials) runs in a local work root; only the finished app-data and the
+// record are published to the source root, which may be a network share. The
+// Hugging Face cache is model weights and is written in place under the source root.
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { lstat, mkdir, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { validateServiceReceipts } from "./starvector-terminal-provision.mjs";
 import { isExecutedModule } from "./starvector-terminal-cli.mjs";
@@ -29,19 +34,20 @@ export function sourceInstallRequests() {
   ];
 }
 
-export function sourceInstallEnvironment(stateRoot, url, inherited = process.env) {
+export function sourceInstallEnvironment(stateRoot, url, inherited = process.env, workRoot = stateRoot) {
   const parsed = new URL(url);
-  if (!path.isAbsolute(stateRoot) || parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || !parsed.port) {
-    die("absolute source root and explicit loopback API URL are required");
+  if (!path.isAbsolute(stateRoot) || !path.isAbsolute(workRoot) || parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || !parsed.port) {
+    die("absolute source and work roots and explicit loopback API URL are required");
   }
-  const dataDir = path.join(stateRoot, "app-data"), hfHome = path.join(stateRoot, "hf-home"), hub = path.join(hfHome, "hub");
+  const dataDir = path.join(workRoot, "app-data"), hfHome = path.join(stateRoot, "hf-home"), hub = path.join(hfHome, "hub");
   const env = {
     ...inherited,
     SCENEWORKS_API_HOST: "127.0.0.1",
     SCENEWORKS_API_PORT: parsed.port,
     SCENEWORKS_API_URL: url,
     SCENEWORKS_DATA_DIR: dataDir,
-    SCENEWORKS_CONFIG_DIR: path.join(stateRoot, "config"),
+    SCENEWORKS_CONFIG_DIR: path.join(workRoot, "config"),
+    SCENEWORKS_CREDENTIALS_DIR: path.join(workRoot, "credentials"),
     SCENEWORKS_JOBS_DB_PATH: path.join(dataDir, "cache", "jobs.db"),
     SCENEWORKS_GPU_ID: "cpu",
     SCENEWORKS_UTILITY_WORKERS: "1",
@@ -164,27 +170,57 @@ export async function stopSourceChildren(children, {
   if (livePids.length > 0) die(`source-built API or worker did not stop (pids: ${livePids.join(", ")})`);
 }
 
-export async function installSourceClosure({ root, stateRoot, url }) {
+/** Copy a finished directory to a temporary name beside the destination, then rename it into place. */
+export async function publishDirectory(source, destination) {
+  const staging = `${destination}.publishing-${randomUUID()}`, retired = `${destination}.replaced-${randomUUID()}`;
+  try {
+    await cp(source, staging, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+  } catch (error) { await rm(staging, { recursive: true, force: true }); throw error; }
+  const previous = await lstat(destination).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
+  if (previous) await rename(destination, retired);
+  try { await rename(staging, destination); } catch (error) {
+    if (previous) await rename(retired, destination);
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+  if (previous) await rm(retired, { recursive: true, force: true });
+}
+
+/** Write a file under a temporary name beside the destination, then rename it into place. */
+export async function publishFile(destination, text) {
+  const staging = `${destination}.publishing-${randomUUID()}`;
+  try { await writeFile(staging, text, { flag: "wx" }); await rename(staging, destination); }
+  catch (error) { await rm(staging, { force: true }); throw error; }
+}
+
+export async function installSourceClosure({ root, stateRoot, url, workRoot = stateRoot }) {
   if (!path.isAbsolute(root)) die("absolute repository root is required");
   const binary = cargoBinary("sceneworks-rust-api", { root, profile: "debug" });
   const binaryInfo = await lstat(binary).catch(() => null);
   if (!binaryInfo?.isFile()) die(`build the current-tree product service first: ${binary}`);
-  const { env, dataDir, hfHome } = sourceInstallEnvironment(stateRoot, url);
-  await mkdir(dataDir, { recursive: true }); await mkdir(path.join(stateRoot, "config"), { recursive: true }); await mkdir(hfHome, { recursive: true });
+  const { env, dataDir, hfHome } = sourceInstallEnvironment(stateRoot, url, process.env, workRoot);
+  const publishedDataDir = path.join(stateRoot, "app-data");
+  await mkdir(dataDir, { recursive: true }); await mkdir(path.join(workRoot, "config"), { recursive: true }); await mkdir(hfHome, { recursive: true });
   const api = spawn(binary, [], { cwd: root, env, stdio: "inherit" });
   const worker = spawn(binary, [], { cwd: root, env: { ...env, SCENEWORKS_WORKER_ONLY: "1" }, stdio: "inherit" });
   const children = [api, worker];
+  let health, jobs = [];
   try {
-    const health = await waitHealthy(url, children), jobs = [];
+    health = await waitHealthy(url, children);
     for (const request of sourceInstallRequests()) jobs.push(await installModel(url, request, children));
     await validateServiceReceipts(dataDir, hfHome, IDENTITIES);
-    const record = { schema_version: 1, preparation_only: true, model_execution: false, campaign_evidence: false, data_dir: dataDir, hf_home: hfHome, prompt_revision: PROMPT_REVISION, jobs, health, completed_at: new Date().toISOString() };
-    await writeFile(path.join(stateRoot, "source-closure.json"), `${JSON.stringify(record, null, 2)}\n`);
-    return record;
   } finally { await stopSourceChildren(children); }
+  // The service has stopped, so its SQLite database is closed before the copy.
+  if (dataDir !== publishedDataDir) {
+    await publishDirectory(dataDir, publishedDataDir);
+    await validateServiceReceipts(publishedDataDir, hfHome, IDENTITIES);
+  }
+  const record = { schema_version: 1, preparation_only: true, model_execution: false, campaign_evidence: false, data_dir: publishedDataDir, hf_home: hfHome, prompt_revision: PROMPT_REVISION, jobs, health, completed_at: new Date().toISOString() };
+  await publishFile(path.join(stateRoot, "source-closure.json"), `${JSON.stringify(record, null, 2)}\n`);
+  return record;
 }
 
 if (isExecutedModule(import.meta.url)) {
-  const [root, stateRoot, url] = process.argv.slice(2);
-  installSourceClosure({ root, stateRoot, url }).catch((error) => { console.error(error.message); process.exitCode = 1; });
+  const [root, stateRoot, url, workRoot] = process.argv.slice(2);
+  installSourceClosure({ root, stateRoot, url, workRoot: workRoot || stateRoot }).catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

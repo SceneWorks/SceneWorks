@@ -1,7 +1,8 @@
 # sc-26243 (epic 26233): one coordinator-approved MLX terminal step on ONE named Mac.
 # Manual registered dispatcher only (memory-catalog-campaign profile), never a per-change gate.
 # Personal inputs never leave the dataset host: this workflow has NO artifact upload step, its
-# logs carry hashes/counts only (the repository is public) and all work stays in $HOME/sc26243-run.
+# logs carry hashes/counts only (the repository is public) and all work stays in the host's
+# dev-host campaigns folder ($DEV_HOST_ROOT/campaigns/sceneworks/sc26243).
 name: FLUX3 Image Klein terminal host step
 on:
   workflow_call:
@@ -23,7 +24,7 @@ on:
         required: true
         type: string
       control_sha256:
-        description: "sha256 of $HOME/sc26243-run/control/<host>/<step>.json on that Mac; the sentinel none is refused"
+        description: "sha256 of control/<host>/<step>.json in the host script's run folder (scripts/flux3-terminal-host.mjs) on that Mac; the sentinel none is refused"
         required: true
         type: string
 permissions:

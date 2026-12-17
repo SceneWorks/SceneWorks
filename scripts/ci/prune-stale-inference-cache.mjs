@@ -64,7 +64,7 @@ async function safeReaddir(dirPath) {
 export async function pruneStaleInferenceCache({
   lockPath = "Cargo.lock",
   targetDir = cargoTargetDir(),
-  cargoHome = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"),
+  cargoHome = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"), // dev-host: allow-path toolchain install folder
   profile = "debug",
 } = {}) {
   let lockText;

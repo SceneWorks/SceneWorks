@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm, symlink }
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rustFacadeSource, rustFacadeSources } from "./lib/rust-facade-source.mjs";
@@ -559,6 +559,10 @@ test("argument parsing requires the backend and the out-of-tree work dir, and --
   assert.equal(args.skipCurrent, true);
   assert.equal(args.commit, false);
   assert.equal(hubRoots(["/a"])[0], "/a");
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh" }, "darwin"), ["/Volumes/Models/huggingface/hub"]); // dev-host: allow-path test fixture
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh", HF_HOME: "/hf" }, "darwin"), [path.join("/hf", "hub")]);
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh", HF_HOME: "/hf", HF_HUB_CACHE: "/hub" }, "darwin"), ["/hub"]);
+  assert.deepEqual(hubRoots([], {}, "darwin"), [path.join(homedir(), ".cache", "huggingface", "hub")]); // dev-host: allow-path test fixture
   assert.equal(parseArgs(["--backend", "mlx", "--list"]).list, true);
   assert.deepEqual(providerCommand('["node", "fixture.mjs", "dir"]'), ["node", "fixture.mjs", "dir"]);
   assert.deepEqual(providerCommand("target/release/memory-mlx-adapter"), [path.resolve("target/release/memory-mlx-adapter")]); // dev-host: allow-path test fixture

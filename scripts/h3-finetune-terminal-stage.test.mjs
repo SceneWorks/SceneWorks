@@ -128,15 +128,17 @@ test('CLI guards reject local/wrong-runner execution before any filesystem or ne
   const hfHome = await tempDir(t), evidence = path.join(hfHome, 'evidence');
   await assert.rejects(runStage({ request: { asset_sets: [SINGULARITY_SET], license_authority: authorityFor([{ file: 'x', expectedSha256: 'e'.repeat(64) }], 'user-approved') }, backend: 'mlx', env: stageEnv(hfHome, { HF_HOME: hfHome }), platform: 'darwin', evidenceDir: evidence }), /explicit legal.licenseId|missing explicit license authority/);
   await assert.rejects(lstat(path.join(workOf(hfHome), 'sc26691-private')), /ENOENT/);
-  // sc-26691: run roots live under the WORK root (default D:\sc26691-campaign / ~/sc26691-campaign),
+  // sc-26691: run roots live under the WORK root (default D:\sc26691-campaign / $DEV_HOST_ROOT/campaigns/sceneworks/sc26691),
   // never under the weights root, and a work root on the weights volume is refused loudly.
   assert.equal(privateRunRoot({ backend: 'cuda', platform: 'win32', env: {}, runId: '42', attempt: '2' }), 'D:\\sc26691-campaign\\sc26691-private\\42-2');
   assert.equal(privateRunRoot({ backend: 'cuda', platform: 'win32', env: { H3_WORK_ROOT: 'F:\\w' }, runId: '42', attempt: '2' }), 'F:\\w\\sc26691-private\\42-2');
   const home = path.resolve(os.tmpdir(), 'unit-home'), hf = path.resolve(os.tmpdir(), 'unit-models', 'huggingface');
-  assert.equal(privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: home }, runId: '42', attempt: '2' }), path.join(home, 'sc26691-campaign', 'sc26691-private', '42-2'));
+  const devHostRoot = path.resolve(os.tmpdir(), 'unit-dev-host');
+  assert.equal(privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: home, DEV_HOST_ROOT: devHostRoot }, runId: '42', attempt: '2' }), path.join(devHostRoot, 'campaigns', 'sceneworks', 'sc26691', 'sc26691-private', '42-2'));
+  assert.throws(() => privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: home }, runId: '42', attempt: '2' }), /DEV_HOST_ROOT/, 'no macOS default without DEV_HOST_ROOT');
   for (const workRoot of ['E:\\scratch', 'e:\\huggingface\\sc26691-private', '\\\\?\\E:\\x']) assert.throws(() => privateRunRoot({ backend: 'cuda', platform: 'win32', env: { H3_WORK_ROOT: workRoot }, runId: '42', attempt: '2' }), /H3_WRITE_ON_WEIGHTS_VOLUME/);
   assert.throws(() => privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: home, H3_WORK_ROOT: path.join(hf, 'campaign') }, runId: '42', attempt: '2' }), /H3_WRITE_UNDER_WEIGHTS_ROOT/);
-  assert.throws(() => privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: hf }, runId: '42', attempt: '2' }), /H3_WRITE_UNDER_WEIGHTS_ROOT/, 'a default ~/ work root under the HF home is refused too');
+  assert.throws(() => privateRunRoot({ backend: 'mlx', platform: 'darwin', env: { HF_HOME: hf, HOME: home, DEV_HOST_ROOT: hf }, runId: '42', attempt: '2' }), /H3_WRITE_UNDER_WEIGHTS_ROOT/, 'a default work root under the HF home is refused too');
   assert.equal(expandHomePath('~/sc26691-hf', { platform: 'darwin', env: { HOME: home } }), path.join(home, 'sc26691-hf'));
   assert.throws(() => expandHomePath('relative/hf', { platform: 'darwin', env: { HOME: home } }), /absolute path or ~\/ path required/);
   assert.equal(assertWritePathOffWeights('D:\\sc26691-campaign\\x', { platform: 'win32', env: {} }), 'D:\\sc26691-campaign\\x');

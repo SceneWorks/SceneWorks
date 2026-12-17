@@ -4,6 +4,7 @@ import { sha256 as sha } from "./lib/file-sha256.mjs";
 // acquires immutable inputs and assembles manifests; it never starts a product
 // service, invokes a model, writes an install receipt, or claims a campaign.
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -190,7 +191,8 @@ async function validatePublishedCheckout(destination, revision) {
   let dirty;
   try {
     head = (await execFile("git", [...checkoutGitOptions, "-C", destination, "rev-parse", "HEAD"])).stdout.trim();
-    dirty = (await execFile("git", [...checkoutGitOptions, "-C", destination, "status", "--porcelain"])).stdout.trim();
+    // The models share reports every file as 0777: compare content, not executable bits.
+    dirty = (await execFile("git", [...checkoutGitOptions, "-c", "core.fileMode=false", "-C", destination, "status", "--porcelain"])).stdout.trim();
   } catch {
     die("published inference checkout is not exact and clean");
   }
@@ -250,7 +252,7 @@ async function removeOwnedLock(lockRoot, token) {
   await rm(lockRoot, { recursive: true, force: true });
 }
 
-async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs = 30_000 } = {}) {
+export async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs = 30_000 } = {}) {
   const lockParent = path.join(hostRoot, ".locks");
   await ensureTerminalPhysicalDirectory(hostRoot, lockParent);
   const lockRoot = pinnedCheckoutLockPath(hostRoot, revision);
@@ -259,7 +261,7 @@ async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs 
   while (true) {
     try {
       await mkdir(lockRoot);
-      await writeFile(path.join(lockRoot, "owner.json"), `${JSON.stringify({ token, pid: process.pid, created_at: new Date().toISOString() })}\n`, { flag: "wx" });
+      await writeFile(path.join(lockRoot, "owner.json"), `${JSON.stringify({ token, host: hostname(), pid: process.pid, created_at: new Date().toISOString() })}\n`, { flag: "wx" });
       break;
     } catch (error) {
       if (error?.code !== "EEXIST") {
@@ -275,11 +277,16 @@ async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs 
       if (!lockInfo.isDirectory() || lockInfo.isSymbolicLink()) die(`checkout lock is not an ordinary directory: ${lockRoot}`);
       const owner = await json(path.join(lockRoot, "owner.json")).catch(() => null);
       const ownerAgeMs = Date.now() - lockInfo.mtimeMs;
-      if ((owner && !processIsAlive(owner.pid)) || (!owner && ownerAgeMs > 5_000)) {
+      // The root is shared by several hosts: a PID is only meaningful on the host that recorded it.
+      const ownHost = owner?.host === hostname();
+      if ((owner && ownHost && !processIsAlive(owner.pid)) || (!owner && ownerAgeMs > 5_000)) {
         await rm(lockRoot, { recursive: true, force: true });
         continue;
       }
-      if (Date.now() >= deadline) die(`timed out waiting for exact-pin checkout lock: ${lockRoot}`);
+      if (Date.now() >= deadline) {
+        if (owner && !ownHost) die(`timed out waiting for exact-pin checkout lock held by host ${owner.host ?? "(unrecorded)"} pid ${owner.pid}; only that host can release or reclaim it: ${lockRoot}`);
+        die(`timed out waiting for exact-pin checkout lock: ${lockRoot}`);
+      }
       await delay(50);
     }
   }
@@ -631,9 +638,13 @@ export async function acquireResumableWheel(hostRoot, wheel, { timeoutMs = 150 *
   const root = path.join(hostRoot, "upstream-wheel-cache", wheel.sha256);
   await ensureTerminalPhysicalDirectory(hostRoot, root);
   const final = path.join(root, wheel.filename), partial = `${final}.part`, guard = path.join(root, ".download-owner");
-  try { await mkdir(guard); } catch (error) { if (error.code === "EEXIST") die("wheel cache already has an owner; verify recorded owner and child have exited before guarded recovery"); throw error; }
   const ownerPath = path.join(guard, "owner.json"), token = randomUUID();
-  const owner = { token, pid: process.pid, child_pid: null };
+  try { await mkdir(guard); } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const recorded = await json(ownerPath).catch(() => null);
+    die(`wheel cache already has an owner (host ${recorded?.host ?? "(unrecorded)"}, pid ${recorded?.pid ?? "(unrecorded)"}); verify on that host that the recorded owner and child have exited before guarded recovery`);
+  }
+  const owner = { token, host: hostname(), pid: process.pid, child_pid: null };
   try { await writeFile(ownerPath, JSON.stringify(owner), { flag: "wx" }); } catch (error) { await rmdir(guard).catch(() => {}); throw error; }
   const regular = async file => {
     const info = await lstat(file).catch(error => error.code === "ENOENT" ? null : Promise.reject(error));

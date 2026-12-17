@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileSha256 } from '../lib/file-sha256.mjs';
 import { inferenceRevision } from '../lib/inference-provenance.mjs';
-import { REQUEST, digest } from './sdxl-exact-replay-proof.mjs';
+import { REQUEST, digest, privateReplayDir } from './sdxl-exact-replay-proof.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const RUNTIME_INPUTS = Object.freeze(['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', 'vendor',
@@ -65,7 +65,7 @@ async function main() {
   const pin = await inferenceRevision(ROOT);
 
   stage = 'binding-path';
-  const privateDir = await realpath(path.join(process.env.LOCALAPPDATA, 'SceneWorks', 'sdxl-exact-replay'));
+  const privateDir = await realpath(privateReplayDir());
   const bindingPath = await realpath(input.bindingPath);
   assert.equal(path.dirname(bindingPath).toLowerCase(), privateDir.toLowerCase(), 'binding escaped private directory');
   stage = 'binding-contract';

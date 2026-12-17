@@ -8,10 +8,11 @@
 // the grids with the `lora_eval_harness` instrument, computes every adapter's stable rank and
 // writes a report.
 //
-// Everything the harness writes lives under --root (default ~/.cache/sceneworks-epic-2123-ab):
-// the API's SCENEWORKS_DATA_DIR / SCENEWORKS_CONFIG_DIR, logs, samples, eval output, the report
-// and state.json. Model weights come from the shared Hugging Face cache (HF_HOME defaults to
-// ~/.cache/huggingface, exactly as the desktop app resolves it), so already-cached snapshots are
+// Everything the harness writes lives under --root (default $DEV_HOST_ROOT/campaigns/sceneworks/
+// epic-2123-ab, or ~/.cache/sceneworks-epic-2123-ab without DEV_HOST_ROOT):
+// the API's SCENEWORKS_DATA_DIR / SCENEWORKS_CONFIG_DIR / SCENEWORKS_CREDENTIALS_DIR, logs, samples,
+// eval output, the report and state.json. Model weights come from the shared Hugging Face hub (the
+// --hf-home, else the caller's HF_HUB_CACHE, else HF_HOME, else the models volume), so already-cached snapshots are
 // used in place (no copy, no re-download); a missing model is fetched through the app's own
 // download route only with --allow-downloads. The desktop app's data dir is never touched.
 //
@@ -54,8 +55,11 @@ const GPU_PHASES = new Set(["masks", "baseline-timing", "train", "samples"]);
 
 function parseArgs(argv) {
   const opts = {
-    root: path.join(os.homedir(), ".cache", "sceneworks-epic-2123-ab"),
-    dataset: path.join(os.homedir(), "Datasets", "Kelsie"),
+    // Resumable A/B work outlives a run: $DEV_HOST_ROOT/campaigns/sceneworks/epic-2123-ab on a dev-host machine.
+    root: process.env.DEV_HOST_ROOT
+      ? path.join(process.env.DEV_HOST_ROOT, "campaigns", "sceneworks", "epic-2123-ab")
+      : path.join(os.homedir(), ".cache", "sceneworks-epic-2123-ab"), // dev-host: allow-path fallback without DEV_HOST_ROOT (developer machines)
+    dataset: path.join(os.homedir(), "Datasets", "Kelsie"), // dev-host: allow-path user-provided dataset (--dataset overrides)
     trigger: "kelsie",
     port: 8766,
     profile: null,
@@ -453,11 +457,14 @@ function baseEnv(opts) {
   const env = { ...process.env };
   env.SCENEWORKS_DATA_DIR = path.join(opts.root, "data");
   env.SCENEWORKS_CONFIG_DIR = path.join(opts.root, "config");
+  env.SCENEWORKS_CREDENTIALS_DIR = path.join(opts.root, "credentials");
   env.SCENEWORKS_API_HOST = "127.0.0.1";
   env.SCENEWORKS_API_PORT = String(opts.port);
   env.SCENEWORKS_TRUST_LOOPBACK = "1";
   delete env.SCENEWORKS_ACCESS_TOKEN;
   if (opts.hfHome) env.HF_HOME = opts.hfHome;
+  // The services read the same hub the harness reads snapshots from (hfHubDir).
+  env.HF_HUB_CACHE = hfHubDir(opts);
   return env;
 }
 
@@ -1470,11 +1477,13 @@ function resolveFaceR50(opts) {
   return { path: file, sha256 };
 }
 
-function hfHubDir() {
+function hfHubDir(opts = OPTS) {
+  // An explicit --hf-home beats an inherited HF_HUB_CACHE.
+  if (opts.hfHome) return path.join(opts.hfHome, "hub");
   if (process.env.HF_HUB_CACHE) return process.env.HF_HUB_CACHE;
-  if (OPTS.hfHome) return path.join(OPTS.hfHome, "hub");
   if (process.env.HF_HOME) return path.join(process.env.HF_HOME, "hub");
-  return path.join(os.homedir(), ".cache", "huggingface", "hub");
+  if (process.platform === "win32") return "E:\\huggingface\\hub"; // dev-host: allow-path Windows models drive
+  return "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
 }
 
 function hfSnapshot(repo) {

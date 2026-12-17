@@ -52,15 +52,19 @@ if [[ ! "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 echo "pinned inference revision: $PIN"
 
-# WHERE THE PERSISTENT CLONE LIVES. $INFERENCE_CLONE_DIR wins (the workflow sets it per lane); the
-# Windows uses the managed persistent cache and refuses an unset DEV_HOST_ROOT;
-# macOS keeps its existing location until that host's dev-host adoption is complete.
+# WHERE THE PERSISTENT CLONE LIVES. $INFERENCE_CLONE_DIR wins (the workflow sets it per lane).
+# Otherwise the clone is a persistent object cache under DEV_HOST_ROOT, and an unset DEV_HOST_ROOT
+# is refused: Windows uses the managed persistent cache; macOS uses this host's cache folder,
+# <root>/hosts/<host>/cache/sceneworks/memory-catalog-inference.
 if [[ -z "${INFERENCE_CLONE_DIR:-}" ]]; then
   if command -v cygpath >/dev/null 2>&1; then
     : "${DEV_HOST_ROOT:?Windows inference object cache requires DEV_HOST_ROOT}"
     INFERENCE_CLONE_DIR="${DEV_HOST_ROOT}/cache/memory-catalog-inference"
   else
-    INFERENCE_CLONE_DIR="${HOME}/memory-catalog-inference"
+    : "${DEV_HOST_ROOT:?macOS inference object cache requires DEV_HOST_ROOT (the runner .env sets it)}"
+    dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+    lock_dir="$("$dev_host" lock-dir)"
+    INFERENCE_CLONE_DIR="$(dirname "$lock_dir")/cache/sceneworks/memory-catalog-inference"
   fi
 fi
 REPO_U="$(unix_path "$INFERENCE_CLONE_DIR")"
