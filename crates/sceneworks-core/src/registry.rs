@@ -124,6 +124,13 @@ impl ModelSpec {
             .map(|nag| serde_json::to_value(nag).expect("serializable NAG capability"))
     }
 
+    /// A video model's per-mode NAG capabilities (`model["nagModes"]`), when it declares any.
+    pub fn nag_modes_value(&self) -> Option<Value> {
+        (!self.nag_modes.is_empty()).then(|| {
+            serde_json::to_value(&self.nag_modes).expect("serializable NAG mode capabilities")
+        })
+    }
+
     pub fn pag_value(&self) -> Option<Value> {
         self.pag
             .as_ref()
@@ -229,10 +236,18 @@ impl ModelSpec {
             );
         }
         model["optionRouteFacts"] = self.option_route_facts();
-        if let Some(nag) = self.nag_value() {
-            model["nag"] = nag;
-        } else if let Some(object) = model.as_object_mut() {
-            object.remove("nag");
+        for (key, value) in [
+            (sceneworks_options::nag::NAG_KEY, self.nag_value()),
+            (
+                sceneworks_options::nag::NAG_MODES_KEY,
+                self.nag_modes_value(),
+            ),
+        ] {
+            if let Some(value) = value {
+                model[key] = value;
+            } else if let Some(object) = model.as_object_mut() {
+                object.remove(key);
+            }
         }
         if let Some(pag) = self.pag_value() {
             model["pag"] = pag;
@@ -434,6 +449,10 @@ pub fn project_option_route_facts(entry: &mut Value) {
         for (key, capability) in [
             ("pag", attention_provider.and_then(ModelSpec::pag_value)),
             ("nag", attention_provider.and_then(ModelSpec::nag_value)),
+            (
+                sceneworks_options::nag::NAG_MODES_KEY,
+                attention_provider.and_then(ModelSpec::nag_modes_value),
+            ),
         ] {
             if let Some(value) = capability {
                 object.insert(key.into(), value);

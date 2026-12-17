@@ -1912,7 +1912,9 @@ where
         #[cfg(target_os = "macos")]
         let spec = match scail2_fit {
             Some(fit) => {
-                fit.check_live(&spec, MemoryCacheState::Cold, "cold_load", 0)?;
+                // The NAG workspace is a denoise-time activation only the loaded provider prices;
+                // the execution-stage check charges it before any denoise (SW-7523).
+                fit.check_live(&spec, MemoryCacheState::Cold, "cold_load", 0, 0)?;
                 spec
             }
             None => crate::mlx_fit_gate::apply_residency_policy_with_minimum(

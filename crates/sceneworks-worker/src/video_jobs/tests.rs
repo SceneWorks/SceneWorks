@@ -88,6 +88,7 @@ fn admit_video_fixture(
             overlay_bytes: 0,
             manifest_entry: None,
             exact_replay_pinned: false,
+            nag_workspace_bytes: 0,
         },
     )
 }
@@ -188,6 +189,228 @@ fn svd_reservation_preserves_geometry_and_the_unpriced_encoder_refusal() {
     assert!(outcome.refusal.unwrap().contains("encodes conditioning"));
     assert!(outcome.context.is_none());
     assert_eq!(generator.record.lock().unwrap().begin_calls, 0);
+}
+
+/// SW-7523: a video render records the provider's NAG execution report under the same
+/// `nagExecutionReport` key as the image lane, and a replayed payload's stale receipt never survives
+/// a render that did not run NAG.
+#[test]
+fn video_raw_settings_record_the_provider_nag_report() {
+    let key = sceneworks_core::options::nag::NAG_REPORT_KEY;
+    let report = gen_core::NagExecutionReport {
+        phi: 4.0,
+        tau: 2.5,
+        alpha: 0.25,
+        active_steps: 8,
+    };
+    let recorded = record_nag_outcome(json!({"sampler": "euler"}), Some(&report));
+    assert_eq!(
+        recorded[key],
+        serde_json::to_value(sceneworks_core::options::nag::NagExecutionReportWire::from(
+            &report
+        ))
+        .unwrap()
+    );
+    assert_eq!(recorded["sampler"], "euler");
+    let stale = json!({
+        (key): {"phi": 4, "tau": 2.5, "alpha": 0.25, "activeSteps": 8},
+        (sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY): {"phi": 4},
+    });
+    let scrubbed = record_nag_outcome(stale, None);
+    assert!(scrubbed.get(key).is_none());
+    assert!(scrubbed
+        .get(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY)
+        .is_none());
+}
+
+/// The registered (weights-free) descriptor capabilities of a video engine.
+#[cfg(native_lane)]
+fn registered_video_capabilities(engine_id: &str) -> gen_core::Capabilities {
+    let registration = crate::inference_runtime::media()
+        .generators()
+        .find(|registration| (registration.descriptor)().id == engine_id)
+        .unwrap_or_else(|| panic!("{engine_id} is a registered video engine"));
+    (registration.descriptor)().capabilities
+}
+
+/// The typed video option binding of a payload's `advanced` object, exactly as the worker receives
+/// it (`VideoOptions::bind` over the resolved payload).
+#[cfg(native_lane)]
+fn nag_video_options(
+    advanced: Value,
+) -> Result<
+    sceneworks_core::video_request::VideoOptions,
+    sceneworks_core::resolved_options::BindingError,
+> {
+    let payload = json!({"model": "mochi_1", "advanced": advanced});
+    let payload = payload.as_object().expect("video payload");
+    sceneworks_core::video_request::VideoOptions::bind(
+        &sceneworks_core::resolved_options::BindingInput::new(payload, payload),
+    )
+}
+
+/// SW-7523: the bound `advanced.nag` reaches the engine request unchanged; an inactive config
+/// (exact bypass) and an absent one both leave the request NAG-free, and a malformed one is a
+/// typed binding refusal rather than a dropped field.
+#[cfg(native_lane)]
+#[test]
+fn video_payload_nag_reaches_the_generation_request() {
+    let options = nag_video_options(json!({"nag": {
+        "negativePrompt": "flicker, blur", "phi": 6, "tau": 3, "alpha": 0.5
+    }}))
+    .expect("a valid NAG config binds");
+    let active = video_request_nag(&options)
+        .expect("a valid NAG config parses")
+        .expect("an active config is carried");
+    assert_eq!(active.negative_prompt, "flicker, blur");
+    assert_eq!((active.phi, active.tau, active.alpha), (6.0, 3.0, 0.5));
+
+    let mut input = VideoGenInput {
+        engine_id: "mochi_1",
+        width: 848,
+        height: 480,
+        frames: 31,
+        nag: Some(active.clone()),
+        ..Default::default()
+    };
+    let request = take_video_request(&mut input, &CancelFlag::new());
+    assert_eq!(request.features.nag.as_ref(), Some(&active));
+    assert_eq!(request.active_nag(), Some(&active));
+    assert!(input.nag.is_none(), "the config moves onto the request");
+
+    for inactive in [
+        json!({"nag": {"negativePrompt": "flicker", "phi": 0}}),
+        json!({"nag": {"negativePrompt": "flicker", "alpha": 0}}),
+        json!({}),
+    ] {
+        let options = nag_video_options(inactive).expect("an inactive config binds");
+        assert_eq!(video_request_nag(&options).unwrap(), None);
+    }
+    let mut input = VideoGenInput::default();
+    assert!(take_video_request(&mut input, &CancelFlag::new())
+        .features
+        .nag
+        .is_none());
+
+    assert!(
+        nag_video_options(json!({"nag": {"negativePrompt": "x", "phi": 99}})).is_err(),
+        "an out-of-range NAG config is refused by the typed binding"
+    );
+}
+
+/// SW-7523: an active NAG request on a video route whose provider declares no NAG is refused
+/// before any load with a typed payload error; a declaring route at CFG off is accepted, and a
+/// declaring route with CFG left on is refused by the same engine policy.
+#[cfg(native_lane)]
+#[test]
+fn undeclared_video_nag_is_refused_before_load() {
+    let config = gen_core::NagConfig {
+        negative_prompt: "flicker".into(),
+        ..Default::default()
+    };
+    assert!(config.is_active());
+    let request = |guidance: Option<f32>| GenerationRequest {
+        width: 512,
+        height: 512,
+        frames: Some(25),
+        guidance,
+        features: gen_core::FeatureParams {
+            nag: Some(config.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(registered_video_capabilities("svd_xt").nag.is_none());
+    let Err(WorkerError::InvalidPayload(detail)) =
+        refuse_undeclared_video_nag("svd_xt", &request(None))
+    else {
+        panic!("an undeclared route refuses active NAG");
+    };
+    assert!(
+        detail.contains("svd_xt") && detail.contains("advanced.nag"),
+        "{detail}"
+    );
+    // Without active NAG nothing is checked.
+    refuse_undeclared_video_nag("svd_xt", &GenerationRequest::default()).unwrap();
+
+    let mochi = registered_video_capabilities("mochi_1")
+        .nag
+        .expect("Mochi declares NAG");
+    refuse_undeclared_video_nag("mochi_1", &request(Some(mochi.cfg_off_guidance))).unwrap();
+    let cfg_on = mochi.cfg_off_guidance + 3.0;
+    assert!(matches!(
+        refuse_undeclared_video_nag("mochi_1", &request(Some(cfg_on))),
+        Err(WorkerError::InvalidPayload(_))
+    ));
+}
+
+/// SW-7523: the video reservation charges what the loaded provider says active NAG adds, at the
+/// effective admission geometry, and nothing for an inactive or absent config.
+#[cfg(native_lane)]
+#[test]
+fn video_nag_workspace_is_charged_only_while_active() {
+    let capabilities = registered_video_capabilities("mochi_1");
+    let declared = capabilities.nag.expect("Mochi declares NAG");
+    let generator = ProbeGenerator {
+        descriptor: gen_core::ModelDescriptor {
+            id: "mochi_1",
+            family: "test",
+            backend: "probe",
+            modality: gen_core::Modality::Video,
+            capabilities,
+            denoiser_output_latent_space: None,
+            control_kinds: None,
+            encoder_contract: None,
+            required_components: &[],
+        },
+        request: Default::default(),
+        adapter_reports: Default::default(),
+        audio: None,
+    };
+    let mut request = GenerationRequest {
+        width: 64,
+        height: 64,
+        frames: Some(7),
+        count: 3,
+        guidance: Some(declared.cfg_off_guidance),
+        ..Default::default()
+    };
+    assert_eq!(
+        query_video_nag_workspace_bytes(&generator, &mut request, 848, 480, 31).unwrap(),
+        0,
+        "no NAG, no charge"
+    );
+    request.features.nag = Some(gen_core::NagConfig {
+        negative_prompt: "flicker".into(),
+        ..Default::default()
+    });
+    let active = query_video_nag_workspace_bytes(&generator, &mut request, 848, 480, 31).unwrap();
+    assert!(active > 0, "an active request adds its NAG workspace");
+    // Priced at the admission geometry for one clip, and the caller's request is restored.
+    let mut at_geometry = request.clone();
+    (
+        at_geometry.width,
+        at_geometry.height,
+        at_geometry.frames,
+        at_geometry.count,
+    ) = (848, 480, Some(31), 1);
+    assert_eq!(
+        generator.request_nag_workspace_bytes(&at_geometry).unwrap(),
+        Some(active)
+    );
+    assert_eq!(
+        (request.width, request.height, request.frames, request.count),
+        (64, 64, Some(7), 3)
+    );
+    let longer = query_video_nag_workspace_bytes(&generator, &mut request, 848, 480, 61).unwrap();
+    assert!(longer > active, "a longer clip guides more target rows");
+    request.features.nag.as_mut().unwrap().alpha = 0.0;
+    assert_eq!(
+        query_video_nag_workspace_bytes(&generator, &mut request, 848, 480, 31).unwrap(),
+        0,
+        "alpha 0 is the exact bypass"
+    );
 }
 
 #[cfg(native_lane)]
@@ -546,17 +769,24 @@ async fn scail_plural_warm_fit_credits_only_committed_provider_weights_and_rejec
     ));
     for credit in [0, resident - 1] {
         assert!(matches!(
-            fit.check_live(&spec, MemoryCacheState::Warm, "execution", credit),
+            fit.check_live(&spec, MemoryCacheState::Warm, "execution", credit, 0),
             Err(WorkerError::AdmissionRefused(_))
         ));
     }
-    fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident)
+    // SW-7523 review: the measured witness price is NAG-off, so an active NAG's provider-priced
+    // workspace is charged on top of it: the exact-fit credit refuses once one byte of NAG
+    // workspace rides along, and a refusal selects no price.
+    assert!(matches!(
+        fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident, 1),
+        Err(WorkerError::AdmissionRefused(_))
+    ));
+    fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident, 0)
         .unwrap();
     assert_eq!(fit.with_execution(|| Ok(7)).unwrap(), 7);
 
     std::fs::write(root.path().join("tokenizer.json"), b"{ }").unwrap();
     assert!(matches!(
-        fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident),
+        fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident, 0),
         Err(WorkerError::InvalidPayload(_))
     ));
     let mut changed = video_load_spec(&input);
@@ -4937,6 +5167,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -4962,6 +5193,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -4990,6 +5222,7 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -17020,6 +17253,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             adapter_apply_reports: Vec::new(),
             veda_execution: None,
             step_cache: None,
+            nag: None,
             execution_report: None,
             memory_decision: None,
         };
@@ -17071,6 +17305,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -17956,6 +18191,7 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -22657,6 +22893,7 @@ async fn stage_minimax_h3_clip_asset(
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     };

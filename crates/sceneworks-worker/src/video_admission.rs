@@ -2120,7 +2120,10 @@ pub(crate) fn resolve_video_request_minimum(
         request.manifest_entry,
     )?;
     Some(ResolvedVideoMinimum {
-        minimum_bytes: resolved.minimum_bytes,
+        // The anchor is a NAG-off measurement (SW-7523).
+        minimum_bytes: resolved
+            .minimum_bytes
+            .saturating_add(request.nag_workspace_bytes),
         basis: resolved.basis,
         source_anchor_id: Some(resolved.source_anchor_id),
     })
@@ -3513,6 +3516,11 @@ pub(crate) struct VideoAdmissionInputs<'a> {
     /// Whether the request carries an exact-replay memory strategy pin (`E5`). Replay-pinned
     /// requests keep today's refusal and composition behavior.
     pub(crate) exact_replay_pinned: bool,
+    /// What the request's active NAG adds above the NAG-off evidence, as the loaded provider prices
+    /// it (`Generator::request_nag_workspace_bytes`, SW-7523); `0` without active NAG. Every anchor,
+    /// curve and contract figure is NAG-off: the resolved minimum adds this once here, and the
+    /// caller folds it into `headroom_bytes` once for the ladder.
+    pub(crate) nag_workspace_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug)]

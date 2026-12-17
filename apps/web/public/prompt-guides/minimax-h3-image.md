@@ -45,6 +45,19 @@ same fixed six steps and the same sampler as text-to-image.
   unconditional pass for a guidance scale or a negative prompt to steer. Both controls are hidden,
   and the API refuses a request that sends either.
 
+## Normalized Attention Guidance (NAG)
+
+NAG is how you steer this model away from something. It pushes the result away from a
+separate **NAG negative prompt** inside the model's attention, without the unconditional pass the
+model does not have. Enable **Normalized Attention Guidance (NAG)** in **Sampling** and list what to
+avoid in **NAG negative prompt**, such as `blurry text, extra fingers, watermark`.
+
+- It works for text-to-image and for edits. Guidance stays fixed; NAG does not bring it back.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Writing prompts
 
 - Describe the scene directly: subject, setting, composition, lighting and style, in plain

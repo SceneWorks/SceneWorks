@@ -6,6 +6,8 @@ import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { refModPresetDefaults } from "../../hooks/useRefModPreset.js";
+import { nagFromRecipe } from "../../nagControls.js";
+import { useMemo } from "react";
 
 // One key of the H3 reference-sizing object (`referenceImageShortEdge` / `referenceImageResizeMode`).
 function referenceResizeSetter(setReplayReferenceResize, key) {
@@ -55,6 +57,14 @@ export function useVideoPresetState({
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
+  // SW-7523: the NAG draft, what a preset records (`resolveNag().preset`) and its blocking reason.
+  setNag,
+  nag,
+  presetNag = null,
+  nagError = null,
+  // The CFG-off guidance an active NAG request carries when Guidance is blank under a recipe that
+  // runs CFG off (Wan Lightning); recorded so the saved preset validates and replays CFG off.
+  nagGuidanceScale = null,
   prompt,
   negativePrompt,
   resolution,
@@ -128,6 +138,18 @@ export function useVideoPresetState({
   // presets keep working and full-snapshot presets restore the prompt, cfg, sampler,
   // and the native LTX guidance knobs. The model is intentionally absent — presets
   // never switch the model.
+  //
+  // NAG (SW-7523) is the one exception to "only keys the preset carries": like the Image Studio, a
+  // preset records the wire block (`{ negativePrompt, phi, tau, alpha }`) and applying one without
+  // it turns NAG off, so a preset always reproduces its guidance regime. The block is turned into
+  // the control's draft here, before the hydrate pass, so the remember/clear snapshot compares the
+  // value it actually stored.
+  const hydratedPreset = useMemo(
+    () => selectedPreset
+      ? { ...selectedPreset, defaults: { ...selectedPreset.defaults, nag: nagFromRecipe(selectedPreset.defaults?.nag) } }
+      : selectedPreset,
+    [selectedPreset],
+  );
   const {
     presetName,
     setPresetName,
@@ -139,7 +161,7 @@ export function useVideoPresetState({
     handleSaveAsPreset,
   } = useSavePreset({
     saved,
-    selectedPreset,
+    selectedPreset: hydratedPreset,
     setSelectedPresetId,
     presets,
     mode,
@@ -170,6 +192,7 @@ export function useVideoPresetState({
       ["temporalUpsampleRounds", setTemporalUpsampleRounds],
       ["enhancePrompt", setEnhancePrompt],
       ["textEncoderModel", setTextEncoderModel],
+      ["nag", setNag],
       // SW-6059: a RefMod composition preset — the RefMods with their per-RefMod options and the
       // request-level composition — restored like every other preset default.
       ...refModPresetFields,
@@ -181,7 +204,7 @@ export function useVideoPresetState({
     // Video gates saving to the presetable modes; blocks the rest with a message.
     extraSaveGuard: () =>
       VIDEO_PRESET_MODES.includes(mode)
-        ? null
+        ? nagError
         : "Switch to Image, Text, First/Last or Reference mode to save a preset.",
     buildDefaults: () => ({
       prompt,
@@ -191,7 +214,9 @@ export function useVideoPresetState({
       fps,
       quality,
       mode,
-      guidanceScale: finiteNumberOrUndefined(guidanceOverride),
+      guidanceScale:
+        finiteNumberOrUndefined(guidanceOverride) ??
+        (presetNag && Number.isFinite(nagGuidanceScale) ? nagGuidanceScale : undefined),
       ...vedaAdvancedSettings(veda),
       steps: finiteNumberOrUndefined(stepsOverride),
       sampler,
@@ -208,6 +233,7 @@ export function useVideoPresetState({
           }
         : {}),
       ...(supportsPromptEnhancement ? { enhancePrompt } : {}),
+      ...(presetNag ? { nag: presetNag } : {}),
       // The H3 reference sizing (a replayed recipe's, which a preset keeps reusable); native
       // reference media ids are project-scoped and never saved, like the source frames.
       ...(h3ReferenceResize ?? {}),
@@ -218,6 +244,7 @@ export function useVideoPresetState({
 
   useStudioSettingsWriter("video", activeProject?.id ?? null, {
     veda,
+    nag,
     mode,
     prompt,
     styleId,

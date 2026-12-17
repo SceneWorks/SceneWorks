@@ -207,6 +207,17 @@ type BespokeGeneratedOne = (
     Option<gen_core::PagExecutionReport>,
 );
 
+/// One Qwen-Image-Edit output plus the provider's NAG execution report (SW-7523), `None` when NAG
+/// did not run.
+type QwenEditGeneratedOne = (
+    u32,
+    u32,
+    Vec<u8>,
+    gen_core::generator::ExecutionIdentity,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+);
+
 /// Generate one Qwen strict-pose image: the pre-built `conditioning` (the required `Control`, assembled by
 /// the shared [`build_control_conditioning`] driver) drives the 2512-Fun control branch; prompt, true CFG,
 /// negative prompt, quant, and LoRA/LoKr mirror base Qwen.
@@ -754,7 +765,7 @@ pub(super) fn qwen_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<BespokeGeneratedOne> {
+) -> WorkerResult<QwenEditGeneratedOne> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -776,10 +787,13 @@ pub(super) fn qwen_edit_generate_one(
         request.features.pid = Some(gen_core::PidParams::enabled());
     }
     request.features.pag = sampling.features.pag.clone();
+    // SW-7523: the NAG config the lane resolved against the provider's declared capability.
+    request.features.nag = sampling.features.nag.clone();
     let completed = generator
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("edit generation failed", error))?;
     let pag = completed.generation.pag;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
@@ -791,12 +805,31 @@ pub(super) fn qwen_edit_generate_one(
                 image.pixels,
                 completed.execution,
                 pag,
+                nag,
             ))
         }
         _ => Err(WorkerError::Engine(
             "edit generator returned non-image output".to_owned(),
         )),
     }
+}
+
+/// `advanced.nag` resolved against the registered (weights-free) descriptor of the Qwen edit
+/// provider `engine_id`, at the guidance the lane sends (SW-7523). `Ok(None)` when NAG is absent
+/// or inactive; a provider that declares no NAG, or CFG left on, is a typed refusal.
+fn qwen_edit_resolved_nag(
+    request: &ImageRequest,
+    engine_id: &str,
+    guidance: f32,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    let capability = crate::inference_runtime::media()
+        .generators()
+        .map(|registration| (registration.descriptor)())
+        .find(|descriptor| descriptor.id == engine_id)
+        .and_then(|descriptor| descriptor.capabilities.nag);
+    request
+        .resolved_nag_with_capability(capability.as_ref(), Some(guidance))
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Real Qwen-Image-Edit generation: load the `qwen_image_edit` engine model once, then
@@ -820,17 +853,21 @@ pub(super) async fn generate_qwen_edit_stream(
     } = target;
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let sampling = super::sampling::explicit_sampling_request(request);
+    let mut sampling = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let engine_id = qwen_edit_engine_id(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not a Qwen edit model".to_owned()))?;
+    let guidance = resolve_qwen_edit_guidance(request, &model);
+    // SW-7523: `advanced.nag` resolved against the registered edit provider's DECLARED capability
+    // at the true-CFG guidance this lane sends, before any download or load. A provider without
+    // NAG, or CFG left on, is a typed refusal here; the twin of the Candle Qwen edit lane.
+    sampling.features.nag = qwen_edit_resolved_nag(request, engine_id, guidance)?;
     let weights_dir = resolve_weights_dir(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Qwen-Image-Edit weights not found".to_owned())
     })?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);
-    let guidance = resolve_qwen_edit_guidance(request, &model);
     let negative_prompt = resolve_negative_prompt(request, &model);
     // Lightning few-step distill (sc-3398): the `lightning` sampler engages the engine's
     // CFG-off static-shift recipe, and the matching lightx2v distill LoRA is stacked AHEAD
@@ -1011,7 +1048,7 @@ pub(super) async fn generate_qwen_edit_stream(
                         }
                         None => build_edit_conditioning(&references),
                     };
-                    let (out_w, out_h, pixels, execution, pag) = qwen_edit_generate_one(
+                    let (out_w, out_h, pixels, execution, pag, nag) = qwen_edit_generate_one(
                         generator,
                         &sampling,
                         &prompt,
@@ -1034,6 +1071,7 @@ pub(super) async fn generate_qwen_edit_stream(
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
                     super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4409 angles /
                     // sc-4410 poses / sc-4411 plain With-Character). The Image build + pixel clone is paid

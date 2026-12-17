@@ -2,12 +2,18 @@
 use crate::contracts::JsonObject;
 use crate::request_validation::ValidationRefusal;
 pub use gen_core_nag_policy::{
-    resolve_nag, NagCapability, NagConfig, NagExecutionReport, NagPolicyError,
+    resolve_nag, NagCapability, NagConfig, NagExecutionReport, NagGuidance, NagPolicyError,
+    NagVideoRows, NagWorkspace,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub const NAG_KEY: &str = "nag";
+/// `model["nagModes"]`: a video model's NAG capability per video mode (`text_to_video`,
+/// `image_to_video`, ...), present only for modes every engine serving them declares NAG on. A
+/// video request is validated against the capability of its own mode; a mode missing here
+/// refuses NAG. Image entries carry only [`NAG_KEY`].
+pub const NAG_MODES_KEY: &str = "nagModes";
 pub const NAG_REPORT_KEY: &str = "nagExecutionReport";
 pub const NAG_REPORT_SNAKE_KEY: &str = "nag_execution_report";
 
@@ -126,38 +132,77 @@ pub fn capability_from_entry(
     let Some(raw) = entry.get(NAG_KEY).filter(|v| !v.is_null()) else {
         return Ok(None);
     };
+    parse_capability(NAG_KEY, raw).map(Some)
+}
+
+fn parse_capability(field: &str, raw: &Value) -> Result<NagCapability, ValidationRefusal> {
     let capability: NagCapability = serde_json::from_value(raw.clone())
-        .map_err(|e| ValidationRefusal::new("nag", format!("Invalid NAG capability: {e}")))?;
+        .map_err(|e| ValidationRefusal::new(field, format!("Invalid NAG capability: {e}")))?;
     if !capability.default_guidance.is_finite() || !capability.cfg_off_guidance.is_finite() {
         return Err(ValidationRefusal::new(
-            "nag",
+            field,
             "NAG guidance capability must be finite",
         ));
     }
-    Ok(Some(capability))
-}
-fn number(value: &Value) -> Option<f32> {
-    value
-        .as_f64()
-        .or_else(|| value.as_str()?.parse::<f64>().ok())
-        .map(|v| v as f32)
+    Ok(capability)
 }
 
-/// The same role marker selects the existing worker acceleration route.
-pub fn lora_declares_accelerator_role(value: &Value) -> bool {
-    value
-        .get("role")
-        .and_then(Value::as_str)
-        .is_some_and(|v| v.trim().to_lowercase().replace('-', "_") == "accelerator")
+/// The NAG capability of one video `mode` from `entry["nagModes"]`, `Ok(None)` when the entry
+/// declares per-mode facts but not this mode (NAG is refused there).
+pub fn capability_for_mode(
+    entry: &JsonObject,
+    mode: &str,
+) -> Result<Option<NagCapability>, ValidationRefusal> {
+    let Some(modes) = entry.get(NAG_MODES_KEY).filter(|v| !v.is_null()) else {
+        return capability_from_entry(entry);
+    };
+    let modes = modes
+        .as_object()
+        .ok_or_else(|| ValidationRefusal::new(NAG_MODES_KEY, "nagModes must be an object"))?;
+    modes
+        .get(mode)
+        .filter(|v| !v.is_null())
+        .map(|raw| parse_capability(&format!("{NAG_MODES_KEY}.{mode}"), raw))
+        .transpose()
 }
-fn plain_accelerated_request(model: &str, payload: &JsonObject, entry: &JsonObject) -> bool {
+
+/// The video mode a request runs: its authored `mode`, else the video wire default.
+fn video_mode(payload: &JsonObject) -> String {
+    payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty())
+        .map(str::to_owned)
+        .or_else(|| crate::generation_contracts::default_mode_for("video"))
+        .unwrap_or_default()
+}
+
+/// The capability a request is validated against, from the entry's declared facts alone: a video
+/// entry's per-mode capability for the request's mode, otherwise the entry's `nag` capability.
+/// `Err` carries the typed refusal for a video mode the model does not offer NAG on.
+pub fn capability_for_request(
+    payload: &JsonObject,
+    entry: &JsonObject,
+) -> Result<Option<NagCapability>, ValidationRefusal> {
+    if entry.get(NAG_MODES_KEY).is_none_or(Value::is_null) {
+        return capability_from_entry(entry);
+    }
+    capability_for_mode(entry, &video_mode(payload))
+}
+
+/// Whether the request runs the entry's declared accelerator regime: the model declares an
+/// `acceleration` LoRA type, the request selects an accelerator-role LoRA, and the job is a plain
+/// text-to-image render (no reference or source image). That regime samples with classifier-free
+/// guidance off by default (the accelerator role's sampling contract), so NAG is admissible there
+/// without an authored guidance. Every input is declared data; no model id is consulted.
+pub fn declared_accelerator_regime(payload: &JsonObject, entry: &JsonObject) -> bool {
     let declares = entry
         .get("loraCompatibility")
         .and_then(|v| v.get("types"))
         .and_then(Value::as_array)
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("acceleration")));
-    model == "krea_2_raw"
-        && declares
+    declares
         && payload
             .get("mode")
             .and_then(Value::as_str)
@@ -174,7 +219,59 @@ fn plain_accelerated_request(model: &str, payload: &JsonObject, entry: &JsonObje
             .and_then(Value::as_array)
             .is_some_and(|a| a.iter().any(lora_declares_accelerator_role))
 }
+fn number(value: &Value) -> Option<f32> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.parse::<f64>().ok())
+        .map(|v| v as f32)
+}
+
+/// The same role marker selects the existing worker acceleration route.
+pub fn lora_declares_accelerator_role(value: &Value) -> bool {
+    value
+        .get("role")
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.trim().to_lowercase().replace('-', "_") == "accelerator")
+}
+/// The request kinds whose routes carry a declared NAG capability: image and video generation.
+/// Every other kind (SenseNova interleave and VQA, detail, utility, ...) runs a route the
+/// capability does not describe, so an active config there is refused rather than ignored.
+pub const NAG_REQUEST_KINDS: [&str; 2] = ["image", "video"];
+
+/// [`requested_nag`] behind the request-kind gate (SW-7523): an image or video request is decided
+/// by the entry's declared capability; any other kind refuses an active config with the typed
+/// `Unsupported` reason naming the kind (an inactive one is NAG off, as everywhere).
+pub fn requested_nag_for_kind(
+    kind: &str,
+    model: &str,
+    payload: &JsonObject,
+    advanced: &JsonObject,
+    entry: &JsonObject,
+) -> Result<Option<NagConfig>, ValidationRefusal> {
+    if NAG_REQUEST_KINDS.contains(&kind) {
+        return requested_nag(model, payload, advanced, entry);
+    }
+    let Some(raw) = advanced.get(NAG_KEY).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    if !validate_standalone_nag_value(raw)?.is_active() {
+        return Ok(None);
+    }
+    Err(ValidationRefusal::new(
+        "advanced.nag",
+        format!(
+            "{model}: {} for {kind} requests",
+            NagPolicyError::Unsupported
+        ),
+    ))
+}
+
 /// Validate against the executed regime, retaining authored guidance over implicit defaults.
+///
+/// Every decision derives from the entry's declared facts: its `nag` capability (or, for a video
+/// entry, `nagModes[mode]`), its declared LoRA acceleration type, and the request. A model without
+/// a declared capability for the request's route refuses an active config with the policy's typed
+/// `Unsupported` reason; an inactive config (`phi = 0` or `alpha = 0`) is NAG off everywhere.
 pub fn requested_nag(
     model: &str,
     payload: &JsonObject,
@@ -203,6 +300,18 @@ pub fn requested_nag(
             "NAG is unsupported on dedicated control/pose routes",
         ));
     }
+    let mut cap = capability_for_request(payload, entry)?;
+    if cap.is_none() {
+        let route = if entry.get(NAG_MODES_KEY).is_some_and(Value::is_object) {
+            format!(" in {} mode", video_mode(payload))
+        } else {
+            String::new()
+        };
+        return Err(ValidationRefusal::new(
+            "advanced.nag",
+            format!("{model}: {}{route}", NagPolicyError::Unsupported),
+        ));
+    }
     if payload
         .get("negativePrompt")
         .and_then(Value::as_str)
@@ -210,10 +319,9 @@ pub fn requested_nag(
     {
         return Err(ValidationRefusal::new("negativePrompt", "NAG uses advanced.nag.negativePrompt at CFG off; clear the ordinary CFG negative prompt"));
     }
-    let mut cap = capability_from_entry(entry)?;
     if let Some(cap) = cap.as_mut() {
         let phases = advanced.get("phases").and_then(Value::as_array);
-        if phases.is_none_or(Vec::is_empty) && plain_accelerated_request(model, payload, entry) {
+        if phases.is_none_or(Vec::is_empty) && declared_accelerator_regime(payload, entry) {
             cap.default_guidance = cap.cfg_off_guidance;
         }
         if cap.workspace.is_none_or(|w| !w.is_valid()) {
@@ -361,7 +469,18 @@ mod tests {
         assert!(requested_nag("krea_2_raw", &payload, &advanced, &model)
             .unwrap()
             .is_some());
-        assert!(requested_nag("other", &payload, &advanced, &model).is_err());
+        // The regime is the entry's declared data, not its id: any model declaring the same
+        // acceleration type and NAG capability validates identically...
+        assert!(requested_nag("other", &payload, &advanced, &model)
+            .unwrap()
+            .is_some());
+        // ...and the same id without the declared acceleration type runs its CFG default.
+        let mut undeclared = model.clone();
+        undeclared.remove("loraCompatibility");
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &undeclared).is_err());
+        let mut no_accelerator = payload.clone();
+        no_accelerator.insert("loras".into(), json!([{"role":"style"}]));
+        assert!(requested_nag("krea_2_raw", &no_accelerator, &advanced, &model).is_err());
         payload.insert("referenceAssetId".into(), json!("warm-start"));
         assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
         advanced.insert("guidanceScale".into(), json!(0));
@@ -388,6 +507,123 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn kinds_outside_image_and_video_generation_refuse_active_nag() {
+        let advanced = json!({"nag":{"negativePrompt":"eyeglasses"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        let payload = JsonObject::new();
+        let image = requested_nag_for_kind("image", "m", &payload, &advanced, &entry());
+        assert!(image.unwrap().is_some());
+        // The same declared entry on an interleave (or any other) route refuses, naming the kind.
+        let refusal =
+            requested_nag_for_kind("interleave", "m", &payload, &advanced, &entry()).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag");
+        assert_eq!(
+            refusal.detail,
+            "m: Normalized Attention Guidance (NAG) is unsupported on this route for interleave requests"
+        );
+        let off = json!({"nag":{"phi":0}}).as_object().unwrap().clone();
+        assert_eq!(
+            requested_nag_for_kind("interleave", "m", &payload, &off, &entry()).unwrap(),
+            None
+        );
+        let malformed = json!({"nag":{"phi":"x"}}).as_object().unwrap().clone();
+        assert!(requested_nag_for_kind("vqa", "m", &payload, &malformed, &entry()).is_err());
+    }
+
+    #[test]
+    fn a_model_without_a_declared_capability_refuses_active_nag_with_the_typed_reason() {
+        let advanced = json!({"nag":{"negativePrompt":"glasses"},"guidanceScale":0})
+            .as_object()
+            .unwrap()
+            .clone();
+        let refusal =
+            requested_nag("plain", &JsonObject::new(), &advanced, &JsonObject::new()).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag");
+        assert_eq!(
+            refusal.detail,
+            format!("plain: {}", NagPolicyError::Unsupported)
+        );
+        // The unsupported route is named before the ordinary negative prompt is questioned.
+        let payload = json!({"negativePrompt":"blurry"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let refusal = requested_nag("plain", &payload, &advanced, &JsonObject::new()).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag");
+    }
+
+    fn video_entry() -> JsonObject {
+        let capability = |default: f32| json!({"defaultGuidance":default,"cfgOffGuidance":1,"workspace":{"hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":4,"maxTextTokens":8,"maxEditTextTokens":8,"activationElementBytes":4,"imagePatchEdge":16},"video":{"frameStride":4,"temporalPatch":1}});
+        json!({
+            "type": "video",
+            "nag": capability(1.0),
+            "nagModes": {"text_to_video": capability(1.0), "image_to_video": capability(5.0)}
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn video_requests_validate_against_their_own_modes_capability() {
+        let entry = video_entry();
+        let advanced = json!({"nag":{"negativePrompt":"flicker"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        let payload = |mode: Option<&str>| {
+            let mut payload = JsonObject::new();
+            if let Some(mode) = mode {
+                payload.insert("mode".into(), json!(mode));
+            }
+            payload
+        };
+        // text_to_video defaults to CFG off: NAG runs without an authored guidance.
+        assert!(
+            requested_nag("video", &payload(Some("text_to_video")), &advanced, &entry)
+                .unwrap()
+                .is_some()
+        );
+        // image_to_video (also the wire default mode) defaults to CFG on and needs CFG off.
+        for mode in [Some("image_to_video"), None] {
+            let refusal = requested_nag("video", &payload(mode), &advanced, &entry).unwrap_err();
+            assert!(refusal.detail.contains("CFG off"), "{}", refusal.detail);
+            let mut cfg_off = advanced.clone();
+            cfg_off.insert("guidanceScale".into(), json!(1));
+            assert!(requested_nag("video", &payload(mode), &cfg_off, &entry)
+                .unwrap()
+                .is_some());
+        }
+        // A mode the entry does not declare refuses with the typed reason naming the mode, even
+        // though the entry has a representative top-level capability.
+        let refusal =
+            requested_nag("video", &payload(Some("extend_clip")), &advanced, &entry).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag");
+        assert_eq!(
+            refusal.detail,
+            format!("video: {} in extend_clip mode", NagPolicyError::Unsupported)
+        );
+        assert_eq!(
+            capability_for_mode(&entry, "image_to_video")
+                .unwrap()
+                .unwrap()
+                .default_guidance,
+            5.0
+        );
+        assert!(capability_for_mode(&entry, "extend_clip")
+            .unwrap()
+            .is_none());
+        // An inactive config is NAG off in every mode.
+        let off = json!({"nag":{"phi":0}}).as_object().unwrap().clone();
+        assert_eq!(
+            requested_nag("video", &payload(Some("extend_clip")), &off, &entry).unwrap(),
+            None
+        );
+    }
+
     #[test]
     fn standalone_wire_aliases_agree_or_refuse_and_serialize_canonically() {
         let both = json!({"negativePrompt":"glasses","negative_prompt":"glasses"});

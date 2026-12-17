@@ -19,8 +19,15 @@ pub struct ModelSpec {
     /// Perturbed-Attention Guidance capability derived from native generator descriptors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pag: Option<PagSpec>,
+    /// Normalized Attention Guidance capability derived from native generator descriptors. On an
+    /// image entry it is the agreed capability of the image route on every backend; on a video
+    /// entry it is the representative envelope of [`Self::nag_modes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nag: Option<sceneworks_options::nag::NagCapability>,
+    /// A video entry's NAG capability per mode, present only for a mode every engine serving it
+    /// (on every backend) declares NAG on. Video requests validate against their own mode's entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub nag_modes: BTreeMap<String, sceneworks_options::nag::NagCapability>,
     /// Computed Feature availability flags (`features.low_res_start`) derived from native generator descriptors (`HOOK-4`, `REG-3`, `OPT-2`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, bool>,

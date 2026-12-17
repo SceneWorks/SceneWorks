@@ -32,6 +32,18 @@ normally push into a negative prompt has to become a positive statement instead:
 - Instead of a negative "no camera shake" → say **"locked-off tripod shot, steady framing"**.
 - Instead of a negative "not cluttered" → say **"minimal background, single subject"**.
 
+### Normalized Attention Guidance (NAG)
+
+NAG is a separate kind of negative prompt that needs no unconditional pass: it pushes the clip away
+from a **NAG negative prompt** inside the model's attention. Enable **Normalized Attention
+Guidance (NAG)** in the **Sampling** tab and list what to avoid in **NAG negative prompt**, such as `blurry, camera shake, on-screen text`.
+
+- There is still no Guidance control. Positive phrasing is still the first tool.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Writing The Prompt
 
 Write one continuous description rather than a keyword list. A prompt that works well names, in

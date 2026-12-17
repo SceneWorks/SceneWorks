@@ -3729,6 +3729,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                                     .then_some(gen_core::ReferenceImageResizeMode::Match),
                                 refmods: None,
                                 checkpoint: None,
+                                nag_negative_prompt: None,
                             },
                             evaluations: Some(4),
                         };
@@ -3766,6 +3767,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                             overlay_bytes: 0,
                             manifest_entry: None,
                             exact_replay_pinned: false,
+                            nag_workspace_bytes: 0,
                         };
                         admit_video_generation(&generator, request)
                     };
@@ -4017,6 +4019,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                         overlay_bytes: 0,
                         manifest_entry: None,
                         exact_replay_pinned: false,
+                        nag_workspace_bytes: 0,
                     },
                 )
             };

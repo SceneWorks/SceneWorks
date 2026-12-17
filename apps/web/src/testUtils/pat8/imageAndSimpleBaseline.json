@@ -1537,6 +1537,13 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           }
         ]
       },
@@ -1772,6 +1779,13 @@
             "min": "16",
             "max": "9408",
             "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "combobox",
@@ -2119,6 +2133,13 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
             "role": "number",
             "label": "Context limit",
             "value": "4096",
@@ -2408,6 +2429,13 @@
             "role": "textbox",
             "label": "Negative prompt",
             "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
@@ -2808,6 +2836,13 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
             "role": "number",
             "label": "PAG scale",
             "value": "",
@@ -3145,6 +3180,13 @@
             "min": "64",
             "max": "4096",
             "step": "16"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "number",
@@ -3505,6 +3547,13 @@
             "role": "textbox",
             "label": "Negative prompt",
             "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           }

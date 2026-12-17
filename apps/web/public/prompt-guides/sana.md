@@ -38,6 +38,21 @@ Name the medium (photo, oil painting, 3D render), the mood, and the lighting (go
 - **Negative prompt**: supported — use it to remove unwanted elements or artifacts.
 - **Image reference**: add one reference image for non-edit img2img. Reference strength defaults to **0.5**; higher values retain more of the source structure, while **0** uses the normal txt2img path.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry, distorted hands, watermark`.
+
+- On SANA 1600M, set **Guidance** to **1** (CFG off); while NAG is on, the ordinary Negative prompt
+  is hidden and not sent. SANA Sprint's Guidance is a distilled embedding, not CFG, so NAG works at
+  any Guidance value there.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Notes
 
 SANA ships dense (bf16); there is no quantized variant. Generations are for non-commercial use only.

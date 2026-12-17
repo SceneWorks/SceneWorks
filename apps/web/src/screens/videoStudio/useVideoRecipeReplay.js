@@ -9,6 +9,7 @@ import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } fr
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { stepCacheFromRecipe } from "../../stepCache.js";
+import { nagFromRecipe } from "../../nagControls.js";
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
@@ -51,6 +52,7 @@ export function useVideoRecipeReplay({
   setFlashAttn,
   setLossyAttention,
   setStepCache,
+  setNag,
   setTextEncoderModel,
   model,
   setLightning,
@@ -195,6 +197,8 @@ export function useVideoRecipeReplay({
     setLossyAttention?.(lossyAttentionFromRecipe(rawSettings.lossyAttention));
     // SW-7444 / OPT-17: diffusion step caching opt-in is restored when present; absent means off.
     setStepCache?.(stepCacheFromRecipe(rawSettings.stepCache ?? rawSettings.step_cache));
+    // SW-7523: the recorded NAG request (`advanced.nag`) restores as typed; absent means off.
+    setNag?.(nagFromRecipe(rawSettings.nag));
     setTextEncoderModel(
       rawSettings.textEncoderModel ??
         (rawSettings.useUncensoredEnhancer === true ? amoralTextEncoderId : null),

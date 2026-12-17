@@ -1100,8 +1100,18 @@ pub(crate) fn hires_pag_workspace_bytes(
     }
 }
 
-/// Price NAG from the provider-owned portable geometry contract. Both models and
-/// backends share the estimator; missing geometry fails closed rather than pricing zero.
+/// The NAG bytes an image request adds above its route's NAG-off peak, priced BEFORE the provider
+/// is loaded (SW-7523).
+///
+/// Every image lane admits and reserves its memory before the generator exists, so the loaded
+/// provider's own [`gen_core::Generator::request_nag_workspace_bytes`] is unavailable here. This is
+/// the one image path that falls back to the engine's shared default,
+/// [`gen_core::nag_request_workspace_bytes`], evaluated against the route's DECLARED
+/// [`gen_core::NagCapability`] (the registry entry's `nag`, projected from the provider's own
+/// capability export; see [`declared_nag_workspace_bytes`]). The result is added exactly once to
+/// the NAG-off request workspace the lane admits (`pag_workspace_bytes` and its siblings). Missing
+/// or invalid geometry, or a capability the shared policy refuses, fails closed (`u64::MAX`) rather
+/// than pricing zero.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn request_nag_workspace_bytes(
     request: &sceneworks_core::image_request::ImageRequest,
@@ -1122,47 +1132,10 @@ pub(crate) fn request_nag_workspace_bytes(
     if !config.is_active() {
         return 0;
     }
-    let capability =
-        sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
-            .ok()
-            .flatten()
-            .or_else(|| {
-                sceneworks_core::registry::builtin_model_spec(&request.model)
-                    .and_then(|spec| spec.nag)
-            });
-    let Some(workspace) = capability.and_then(|cap| cap.workspace) else {
+    let Some(capability) = declared_request_nag_capability(request) else {
         return u64::MAX;
     };
-    let edit = request.mode == "edit_image";
-    let ceiling = u64::from(if edit {
-        workspace.max_edit_text_tokens
-    } else {
-        workspace.max_text_tokens
-    });
-    let negative = if edit {
-        ceiling
-    } else {
-        (config.negative_prompt.len() as u64)
-            .saturating_add(64)
-            .min(ceiling)
-    };
-    let positive = if edit {
-        ceiling
-    } else {
-        (request
-            .prompts
-            .iter()
-            .map(String::len)
-            .chain(std::iter::once(request.prompt.len()))
-            .max()
-            .unwrap_or(0) as u64)
-            .saturating_add(64)
-            .min(ceiling)
-    };
-    let edge = workspace.image_patch_edge.max(1);
-    let target = u64::from(width.max(1).div_ceil(edge))
-        .saturating_mul(u64::from(height.max(1).div_ceil(edge)));
-    let references = if edit {
+    let references = if request.mode == "edit_image" {
         request
             .reference_asset_ids
             .len()
@@ -1173,14 +1146,77 @@ pub(crate) fn request_nag_workspace_bytes(
     } else {
         0
     };
-    workspace.incremental_workspace_bytes(
+    match declared_nag_workspace_bytes(capability, config, width, height, batch, references) {
+        Ok(bytes) => bytes.unwrap_or(0),
+        Err(_) => u64::MAX,
+    }
+}
+
+/// The selected model's DECLARED NAG capability (SW-7523): the registry entry's `nag`, projected
+/// from the provider's capability export, falling back to the builtin spec. `None` when the model
+/// declares none.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn declared_request_nag_capability(
+    request: &sceneworks_core::image_request::ImageRequest,
+) -> Option<gen_core::NagCapability> {
+    sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            sceneworks_core::registry::builtin_model_spec(&request.model).and_then(|spec| spec.nag)
+        })
+}
+
+/// [`gen_core::nag_request_workspace_bytes`] for a request the caller has not built yet, priced
+/// against a route's declared `capability`: the generator-unavailable fallback (SW-7523).
+///
+/// The caller has already validated the request's guidance against the capability (the options
+/// validation and `ImageRequest::resolved_nag_with_capability`), so the synthetic pricing request
+/// states CFG off through the capability's default rather than re-deriving the request's guidance.
+/// Caption rows take the engine's declared caps; `reference_images` canvas-sized references are
+/// packed beside the target and, because several providers carry their references inside the
+/// negative prefix and only the loaded provider knows exactly how many, the negative is bounded by
+/// the text cap plus those reference rows. An invalid or undeclared workspace is refused.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn declared_nag_workspace_bytes(
+    capability: gen_core::NagCapability,
+    config: gen_core::NagConfig,
+    width: u32,
+    height: u32,
+    count: u32,
+    reference_images: u64,
+) -> gen_core::Result<Option<u64>> {
+    let Some(workspace) = capability
+        .workspace
+        .filter(|workspace| workspace.is_valid())
+    else {
+        return Err(gen_core::Error::Unsupported(
+            "NAG route memory dimensions are unavailable".to_owned(),
+        ));
+    };
+    let mut pricing = capability;
+    pricing.default_guidance = pricing.cfg_off_guidance;
+    let capabilities = gen_core::Capabilities {
+        nag: Some(pricing),
+        ..Default::default()
+    };
+    let mut request = gen_core::GenerationRequest {
         width,
         height,
-        batch,
-        positive,
-        negative,
-        target.saturating_mul(references),
-    )
+        count: count.max(1),
+        ..Default::default()
+    };
+    request.features.nag = Some(config);
+    let reference_tokens = workspace
+        .frame_target_rows(width, height)
+        .saturating_mul(reference_images);
+    let mut shape = gen_core::NagRequestShape::of(&request).with_reference_tokens(reference_tokens);
+    if reference_tokens > 0 {
+        shape = shape.with_negative_tokens(
+            u64::from(workspace.max_text_tokens).saturating_add(reference_tokens),
+        );
+    }
+    gen_core::nag_request_workspace_bytes(&capabilities, &request, shape)
 }
 
 /// The two passes run serially, so reserve the larger guided working set.
@@ -3432,6 +3468,59 @@ mod corpus_replay_tests {
         let obj = bypass.as_object().unwrap();
         let bypass = sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap();
         assert_eq!(request_nag_workspace_bytes(&bypass, 512, 512, 4), 0);
+    }
+
+    /// SW-7523: the pre-load image reservation (`request_hires_pag_workspace_bytes`, the figure the
+    /// Candle admission adds above the NAG-off peak) charges the declared NAG workspace exactly once
+    /// while NAG is active, priced by the engine's shared default, and nothing when it is inactive.
+    #[test]
+    fn image_reservation_charges_active_nag_once_and_inactive_nag_never() {
+        let payload = |nag: serde_json::Value| {
+            serde_json::json!({"model":"fixture","prompt":"p","advanced":{"nag":nag},
+                "modelManifestEntry":{"id":"fixture","nag":{"defaultGuidance":3.5,"cfgOffGuidance":0,"workspace":{
+                    "hiddenSize":64,"intermediateSize":128,"textEmbeddingWidth":32,"maxTextTokens":512,
+                    "maxEditTextTokens":1024,"activationElementBytes":2,"imagePatchEdge":16}}}})
+        };
+        let request = |nag| {
+            let value = payload(nag);
+            let obj = value.as_object().unwrap();
+            sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap()
+        };
+        let active = request(serde_json::json!({"negativePrompt":"blur","phi":4}));
+        let inactive = request(serde_json::json!({"negativePrompt":"blur","phi":0}));
+        let reserved_active =
+            request_hires_pag_workspace_bytes(&active, 512, 512, 8, None, 1, None);
+        let reserved_inactive =
+            request_hires_pag_workspace_bytes(&inactive, 512, 512, 8, None, 1, None);
+        assert_eq!(
+            reserved_inactive, 0,
+            "no PAG and no active NAG reserve nothing"
+        );
+
+        let workspace = gen_core::NagWorkspace {
+            hidden_size: 64,
+            intermediate_size: 128,
+            text_embedding_width: 32,
+            max_text_tokens: 512,
+            max_edit_text_tokens: 1024,
+            activation_element_bytes: 2,
+            image_patch_edge: 16,
+        };
+        let capability = gen_core::NagCapability::new(0.0, 0.0).with_workspace(workspace);
+        let expected = capability
+            .incremental_workspace_bytes(512, 512, None, 1, 512, 512, 0)
+            .expect("declared workspace prices a request");
+        assert!(expected > 0);
+        assert_eq!(reserved_active, expected);
+        // The engine's shared default agrees with the worker's pre-load figure.
+        let config = active
+            .resolved_nag_with_capability(Some(&capability), Some(0.0))
+            .expect("CFG-off NAG resolves")
+            .expect("an active config");
+        assert_eq!(
+            declared_nag_workspace_bytes(capability, config, 512, 512, 1, 0).unwrap(),
+            Some(expected)
+        );
     }
 
     #[test]

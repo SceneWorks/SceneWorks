@@ -928,11 +928,18 @@ async fn run_image_generate_job_unexplained(
         }
     }
 
+    // macOS: the generic MLX stream plus the bespoke edit lanes (Qwen edit, FLUX.2 edit, SenseNova
+    // edit, SDXL img2img/inpaint) resolve `advanced.nag` against the declared capability themselves,
+    // forward it to the provider and record its receipt, like their Candle twins.
     #[cfg(target_os = "macos")]
     let nag_lane = matches!(
         route.as_ref().map(|r| r.kind()),
         Some(
             routing::ImageRoute::Mlx
+                | routing::ImageRoute::QwenEdit
+                | routing::ImageRoute::Flux2Edit
+                | routing::ImageRoute::SensenovaEdit
+                | routing::ImageRoute::SdxlAdvanced
                 | routing::ImageRoute::CheckpointPlan
                 | routing::ImageRoute::KreaImported
                 | routing::ImageRoute::KreaEdit
@@ -940,19 +947,10 @@ async fn run_image_generate_job_unexplained(
                 | routing::ImageRoute::KreaTurboOnRaw
         )
     );
+    // SW-7523: the lane decides whether it forwards NAG; the provider's declared capability then
+    // decides whether NAG runs (see `CandleImageRoute::forwards_nag`).
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let nag_lane = matches!(
-        route.as_ref().map(|r| r.kind()),
-        Some(
-            routing::CandleImageRoute::CandleTxt2Img
-                | routing::CandleImageRoute::ZimageEdit
-                | routing::CandleImageRoute::CheckpointPlan
-                | routing::CandleImageRoute::KreaImported
-                | routing::CandleImageRoute::KreaEdit
-                | routing::CandleImageRoute::KreaMultiPhase
-                | routing::CandleImageRoute::KreaTurboOnRaw
-        )
-    );
+    let nag_lane = route.as_ref().is_some_and(|r| r.kind().forwards_nag());
     #[cfg(not(native_lane))]
     let nag_lane = false;
     if !nag_lane {

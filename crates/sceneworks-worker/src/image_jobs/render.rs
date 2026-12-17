@@ -880,6 +880,33 @@ pub(super) fn execute_planned_or_direct_single_image(
     ExecutionIdentity,
     Option<gen_core::PagExecutionReport>,
 )> {
+    execute_planned_or_direct_single_image_with_nag(
+        generator,
+        request,
+        plan,
+        context,
+        lane,
+        on_progress,
+    )
+    .map(|(image, execution, pag, _)| (image, execution, pag))
+}
+
+/// [`execute_planned_or_direct_single_image`] that also returns the provider's completed
+/// [`gen_core::NagExecutionReport`] (SW-7523), for bespoke lanes that forward `advanced.nag`.
+#[cfg(native_lane)]
+pub(super) fn execute_planned_or_direct_single_image_with_nag(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    plan: Option<&gen_core::RenderPlan>,
+    context: Option<&gen_core::MemoryRunContext>,
+    lane: &str,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<(
+    Image,
+    ExecutionIdentity,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+)> {
     if context.is_some() && generator.memory_strategy_contract().is_none() {
         return Err(WorkerError::Engine(format!(
             "{lane}: generator `{}` does not declare a memory_strategy_contract(); refusing to \
@@ -904,9 +931,10 @@ pub(super) fn execute_planned_or_direct_single_image(
     }
     .map_err(|error| generation_error(&format!("{lane} generation failed"), error))?;
     let pag = completed.generation.pag;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0), completed.execution, pag))
+            Ok((images.remove(0), completed.execution, pag, nag))
         }
         _ => Err(WorkerError::Engine(format!(
             "{lane} did not complete exactly one RGB image"
@@ -981,8 +1009,22 @@ pub(super) fn send_execution_and_pag_report(
     execution: ExecutionIdentity,
     pag: Option<&gen_core::PagExecutionReport>,
 ) -> WorkerResult<bool> {
+    send_execution_pag_and_nag_report(tx, index, execution, pag, None)
+}
+
+/// [`send_execution_and_pag_report`] that also records the provider's NAG execution report
+/// (`nagExecutionReport`, SW-7523); nothing NAG-shaped is written when NAG did not run.
+#[cfg(native_lane)]
+pub(super) fn send_execution_pag_and_nag_report(
+    tx: &tokio::sync::mpsc::Sender<super::stream::GenEvent>,
+    index: usize,
+    execution: ExecutionIdentity,
+    pag: Option<&gen_core::PagExecutionReport>,
+    nag: Option<&gen_core::NagExecutionReport>,
+) -> WorkerResult<bool> {
     let mut facts = crate::JsonObject::new();
     lane_controls::record_pag_execution_report(&mut facts, pag);
+    lane_controls::record_nag_execution_report(&mut facts, nag);
     WorkerExecutionReport::Provider(execution).insert_image_facts(&mut facts)?;
     Ok(tx
         .blocking_send(super::stream::GenEvent::ImageFacts { index, facts })

@@ -65,6 +65,20 @@ At the default guidance (1.0) the **negative prompt is ignored** — the distill
 
 `blurry, lowres, overprocessed skin, plastic skin, oversaturated, deformed, extra fingers, watermark, text, jpeg artifacts, painting, illustration`
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`cartoon, plastic skin, deformed hands`.
+
+- Keep **Guidance** at **1.0** (CFG off). NAG then pushes away what the ignored negative prompt
+  could not.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Tips
 
 - ~5 steps is the sweet spot; try 4–6. Much higher steps waste time and can over-render.

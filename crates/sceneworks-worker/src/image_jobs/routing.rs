@@ -1234,6 +1234,47 @@ impl CandleImageRoute {
         }
     }
 
+    /// True for routes whose lane resolves `advanced.nag` against the selected provider's DECLARED
+    /// [`gen_core::NagCapability`] and forwards the resolved config to that provider (SW-7523).
+    ///
+    /// This names lanes, never models: each route listed here builds its `GenerationRequest` through
+    /// a lane that calls `ImageRequest::resolved_nag_with_capability` with the loaded descriptor's
+    /// `capabilities.nag`, so a model whose provider declares no capability is refused there with
+    /// the shared policy's typed reason. Every generic registry stream (`generate_candle_stream`) is
+    /// included, so a newly declared capability needs no worker change. The bespoke edit and
+    /// reference lanes (Qwen edit, SDXL edit, FLUX.2 edit, the SDXL/Kolors/FLUX IP-Adapter lanes,
+    /// PuLID and the MOSS stream) resolve the config against the model's declared capability
+    /// themselves, set it on their typed provider request, and charge its workspace once in their
+    /// own admission. Lanes whose typed request does not carry the resolved config (strict control,
+    /// InstantID, ComfyUI) are excluded, and an active request is refused before any load rather
+    /// than silently dropping NAG.
+    pub(crate) fn forwards_nag(self) -> bool {
+        matches!(
+            self,
+            CandleImageRoute::CandleTxt2Img
+                | CandleImageRoute::QwenImage21Edit
+                | CandleImageRoute::Ideogram46Reference
+                | CandleImageRoute::MinimaxH3ImageEdit
+                | CandleImageRoute::Flux3Reference
+                | CandleImageRoute::SenseNovaEdit
+                | CandleImageRoute::KolorsEdit
+                | CandleImageRoute::MossImageEdit
+                | CandleImageRoute::QwenEdit
+                | CandleImageRoute::SdxlEdit
+                | CandleImageRoute::Flux2Edit
+                | CandleImageRoute::SdxlIpAdapter
+                | CandleImageRoute::KolorsIpAdapter
+                | CandleImageRoute::FluxIpAdapter
+                | CandleImageRoute::Pulid
+                | CandleImageRoute::ZimageEdit
+                | CandleImageRoute::CheckpointPlan
+                | CandleImageRoute::KreaImported
+                | CandleImageRoute::KreaEdit
+                | CandleImageRoute::KreaMultiPhase
+                | CandleImageRoute::KreaTurboOnRaw
+        )
+    }
+
     /// The real image total this candle route produces, baked into the plan's `expectedCount` so the
     /// streamed gallery total matches what actually lands (sc-11171, F-009 — the candle sibling of the
     /// macOS `ImageRoute::image_count`). The strict-pose control lanes each render one image per pose

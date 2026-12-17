@@ -284,6 +284,13 @@
           },
           {
             "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
+          },
+          {
+            "role": "checkbox",
             "label": "Diffusion step caching",
             "value": false,
             "disabled": false,
@@ -619,6 +626,13 @@
             "step": "any"
           },
           {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
+          },
+          {
             "role": "combobox",
             "label": "Turbo (step-distilled)",
             "value": "",
@@ -896,6 +910,13 @@
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "min": "0",
             "step": "any"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
           },
           {
             "role": "checkbox",
@@ -1193,6 +1214,13 @@
             "step": "any",
             "disabledReason": "This model has no native flow schedule shift.",
             "tooltip": "This model has no native flow schedule shift."
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
           },
           {
             "role": "checkbox",
@@ -1830,6 +1858,13 @@
           },
           {
             "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
+          },
+          {
+            "role": "checkbox",
             "label": "Diffusion step caching",
             "value": false,
             "disabled": false,
@@ -2100,6 +2135,13 @@
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "min": "0",
             "step": "any"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project"
           },
           {
             "role": "checkbox",

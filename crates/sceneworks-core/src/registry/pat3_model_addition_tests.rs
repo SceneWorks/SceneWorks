@@ -852,6 +852,7 @@ fn sw7066_pat3_assemble_project_validate_and_admit_new_model_in_existing_class()
         supports_produced_reference_multipass: false,
         supports_expert_switching: false,
         supports_pag: spec.pag.is_some(),
+        supports_nag: spec.nag.is_some(),
         supports_guidance: true,
         default_executed_steps: Some(50),
         pixel_stride: Some(16),

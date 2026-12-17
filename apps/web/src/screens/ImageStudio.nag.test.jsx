@@ -35,7 +35,8 @@ const rawWithNag = {
   nag: { defaultGuidance: 3.5, cfgOffGuidance: 0 },
 };
 const zTurbo = { ...installed("z_image_turbo"), nag: { defaultGuidance: 0, cfgOffGuidance: 0 } };
-const unsupported = installed("realvisxl");
+// A model whose provider declares no NAG capability (SDXL-family checkpoints gained one in SW-7522).
+const unsupported = installed("z_image");
 const reference = {
   id: "asset_ref",
   type: "image",
@@ -151,6 +152,72 @@ describe("Image Studio NAG (SW-7328)", () => {
     await setNumber("Phi", "0");
     await submit();
     expect(latestRequest(context).negativePrompt).toBe("my CFG draft");
+    expect(latestRequest(context).advanced).not.toHaveProperty("nag");
+  });
+
+  it("offers NAG on any model whose catalog entry declares it, from that capability (SW-7523)", async () => {
+    // The shipped catalog entries, unmodified: Qwen-Image declares CFG 4 by default and 1 as off;
+    // FLUX.1-dev's `guidance` is a distilled embedding, so only its route default decides CFG.
+    const qwen = installed("qwen_image");
+    const fluxDev = installed("flux_dev");
+    expect(qwen.nag).toMatchObject({ defaultGuidance: 4, cfgOffGuidance: 1 });
+    expect(fluxDev.nag).toMatchObject({ cfgOffGuidance: 1, guidance: "embedded" });
+    const context = baseContext([qwen, fluxDev, unsupported]);
+    await render(context);
+    expect(nagGroup()).toBeTruthy();
+    expect(nagGroup().querySelector(".studio-note")).toBeNull();
+    await click(nagToggle());
+    await setNegative("NAG negative prompt", "watermark");
+    expect(generateButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain("NAG requires CFG off. Set all active guidance values to 1 or turn NAG off.");
+    await setNumber("Guidance", "1");
+    await submit();
+    expect(latestRequest(context)).toMatchObject({
+      model: qwen.id,
+      advanced: { guidanceScale: 1, nag: { negativePrompt: "watermark", phi: 4, tau: 2.5, alpha: 0.25 } },
+    });
+
+    await openSettingsTab("Model", container);
+    await act(async () => setSelect(field("Model"), fluxDev.id));
+    await openSettingsTab("Sampling", container);
+    await click(nagToggle());
+    await setNegative("NAG negative prompt", "watermark");
+    await setNumber("Guidance", "3.5");
+    await submit();
+    expect(latestRequest(context)).toMatchObject({
+      model: fluxDev.id,
+      advanced: { guidanceScale: 3.5, nag: { negativePrompt: "watermark" } },
+    });
+
+    await openSettingsTab("Model", container);
+    await act(async () => setSelect(field("Model"), unsupported.id));
+    await openSettingsTab("Sampling", container);
+    expect(nagGroup()).toBeNull();
+  });
+
+  it("replaces a negative prompt that stays live at CFG off while NAG is on (SW-7523)", async () => {
+    // Illustrious seeds a curated CFG negative and does not declare it inert at Guidance 1, so only
+    // NAG itself can keep it off the wire (the server refuses both negatives together).
+    const illustrious = installed("illustrious_xl_v2");
+    expect(illustrious.ui.defaultNegativePrompt).toBeTruthy();
+    expect(illustrious.image?.negativePromptRequiresGuidance).toBeUndefined();
+    const context = baseContext([illustrious]);
+    await render(context);
+    await setNumber("Guidance", "1");
+    expect(field("Negative prompt").value).toBe(illustrious.ui.defaultNegativePrompt);
+    await click(nagToggle());
+    expect(field("Negative prompt")).toBeUndefined();
+    await setNegative("NAG negative prompt", "watermark");
+    await submit();
+    expect(latestRequest(context)).toMatchObject({
+      negativePrompt: "",
+      advanced: { guidanceScale: 1, nag: { negativePrompt: "watermark" } },
+    });
+
+    await click(nagToggle());
+    expect(field("Negative prompt").value).toBe(illustrious.ui.defaultNegativePrompt);
+    await submit();
+    expect(latestRequest(context).negativePrompt).toBe(illustrious.ui.defaultNegativePrompt);
     expect(latestRequest(context).advanced).not.toHaveProperty("nag");
   });
 

@@ -2022,7 +2022,18 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "write_interleaved_document",
             "PREFIX_KV_CACHE_RESULT_KEY",
         ),
-        // Strip client-supplied step-cache receipt keys before attaching the fresh video worker receipt.
+        // Strip client-supplied NAG and step-cache receipt keys before attaching the fresh video
+        // worker receipts (SW-7523: video NAG receipts mirror the image ones above).
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "NAG_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "NAG_REPORT_SNAKE_KEY",
+        ),
         (
             "crates/sceneworks-worker/src/video_jobs/mod.rs",
             "video_workflow_metadata",

@@ -509,18 +509,20 @@ pub fn assemble(
         } else {
             None
         };
-        let nag = if product.model_type == "image" {
-            let capabilities: Vec<_> = routes.values().map(|route| route.nag).collect();
-            if let Some(first) = capabilities.first() {
-                if capabilities.iter().any(|candidate| candidate != first) {
-                    return Err(format!("NAG capability mismatch across backends for {id}"));
-                }
-                *first
-            } else {
-                None
+        let (nag, nag_modes) = match product.model_type.as_str() {
+            "image" => {
+                let capabilities: Vec<_> = routes.values().map(|route| route.nag).collect();
+                (
+                    agree_nag_across_backends(
+                        &id,
+                        &capabilities,
+                        product_default_guidance(&product),
+                    )?,
+                    BTreeMap::new(),
+                )
             }
-        } else {
-            None
+            "video" => video_nag(&id, &product, &video_routes)?,
+            _ => (None, BTreeMap::new()),
         };
         let mut features = BTreeMap::new();
         let mut feature_details = BTreeMap::new();
@@ -595,6 +597,7 @@ pub fn assemble(
                     preview_by_backend: preview.get(&id).cloned().unwrap_or_default(),
                     pag,
                     nag,
+                    nag_modes,
                     features,
                     feature_details,
                     routes,
@@ -618,9 +621,363 @@ pub fn assemble(
     Ok(specs)
 }
 
+/// The product's declared `defaults.guidanceScale`, when it has one.
+fn product_default_guidance(product: &ProductModel) -> Option<f32> {
+    product
+        .fields
+        .get("defaults")
+        .and_then(|defaults| defaults.get("guidanceScale"))
+        .and_then(Value::as_f64)
+        .map(|value| value as f32)
+}
+
+/// One product's NAG capability from every backend route that serves it.
+///
+/// Backends must declare the same capability. The one field allowed to differ is the default
+/// classifier-free guidance: an engine's default belongs to its route, and a product served by a
+/// shared route (a distilled variant on its base route) or by engines with different recipe
+/// defaults runs at the product's own default, as a sampler or variant default replaces the route
+/// default inside the engine (`NagCapability::with_selected_default`). That disagreement resolves
+/// to the product's declared `defaults.guidanceScale` only when it is one of the declared route
+/// defaults; anything else is refused, as before.
+fn agree_nag_across_backends(
+    id: &str,
+    capabilities: &[Option<sceneworks_options::nag::NagCapability>],
+    product_default: Option<f32>,
+) -> Result<Option<sceneworks_options::nag::NagCapability>, String> {
+    let Some(first) = capabilities.first().copied() else {
+        return Ok(None);
+    };
+    if capabilities.iter().all(|candidate| *candidate == first) {
+        return Ok(first);
+    }
+    let mismatch = || format!("NAG capability mismatch across backends for {id}");
+    let (Some(first), Some(default)) = (first, product_default) else {
+        return Err(mismatch());
+    };
+    let mut declares_default = false;
+    for candidate in capabilities {
+        let Some(candidate) = candidate else {
+            return Err(mismatch());
+        };
+        if candidate.with_selected_default(Some(first.default_guidance)) != first {
+            return Err(mismatch());
+        }
+        declares_default |= candidate.default_guidance == default;
+    }
+    if !declares_default {
+        return Err(mismatch());
+    }
+    Ok(Some(first.with_selected_default(Some(default))))
+}
+
+type VideoNag = (
+    Option<sceneworks_options::nag::NagCapability>,
+    BTreeMap<String, sceneworks_options::nag::NagCapability>,
+);
+
+/// A video product's NAG facts from every engine that serves each of its modes (SW-7523).
+///
+/// A mode offers NAG only when every engine serving it, on every backend, declares a capability: a
+/// request is validated before the host picks a backend or engine, so one engine without NAG makes
+/// the mode refuse it. The engines of a mode must agree on what turns classifier-free guidance off
+/// and on which request number is guidance; their default guidance must agree or resolve to the
+/// product's declared default (as [`agree_nag_across_backends`]). Engines may differ in geometry
+/// (a mode served by Wan TI2V-5B on one backend and Wan-VACE 14B on another), so the mode's
+/// workspace and temporal row law are the envelope of theirs, which never prices a request below
+/// any engine that may run it.
+///
+/// The top-level capability is the envelope of every mode, a representative for consumers that
+/// read one capability per model (the studio control, `list_models`). Its default guidance is the
+/// modes' common default, else the product's declared default when a mode declares it, else the
+/// default of the product's first listed NAG mode. Validation reads the per-mode facts.
+fn video_nag(
+    id: &str,
+    product: &ProductModel,
+    video_routes: &BTreeMap<String, Vec<VideoRoute>>,
+) -> Result<VideoNag, String> {
+    let mut by_mode: BTreeMap<&str, Vec<Option<sceneworks_options::nag::NagCapability>>> =
+        BTreeMap::new();
+    for modes in video_routes.values() {
+        for route in modes {
+            by_mode
+                .entry(route.mode.as_str())
+                .or_default()
+                .extend(route.engines.iter().map(|engine| engine.nag));
+        }
+    }
+    let product_default = product_default_guidance(product);
+    let mut nag_modes = BTreeMap::new();
+    for (mode, capabilities) in by_mode {
+        let Some(declared) = capabilities.into_iter().collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let defaults: Vec<f32> = declared.iter().map(|c| c.default_guidance).collect();
+        let default = agreed_default(&defaults, product_default).ok_or_else(|| {
+            format!("NAG default guidance mismatch across engines for {id} {mode}")
+        })?;
+        nag_modes.insert(mode.to_owned(), nag_envelope(id, &declared, default)?);
+    }
+    let all: Vec<_> = nag_modes.values().copied().collect();
+    let Some(first) = all.first() else {
+        return Ok((None, nag_modes));
+    };
+    let defaults: Vec<f32> = all.iter().map(|c| c.default_guidance).collect();
+    let listed_first = product
+        .fields
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(|mode| nag_modes.get(mode))
+        .unwrap_or(first);
+    let default =
+        agreed_default(&defaults, product_default).unwrap_or(listed_first.default_guidance);
+    Ok((Some(nag_envelope(id, &all, default)?), nag_modes))
+}
+
+/// The one default several capabilities share, else the product's declared default when one of
+/// them declares it; `None` when they disagree otherwise.
+fn agreed_default(defaults: &[f32], product_default: Option<f32>) -> Option<f32> {
+    let first = *defaults.first()?;
+    if defaults.iter().all(|default| *default == first) {
+        return Some(first);
+    }
+    product_default.filter(|default| defaults.contains(default))
+}
+
+/// One capability covering every capability in `capabilities` (non-empty) with `default_guidance`:
+/// the CFG-off value and guidance kind must agree; the workspace and video row law are the
+/// conservative envelope (larger dimensions and token bounds, finer patch, frame stride and
+/// temporal patch, unbounded guided frames when any engine carries the whole clip).
+fn nag_envelope(
+    id: &str,
+    capabilities: &[sceneworks_options::nag::NagCapability],
+    default_guidance: f32,
+) -> Result<sceneworks_options::nag::NagCapability, String> {
+    use sceneworks_options::nag::{NagCapability, NagVideoRows, NagWorkspace};
+    let mismatch = || format!("NAG capability mismatch across video engines for {id}");
+    let first = capabilities.first().ok_or_else(mismatch)?;
+    if capabilities.iter().any(|candidate| {
+        candidate.cfg_off_guidance != first.cfg_off_guidance || candidate.guidance != first.guidance
+    }) {
+        return Err(mismatch());
+    }
+    let workspace = capabilities
+        .iter()
+        .map(|candidate| candidate.workspace)
+        .collect::<Option<Vec<_>>>()
+        .and_then(|workspaces| {
+            workspaces.into_iter().reduce(|a, b| NagWorkspace {
+                hidden_size: a.hidden_size.max(b.hidden_size),
+                intermediate_size: a.intermediate_size.max(b.intermediate_size),
+                text_embedding_width: a.text_embedding_width.max(b.text_embedding_width),
+                max_text_tokens: a.max_text_tokens.max(b.max_text_tokens),
+                max_edit_text_tokens: a.max_edit_text_tokens.max(b.max_edit_text_tokens),
+                activation_element_bytes: a
+                    .activation_element_bytes
+                    .max(b.activation_element_bytes),
+                image_patch_edge: a.image_patch_edge.min(b.image_patch_edge),
+            })
+        });
+    let video = if capabilities
+        .iter()
+        .all(|candidate| candidate.video.is_none())
+    {
+        None
+    } else {
+        capabilities
+            .iter()
+            .map(|candidate| candidate.video)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(mismatch)?
+            .into_iter()
+            .reduce(|a, b| NagVideoRows {
+                frame_stride: a.frame_stride.min(b.frame_stride),
+                temporal_patch: a.temporal_patch.min(b.temporal_patch),
+                max_guided_frames: if a.max_guided_frames == 0 || b.max_guided_frames == 0 {
+                    0
+                } else {
+                    a.max_guided_frames.max(b.max_guided_frames)
+                },
+            })
+    };
+    Ok(NagCapability {
+        default_guidance,
+        cfg_off_guidance: first.cfg_off_guidance,
+        workspace,
+        guidance: first.guidance,
+        video,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backend_nag_default_disagreement_resolves_only_to_a_declared_product_default() {
+        let base = sceneworks_options::nag::NagCapability::new(4.0, 1.0);
+        let distilled = base.with_selected_default(Some(1.0));
+        let both = [Some(distilled), Some(base)];
+        assert_eq!(
+            agree_nag_across_backends("m", &both, Some(1.0)).unwrap(),
+            Some(distilled)
+        );
+        assert_eq!(
+            agree_nag_across_backends("m", &both, Some(4.0)).unwrap(),
+            Some(base)
+        );
+        for product_default in [None, Some(2.0)] {
+            assert!(agree_nag_across_backends("m", &both, product_default).is_err());
+        }
+        let other_cfg_off = sceneworks_options::nag::NagCapability::new(4.0, 0.0);
+        assert!(
+            agree_nag_across_backends("m", &[Some(base), Some(other_cfg_off)], Some(4.0)).is_err()
+        );
+        assert!(agree_nag_across_backends("m", &[Some(base), None], Some(4.0)).is_err());
+        assert_eq!(
+            agree_nag_across_backends("m", &[Some(base), Some(base)], None).unwrap(),
+            Some(base)
+        );
+        assert_eq!(
+            agree_nag_across_backends("m", &[], Some(1.0)).unwrap(),
+            None
+        );
+    }
+
+    fn route(id: &str, nag: Option<sceneworks_options::nag::NagCapability>) -> GeneratorRoute {
+        GeneratorRoute {
+            id: id.to_owned(),
+            family: "f".to_owned(),
+            backend: "candle".to_owned(),
+            modality: "video".to_owned(),
+            conditioning: Vec::new(),
+            supported_quants: Vec::new(),
+            supports_lora: false,
+            supports_lokr: false,
+            supports_preview: false,
+            supports_prompt_enhancement: false,
+            samplers: Vec::new(),
+            schedulers: Vec::new(),
+            supported_guidance_methods: Vec::new(),
+            pag: None,
+            nag,
+            features: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn video_nag_is_per_mode_and_needs_every_serving_engine_to_declare_it() {
+        use sceneworks_options::nag::{NagCapability, NagVideoRows, NagWorkspace};
+        let workspace = |hidden: u32, patch: u32| NagWorkspace {
+            hidden_size: hidden,
+            intermediate_size: 16,
+            text_embedding_width: 4,
+            max_text_tokens: 8,
+            max_edit_text_tokens: 8,
+            activation_element_bytes: 4,
+            image_patch_edge: patch,
+        };
+        let small = NagCapability::new(5.0, 1.0)
+            .with_workspace(workspace(8, 32))
+            .with_video_rows(NagVideoRows::new(4, 1));
+        let large = NagCapability::new(5.0, 1.0)
+            .with_workspace(workspace(16, 16))
+            .with_video_rows(NagVideoRows::new(4, 1).with_max_guided_frames(3));
+        let i2v = NagCapability::new(3.5, 1.0)
+            .with_workspace(workspace(8, 32))
+            .with_video_rows(NagVideoRows::new(4, 1));
+        let mode = |mode: &str, engines: Vec<GeneratorRoute>| VideoRoute {
+            mode: mode.to_owned(),
+            engines,
+        };
+        let video_routes = BTreeMap::from([
+            (
+                "candle".to_owned(),
+                vec![
+                    mode("text_to_video", vec![route("a", Some(small))]),
+                    mode("image_to_video", vec![route("b", Some(i2v))]),
+                    mode("extend_clip", vec![route("c", Some(large))]),
+                    mode("video_bridge", vec![route("d", None)]),
+                ],
+            ),
+            (
+                "mlx".to_owned(),
+                vec![
+                    mode("text_to_video", vec![route("a", Some(small))]),
+                    // One backend serving a mode with two engines of different geometry.
+                    mode(
+                        "extend_clip",
+                        vec![route("a", Some(small)), route("c", Some(large))],
+                    ),
+                    mode("video_bridge", vec![route("a", Some(small))]),
+                ],
+            ),
+        ]);
+        let product: ProductModel = serde_json::from_value(serde_json::json!({
+            "id": "v", "name": "V", "family": "f", "type": "video",
+            "capabilities": ["image_to_video", "text_to_video"]
+        }))
+        .unwrap();
+        let (top, modes) = video_nag("v", &product, &video_routes).unwrap();
+        // A mode one serving engine lacks NAG on refuses it; the others are declared.
+        assert_eq!(
+            modes.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["extend_clip", "image_to_video", "text_to_video"]
+        );
+        assert_eq!(modes["text_to_video"], small);
+        assert_eq!(modes["image_to_video"].default_guidance, 3.5);
+        // Engines of one mode with different geometry price at their envelope.
+        let extend = modes["extend_clip"];
+        let extend_workspace = extend.workspace.unwrap();
+        assert_eq!(
+            (
+                extend_workspace.hidden_size,
+                extend_workspace.image_patch_edge
+            ),
+            (16, 16)
+        );
+        assert_eq!(extend.video.unwrap().max_guided_frames, 0);
+        // The representative takes the first listed NAG mode's default when the modes disagree
+        // and the product declares none.
+        let top = top.unwrap();
+        assert_eq!(top.default_guidance, 3.5);
+        assert_eq!(top.workspace.unwrap().hidden_size, 16);
+
+        // A mode whose engines disagree on what turns CFG off cannot be offered as one route.
+        let other_off = NagCapability::new(5.0, 0.0).with_workspace(workspace(8, 32));
+        let conflicting = BTreeMap::from([(
+            "candle".to_owned(),
+            vec![mode(
+                "text_to_video",
+                vec![route("a", Some(small)), route("b", Some(other_off))],
+            )],
+        )]);
+        assert!(video_nag("v", &product, &conflicting).is_err());
+        // No video route at all: no NAG.
+        let (top, modes) = video_nag("v", &product, &BTreeMap::new()).unwrap();
+        assert!(top.is_none() && modes.is_empty());
+    }
+
+    #[test]
+    fn shipped_video_models_declare_nag_from_their_engines() {
+        for (id, mode) in [
+            ("ltx_2_5", "text_to_video"),
+            ("wan_2_2", "extend_clip"),
+            ("wan_2_2_i2v_14b", "image_to_video"),
+            ("minimax_h3", "first_last_frame"),
+            ("scail2_14b", "animate_character"),
+        ] {
+            let spec = crate::registry::builtin_model_spec(id).unwrap();
+            assert!(spec.nag.is_some(), "{id}");
+            assert!(spec.nag_modes.contains_key(mode), "{id}/{mode}");
+            assert_eq!(spec.features.get("nag"), Some(&true), "{id}");
+        }
+        let svd = crate::registry::builtin_model_spec("svd").unwrap();
+        assert!(svd.nag.is_none() && svd.nag_modes.is_empty());
+    }
 
     #[test]
     fn removing_a_routed_video_engine_removes_its_typed_route() {

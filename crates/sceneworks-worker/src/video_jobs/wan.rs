@@ -1633,6 +1633,11 @@ pub(super) struct VideoGenInput {
     /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444 / OPT-17).
     /// Default is `None`; never auto-enabled by admission or memory strategy.
     pub(super) step_cache: Option<gen_core::StepCacheConfig>,
+    /// The job's validated `advanced.nag` (SW-7523), `Some` only while it is active (`phi` and
+    /// `alpha` non-zero), so an inactive config stays byte-identical to an absent one. Resolved by
+    /// the shared funnel [`generate_video_using`] and moved onto `GenerationRequest::features.nag`;
+    /// the loaded provider's declared capability accepts or refuses it with a typed error.
+    pub(super) nag: Option<gen_core::NagConfig>,
     pub(super) seed: u64,
     /// Per-request control-clip conditioning scale (Wan-VACE `conditioning_scale`, sc-3441 /
     /// sc-3521); `None` ⇒ the engine default (1.0). Unused by the non-control paths.
@@ -1764,6 +1769,7 @@ impl Default for VideoGenInput {
             sampler: None,
             scheduler: None,
             step_cache: None,
+            nag: None,
             seed: 0,
             control_scale: None,
             video_mode: None,
@@ -2532,6 +2538,9 @@ pub(super) fn take_video_request(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    // SW-7523: the validated NAG config reaches the engine unchanged. The provider's declared
+    // capability (`Capabilities::resolve_nag`) refuses it on a route that does not declare NAG.
+    req.features.nag = input.nag.take();
     let veda = input.veda.take();
     let ref_mod_composition = input.h3_ref_mod_composition.take();
     if veda.is_some()
@@ -2676,6 +2685,7 @@ fn run_prepared_video_generation_with_receipts(
         .map(|report| report.outcome_json());
     let adapter_apply_reports = completed.generation.adapter_apply_reports;
     let step_cache = completed.generation.step_cache;
+    let nag = completed.generation.nag;
     let output = completed
         .generation
         .output
@@ -2699,6 +2709,7 @@ fn run_prepared_video_generation_with_receipts(
             adapter_apply_reports,
             veda_execution,
             step_cache,
+            nag,
             execution_report: Some(completed.execution),
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
                 strategy: ctx.selection.strategy,
@@ -3272,6 +3283,12 @@ pub(super) async fn generate_video_using(
             .resolved_step_cache(&admission_model_id, &manifest_entry)
             .map_err(WorkerError::InvalidPayload)?;
     }
+    // SW-7523: the job's `advanced.nag`, carried to the engine for every video route. Whether the
+    // route runs it is the loaded provider's declared capability, checked below before any load
+    // (registered descriptor) and again by the provider itself; it is never silently dropped.
+    if input.nag.is_none() {
+        input.nag = video_request_nag(options)?;
+    }
     let admission_manifest_entry = manifest_entry.clone();
     let admission_model_family =
         super::resolve_catalog_video_family(&admission_model_id, &admission_manifest_entry);
@@ -3467,6 +3484,7 @@ pub(super) async fn generate_video_using(
             let prepare_mode = admission_mode.clone();
             let prepared = crate::load_progress::spawn_blocking(move || {
                 let request = take_video_request(&mut input, &prepare_cancel);
+                refuse_undeclared_video_nag(engine_id, &request)?;
                 let character_count = if engine_id == "scail2_14b" {
                     gen_core::generator::Scail2CharacterReferences::from_request(
                         engine_id, &request,
@@ -3542,7 +3560,9 @@ pub(super) async fn generate_video_using(
             let load_generator = move |id: &str, spec: &LoadSpec| {
                 #[cfg(not(target_os = "macos"))]
                 if let Some(fit) = &cold_fit {
-                    fit.check_live(spec, gen_core::MemoryCacheState::Cold, "cold_load", 0)
+                    // The NAG workspace is a denoise-time activation only the loaded provider
+                    // prices; the execution-stage check below charges it before any denoise.
+                    fit.check_live(spec, gen_core::MemoryCacheState::Cold, "cold_load", 0, 0)
                         .map_err(|error| match error {
                             WorkerError::ProcessPoisoned(detail) => {
                                 gen_core::Error::ProcessPoisoned(detail)
@@ -3616,6 +3636,18 @@ pub(super) async fn generate_video_using(
                     admission_spec.load_shape_declaration_result =
                         loaded_policy.load_shape_declaration_result;
                 }
+                // SW-7523: every memory figure below (packaged evidence, anchors, provider
+                // contracts, the SCAIL-2 plural witnesses) is NAG-off. The loaded provider prices
+                // what its active NAG adds; it is charged once on each budget this admission
+                // grades (the plural fit, the ladder's headroom, the anchor minimum, and the Veda
+                // floor).
+                let nag_workspace_bytes = query_video_nag_workspace_bytes(
+                    generator,
+                    &mut request,
+                    input.width,
+                    input.height,
+                    input.frames,
+                )?;
                 if let (Some(fit), Some(plan)) = (&plural_fit, &plan) {
                     fit.check_live(
                         &admission_spec,
@@ -3624,6 +3656,7 @@ pub(super) async fn generate_video_using(
                         generator
                             .video_plan_resident_weight_bytes(&plan.plan)
                             .unwrap_or(0),
+                        nag_workspace_bytes,
                     )?;
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled(
@@ -3767,6 +3800,7 @@ pub(super) async fn generate_video_using(
                     manifest_entry: (!admission_manifest_entry.is_empty())
                         .then_some(&admission_manifest_entry),
                     exact_replay_pinned,
+                    nag_workspace_bytes,
                 };
                 // Evidence is the preflight: an unsupported request stays direct generation without
                 // attempting a platform memory probe that could fail independently of admission.
@@ -3813,14 +3847,15 @@ pub(super) async fn generate_video_using(
                     None => spec_headroom_bytes,
                 };
                 admission_inputs.runtime = admission_runtime;
-                admission_inputs.headroom_bytes = admission_headroom_bytes;
+                admission_inputs.headroom_bytes =
+                    admission_headroom_bytes.saturating_add(nag_workspace_bytes);
                 // Native CUDA composes sparse execution in its selected denoise phase; the
                 // legacy unified-memory routes retain their existing accounting.
                 let outcome = crate::video_admission::admit_video_generation_with_veda(
                     generator,
                     admission_inputs,
                     sparse_bound.as_ref(),
-                    spec_headroom_bytes,
+                    spec_headroom_bytes.saturating_add(nag_workspace_bytes),
                 )?;
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" && outcome.refusal.is_none() {
@@ -4448,4 +4483,82 @@ pub(super) fn query_video_workspace_bound(
     result
         .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))
         .map(|bound| bound.and_then(gen_core::RequestWorkspaceBound::into_sparse_attention))
+}
+
+/// The job's typed `advanced.nag` binding as the engine config, `Some` only while active (SW-7523).
+///
+/// Read through the resolved [`VideoOptions`](sceneworks_core::video_request::VideoOptions)
+/// binding (never the raw payload), so a malformed config is a typed payload refusal here too,
+/// never a silently dropped field. An inactive config (`phi` 0 or `alpha` 0) is the exact bypass
+/// and maps to `None`, keeping the request byte-identical to one that never carried NAG.
+#[cfg(native_lane)]
+pub(super) fn video_request_nag(
+    options: &sceneworks_core::video_request::VideoOptions,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    options.active_nag().map_err(WorkerError::InvalidPayload)
+}
+
+/// A NAG policy refusal from the engine (`Capabilities::resolve_nag`) as a typed payload refusal:
+/// the route does not declare NAG, or the request keeps CFG/PAG on beside it. Fatal provider
+/// states keep their own classification.
+#[cfg(native_lane)]
+fn video_nag_refusal(engine_id: &str, error: gen_core::Error) -> WorkerError {
+    match error {
+        error @ (gen_core::Error::Unsupported(_) | gen_core::Error::Msg(_)) => {
+            WorkerError::InvalidPayload(format!("{engine_id}: advanced.nag refused: {error}"))
+        }
+        other => crate::classify_engine_error("video NAG request rejected", other),
+    }
+}
+
+/// Refuse an active NAG request on a video route whose registered provider declares no NAG
+/// capability (or rejects this request's guidance), before any weight load (SW-7523). Reads the
+/// weights-free registered descriptor, the same declaration the loaded provider validates against;
+/// an engine id with no registration defers to that provider-side check.
+#[cfg(native_lane)]
+pub(super) fn refuse_undeclared_video_nag(
+    engine_id: &str,
+    request: &GenerationRequest,
+) -> WorkerResult<()> {
+    if request.active_nag().is_none() {
+        return Ok(());
+    }
+    let Some(registration) = crate::inference_runtime::media()
+        .generators()
+        .find(|registration| (registration.descriptor)().id == engine_id)
+    else {
+        return Ok(());
+    };
+    (registration.descriptor)()
+        .capabilities
+        .resolve_nag(request)
+        .map(|_| ())
+        .map_err(|error| video_nag_refusal(engine_id, error))
+}
+
+/// The NAG bytes the loaded provider says an active request adds above its NAG-off peak
+/// (`Generator::request_nag_workspace_bytes`, SW-7523), priced at the effective admission geometry
+/// exactly like [`query_video_workspace_bound`]. `0` without active NAG or when the provider's own
+/// estimate already carries it (`Some(0)`); a provider refusal is a typed payload refusal.
+#[cfg(native_lane)]
+pub(super) fn query_video_nag_workspace_bytes(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    width: u32,
+    height: u32,
+    frames: u32,
+) -> WorkerResult<u64> {
+    if request.active_nag().is_none() {
+        return Ok(0);
+    }
+    let saved = (request.width, request.height, request.frames, request.count);
+    request.width = width;
+    request.height = height;
+    request.frames = Some(frames);
+    request.count = 1;
+    let result = generator.request_nag_workspace_bytes(request);
+    (request.width, request.height, request.frames, request.count) = saved;
+    result
+        .map(|bytes| bytes.unwrap_or(0))
+        .map_err(|error| video_nag_refusal(generator.descriptor().id, error))
 }

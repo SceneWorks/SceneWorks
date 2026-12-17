@@ -160,6 +160,9 @@ struct DecodedVideo {
     veda_execution: Option<Value>,
     /// Observed diffusion step-cache telemetry (`GenerationReport::step_cache`, SW-7444).
     step_cache: Option<gen_core::StepCacheTelemetry>,
+    /// The provider's completed NAG execution (`GenerationReport::nag`, SW-7523); `None` when NAG
+    /// did not run. Never reconstructed from the request.
+    nag: Option<gen_core::NagExecutionReport>,
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
@@ -934,6 +937,7 @@ pub(crate) async fn run_video_generate_job(
     // than merely fixed for today's models. `video_asset_fact` cannot be called without it.
     let raw_settings = record_veda_outcome(raw_settings, decoded.veda_execution.as_ref());
     let raw_settings = record_step_cache_outcome(raw_settings, decoded.step_cache.as_ref());
+    let raw_settings = record_nag_outcome(raw_settings, decoded.nag.as_ref());
     if let Some(telemetry) = decoded.step_cache.as_ref() {
         emit_event(
             "step_cache_telemetry",
@@ -1167,6 +1171,23 @@ fn video_workflow_metadata(
             report,
         );
     }
+    // SW-7523: the NAG receipt follows the same rule as the image lane's: output-specific, never
+    // seeded from a replayed payload, present only when the provider reported active steps.
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::nag::NAG_REPORT_KEY))
+        .and_then(sceneworks_core::options::nag::sanitize_share_nag_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::nag::NAG_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     match sceneworks_core::workflow_mp4::write_workflow_metadata_file(&share, metadata_path) {
         Ok(()) => {
             tracing::debug!(
@@ -1295,6 +1316,7 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         memory_decision: None,
     }
@@ -1445,6 +1467,29 @@ fn record_step_cache_outcome(
             raw.insert(
                 sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
                 sceneworks_core::step_cache::telemetry_to_json(report),
+            );
+        }
+    }
+    raw_settings
+}
+
+/// Record the provider's completed [`gen_core::NagExecutionReport`] into `rawAdapterSettings` under
+/// `nagExecutionReport`, exactly as the image lane does (SW-7523). Always scrubs any client-supplied
+/// receipt keys, so a replayed payload can never present a receipt this render did not produce.
+fn record_nag_outcome(
+    mut raw_settings: Value,
+    report: Option<&gen_core::NagExecutionReport>,
+) -> Value {
+    if let Some(raw) = raw_settings.as_object_mut() {
+        raw.remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+        raw.remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+        if let Some(value) = report
+            .map(sceneworks_core::options::nag::NagExecutionReportWire::from)
+            .and_then(|wire| serde_json::to_value(wire).ok())
+        {
+            raw.insert(
+                sceneworks_core::options::nag::NAG_REPORT_KEY.to_owned(),
+                value,
             );
         }
     }

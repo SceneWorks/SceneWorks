@@ -276,6 +276,9 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
 
     let steps = kolors_ipadapter_steps(request);
     let guidance = kolors_ipadapter_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load; the admission below charges its workspace once.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let ip_scale = super::sampling::resolved_f32_clamped(
         request,
         "ipAdapterScale",
@@ -380,6 +383,8 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         &request.loras,
         Some(&strategy_spec),
     );
+    let nag_workspace_bytes =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,
@@ -389,7 +394,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         height,
         1,
         1,
-        overlay_bytes,
+        overlay_bytes.saturating_add(nag_workspace_bytes),
         "character_image",
         exact_replay_pin.is_some(),
     );
@@ -403,7 +408,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         free_b.saturating_sub(res)
     });
     let memory_evaluation =
-        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag_and_minimum(
             KOLORS_IPADAPTER_ENGINE,
             "kolors",
             &strategy_spec,
@@ -429,6 +434,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
             gen_core::MemoryCacheState::Cold,
             contract,
             crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
+            nag_workspace_bytes,
             cell_minimum.as_ref(),
         )?
         .ok_or_else(|| {
@@ -555,6 +561,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                         return Ok(None);
                     }
                     let req = IpAdapterKolorsRequest {
+                        nag: nag.clone(),
                         prompt,
                         negative: negative_prompt.clone(),
                         width,
@@ -604,6 +611,10 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Clone paid

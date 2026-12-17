@@ -82,6 +82,11 @@ export function useVideoSubmission({
   lossyAttention,
   // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (`null` when off / unsupported).
   stepCache,
+  // SW-7523: the resolved `advanced.nag` block ({ negativePrompt, phi, tau, alpha }; null when off).
+  nag = null,
+  // The CFG-off guidance an active NAG request sends when Guidance is blank but the mode's declared
+  // default is CFG on (the Wan Lightning recipe); null otherwise.
+  nagGuidanceScale = null,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
@@ -258,6 +263,9 @@ export function useVideoSubmission({
         ...(lossyAttention ? { lossyAttention } : {}),
         // SW-7444 / OPT-17: explicit user opt-in diffusion step caching; omitted when off.
         ...(stepCache ? { stepCache } : {}),
+        // SW-7523: Normalized Attention Guidance, the same wire object as the image request; sent
+        // only while active (phi and alpha non-zero), so every other job is unchanged.
+        ...(nag ? { nag } : {}),
         ...(supportsPromptEnhancement && enhancePrompt
           ? { enhancePrompt: true }
           : {}),
@@ -303,7 +311,9 @@ export function useVideoSubmission({
         guidanceOverride !== "" &&
         Number.isFinite(Number(guidanceOverride))
           ? { guidanceScale: Number(guidanceOverride) }
-          : {}),
+          : Number.isFinite(nagGuidanceScale)
+            ? { guidanceScale: nagGuidanceScale }
+            : {}),
         // Clip-conditioning strengths (sc-3522, sc-3755; sc-8445 for Krea Realtime v2v). The
         // worker reads these from `advanced`, defaulting to 1.0 when absent — extend uses the
         // source-clip strength, bridge uses both left and right, and Krea Realtime's v2v uses

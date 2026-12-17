@@ -35,8 +35,10 @@ import {
   H3_IMAGE_SAMPLER_LABELS,
   LOW_RES_START_MAX_SCALE,
   LOW_RES_START_MIN_SCALE,
-  NAG_FIELDS,
 } from "./samplingControls.js";
+// Shared with Video Studio and only mounted for a model that declares NAG (or a restored NAG draft);
+// lazy-loaded to keep Image Studio under its route budget.
+const LazyNagControl = trackedLazy(() => import("../../components/NagControl.jsx"), "NagControl");
 
 function AspectResolutionRenderer({ binding }) {
   return (
@@ -362,42 +364,16 @@ function ChainedDenoisePassesRenderer({ label, binding }) {
 }
 
 function NagRenderer({ label, binding }) {
-  const { value: nag, onChange: setNag } = binding;
   return (
-    <div role="group" aria-label={label} className="studio-settings-group">
-      <label className="checkline span-full">
-        <input
-          type="checkbox"
-          checked={nag.enabled}
-          onChange={(event) => setNag((current) => ({ ...current, enabled: event.target.checked }))}
-        />
-        Normalized Attention Guidance (NAG)
-      </label>
-      {nag.enabled ? (
-        <>
-          <label className="prompt-field span-full">
-            NAG negative prompt
-            <textarea
-              value={nag.negativePrompt}
-              onChange={(event) => setNag((current) => ({ ...current, negativePrompt: event.target.value }))}
-            />
-          </label>
-          {NAG_FIELDS.map(({ key, label: fieldLabel, min, max }) => (
-            <label key={key}>
-              {fieldLabel}
-              <input
-                type="number"
-                min={min}
-                max={max}
-                step="any"
-                value={nag[key]}
-                onChange={(event) => setNag((current) => ({ ...current, [key]: event.target.value }))}
-              />
-            </label>
-          ))}
-        </>
-      ) : null}
-    </div>
+    <React.Suspense fallback={null}>
+      <LazyNagControl
+        capability={binding.capability}
+        label={label}
+        onChange={binding.onChange}
+        supported={binding.supported}
+        value={binding.value}
+      />
+    </React.Suspense>
   );
 }
 

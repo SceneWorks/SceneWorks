@@ -210,6 +210,22 @@ fn main() {
     }
     // SW-6060: the MiniMax-H3 composition rule (continuation guide, keyframes beside references,
     // RefMods on either entry, text-only on the reference entry) is shared by every layer.
+    // SW-7523: video NAG is admitted from the mode's declared capability and refused elsewhere.
+    add(
+        "video NAG on a declared mode",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"nag":{"negativePrompt":"flicker","phi":4,"tau":2.5,"alpha":0.25}}}),
+    );
+    add(
+        "video NAG beside the ordinary negative prompt",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","negativePrompt":"blurry","advanced":{"nag":{"negativePrompt":"flicker"}}}),
+    );
+    add(
+        "video NAG on a model without the capability",
+        "video",
+        json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image","advanced":{"nag":{"negativePrompt":"flicker"}}}),
+    );
     add(
         "video H3 continuation with a RefMod",
         "video",
