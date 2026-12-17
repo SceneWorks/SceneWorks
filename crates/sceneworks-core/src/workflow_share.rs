@@ -1214,6 +1214,13 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "MiniMax-H3 continuity is local to its project. Linked renders need the original take's \
          saved latents and model identity, which a portable recipe cannot resolve.",
     ),
+    deny_from(
+        "videoWindows",
+        AdvancedKeySource::VideoStudioBuilder,
+        "Continuous-video window directions and review settings stay with the project recipe. \
+         The portable envelope carries the shared global prompt without window-specific prompts \
+         or checkpoint recovery settings.",
+    ),
     allow_from(
         "veda",
         AdvancedShape::H3VedaSettings,

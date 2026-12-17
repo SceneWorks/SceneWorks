@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import React, { act } from "react";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setSelect, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const REF_MODS = [
   { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 8192, baseModel: "minimax_h3_ref" },
@@ -774,6 +774,61 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       } finally {
         preview.mockRestore();
       }
+    });
+
+    it("authors a continuous timeline without changing the ordinary duration menu", async () => {
+      const context = baseContext({
+        videoModels: [tieredH3],
+        createVideoJob: vi.fn(async () => ({ id: "long_new" })),
+      });
+      await render(context, { openTab: false });
+      const panel = () => container.querySelector('[aria-label="Continuous video settings"]');
+      expect(panel()).toBeTruthy();
+      await click(panel().querySelector('input[type="checkbox"]'));
+      const totalFrames = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Total duration (frames)",
+      ).querySelector("input");
+      await act(async () => setInput(totalFrames, "482"));
+      expect(panel().textContent).toContain("482 frames · 20.083 s at 24 fps · 3 windows");
+      const number = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Window number",
+      ).querySelector("input");
+      await act(async () => setInput(number, "3"));
+      const stage = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Render through",
+      ).querySelector("select");
+      await act(async () => setSelect(stage, "window"));
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render window preview")));
+      const request = context.createVideoJob.mock.calls.at(-1)[0];
+      expect(request.duration).toBeUndefined();
+      expect(request.advanced.videoWindows).toMatchObject({ totalFrames: 482, pauseAfterWindow: 2, previewOnPause: true });
+      expect(request.advanced.h3Continuity).toBeUndefined();
+      expect(container.querySelector('[aria-label="Continuous video review"]')).toBeTruthy();
+
+      await click(panel().querySelector('input[type="checkbox"]'));
+      await click(generate());
+      const ordinary = context.createVideoJob.mock.calls.at(-1)[0];
+      expect(ordinary.duration).toBe(tieredH3.defaults.duration);
+      expect(ordinary.advanced.videoWindows).toBeUndefined();
+    });
+
+    it("restores the exact window directions and seeds from a long-video recipe", async () => {
+      const videoWindows = {
+        totalFrames: 482, windowFrames: 192, overlapFrames: 39, handoffStep: 2, blend: "cosine",
+        blendStrength: 0.8, preserveScene: false, seed: "18446744073709551615",
+        windows: [{ window: 1, prompt: "The camera turns left", seed: "9007199254740993" }],
+      };
+      const context = baseContext({
+        videoModels: [tieredH3],
+        studioLaunch: {
+          id: "video-window-replay", view: "Video",
+          recipe: { mode: "text_to_video", model: MINIMAX.id, prompt: "A rider in the desert",
+            normalizedSettings: { videoWindows, fps: 24 }, rawAdapterSettings: { steps: 4 } },
+        },
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render continuous video")));
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.videoWindows).toEqual(videoWindows);
     });
 
     it("replays protected and end-anchor settings with the recorded asset identity when regenerating a take", async () => {
