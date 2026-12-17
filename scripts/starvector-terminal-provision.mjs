@@ -440,7 +440,14 @@ export async function verifyPublishedPreflight(hostRoot, planPath) {
   const observed = await json(path.join(roots.preflightRoot, "starvector-terminal-preflight.json")).catch(() => null);
   if (!observed) die(`the sealed preflight artifact is unavailable and no published preflight bundle exists at ${roots.preflightRoot}`);
   validateSealedPreflightIndex(observed, expected);
-  return verifyPreflightBundle(roots.preflightRoot, expected.head_sha);
+  const index = await verifyPreflightBundle(roots.preflightRoot, expected.head_sha);
+  // Same tree rules as a fresh publish: no symlinked directories, no links out, and no file the index does not name.
+  const indexInfo = await lstat(path.join(roots.preflightRoot, "starvector-terminal-preflight.json"));
+  if (!indexInfo.isFile() || indexInfo.isSymbolicLink()) die("published preflight index must be a regular file");
+  const present = (await tree(roots.preflightRoot)).entries.map((entry) => entry.path).sort();
+  const named = [...index.inventory_artifacts, ...index.hook_logs].map((entry) => entry.path.split(/[\\/]/).join("/")).concat("starvector-terminal-preflight.json").sort();
+  if (JSON.stringify(present) !== JSON.stringify(named)) die(`published preflight bundle holds files its index does not name: ${roots.preflightRoot}`);
+  return index;
 }
 
 export async function assemblePinnedPreflight(source, hostRoot, planPath) {

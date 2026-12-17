@@ -111,9 +111,11 @@ jobs:
           mkdir -p "$metadata_root"
           # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
           # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
           reuse=false
-          if gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json" \
-            && [ "$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).expired))' "$metadata_root/artifact.json")" = false ]; then
+          live="$(gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifact_id and .expired == false)] | length")"
+          if [ "$live" = 1 ]; then
+            gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json"
             gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID" > "$metadata_root/run.json"
             node scripts/starvector-terminal-provision.mjs preflight-metadata release/starvector-terminal-campaign-v1.json "$metadata_root/artifact.json" "$metadata_root/run.json"
           else
@@ -248,9 +250,13 @@ jobs:
           New-Item -ItemType Directory -Path $metadataRoot -Force | Out-Null
           # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
           # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
           $reuse = 'false'
-          $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
-          if ($LASTEXITCODE -eq 0 -and (($artifactJson -join [Environment]::NewLine) | ConvertFrom-Json).expired -eq $false) {
+          $live = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifactId and .expired == false)] | length"
+          if ($LASTEXITCODE -ne 0) { throw 'failed to list the sealed inference preflight run artifacts' }
+          if ("$live".Trim() -eq '1') {
+            $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
+            if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight artifact metadata' }
             $runJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID"
             if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight run metadata' }
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -294,10 +300,13 @@ jobs:
           STARVECTOR_REUSE_PUBLISHED_PREFLIGHT: ${{ steps.preflight-transport.outputs.reuse-published }}
         run: |
           node scripts/starvector-terminal-provision.mjs checkout "$env:GITHUB_WORKSPACE\inference-source" "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_INFERENCE_REVISION"
+          if ($LASTEXITCODE -ne 0) { throw 'inference checkout publish failed' }
           if ($env:STARVECTOR_REUSE_PUBLISHED_PREFLIGHT -ne 'true') {
             node scripts/starvector-terminal-provision.mjs preflight "$env:RUNNER_TEMP\starvector-preflight" "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+            if ($LASTEXITCODE -ne 0) { throw 'inference preflight publish failed' }
           }
           node scripts/starvector-terminal-provision.mjs weights "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_APP_DATA_SOURCE" "$env:STARVECTOR_HF_HOME_SOURCE" "$env:STARVECTOR_PROMPT_PROVIDER" "$env:STARVECTOR_PROMPT_MODEL" "$env:STARVECTOR_PROMPT_REVISION"
+          if ($LASTEXITCODE -ne 0) { throw 'model closure publish failed' }
       - name: Provision exact portable CPython 3.12.10 x64 and terminal metrics
         shell: powershell
         timeout-minutes: 70
