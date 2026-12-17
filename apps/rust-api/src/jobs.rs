@@ -4489,10 +4489,11 @@ async fn apply_progress_side_effects(
     // SW-7059 (§4.4): generation-lane jobs NEVER promote or index assets during
     // `Running`, `Canceled`, or `Failed`; publication is strictly bound to terminal
     // `Completed` acceptance.
-    let is_generation_lane = sceneworks_core::job_classification::classify_job_type(&job.job_type)
-        .execution_class
-        == sceneworks_core::job_classification::JobExecutionClass::GenerationLane;
-    if !is_generation_lane || matches!(job.status, JobStatus::Completed) {
+    let terminal_publication =
+        sceneworks_core::job_classification::classify_job_type(&job.job_type).execution_class
+            == sceneworks_core::job_classification::JobExecutionClass::GenerationLane
+            || sceneworks_core::h3_sequence::is_h3_sequence_export(&job);
+    if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
             if clear_terminal_side_effects && error.code == Some(INVALID_H3_CARRY_OUTPUT) {
                 return fail_unpublished_h3_take(state, job, error.detail).await;

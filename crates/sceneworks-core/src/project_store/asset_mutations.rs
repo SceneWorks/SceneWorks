@@ -467,6 +467,7 @@ impl ProjectStore {
         )?;
         index_asset(project_id, &project_path, &asset, Some(sidecar_path))?;
         index_mutation.commit();
+        redact_h3_input_bindings(&mut asset);
         Ok(asset)
     }
 

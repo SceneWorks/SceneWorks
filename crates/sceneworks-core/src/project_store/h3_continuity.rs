@@ -7,6 +7,15 @@ use super::*;
 
 pub const H3_CONTINUITY_ATTACHMENT_KEY: &str = "h3Continuity";
 pub const H3_CONTINUITY_SETTINGS_KEY: &str = "h3ContinuitySettings";
+/// Sidecar-only replay commitments. Public lineage keeps the role asset IDs and the join.
+pub const H3_CONTINUITY_INPUTS_KEY: &str = "h3Inputs";
+
+pub(crate) fn redact_h3_input_bindings(asset: &mut Value) {
+    if let Some(lineage) = asset.get_mut("lineage").and_then(Value::as_object_mut) {
+        lineage.remove(H3_CONTINUITY_INPUTS_KEY);
+    }
+}
+
 const H3_CONTINUITY_DIR: &str = "assets/videos/continuity";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -79,6 +88,19 @@ pub(crate) fn confine_h3_continuity_file(root: &Path, relative: &str) -> std::io
 }
 
 impl H3ContinuityAttachment {
+    /// Legacy initial takes can supply their last motion plane as the scene tail. A v1 take
+    /// with an end hold has another take's plane there and must use a deliberate scene reset to
+    /// capture a clean tail. v2 retains the original scene tail independently of motion.
+    pub fn scene_tail_available(&self) -> bool {
+        if self.version == 1 {
+            self.parent_asset_id.is_none()
+                && self.scene_source_asset_id.is_none()
+                && self.end_anchor_asset_id.is_none()
+        } else {
+            self.has_scene_tail
+        }
+    }
+
     pub(crate) fn parse(value: &Value, asset_id: &str) -> ProjectStoreResult<Self> {
         let invalid =
             || ProjectStoreError::BadRequest("Invalid linked H3 state metadata".to_owned());
@@ -136,12 +158,6 @@ impl H3ContinuityAttachment {
                 return Err(invalid());
             }
         }
-        // A v1 initial take's final motion plane is also its original scene tail.
-        let mut attachment = attachment;
-        attachment.has_scene_tail |= attachment.version == 1
-            && attachment.parent_asset_id.is_none()
-            && attachment.scene_source_asset_id.is_none()
-            && attachment.scene_origin_asset_id == asset_id;
         Ok(attachment)
     }
 }
@@ -187,7 +203,30 @@ impl ProjectStore {
         asset_id: &str,
     ) -> ProjectStoreResult<(H3ContinuityAttachment, Value)> {
         let (project_path, _project_guard) = self.lock_project(project_id)?;
-        self.read_h3_take(&project_path, project_id, asset_id)
+        let (attachment, mut asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        redact_h3_input_bindings(&mut asset);
+        Ok((attachment, asset))
+    }
+
+    /// Internal replay lookup. The sidecar remains authoritative after the originating job has
+    /// been pruned. The job ID is the fallback for takes recorded by earlier builds.
+    pub fn h3_recipe_input_history(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(Option<crate::contracts::JsonObject>, Option<String>)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let (_, asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        let lineage = asset.get("lineage");
+        let bindings = lineage
+            .and_then(|lineage| lineage.get(H3_CONTINUITY_INPUTS_KEY))
+            .and_then(Value::as_object)
+            .cloned();
+        let job_id = lineage
+            .and_then(|lineage| lineage.get("jobId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((bindings, job_id))
     }
 
     /// Open state through a live project-owned video asset. Never accept a path from a caller or
@@ -209,7 +248,7 @@ impl ProjectStore {
     ) -> ProjectStoreResult<(fs::File, H3ContinuityAttachment, Value)> {
         let (project_path, _project_guard) = self.lock_project(project_id)?;
         let relative = h3_continuity_file_rel(asset_id)?;
-        let (attachment, asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        let (attachment, mut asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
         let path = confine_h3_continuity_file(&project_path, &relative)
             .map_err(|_| unavailable_h3_take())?;
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
@@ -239,6 +278,7 @@ impl ProjectStore {
             return Err(corrupt());
         }
         file.rewind()?;
+        redact_h3_input_bindings(&mut asset);
         Ok((file, attachment, asset))
     }
 }
@@ -554,7 +594,7 @@ mod tests {
                 window_frames: 124,
                 head_frames: None,
                 has_audio: false,
-                has_scene_tail: parent.is_none(),
+                has_scene_tail: false,
                 scene_source_asset_id: None,
                 end_anchor_asset_id: None,
                 replaces_asset_id: None,

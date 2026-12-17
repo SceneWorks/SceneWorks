@@ -710,6 +710,7 @@ fn linked_h3_continuity_stays_in_the_project() {
             "mode": "extend_clip",
             "sourceClipAssetId": "private_parent_asset",
             "h3ContinuitySource": { "tailFrames": 56, "stateBytes": 73 },
+            "lineage": {"h3Inputs": {"h3ContinuityScene": {"digest": "private_scene_binding_digest"}}},
             "h3Continuity": {
                 "sceneOriginAssetId": "private_scene_origin",
                 "digest": "private_state_digest",
@@ -732,6 +733,8 @@ fn linked_h3_continuity_stays_in_the_project() {
         "private_parent_asset",
         "private_scene_origin",
         "private_state_digest",
+        "h3Inputs",
+        "private_scene_binding_digest",
     ] {
         assert!(
             !metadata.contains(private),

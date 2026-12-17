@@ -12,6 +12,13 @@ use crate::project_store::H3ContinuityJoin;
 pub const H3_SEQUENCE_KEY: &str = "h3Sequence";
 pub const H3_SEQUENCE_AUDIO_HZ: u32 = 32_000;
 
+/// An authorized H3 export uses the existing timeline worker. Its results are published from
+/// attempt staging after terminal acceptance.
+pub fn is_h3_sequence_export(job: &crate::contracts::JobSnapshot) -> bool {
+    job.job_type == crate::contracts::JobType::TimelineExport
+        && job.payload.contains_key(H3_SEQUENCE_KEY)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct H3SequenceTake {
