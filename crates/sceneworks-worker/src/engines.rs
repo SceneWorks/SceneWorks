@@ -1000,6 +1000,17 @@ fn registry_capabilities_from(
                     .is_some_and(|route| route.id == d.id)
         });
         let in_video = VIDEO_ENGINE_IDS.contains(&d.id);
+        // H3's active native providers implement the continuous window entry point. Keep
+        // ordinary video and a legacy worker's VideoGenerate capability separate at claim time.
+        if in_video
+            && d.id == "minimax_h3"
+            && matches!(
+                d.modality,
+                gen_core::Modality::Video | gen_core::Modality::Both
+            )
+        {
+            push(Cap::VideoWindows, &mut caps);
+        }
         match d.modality {
             gen_core::Modality::Image if in_image => push(Cap::ImageGenerate, &mut caps),
             gen_core::Modality::Video if in_video => push(Cap::VideoGenerate, &mut caps),

@@ -21,6 +21,40 @@ fn worker(gpu_id: &str, capabilities: &[&str]) -> WorkerSnapshot {
 }
 
 #[test]
+fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
+    let ordinary = job(
+        JobType::VideoGenerate,
+        json!({
+            "model": "minimax_h3",
+            "mode": "text_to_video",
+            "prompt": "Walk through the doorway."
+        }),
+    );
+    let mut continuous = ordinary.clone();
+    continuous.payload.insert(
+        "advanced".to_owned(),
+        json!({
+            "videoWindows": { "totalFrames": 482 }
+        }),
+    );
+    let old_mlx = worker("mlx", &["gpu", "video_generate"]);
+    let new_mlx = worker("mlx", &["gpu", "video_generate", "video_windows"]);
+    let new_cuda = worker("0", &["gpu", "candle", "video_generate", "video_windows"]);
+    assert_eq!(required_capability(&continuous), "video_windows");
+    assert_eq!(
+        ClaimRoutingFacts::from_job(&continuous).required_capability,
+        "video_windows"
+    );
+    assert!(worker_supports_job(&old_mlx, &ordinary));
+    assert!(!worker_supports_job(&old_mlx, &continuous));
+    assert!(worker_supports_job(&new_mlx, &continuous));
+    assert!(worker_supports_job(&new_cuda, &continuous));
+    continuous.payload.get_mut("advanced").unwrap()["veda"] = json!({"enabled": true});
+    assert!(worker_supports_job(&new_mlx, &continuous));
+    assert!(!worker_supports_job(&new_cuda, &continuous));
+}
+
+#[test]
 fn vector_mode_selects_native_worker_capability_and_requires_acceleration() {
     let image = job(
         JobType::VectorGenerate,

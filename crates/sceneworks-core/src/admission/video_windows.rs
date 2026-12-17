@@ -1,0 +1,87 @@
+//! Pre-source admission for one physical H3 window and its continuous timeline bookkeeping.
+
+use gen_core::{GenerationRequest, H3Checkpoint};
+use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
+use sceneworks_options::video_windows::{requested_h3_window_steps, VideoWindowOptions};
+use serde_json::Value;
+
+use crate::contracts::JsonObject;
+use crate::video_request::{h3_video_window_protection, native_video_window_request};
+
+/// Stock H3 packed shape for application-side admission, before loading checkpoint facts.
+pub fn h3_video_window_geometry(
+    width: u32,
+    height: u32,
+    frames: u32,
+) -> gen_core::Result<gen_core::h3_continuity::H3CarryGeometry> {
+    super::h3_continuity::geometry(width, height, frames)
+}
+
+/// Price geometry and timeline-dependent staging without opening project assets or checkpoints.
+/// The worker and provider validate again with actual conditioning, codec and storage facts.
+pub(super) fn estimate_h3_video_windows(
+    model: &str,
+    width: u32,
+    height: u32,
+    options: &VideoWindowOptions,
+    payload: &JsonObject,
+) -> Result<H3WindowAllowance, String> {
+    let steps = requested_h3_window_steps(payload, model)?;
+    let geometry = h3_video_window_geometry(width, height, options.largest_window_frames())
+        .map_err(|error| error.to_string())?;
+    let mut request = GenerationRequest {
+        prompt: payload
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("Video")
+            .to_owned(),
+        width,
+        height,
+        count: 1,
+        fps: Some(sceneworks_options::video_request::MINIMAX_H3_FPS),
+        steps: Some(steps),
+        ..GenerationRequest::default()
+    };
+    let h3 = request.extensions.h3_mut();
+    h3.checkpoint = Some(if model == "minimax_h3_ref" {
+        H3Checkpoint::Reference
+    } else {
+        H3Checkpoint::Base
+    });
+    h3.protection = h3_video_window_protection(options);
+    let job = native_video_window_request(options, Default::default(), None);
+    H3WindowPlan::new(&request, &job)
+        .and_then(|plan| plan.memory_allowance(geometry))
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sceneworks_options::video_windows::video_windows_options;
+    use serde_json::json;
+
+    #[test]
+    fn h3_window_admission_scales_disk_but_keeps_device_one_window_sized() {
+        let estimate = |total| {
+            let payload = json!({
+                "prompt": "Walk through the doorway.",
+                "advanced": {
+                    "steps": 4,
+                    "videoWindows": { "totalFrames": total, "windowFrames": 192, "overlapFrames": 39 }
+                }
+            });
+            let payload = payload.as_object().unwrap();
+            let options = video_windows_options(payload, "minimax_h3", "text_to_video")
+                .unwrap()
+                .unwrap();
+            estimate_h3_video_windows("minimax_h3", 384, 256, &options, payload).unwrap()
+        };
+        let short = estimate(482);
+        let long = estimate(2_400);
+        assert!(short.device_bytes > 0);
+        assert_eq!(short.device_bytes, long.device_bytes);
+        assert!(long.checkpoint_bytes > short.checkpoint_bytes);
+        assert!(long.output_bytes > short.output_bytes);
+    }
+}

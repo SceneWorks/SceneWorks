@@ -463,6 +463,9 @@ pub fn h3_imported_partition_shape(route: &str, payload: &JsonObject) -> bool {
 /// composition rule at an unknown frame count (the API judges the frame-dependent half with the
 /// resolved duration), plus no single-reference or mask slot H3 never reads.
 pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
+    if crate::video_windows::video_windows_options(payload, model, mode).is_err() {
+        return false;
+    }
     if crate::h3_continuity::h3_continuity_authored(payload) {
         let empty = JsonObject::new();
         let entry = imported_entry(payload).unwrap_or(&empty);
@@ -485,9 +488,11 @@ pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
         && !nonempty(payload, "maskAssetId")
 }
 
-/// Only catalog H3 routes implement carry. The catalog shape check owns per-mode validation.
+/// Only catalog H3 routes implement carry or continuous windows. The catalog shape check
+/// owns validation within these routes.
 pub fn video_model_supports_requested_h3_continuity(model: &str, payload: &JsonObject) -> bool {
-    !crate::h3_continuity::h3_continuity_authored(payload)
+    (!crate::h3_continuity::h3_continuity_authored(payload)
+        && !crate::video_windows::video_windows_authored(payload))
         || (crate::h3_composition::is_minimax_h3_catalog_model(model)
             && checkpoint_id(payload).is_none())
 }
@@ -779,7 +784,9 @@ pub fn candle_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRou
     else {
         return false;
     };
-    if torch_quant_requested(payload) {
+    if torch_quant_requested(payload)
+        || !crate::video_windows::candle_supports_video_windows_options(payload)
+    {
         return false;
     }
     if !video_model_supports_requested_h3_continuity(model, payload) {
