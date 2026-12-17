@@ -68,7 +68,9 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
           const sectionLabel = `Section ${sectionName} on ${surface.id}`;
           const addedLabels = sectionName === "Model & output"
             ? surface.id === "video:minimax_h3:linux:t2v" ? ["Continuous video"]
-              : surface.model === "ltx_2_3" ? ["Continuous video", "Mute generated audio"] : []
+              : surface.model === "ltx_2_3"
+                ? ["Continuous video", ...(surface.platform === "macos" ? ["Mute generated audio"] : [])]
+                : []
             : [];
           // Verify newly added opt-ins as well as every historical control.
           const isAdded = (control) => addedLabels.includes(control.label);

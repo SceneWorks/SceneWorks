@@ -430,8 +430,10 @@ Enable **Save continuity for linked clips** before rendering a new MiniMax-H3 or
 LTX-2.3 clip. Studio saves the scene reference and recent motion with the take in the project. Choose **Continue
 linked clip** from the result, or select the take in **Extend** and enable **Use linked
 continuation**. Studio uses the source take’s model, tier and exact resolution. LTX-2.3
-also keeps the source frame rate. Choose ordinary Extend if the saved state or required
-model is unavailable.
+also keeps the source frame rate and uses the source take’s installed LoRAs at their saved
+weights. Check **Character & LoRAs** to see or restore the required adapters. For LTX-2.3,
+a saved scene or end anchor must use the same LoRAs in the same order and at the same
+weights. Choose ordinary Extend if the saved state or required model is unavailable.
 
 - **Motion overlap** sets the shared span. **Regenerate overlap** redraws the end of that
   span. **Audio hold** sets the amount of source audio to keep independently. Set it to
@@ -447,7 +449,8 @@ model is unavailable.
   groups of eight frames plus the opening frame.
 - An **End anchor take** uses a saved opening from another take. Keep **Save opening for
   future end anchors** enabled when you want to use the new take this way. LTX-2.3
-  **Mute generated audio** is under **Model & output**.
+  **Mute generated audio** is under **Model & output** for saved takes and continuous
+  video, and for ordinary clips on MLX.
 
 In **Linked takes**, choose a **Final take** to review the exact path leading to it. Use
 **Review from here** to visit an earlier take and see the takes that follow it. **Continue
@@ -465,7 +468,8 @@ generation model. Set the exact number of frames for the output. Studio shows it
 at the selected frame rate, the audio sample count and the number of native windows.
 Use **Window length** and **Window overlap** to plan how much each window renders and
 shares with the next one. LTX-2.3 offers 24, 25 or 30 fps and renders audio at 48 kHz.
-MiniMax-H3 uses 24 fps and 32 kHz audio.
+MiniMax-H3 uses 24 fps and 32 kHz audio. LTX-2.3 decoded guides must fit a window
+and have an opening frame plus groups of eight frames, such as 65 frames.
 
 The main prompt directs the entire video. Under **Window direction**, choose a window number
 to give it its own prompt or seed. **Handoff and blending** sets when windows start sharing
