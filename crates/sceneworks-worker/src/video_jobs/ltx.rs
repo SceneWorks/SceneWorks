@@ -1353,18 +1353,64 @@ pub(super) fn resolve_ltx_user_adapters(
     let mut specs = PreparedVideoAdapters::default();
     for lora in &request.loras {
         let (file, kind) = specs.user(settings, lora, &request.model)?;
-        if request.model == "ltx_2_3"
-            && kind == gen_core::AdapterKind::Lora
-            && lora.get("ltx23IcLoraAttested").and_then(Value::as_bool) == Some(true)
-        {
+        if request.model == "ltx_2_3" {
             let pin = specs.pins.get(&file).expect("resolved adapter pin");
-            specs.ltx23_ic_loras.push(pin.clone());
+            if verify_ltx23_guide_attestation(lora.get("ltx23IcLoraAttested"), kind, pin)? {
+                specs.ltx23_ic_loras.push(pin.clone());
+            }
         }
         specs
             .specs
             .push(AdapterSpec::new(file, lora_scale(lora), kind));
     }
     Ok(specs)
+}
+
+#[cfg(native_lane)]
+fn verify_ltx23_guide_attestation(
+    proof: Option<&Value>,
+    kind: gen_core::AdapterKind,
+    pin: &gen_core::PinnedWeightsFile,
+) -> WorkerResult<bool> {
+    let Some(proof) = proof else {
+        // Native validation can still authenticate its built-in stock IC-LoRA digests.
+        return Ok(false);
+    };
+    let digest = pin.require_content_sha256_hex().map_err(|error| {
+        crate::classify_engine_error("LTX-2.3 decoded guide adapter digest", error)
+    })?;
+    if kind != gen_core::AdapterKind::Lora || proof.as_str() != Some(digest.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "The selected LTX-2.3 decoded guide adapter differs from the authenticated catalog file. Choose the installed IC-LoRA again.".into(),
+        ));
+    }
+    Ok(true)
+}
+
+#[cfg(all(test, native_lane))]
+#[test]
+fn ltx23_guide_attestation_rejects_style_bytes_selected_under_the_same_catalog_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog_path = dir.path().join("guide.safetensors");
+    let style_path = dir.path().join("style.safetensors");
+    std::fs::write(&catalog_path, b"catalog guide weights").unwrap();
+    std::fs::write(&style_path, b"unrelated style weight").unwrap();
+    let guide = gen_core::PinnedWeightsFile::pin(&catalog_path).unwrap();
+    let style = gen_core::PinnedWeightsFile::pin(&style_path).unwrap();
+    let proof = json!(guide.require_content_sha256_hex().unwrap());
+    assert!(
+        verify_ltx23_guide_attestation(Some(&proof), gen_core::AdapterKind::Lora, &guide).unwrap()
+    );
+    assert!(
+        verify_ltx23_guide_attestation(Some(&proof), gen_core::AdapterKind::Lora, &style).is_err()
+    );
+    assert!(verify_ltx23_guide_attestation(
+        Some(&json!(true)),
+        gen_core::AdapterKind::Lora,
+        &guide
+    )
+    .is_err());
+    assert!(!verify_ltx23_guide_attestation(None, gen_core::AdapterKind::Lora, &style).unwrap());
 }
 
 /// The auto-injected per-pass distill LoRA for an LTX model that declares `mlx.autoDistillLora`
