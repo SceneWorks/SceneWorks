@@ -405,7 +405,7 @@ pub(crate) async fn run_lora_import_job(
     // matching the API pre-flight so a manual family override agrees with detection.
     for family in supplied_family.iter().chain(detected_family.iter()) {
         if let Err(error) =
-            sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+            sceneworks_core::request_validation::reject_retired_model_identity("family", family)
         {
             return fail_job(api, &job.id, "LoRA import failed.", Some(error.detail)).await;
         }
@@ -2166,7 +2166,7 @@ pub(crate) async fn run_model_import_job(
     let supplied_family = optional_payload_string(&job.payload, "family").map(str::to_owned);
     for family in supplied_family.iter().chain(detected_family.iter()) {
         if let Err(error) =
-            sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+            sceneworks_core::request_validation::reject_retired_model_identity("family", family)
         {
             return fail_job(
                 api,

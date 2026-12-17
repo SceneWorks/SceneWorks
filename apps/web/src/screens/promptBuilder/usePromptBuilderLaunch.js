@@ -27,7 +27,7 @@ export function usePromptBuilderReturn(onReturn) {
 
 // SW-7473: the one rule for which models get the Prompt Builder button (and which models the
 // main-navigation entry offers). SW-7474: the builder writes every model's format (phrases, tags or
-// directive lines), so only promptless models (SVD and the like), which have no prompt box to
+// directive lines), so only promptless (image-conditioned) models, which have no prompt box to
 // write into, are left out.
 export function promptBuilderSupportsModel(model) {
   return !model?.promptless;

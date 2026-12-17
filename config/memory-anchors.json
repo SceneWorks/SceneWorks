@@ -2,150 +2,6 @@
   "schemaVersion": 1,
   "anchors": [
     {
-      "id": "bernini:candle:q4:base:base:bernini-image-q4-candle-dual-expert-ladder-v1:imc-381734b3298d63f89009",
-      "modelQuantId": "bernini:candle:q4",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "candle",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "reference_to_video",
-      "overlay": null,
-      "referenceCount": 1,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-q4-candle-evidence.json",
-        "sha256": "3a5d6a5975807f018a5ea828ee7b33ae94c78d2f2154f675e8a65ffdeb2a64d9",
-        "recordId": "imc-381734b3298d63f89009",
-        "calibrationFingerprint": "bernini-image-q4-candle-dual-expert-ladder-v1",
-        "loaderClosureDigest": "7b13f566f52377c18c61df0af84b64b367fa84fe903d2fcfb92c28d4b70ca4cf"
-      },
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 45,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 54422142976,
-        "denoise": 54450454528,
-        "decode": 54423191552
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 54422142976,
-        "denoise": 54450454528,
-        "decode": 54423191552
-      },
-      "overallAllocatorEnvelopeBytes": 54450454528,
-      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
-      "componentBytes": {
-        "conditioning": 10446157069,
-        "transformer": 26861546750,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "video_to_video": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "bernini:candle:q8:base:base:bernini-image-q8-candle-dual-expert-ladder-v1:imc-6eca4025670f1679a6a6",
-      "modelQuantId": "bernini:candle:q8",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "candle",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "reference_to_video",
-      "overlay": null,
-      "referenceCount": 1,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-q8-candle-evidence.json",
-        "sha256": "3827ada663ec39091f36ca6c08656a2d4634881f33ab230b814d63a6479c90d7",
-        "recordId": "imc-6eca4025670f1679a6a6",
-        "calibrationFingerprint": "bernini-image-q8-candle-dual-expert-ladder-v1",
-        "loaderClosureDigest": "7b13f566f52377c18c61df0af84b64b367fa84fe903d2fcfb92c28d4b70ca4cf"
-      },
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 45,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 77709967360,
-        "denoise": 77860962304,
-        "decode": 77715210240
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 77709967360,
-        "denoise": 77860962304,
-        "decode": 77715210240
-      },
-      "overallAllocatorEnvelopeBytes": 77860962304,
-      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
-      "componentBytes": {
-        "conditioning": 15293955773,
-        "transformer": 39327314844,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "video_to_video": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
       "id": "chroma1_base:candle:bf16:base:base:chroma1-base-bf16-cuda-request-scoped-staged-residency-v1:imc-975c3dd40e5d6bcc4afc",
       "modelQuantId": "chroma1_base:candle:bf16",
       "modelId": "chroma1_base",
@@ -7090,79 +6946,6 @@
       }
     },
     {
-      "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
-      "modelQuantId": "krea_realtime_14b:mlx:q8",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "provider": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json",
-        "sha256": "fe7ad17247353553282d6bd6c156238635fa941d7b680621bbc659469106b5ee",
-        "recordId": "imc-46d3879bfdd37f57d010",
-        "calibrationFingerprint": "krea-realtime-14b-q8-mlx-resident-ladder-v1",
-        "loaderClosureDigest": "6860689c4fce5b9d74959b88a1015249b41cd8d08dc68c7a3430e1eaf31be315"
-      },
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 45,
-        "fps": 24
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 7200518236,
-        "denoise": 22292827572,
-        "decode": 83346898604
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 7200518236,
-        "denoise": 30864844836,
-        "decode": 99805794956
-      },
-      "overallAllocatorEnvelopeBytes": 99805794956,
-      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
-      "componentBytes": {
-        "conditioning": 8034815836,
-        "transformer": 18747903616,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "image_to_video": 254000000,
-        "video_to_video": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
       "id": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-7ba157d18885bb7b3a30",
       "modelQuantId": "ltx_2_3:candle:q4",
       "modelId": "ltx_2_3",
@@ -7595,7 +7378,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919586,
         "first_last_frame": 637919586,
-        "video_to_video": 637919586,
         "extend_clip": 637919586,
         "video_bridge": 637919586
       },
@@ -7669,7 +7451,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919580,
         "first_last_frame": 637919580,
-        "video_to_video": 637919580,
         "extend_clip": 637919580,
         "video_bridge": 637919580
       },
@@ -7743,7 +7524,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919550,
         "first_last_frame": 637919550,
-        "video_to_video": 637919550,
         "extend_clip": 637919550,
         "video_bridge": 637919550
       },
@@ -7817,7 +7597,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919600,
         "first_last_frame": 637919600,
-        "video_to_video": 637919600,
         "extend_clip": 637919600,
         "video_bridge": 637919600
       },
@@ -7891,7 +7670,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919600,
         "first_last_frame": 637919600,
-        "video_to_video": 637919600,
         "extend_clip": 637919600,
         "video_bridge": 637919600
       },
@@ -7965,7 +7743,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919586,
         "first_last_frame": 637919586,
-        "video_to_video": 637919586,
         "extend_clip": 637919586,
         "video_bridge": 637919586
       },
@@ -8039,7 +7816,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919586,
         "first_last_frame": 637919586,
-        "video_to_video": 637919586,
         "extend_clip": 637919586,
         "video_bridge": 637919586
       },
@@ -8113,7 +7889,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919540,
         "first_last_frame": 637919540,
-        "video_to_video": 637919540,
         "extend_clip": 637919540,
         "video_bridge": 637919540
       },
@@ -8187,7 +7962,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919540,
         "first_last_frame": 637919540,
-        "video_to_video": 637919540,
         "extend_clip": 637919540,
         "video_bridge": 637919540
       },
@@ -8261,7 +8035,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919624,
         "first_last_frame": 637919624,
-        "video_to_video": 637919624,
         "extend_clip": 637919624,
         "video_bridge": 637919624
       },
@@ -8335,7 +8108,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919624,
         "first_last_frame": 637919624,
-        "video_to_video": 637919624,
         "extend_clip": 637919624,
         "video_bridge": 637919624
       },
@@ -18634,146 +18406,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:bernini:candle:bf16",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "candle",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini:mlx:bf16",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini:mlx:q4",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini:mlx:q8",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini_image:candle:bf16",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "candle",
-      "tier": "bf16",
-      "basis": "measured_envelope",
-      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "docs/calibration/sc-22738/bernini-image-bf16-candle-evidence.json",
-        "sha256": "5d932da61795fac8ee6a607c5d89c465ce9398cc9d71fa0578b05382ef59cc02",
-        "recordId": "imc-fe6cb870cb4e01cc272a",
-        "envelopeBytes": 99621011456,
-        "values": {
-          "provider": "bernini"
-        }
-      }
-    },
-    {
-      "id": "analytic:bernini_image:candle:q4",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "candle",
-      "tier": "q4",
-      "basis": "measured_envelope",
-      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "docs/calibration/sc-22738/bernini-image-q4-candle-evidence.json",
-        "sha256": "29a2d7b59e96f159e2d597141c55837319ca4901085bf8ad33afe4f60af002bd",
-        "recordId": "imc-13cc08ced747839da4ae",
-        "envelopeBytes": 51906609152,
-        "values": {
-          "provider": "bernini"
-        }
-      }
-    },
-    {
-      "id": "analytic:bernini_image:candle:q8",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "candle",
-      "tier": "q8",
-      "basis": "measured_envelope",
-      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "docs/calibration/sc-22738/bernini-image-q8-candle-evidence.json",
-        "sha256": "68bda224a640d285da123454cfc06674f3e3033a1d49a3f9b6ee8d7736195c91",
-        "recordId": "imc-169a240de7158bdaf37f",
-        "envelopeBytes": 75193384960,
-        "values": {
-          "provider": "bernini"
-        }
-      }
-    },
-    {
-      "id": "analytic:bernini_image:mlx:bf16",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini_image:mlx:q4",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:bernini_image:mlx:q8",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:flux2_dev:mlx:bf16",
       "modelId": "flux2_dev",
       "modelFamily": "flux2-dev",
@@ -19077,28 +18709,6 @@
       "route": "instantid",
       "backend": "mlx",
       "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:krea_realtime_14b:mlx:bf16",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:krea_realtime_14b:mlx:q4",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "q4",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
@@ -19433,28 +19043,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:svd:candle:default",
-      "modelId": "svd",
-      "modelFamily": "svd",
-      "route": "svd_xt",
-      "backend": "candle",
-      "tier": "default",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:svd:mlx:default",
-      "modelId": "svd",
-      "modelFamily": "svd",
-      "route": "svd_xt",
-      "backend": "mlx",
-      "tier": "default",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:wan_2_2_i2v_14b:mlx:bf16",
       "modelId": "wan_2_2_i2v_14b",
       "modelFamily": "wan-video",
@@ -19703,134 +19291,6 @@
   ],
   "exceededBounds": [
     {
-      "id": "exceeded:bernini:mlx:bf16:base:base:bernini-image-bf16-mlx-dual-expert-ladder-v1:exc-15a6249c248c324c0fab",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 49,
-        "fps": null
-      },
-      "observedFootprintBytes": 97147294328,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_97147294328",
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json",
-        "sha256": "b76b8a0a895926a2386cbaf24016d2a986617035ac9fe13df5a509bbc1d252d2",
-        "recordId": "exc-15a6249c248c324c0fab",
-        "calibrationFingerprint": "bernini-image-bf16-mlx-dual-expert-ladder-v1",
-        "loaderClosureDigest": "bd65cb057e738526eefe1947868fa2c8c05549c261ef8fea5deafc8508398132"
-      }
-    },
-    {
-      "id": "exceeded:bernini:mlx:q4:base:base:bernini-image-q4-mlx-dual-expert-ladder-v1:exc-3ff33b42be1429719760",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 49,
-        "fps": null
-      },
-      "observedFootprintBytes": 108484649848,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_108484649848",
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-q4-mlx-exceeded-evidence.json",
-        "sha256": "cd5ba0d462bc16eea424b5d99d1057dc4c1044cb8c5efa0fef81e4cc0e5ed8ec",
-        "recordId": "exc-3ff33b42be1429719760",
-        "calibrationFingerprint": "bernini-image-q4-mlx-dual-expert-ladder-v1",
-        "loaderClosureDigest": "bd65cb057e738526eefe1947868fa2c8c05549c261ef8fea5deafc8508398132"
-      }
-    },
-    {
-      "id": "exceeded:bernini:mlx:q8:base:base:bernini-image-q8-mlx-dual-expert-ladder-v1:exc-086e91ed15c7415c4ffc",
-      "modelId": "bernini",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 49,
-        "fps": null
-      },
-      "observedFootprintBytes": 108595791424,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_108595791424",
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-q8-mlx-exceeded-evidence.json",
-        "sha256": "887e4a92e43afdb77981a583df1cfd670425dc00749deb6b707f626038360931",
-        "recordId": "exc-086e91ed15c7415c4ffc",
-        "calibrationFingerprint": "bernini-image-q8-mlx-dual-expert-ladder-v1",
-        "loaderClosureDigest": "bd65cb057e738526eefe1947868fa2c8c05549c261ef8fea5deafc8508398132"
-      }
-    },
-    {
-      "id": "exceeded:bernini_image:mlx:bf16:base:base:bernini-image-bf16-mlx-dual-expert-ladder-v1:exc-55ce757827be31846a13",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 848,
-        "height": 480,
-        "frames": 1,
-        "fps": null
-      },
-      "observedFootprintBytes": 94852699512,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_94852699512",
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json",
-        "sha256": "3d4e355351c3cc5c227531de3ded2dfa12ee3343a18b2575e649a4d8751d6be6",
-        "recordId": "exc-55ce757827be31846a13",
-        "calibrationFingerprint": "bernini-image-bf16-mlx-dual-expert-ladder-v1",
-        "loaderClosureDigest": "d8e97cad45e8095aedd81c15af5846aaae7f04ea388c44ddd3fb9f92e595c23c"
-      }
-    },
-    {
       "id": "exceeded:flux2_dev:mlx:bf16:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:exc-fc1c6833dd02faec36a7",
       "modelId": "flux2_dev",
       "modelFamily": "flux2-dev",
@@ -19860,70 +19320,6 @@
         "recordId": "exc-fc1c6833dd02faec36a7",
         "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
         "loaderClosureDigest": "e803d027cc7176df4e3ab24b5f60aa3ec64bd225b79126ab43476d9e415cdd90"
-      }
-    },
-    {
-      "id": "exceeded:krea_realtime_14b:mlx:bf16:base:base:krea-realtime-14b-bf16-mlx-resident-ladder-v1:exc-596a1ae39ba4e61551cd",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "provider": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 45,
-        "fps": null
-      },
-      "observedFootprintBytes": 109921567216,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_109921567216",
-      "source": {
-        "path": "docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json",
-        "sha256": "b7817fa839ae7f2878d7dc2088fc760a83a81756feb01dd30418294f4a67a4f4",
-        "recordId": "exc-596a1ae39ba4e61551cd",
-        "calibrationFingerprint": "krea-realtime-14b-bf16-mlx-resident-ladder-v1",
-        "loaderClosureDigest": "af81efd3813101f61f90861c065d7749235b5874fcfac975aff2b3ee3578d088"
-      }
-    },
-    {
-      "id": "exceeded:krea_realtime_14b:mlx:q4:base:base:krea-realtime-14b-q4-mlx-resident-ladder-v1:exc-c8c7f41ad2c9c1f42023",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "provider": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 45,
-        "fps": null
-      },
-      "observedFootprintBytes": 110079800312,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_110079800312",
-      "source": {
-        "path": "docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json",
-        "sha256": "e9fb4e293e05f19212b25977a305bd1e004499cc5f1a609b40bf1bd37cf313c0",
-        "recordId": "exc-c8c7f41ad2c9c1f42023",
-        "calibrationFingerprint": "krea-realtime-14b-q4-mlx-resident-ladder-v1",
-        "loaderClosureDigest": "af81efd3813101f61f90861c065d7749235b5874fcfac975aff2b3ee3578d088"
       }
     },
     {
@@ -20088,222 +19484,6 @@
     }
   ],
   "regimeAnchors": [
-    {
-      "id": "regime:bernini_image:candle:bf16:base:base:resident:bernini-image-bf16-candle-dual-expert-ladder-v1:imc-fe6cb870cb4e01cc272a",
-      "modelQuantId": "bernini_image:candle:bf16",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "candle",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "regime": "resident",
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-image-bf16-candle-evidence.json",
-        "sha256": "5d932da61795fac8ee6a607c5d89c465ce9398cc9d71fa0578b05382ef59cc02",
-        "recordId": "imc-fe6cb870cb4e01cc272a",
-        "calibrationFingerprint": "bernini-image-bf16-candle-dual-expert-ladder-v1",
-        "loaderClosureDigest": "a8e6315ca3e8f1328de013739c4430b613de31a6b53e2cda30b329d161d5154d"
-      },
-      "geometry": {
-        "width": 512,
-        "height": 512,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 99618914304,
-        "denoise": 99621011456,
-        "decode": 99621011456
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 99618914304,
-        "denoise": 99621011456,
-        "decode": 99621011456
-      },
-      "overallAllocatorEnvelopeBytes": 99621011456,
-      "componentBytes": {
-        "conditioning": 24383517390,
-        "transformer": 62700473289,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "edit_image": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "regime:bernini_image:candle:q4:base:base:resident:bernini-image-q4-candle-dual-expert-ladder-v1:imc-13cc08ced747839da4ae",
-      "modelQuantId": "bernini_image:candle:q4",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "candle",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "regime": "resident",
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-image-q4-candle-evidence.json",
-        "sha256": "29a2d7b59e96f159e2d597141c55837319ca4901085bf8ad33afe4f60af002bd",
-        "recordId": "imc-13cc08ced747839da4ae",
-        "calibrationFingerprint": "bernini-image-q4-candle-dual-expert-ladder-v1",
-        "loaderClosureDigest": "a8e6315ca3e8f1328de013739c4430b613de31a6b53e2cda30b329d161d5154d"
-      },
-      "geometry": {
-        "width": 512,
-        "height": 512,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 51904512000,
-        "denoise": 51906609152,
-        "decode": 51906609152
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 51904512000,
-        "denoise": 51906609152,
-        "decode": 51906609152
-      },
-      "overallAllocatorEnvelopeBytes": 51906609152,
-      "componentBytes": {
-        "conditioning": 10446157069,
-        "transformer": 26861546750,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "edit_image": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "regime:bernini_image:candle:q8:base:base:resident:bernini-image-q8-candle-dual-expert-ladder-v1:imc-169a240de7158bdaf37f",
-      "modelQuantId": "bernini_image:candle:q8",
-      "modelId": "bernini_image",
-      "modelFamily": "bernini",
-      "route": "bernini",
-      "provider": "bernini",
-      "backend": "candle",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "regime": "resident",
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": false,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/bernini-image-q8-candle-evidence.json",
-        "sha256": "68bda224a640d285da123454cfc06674f3e3033a1d49a3f9b6ee8d7736195c91",
-        "recordId": "imc-169a240de7158bdaf37f",
-        "calibrationFingerprint": "bernini-image-q8-candle-dual-expert-ladder-v1",
-        "loaderClosureDigest": "a8e6315ca3e8f1328de013739c4430b613de31a6b53e2cda30b329d161d5154d"
-      },
-      "geometry": {
-        "width": 512,
-        "height": 512,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 75191287808,
-        "denoise": 75193384960,
-        "decode": 75193384960
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 75191287808,
-        "denoise": 75193384960,
-        "decode": 75193384960
-      },
-      "overallAllocatorEnvelopeBytes": 75193384960,
-      "componentBytes": {
-        "conditioning": 15293955773,
-        "transformer": 39327314844,
-        "decoder": 508000000
-      },
-      "modeComponentBytes": {
-        "edit_image": 254000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 40,
-        "headDim": 128,
-        "transformerBlocks": 40,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "vaeTemporalScale": 4,
-        "activationDtypeWidth": 2
-      }
-    },
     {
       "id": "regime:chroma1_base:candle:bf16:base:base:resident:chroma1-base-bf16-cuda-request-scoped-staged-residency-v1:imc-8287992582c71c53ab63",
       "modelQuantId": "chroma1_base:candle:bf16",
@@ -29302,7 +28482,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919586,
         "first_last_frame": 637919586,
-        "video_to_video": 637919586,
         "extend_clip": 637919586,
         "video_bridge": 637919586
       },
@@ -29377,7 +28556,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919580,
         "first_last_frame": 637919580,
-        "video_to_video": 637919580,
         "extend_clip": 637919580,
         "video_bridge": 637919580
       },
@@ -29452,7 +28630,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919550,
         "first_last_frame": 637919550,
-        "video_to_video": 637919550,
         "extend_clip": 637919550,
         "video_bridge": 637919550
       },
@@ -29527,7 +28704,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919600,
         "first_last_frame": 637919600,
-        "video_to_video": 637919600,
         "extend_clip": 637919600,
         "video_bridge": 637919600
       },
@@ -29602,7 +28778,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919540,
         "first_last_frame": 637919540,
-        "video_to_video": 637919540,
         "extend_clip": 637919540,
         "video_bridge": 637919540
       },
@@ -29677,7 +28852,6 @@
       "modeComponentBytes": {
         "image_to_video": 637919624,
         "first_last_frame": 637919624,
-        "video_to_video": 637919624,
         "extend_clip": 637919624,
         "video_bridge": 637919624
       },

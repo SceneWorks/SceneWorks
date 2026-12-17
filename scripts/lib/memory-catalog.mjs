@@ -51,7 +51,6 @@ const ENGINE_ROUTE_ALIASES = Object.freeze({
   instantid_realvisxl: { mlx: "instantid", candle: "instantid" },
   qwen_image_edit_2511: { mlx: "qwen_image_edit", candle: "qwen_image_edit" },
   qwen_image_edit_2511_lightning: { mlx: "qwen_image_edit", candle: "qwen_image_edit" },
-  svd: { mlx: "svd_xt", candle: "svd_xt" },
   wan_2_2: { mlx: "wan2_2_ti2v_5b", candle: "wan2_2_ti2v_5b" },
   wan_2_2_i2v_14b: { mlx: "wan2_2_i2v_14b", candle: "wan2_2_i2v_14b" },
   wan_2_2_t2v_14b: { mlx: "wan2_2_t2v_14b", candle: "wan2_2_t2v_14b" },
@@ -72,11 +71,7 @@ const GENERATION_CAPABILITIES = new Set([
   "character_image",
   "text_to_video",
   "image_to_video",
-  "video_to_video",
   "reference_to_video",
-  "reference_video_to_video",
-  "multi_video_to_video",
-  "ads2v",
 ]);
 
 function sortedUnique(values) {

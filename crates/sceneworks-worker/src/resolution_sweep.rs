@@ -139,11 +139,6 @@ fn cached_tier_dir(repo: &str, tier: &str, sentinel: &str) -> Option<PathBuf> {
     super::smoke_support::cached_tier_dir(repo, tier, sentinel)
 }
 
-/// Locate a cached turnkey whose weights live at the snapshot root rather than in q4/q8/bf16.
-fn cached_snapshot_dir(repo: &str, sentinel: &str) -> Option<PathBuf> {
-    super::smoke_support::cached_snapshot(repo, |root| root.join(sentinel).is_file())
-}
-
 /// Resolve the tier dir from an explicit override env (a turnkey root OR the tier dir itself) or the
 /// HF cache, panicking with a download hint if neither resolves.
 fn resolve_tier_dir(env_key: &str, repo: &str, tier: &str, sentinel: &str) -> PathBuf {
@@ -168,27 +163,6 @@ fn resolve_tier_dir(env_key: &str, repo: &str, tier: &str, sentinel: &str) -> Pa
         panic!(
             "no cached {repo} {tier} turnkey found; download it \
              (`hf download {repo} --include '{tier}/*'`) or set {env_key} to the turnkey root"
-        )
-    })
-}
-
-/// Resolve a root-layout turnkey from an explicit override or the HF cache.
-fn resolve_snapshot_dir(env_key: &str, repo: &str, sentinel: &str) -> PathBuf {
-    if let Ok(path) = std::env::var(env_key) {
-        let path = path.trim();
-        if !path.is_empty() {
-            let root = PathBuf::from(path);
-            assert!(
-                root.join(sentinel).is_file(),
-                "{env_key}={} has no {sentinel}",
-                root.display()
-            );
-            return root;
-        }
-    }
-    cached_snapshot_dir(repo, sentinel).unwrap_or_else(|| {
-        panic!(
-            "no cached {repo} turnkey with {sentinel}; download it or set {env_key} to the snapshot root"
         )
     })
 }
@@ -691,28 +665,6 @@ fn sweep_sensenova_u1_8b_q8() {
         "sensenova_u1_8b",
         &dir,
         request_for(50, Some(4.0)),
-    );
-}
-
-#[test]
-#[ignore = "sc-16209 resolution sweep; needs SceneWorks/bernini-mlx cached + an Apple-Silicon Mac"]
-fn sweep_bernini_image_bf16() {
-    let dir = resolve_snapshot_dir(
-        "RS_BERNINI_DIR",
-        "SceneWorks/bernini-mlx",
-        "high_noise_model.safetensors",
-    );
-    let make_request = request_for(40, Some(4.0));
-    sweep_tier(
-        "bernini_image",
-        "bf16",
-        "bernini",
-        &dir,
-        move |width, height| GenerationRequest {
-            frames: Some(1),
-            video_mode: Some("t2i".into()),
-            ..make_request(width, height)
-        },
     );
 }
 

@@ -246,23 +246,21 @@ pub struct VideoJobRequest<A = Value> {
     pub last_frame_asset_id: Option<String>,
     #[serde(default)]
     pub source_clip_asset_id: Option<String>,
-    /// Multiple source clips for Bernini's multi-source-video edit mode
-    /// (`multi_video_to_video` / mv2v, sc-5425). The worker pushes one
-    /// `Conditioning::VideoClip` per clip; v2v/rv2v/ads2v use the single
-    /// `source_clip_asset_id` instead.
+    /// Multiple source clips: the reference video clips of a MiniMax-H3 reference
+    /// request (sc-17160). Also recorded by the retired Bernini mv2v mode (SW-7541),
+    /// so a historical job keeps its inputs.
     #[serde(default)]
     pub source_clip_asset_ids: Vec<String>,
     #[serde(default)]
     pub bridge_right_clip_asset_id: Option<String>,
-    /// Subject reference images for Bernini's reference-driven video modes
-    /// (`reference_to_video` / `reference_video_to_video` / `ads2v`, sc-4703 /
-    /// sc-5425). Carried as a list so the mode can supply multiple references; the
-    /// worker VAE/ViT-encodes each into the planner's `MultiReference` conditioning.
+    /// Subject reference images for the reference-driven video modes
+    /// (`reference_to_video`, `animate_character`). Carried as a list so the mode
+    /// can supply multiple references.
     #[serde(default)]
     pub reference_asset_ids: Vec<String>,
-    /// The reference *video* slot for Bernini's `ads2v` mode (sc-5425): a second
-    /// source video distinct from `source_clip_asset_id` (the clip being edited).
-    /// The worker pushes it as a second `Conditioning::VideoClip`.
+    /// The reference *video* slot of the retired Bernini `ads2v` mode (sc-5425,
+    /// retired in SW-7541). No supported mode reads it; it is still parsed so a
+    /// historical job's recorded inputs stay viewable.
     #[serde(default)]
     pub reference_clip_asset_id: Option<String>,
     /// Reference **audio** clips for a multi-modal reference video mode (sc-17160,

@@ -1,10 +1,10 @@
 //! video_admission wan vace owner.
 use super::*;
 
-// sc-20799. Outside Bernini and LTX the video carriers were keyed by SHAPE ALONE — a bare `"other"`
+// sc-20799. Outside LTX the video carriers were keyed by SHAPE ALONE — a bare `"other"`
 // plus `conditioning.len()` — so a one-image `MultiReference` and an eight-image one, or two
 // different driving clips and masks, shared a single admission identity and could borrow each
-// other's admitted peak. These seal the carriers the way Bernini's do: a content-INDEPENDENT
+// other's admitted peak. These seal the carriers with a content-INDEPENDENT
 // evidence axis (order, counts, native shapes, and the exact knobs that change the working set)
 // plus a request-only byte seal appended after `+`, which `video_curve_overlay` strips before curve
 // lookup. Sealed BEFORE any fitted curve exists for these cells, so no curve can be fitted against

@@ -45,7 +45,7 @@ const WEB_SRC_ROOT = resolve(HERE, "..");
 const THIS_FILE = fileURLToPath(import.meta.url);
 
 const IMAGE_MODES = ["text_to_image", "edit_image", "character_image"];
-const UPSCALE_ENGINES = ["real-esrgan", "aura-sr", "seedvr2", "iris"];
+const UPSCALE_ENGINES = ["real-esrgan", "seedvr2", "iris"];
 const GLOBAL_FEATURE_KEYS = [
   "datasetCaptioning",
   "imageDepth",
@@ -203,13 +203,11 @@ describe("OPT-2 / HOOK-4: backend-neutral served availability and legacy gating 
         const expected =
           engine === "seedvr2"
             ? caps.features?.imageUpscaleSeedvr2?.supported !== true
-            : engine === "aura-sr"
-              ? caps.features?.imageUpscaleAuraSr?.supported !== true
-              : engine === "iris"
-                ? caps.features?.imageUpscaleIris?.supported !== true
-                : engine === "kandinsky-imagesr"
-                  ? caps.features?.imageUpscaleKandinskyImagesr?.supported !== true
-                  : false;
+            : engine === "iris"
+              ? caps.features?.imageUpscaleIris?.supported !== true
+              : engine === "kandinsky-imagesr"
+                ? caps.features?.imageUpscaleKandinskyImagesr?.supported !== true
+                : false;
         expect(upscaleEngineBlocked(caps, engine), `${stateName}/upscale/${engine}`).toBe(expected);
         verifiedTuples++;
       }

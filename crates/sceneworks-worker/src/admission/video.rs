@@ -2,7 +2,7 @@
 //!
 //! Covers:
 //! - Video Plan-phase preflights (`vram_gate/video.rs`, `mlx_fit_gate/video.rs`): Mochi (MLX &
-//!   Candle), SVD, Wan measured & weights-floor, SCAIL-2, and MiniMax-H3.
+//!   Candle), Wan measured & weights-floor, SCAIL-2, and MiniMax-H3.
 //! - Video Run-phase & Veda sparse workspace admission (`video_admission.rs`).
 //! - Video host-RAM admission (`admit_video_host_bytes`, `admit_h3_host_bytes`).
 //! - SCAIL-2 plural-reference dual-domain admission (`video_admission/scail2.rs`).
@@ -22,11 +22,8 @@ use sceneworks_core::admission::{
 use sceneworks_core::contracts::{JobType, JsonObject};
 use sceneworks_core::memory_anchor::{packaged_memory_anchors, AnchorBackend, MemoryAnchorStore};
 use sceneworks_core::memory_calibration::{Ltx25Decoder, Ltx25TransformerVariant};
-use serde_json::Value;
 
-use super::budget::{
-    bytes_to_gib, candle_vram_reserve_bytes, gib_to_bytes_rounded, mlx_unified_reserve_bytes,
-};
+use super::budget::{candle_vram_reserve_bytes, gib_to_bytes_rounded, mlx_unified_reserve_bytes};
 use super::image::SnapshotBackendBudget;
 use super::{admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes};
 
@@ -93,80 +90,6 @@ pub fn admit_video_plan_gib(
         domain,
         needed_bytes,
         evidence_basis,
-        MemoryStrategy::Resident,
-        &budget,
-    )
-}
-
-/// Admit Candle SVD's hardware-class physical VRAM boundary through [`AdmissionPipeline`]
-/// (`AdmissionRouteFamily::VideoStandard`).
-pub fn admit_video_svd_plan(
-    route_id: &str,
-    frames: u32,
-    decode_chunk_size: u32,
-    steps: u32,
-    width: u32,
-    height: u32,
-    total_vram_gb: Option<f64>,
-) -> AdmissionDecision {
-    let Some(total_gb) = total_vram_gb else {
-        let budget = SnapshotBackendBudget::single(
-            "candle",
-            Err(BudgetUnavailable::new(
-                BudgetDomain::DeviceVram,
-                "vram_probe_unavailable",
-                "CUDA VRAM total is unavailable for SVD admission",
-            )),
-            0,
-            MarginPolicy::ZERO,
-        );
-        return admit_single_stage_bytes(
-            AdmissionRouteFamily::VideoStandard,
-            AdmissionPhase::Plan,
-            route_id,
-            "candle",
-            "fp16",
-            "svd_hardware_envelope",
-            BudgetDomain::DeviceVram,
-            Some(gib_to_bytes_rounded(
-                crate::fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
-            )),
-            EvidenceBasis::Measured,
-            MemoryStrategy::Resident,
-            &budget,
-        );
-    };
-
-    let total_bytes = gib_to_bytes_rounded(total_gb);
-    let exceeds = crate::fit_gate::svd_profile_needs_larger_card(
-        frames,
-        decode_chunk_size,
-        steps,
-        width,
-        height,
-        total_gb,
-    );
-    let required_bytes = if exceeds {
-        gib_to_bytes_rounded(crate::fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB)
-            .max(total_bytes.saturating_add(1))
-    } else {
-        total_bytes
-    };
-    let snapshot = MemoryBudgetSnapshot::single_domain(
-        DomainBudget::new(BudgetDomain::DeviceVram, total_bytes, 0, 0, 0),
-        MemoryCacheState::Cold,
-    );
-    let budget = SnapshotBackendBudget::single("candle", Ok(snapshot), 0, MarginPolicy::ZERO);
-    admit_single_stage_bytes(
-        AdmissionRouteFamily::VideoStandard,
-        AdmissionPhase::Plan,
-        route_id,
-        "candle",
-        "fp16",
-        "svd_hardware_envelope",
-        BudgetDomain::DeviceVram,
-        Some(required_bytes),
-        EvidenceBasis::Measured,
         MemoryStrategy::Resident,
         &budget,
     )
@@ -378,213 +301,11 @@ pub fn admit_video_run_decision(
 // Pre-guard refusal-rule providers & D4 minimum-coverage helpers (SW-7420 / MMA-4)
 // ---------------------------------------------------------------------------------------------
 
-fn video_payload_model_id(job_type: &JobType, payload: &JsonObject) -> Option<String> {
-    for key in ["model", "modelId"] {
-        if let Some(id) = payload
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(id.to_owned());
-        }
-    }
-    if let Some(id) = payload
-        .get("modelManifestEntry")
-        .and_then(|e| e.get("id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some(id.to_owned());
-    }
-    matches!(job_type, JobType::VideoUpscale).then(|| "seedvr2_upscaler".to_owned())
-}
-
-fn svd_payload_i32(
-    payload: &JsonObject,
-    adv_value: &sceneworks_core::resolved_options::RouteField<i64>,
-    manifest_key: &str,
-    default: i32,
-    min: i32,
-    max: i32,
-) -> u32 {
-    let parse_i64 = |v: &Value| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok());
-    let selected = match adv_value {
-        sceneworks_core::resolved_options::RouteField::Valid(v) => Some(*v),
-        _ => None,
-    }
-    .or_else(|| {
-        payload
-            .get("modelManifestEntry")
-            .and_then(|entry| entry.get(manifest_key))
-            .and_then(parse_i64)
-    })
-    .map(|v| v as i32)
-    .unwrap_or(default)
-    .clamp(min, max);
-    selected as u32
-}
-
-fn svd_payload_steps(
-    payload: &JsonObject,
-    adv_steps: &sceneworks_core::resolved_options::RouteField<i64>,
-) -> u32 {
-    let quality = payload
-        .get("quality")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("balanced");
-    let builtin = match quality {
-        "fast" => 15,
-        "best" => 30,
-        _ => 25,
-    };
-    let manifest_default = payload
-        .get("modelManifestEntry")
-        .and_then(|entry| entry.get("steps"))
-        .and_then(Value::as_object)
-        .and_then(|steps| steps.get(quality).or_else(|| steps.get("balanced")))
-        .and_then(Value::as_i64)
-        .map(|v| v as i32)
-        .unwrap_or(builtin);
-    match adv_steps {
-        sceneworks_core::resolved_options::RouteField::Valid(v) => *v as i32,
-        _ => manifest_default,
-    }
-    .clamp(1, 80) as u32
-}
-
-fn svd_payload_dimensions(payload: &JsonObject) -> (u32, u32) {
-    let has_manifest_multiple = payload
-        .get("modelManifestEntry")
-        .and_then(Value::as_object)
-        .and_then(|entry| entry.get("limits"))
-        .and_then(Value::as_object)
-        .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
-        .is_some();
-    let request = if has_manifest_multiple {
-        sceneworks_core::video_request::VideoRequest::from_payload(payload)
-    } else {
-        let mut normalized_payload = payload.clone();
-        if let Some(builtin) = sceneworks_core::builtin_manifests::builtin_model_entry("svd") {
-            let mut merged = builtin.clone();
-            if let Some(existing) = normalized_payload
-                .get("modelManifestEntry")
-                .and_then(Value::as_object)
-            {
-                for (key, value) in existing {
-                    if key == "limits" {
-                        if let (Some(builtin_limits), Some(existing_limits)) = (
-                            merged.get_mut("limits").and_then(Value::as_object_mut),
-                            value.as_object(),
-                        ) {
-                            for (lk, lv) in existing_limits {
-                                builtin_limits.insert(lk.clone(), lv.clone());
-                            }
-                            continue;
-                        }
-                    }
-                    merged.insert(key.clone(), value.clone());
-                }
-            }
-            normalized_payload.insert("modelManifestEntry".to_owned(), Value::Object(merged));
-        }
-        sceneworks_core::video_request::VideoRequest::from_payload(&normalized_payload)
-    };
-    (request.width, request.height)
-}
-
-/// Today's-refusal-rule provider for Stable Video Diffusion (`SW-7420` / `MMA-4`, `E3`, `E10`).
-///
-/// Today's Candle SVD refusal rule reads only catalog/payload data and the 18 GB physical-card
-/// constant (`fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB`, `fit_gate::svd_profile_needs_larger_card`),
-/// so it is classified [`PreGuardRefusalEligibility::CatalogOnly`] and refuses BEFORE the source
-/// guard, downloader, or evictor ever runs. MLX SVD has no legacy refusal rule, so on MLX this
-/// provider returns [`LegacyRefusalVerdict::Allow`] (producing a claim-time warning under `D8`).
-pub struct SvdRefusalRuleProvider;
-
-impl RefusalRuleProvider for SvdRefusalRuleProvider {
-    fn lane_id(&self) -> &'static str {
-        "video_svd"
-    }
-
-    fn eligibility(
-        &self,
-        job_type: &JobType,
-        payload: &JsonObject,
-    ) -> Option<PreGuardRefusalEligibility> {
-        if !matches!(
-            job_type,
-            JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge
-        ) {
-            return None;
-        }
-        (video_payload_model_id(job_type, payload).as_deref() == Some("svd"))
-            .then_some(PreGuardRefusalEligibility::CatalogOnly)
-    }
-
-    fn evaluate_refusal(&self, ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
-        if ctx.minimum.backend != "candle" {
-            return LegacyRefusalVerdict::Allow;
-        }
-        let facts =
-            sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(ctx.payload);
-        let frames = svd_payload_i32(ctx.payload, &facts.num_frames, "numFrames", 25, 1, 25);
-        let decode_chunk_size = svd_payload_i32(
-            ctx.payload,
-            &facts.decode_chunk_size,
-            "decodeChunkSize",
-            8,
-            1,
-            64,
-        );
-        let steps = svd_payload_steps(ctx.payload, &facts.steps);
-        let (width, height) = svd_payload_dimensions(ctx.payload);
-        let total_vram_gb = ctx.total_capacity_bytes.map(bytes_to_gib);
-        match admit_video_svd_plan(
-            "svd_xt",
-            frames,
-            decode_chunk_size,
-            steps,
-            width,
-            height,
-            total_vram_gb,
-        ) {
-            AdmissionDecision::Refuse(refusal) => {
-                let total_gb = total_vram_gb.unwrap_or(0.0);
-                let message = format!(
-                    "Stable Video Diffusion's {frames}-frame, decode-chunk-{decode_chunk_size}, {steps}-step \
-                     {width}x{height} CUDA profile is outside the measured admission envelope on \
-                     this {total} GB VRAM card class. A real 32 GB RTX PRO 4500 completed up to \
-                     {validated_width}x{validated_height}, {validated_frames} frames, \
-                     decodeChunkSize={validated_chunk}, and {validated_steps} steps at a 17.521 GiB peak, so \
-                     even that bounded profile requires at least an {minimum} GB physical-card class. Requests \
-                     beyond any measured dimension remain unvalidated through 32 GB. Use a card and recipe \
-                     inside that measured envelope, or choose a larger GPU. The job was rejected before model \
-                     source verification or download.",
-                    total = total_gb.round() as i64,
-                    validated_width = crate::fit_gate::SVD_32GB_VALIDATED_MAX_WIDTH,
-                    validated_height = crate::fit_gate::SVD_32GB_VALIDATED_MAX_HEIGHT,
-                    validated_frames = crate::fit_gate::SVD_32GB_VALIDATED_MAX_FRAMES,
-                    validated_chunk = crate::fit_gate::SVD_32GB_VALIDATED_MAX_DECODE_CHUNK,
-                    validated_steps = crate::fit_gate::SVD_32GB_VALIDATED_MAX_STEPS,
-                    minimum = crate::fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB.round() as i64,
-                );
-                LegacyRefusalVerdict::Refuse(refusal.with_message(message))
-            }
-            AdmissionDecision::Admit(_) | AdmissionDecision::NotRouted { .. } => {
-                LegacyRefusalVerdict::Allow
-            }
-        }
-    }
-}
-
-/// Deferred-to-lane refusal-rule provider for all non-SVD video jobs (`SW-7420` / `MMA-4`, `D8`,
+/// Deferred-to-lane refusal-rule provider for all video jobs (`SW-7420` / `MMA-4`, `D8`,
 /// `D12`, `E3`).
 ///
-/// Every non-SVD video lane's legacy refusal rule reads on-disk weights (Mochi, Candle Wan, VACE-Fun,
-/// ComfyUI Wan) or the loaded generator + post-load snapshot (Wan, LTX, H3, SCAIL-2, Bernini, Krea),
+/// Every video lane's legacy refusal rule reads on-disk weights (Mochi, Candle Wan, VACE-Fun,
+/// ComfyUI Wan) or the loaded generator + post-load snapshot (Wan, LTX, H3, SCAIL-2),
 /// or has no memory refusal at all (video upscale). Pre-guard therefore emits a claim-time warning
 /// below the minimum and defers refusal to today's exact decision point.
 pub struct VideoDeferredRefusalRuleProvider;
@@ -597,7 +318,7 @@ impl RefusalRuleProvider for VideoDeferredRefusalRuleProvider {
     fn eligibility(
         &self,
         job_type: &JobType,
-        payload: &JsonObject,
+        _payload: &JsonObject,
     ) -> Option<PreGuardRefusalEligibility> {
         if !matches!(
             job_type,
@@ -606,13 +327,6 @@ impl RefusalRuleProvider for VideoDeferredRefusalRuleProvider {
                 | JobType::VideoBridge
                 | JobType::VideoUpscale
         ) {
-            return None;
-        }
-        if matches!(
-            job_type,
-            JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge
-        ) && video_payload_model_id(job_type, payload).as_deref() == Some("svd")
-        {
             return None;
         }
         Some(PreGuardRefusalEligibility::DeferredToLane)
@@ -729,7 +443,7 @@ pub fn compute_video_minimum_for_payload(
 /// Whether `budget` covers `minimum` on the Candle/CUDA lane (`SW-7420`, `D4`, `E5`).
 ///
 /// Only anchor-backed minimums (`Measured` / `AnchorDerived`) supersede legacy pre-load refusals:
-/// a pre-campaign `Floor` (such as SVD's 18 GB default-profile floor) never suppresses an
+/// a pre-campaign `Floor` never suppresses an
 /// over-envelope refusal, and exact-replay-pinned requests (`E5`) keep today's refusal behavior.
 /// Live budget applies SW-F352's dedicated-VRAM allocator slack (`candle_vram_reserve_bytes`)
 /// consistently with pre-guard admission.

@@ -341,7 +341,6 @@ export function buildSimpleVideoRequest({
     sourceClipAssetIds: [],
     bridgeRightClipAssetId: null,
     referenceAssetIds: [],
-    referenceClipAssetId: null,
     personTrackId: null,
     replacementMode: "face_only",
     loras,

@@ -13,13 +13,14 @@
 // helpers so its React/Konva-free contract (and existing importers) are
 // unchanged.
 import { useEffect } from "react";
-import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./upscaleEngineCatalog.js";
+import { UPSCALE_ENGINES, isOfferedUpscaleEngine, upscaleFactorsForEngine } from "./upscaleEngineCatalog.js";
 import { IRIS_RESTORE_ENGINE, irisRestoreRunnable } from "./irisRestore.js";
 import { upscaleEngineBlocked } from "./modelEligibility.js";
 
 export {
   DEFAULT_UPSCALE_CREATIVITY,
   UPSCALE_ENGINES,
+  isOfferedUpscaleEngine,
   upscaleFactorsForEngine,
   upscaleEngineHasSoftness,
   upscaleEngineHasCreativity,
@@ -40,9 +41,9 @@ export function kandinskyImagesrInstalled(models) {
   );
 }
 
-// The engines offered in the picker on this platform (AuraSR is dropped
-// everywhere, SeedVR2 is platform-intrinsic) — filters the shared table so both
-// studios build the dropdown identically.
+// The engines offered in the picker on this platform (SeedVR2 is
+// platform-intrinsic) — filters the shared table so both studios build the
+// dropdown identically.
 //
 // Iris restoration (sc-25683) and Kandinsky ImageSR 2.0 (SW-7281) run cache-only from their own
 // Model Manager entries, so each is offered only once installed (`models` absent ⇒ unknown ⇒ not
@@ -67,11 +68,16 @@ function kandinskySelectionUninstalled(engine, models) {
   return engine === KANDINSKY_IMAGESR_ENGINE && Array.isArray(models) && models.length > 0 && !kandinskyImagesrInstalled(models);
 }
 
-// If the currently-selected upscale engine is gated out on this platform (e.g. a
-// stale saved AuraSR selection restored from settings), snap it back to the
-// default engine and clamp the factor to one the default supports — so the user
-// never submits a job the native workers refuse. Shared by ImageStudio and
+// If the currently-selected upscale engine is a shipped engine gated out on this
+// platform (SeedVR2 without its lane, an uninstalled Iris or Kandinsky task), snap it back to
+// the default engine and clamp the factor to one the default supports — so the
+// user never submits a job the native workers refuse. Shared by ImageStudio and
 // ImageEditor, which previously each copy-pasted this effect.
+//
+// A RETIRED engine (`aura-sr`, SW-7541) is deliberately left alone: swapping a
+// recipe's recorded engine for a different upscaler would silently change what
+// the replay produces. The studio shows it as unavailable and blocks the run
+// until the user picks a supported engine.
 export function useUpscaleEngineFallback({
   macCapabilities,
   models,
@@ -81,6 +87,7 @@ export function useUpscaleEngineFallback({
   setUpscaleFactor,
 }) {
   useEffect(() => {
+    if (!isOfferedUpscaleEngine(upscaleEngine)) return;
     if (
       !upscaleEngineBlocked(macCapabilities, upscaleEngine) &&
       !irisSelectionUninstalled(upscaleEngine, models) &&

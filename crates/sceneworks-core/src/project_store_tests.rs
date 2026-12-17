@@ -4707,7 +4707,9 @@ fn video_sidecar_records_the_muxed_soundtrack_as_three_distinct_states() {
 
 /// sc-12345: the fit and the list-valued source ids survive onto `recipe.normalizedSettings`
 /// so the sc-12324 replay can rebuild the form, and every source asset lands in
-/// `lineage.parents` — not just the singular ones. ads2v is the densest mode.
+/// `lineage.parents` — not just the singular ones. ads2v is the densest mode. Bernini and its
+/// ads2v / mv2v modes were retired (SW-7541), but a historical asset recorded under them must
+/// still build its sidecar so the project stays viewable.
 #[test]
 fn build_generated_asset_sidecar_carries_video_fit_and_multi_source_ids() {
     let fact = json!({

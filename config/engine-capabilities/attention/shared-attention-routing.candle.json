@@ -29,24 +29,6 @@
         "served": true
       }
     },
-    "bernini": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "bernini_renderer": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
     "chroma1_base": {
       "routing": "shared_helpers",
       "int8": {
@@ -620,15 +602,6 @@
     },
     "supra2_img": {
       "routing": "bespoke"
-    },
-    "svd_xt": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
     },
     "wan2_2_i2v_14b": {
       "routing": "shared_helpers",

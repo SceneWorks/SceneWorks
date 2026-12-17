@@ -266,9 +266,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
   // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2 with SceneWorks/qwen3.8-27b-dflash2-domain (192 keys).
   // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2 with SceneWorks/qwen4-35b-a3b-dflash2-domain (192 keys).
-  // SW-F380 adds the Kandinsky ImageSR 2.0 listing (193 keys).
+  // SW-F407 removes the retired SceneWorks/bernini-mlx listing; SW-F380 adds Kandinsky ImageSR 2.0.
   assert.equal(current.downloadEvidenceSha256,
-    "3ca7e19ac946639cad8aedbb58f5480aec82e3535b52be05c340c5a929bd7f98");
+    "06cec72af11be18a923eb4846c24769ba29d8ffcaaaa2e3c72b7705bbb4cd1d4");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

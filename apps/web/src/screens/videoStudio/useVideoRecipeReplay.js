@@ -2,7 +2,6 @@ import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatal
 import { LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, amoralTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
 import { useEffect } from "react";
 import { noPresetId } from "../../presetUtils.js";
-import { VIDEO_MODES } from "../../modelEligibility.js";
 import { recipeReferenceResize } from "../../minimaxH3ReferenceResize.js";
 import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
@@ -69,7 +68,6 @@ export function useVideoRecipeReplay({
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
-  setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
   setCharacterLookId,
@@ -104,9 +102,10 @@ export function useVideoRecipeReplay({
     const settings = recipe.normalizedSettings ?? {};
     const rawSettings = recipe.rawAdapterSettings ?? {};
     const { loraIds, loraWeights: recipeWeights } = recipeLoraSelection(recipe);
-    // Fold a mode the tabs no longer expose back to text_to_video, so a replay never lands on a
-    // missing tab (the image lane's normalizeImageMode does the same).
-    const nextMode = VIDEO_MODES.includes(recipe.mode) ? recipe.mode : "text_to_video";
+    // A recorded mode the tabs no longer expose (the video-edit modes retired with Bernini and
+    // Krea Realtime, SW-7541) keeps its identity: the studio names it and refuses to generate until
+    // the user picks a supported mode, rather than silently re-running the recipe as Text → Video.
+    const nextMode = typeof recipe.mode === "string" && recipe.mode ? recipe.mode : "text_to_video";
     const sourceAssetIdFromRecipe = settings.sourceAssetId ?? "";
     const lastFrameAssetIdFromRecipe = settings.lastFrameAssetId ?? "";
 
@@ -114,12 +113,13 @@ export function useVideoRecipeReplay({
     // lingering preset's hydrate pass would layer its defaults back over them.
     setSelectedPresetId(noPresetId);
     setMode(nextMode);
-    // An uninstalled model is filtered out of the catalog upstream, so setting it would leave the
-    // picker on a phantom id; the mode-snap effect then moves to a model that serves the mode. Say
-    // so rather than letting the swap look like the recipe's own choice.
+    // A model that is no longer offered here (uninstalled, unavailable on this backend, or retired
+    // like Bernini, SW-7541) keeps the recipe's recorded identity: the picker shows it as
+    // unavailable and Generate stays blocked until the user explicitly picks a supported model.
+    // Swapping in another model would re-run the recipe on something it never asked for.
     const recipeModelAvailable =
       !recipe.model || macVideoModels.some((item) => item.id === recipe.model);
-    if (recipe.model && recipeModelAvailable) {
+    if (recipe.model) {
       setModel(recipe.model);
     }
     setRecipeModelNotice(recipeModelAvailable ? "" : (recipe.model ?? ""));
@@ -211,7 +211,9 @@ export function useVideoRecipeReplay({
     // then serialize no mlxQuantize and silently run bf16.
     const recipeTier = sourcePrecisionLabel(videoModels.find((item) => item.id === recipe.model))
       ? null : quantizeTier(rawSettings.mlxQuantize);
-    if (recipeTier) {
+    // An unavailable recipe model blocks Generate on its own until the user picks a replacement,
+    // and that pick retires the tier request, so there is no tier to hold for it.
+    if (recipeTier && recipeModelAvailable) {
       const recipeTierModelId = recipe.model && recipeModelAvailable ? recipe.model : model;
       setRecipeTierRequest({
         modelId: recipeTierModelId,
@@ -249,7 +251,6 @@ export function useVideoRecipeReplay({
         : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
     );
     setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
-    setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");
     setCharacterLookId(settings.characterLookId ?? "");

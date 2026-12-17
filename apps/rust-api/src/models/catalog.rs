@@ -2517,12 +2517,12 @@ pub(super) async fn load_model_catalog_inputs(
     let builtin_model_ids = manifest.builtin_model_ids.clone();
     let mut models = manifest.merged.clone();
     models.retain_mut(|model| {
-        use sceneworks_core::model_family::{retired_image_entry, RETIRED_BUILTIN_IMAGE_IDS};
+        use sceneworks_core::model_family::{retired_model_entry, RETIRED_BUILTIN_MODEL_IDS};
         let Some(object) = model.as_object_mut() else {
             return true;
         };
         object.remove("retiredCleanupOnly");
-        if retired_image_entry(object).is_none() {
+        if retired_model_entry(object).is_none() {
             return true;
         }
         let Some(id) = object.get("id").and_then(Value::as_str) else {
@@ -2530,7 +2530,7 @@ pub(super) async fn load_model_catalog_inputs(
         };
         if !user_model_ids.contains(id)
             || builtin_model_ids.contains(id)
-            || RETIRED_BUILTIN_IMAGE_IDS.contains(&id)
+            || RETIRED_BUILTIN_MODEL_IDS.contains(&id)
         {
             return false;
         }
@@ -2638,7 +2638,7 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     external.retain(|model| {
         model
             .as_object()
-            .and_then(sceneworks_core::model_family::retired_image_entry)
+            .and_then(sceneworks_core::model_family::retired_model_entry)
             .is_none()
     });
     for model in &mut external {
@@ -2681,9 +2681,9 @@ pub(crate) async fn resolve_model_manifest_entry(
     model_id: &str,
 ) -> Result<Value, ApiError> {
     use sceneworks_core::request_validation::{
-        reject_retired_image_entry, reject_retired_image_identity,
+        reject_retired_model_entry, reject_retired_model_identity,
     };
-    reject_retired_image_identity("model", model_id).map_err(crate::jobs::retired_model_error)?;
+    reject_retired_model_identity("model", model_id).map_err(crate::jobs::retired_model_error)?;
     // External ComfyUI base models (epic 10451 Phase 2, sc-10667/10668) are synthesized in the
     // catalog, not declared in a jsonc manifest, so the jsonc lookup below would return `{}` and
     // the worker would never receive their `components[]` (the DiT/TE/VAE paths). Forward the
@@ -2704,7 +2704,7 @@ pub(crate) async fn resolve_model_manifest_entry(
         // Absent (root unconfigured, file vanished) → `{}`, the same fall-back the worker already
         // handles for an unknown model id.
         if let Some(entry) = row.as_ref().and_then(Value::as_object) {
-            reject_retired_image_entry(entry).map_err(crate::jobs::retired_model_error)?;
+            reject_retired_model_entry(entry).map_err(crate::jobs::retired_model_error)?;
         }
         return Ok(row.unwrap_or_else(|| json!({})));
     }
@@ -2753,7 +2753,7 @@ pub(crate) async fn resolve_model_manifest_entry(
         }
     }
     if let Some(object) = entry.as_object() {
-        reject_retired_image_entry(object).map_err(crate::jobs::retired_model_error)?;
+        reject_retired_model_entry(object).map_err(crate::jobs::retired_model_error)?;
     }
     sceneworks_core::registry::project_option_route_facts(&mut entry);
     inherit_provider_decoder_downloads(&mut entry, &builtin);

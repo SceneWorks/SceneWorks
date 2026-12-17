@@ -701,15 +701,18 @@ pub(crate) async fn run_image_upscale_job(
         .unwrap_or("real-esrgan")
         .to_lowercase();
     // Canonical engine id. The Rust upscaler serves Real-ESRGAN (`ort`: CoreML on Mac / CUDA off-Mac,
-    // sc-3489 / sc-5499) and SeedVR2 (native MLX / candle). `aura-sr` was dropped on Mac (sc-3668) and
-    // as an offered engine off-Mac (sc-5499). The routing oracle (`upscale_job_is_mlx_eligible` /
-    // `upscale_job_is_candle_eligible`) already refuses anything else, so this match is a defensive guard.
+    // sc-3489 / sc-5499) and SeedVR2 (native MLX / candle). A retired engine (AuraSR, SW-7541) gets
+    // the shared retired-model refusal and is never substituted. The routing oracle
+    // (`upscale_job_is_mlx_eligible` / `upscale_job_is_candle_eligible`) already refuses anything
+    // else, so this match is a defensive guard.
+    sceneworks_core::request_validation::reject_retired_model_identity("engine", &engine)
+        .map_err(WorkerError::Validation)?;
     let engine_id = match engine.as_str() {
         "real-esrgan" | "realesrgan" | "real_esrgan" => "real-esrgan",
         "seedvr2" => "seedvr2",
         other => {
             return Err(WorkerError::InvalidPayload(format!(
-                "This upscaler supports engine=real-esrgan or engine=seedvr2 (got {other}); aura-sr is dropped (sc-3668 / sc-5499)."
+                "This upscaler supports engine=real-esrgan or engine=seedvr2 (got {other})."
             )));
         }
     };
@@ -840,8 +843,8 @@ pub(crate) async fn run_image_upscale_job(
         // Real-ESRGAN via `ort` — the CoreML EP on macOS (sc-3489), the CUDA EP off-Mac on the
         // candle GPU-worker lane (sc-5499), both with a CPU fallback. The routing oracle
         // (`upscale_job_is_candle_eligible` / `upscale_job_is_mlx_eligible`) admits Real-ESRGAN on
-        // both lanes; `engine=aura-sr` is refused before reaching here (defensive `engine_id` guard
-        // above) and remains queued.
+        // both lanes; any other engine is refused before reaching here (defensive `engine_id` guard
+        // above).
         update_job(
             api,
             &job.id,

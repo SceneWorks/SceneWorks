@@ -54,7 +54,6 @@ function render(source, { assets, assetCatalogComplete }) {
       assetCatalogComplete={assetCatalogComplete}
       setLastFrameAssetId={noop}
       setBridgeRightClipAssetId={noop}
-      setReferenceClipAssetId={noop}
       setReferenceAssetIds={noop}
       setSourceClipAssetIds={noop}
       personTracks={[]}

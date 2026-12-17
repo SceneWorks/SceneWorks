@@ -18,9 +18,9 @@ const IMAGE_MODELS = [
 ];
 const VIDEO_MODELS = [
   { id: "wan_t2v", name: "Wan", type: "video", capabilities: ["text_to_video"] },
-  { id: "svd", name: "SVD", type: "video", capabilities: ["image_to_video"] },
+  { id: "wan_i2v", name: "Wan I2V", type: "video", capabilities: ["image_to_video"] },
   // A promptless model: it has no prompt box for the builder to write into.
-  { id: "svd_xt", name: "SVD XT", type: "video", capabilities: ["image_to_video"], promptless: true },
+  { id: "image_conditioned_video", name: "Image-conditioned video", type: "video", capabilities: ["image_to_video"], promptless: true },
 ];
 const catalogs = { imageModels: IMAGE_MODELS, videoModels: VIDEO_MODELS, caps: undefined };
 const ids = (models) => models.map((model) => model.id);
@@ -28,7 +28,7 @@ const ids = (models) => models.map((model) => model.id);
 describe("promptBuilderSupportsModel (SW-7473)", () => {
   it("leaves out promptless models only (SW-7474: structured-prompt models are offered)", () => {
     expect(promptBuilderSupportsModel({ id: "ideogram_4", structuredPrompt: true })).toBe(true);
-    expect(promptBuilderSupportsModel({ id: "svd_xt", promptless: true })).toBe(false);
+    expect(promptBuilderSupportsModel({ id: "image_conditioned_video", promptless: true })).toBe(false);
     expect(promptBuilderSupportsModel({ id: "z_image_turbo" })).toBe(true);
     expect(promptBuilderSupportsModel({ id: "tagger", captionStyle: "tags" })).toBe(true);
     // No model resolved yet: the button does not flicker away while the catalog loads.
@@ -55,10 +55,10 @@ describe("promptBuilderTargets (SW-7473)", () => {
     const lastSelection = (view) => (view === "Image" ? { mode: "edit_image" } : { mode: "image_to_video" });
     const [editImage, i2v] = promptBuilderTargets("advanced", { ...catalogs, lastSelection });
     expect(ids(editImage.models)).toEqual(["qwen_edit"]);
-    expect(ids(i2v.models)).toEqual(["svd"]);
+    expect(ids(i2v.models)).toEqual(["wan_i2v"]);
     // Simple Video follows the same rule as the Advanced studio.
     const [, simpleI2v] = promptBuilderTargets("simple", { ...catalogs, lastSelection: () => ({ mode: "image_to_video" }) });
-    expect(ids(simpleI2v.models)).toEqual(["svd"]);
+    expect(ids(simpleI2v.models)).toEqual(["wan_i2v"]);
   });
 
   it("SW-7478/SW-7479: Advanced Image Studio outside Edit mode, Video Studio, Character Studio and Simple Image Studio run a Batch Roulette", () => {
@@ -77,16 +77,16 @@ describe("promptBuilderTargets (SW-7473)", () => {
   it("preselects the studio's last model while it is still offered, otherwise the first offered", () => {
     const pick = (lastSelection) => promptBuilderTargets("simple", { ...catalogs, lastSelection }).map((target) => target.defaultModelId);
     expect(pick(() => ({}))).toEqual(["z_image_turbo", "wan_t2v"]);
-    expect(pick((view) => (view === "video" ? { mode: "image_to_video", model: "svd" } : { model: "z_image_turbo" }))).toEqual(["z_image_turbo", "svd"]);
+    expect(pick((view) => (view === "video" ? { mode: "image_to_video", model: "wan_i2v" } : { model: "z_image_turbo" }))).toEqual(["z_image_turbo", "wan_i2v"]);
     // A last-selected structured model is offered (SW-7474); one the video studio lacks is not.
     expect(pick(() => ({ model: "ideogram_4" }))).toEqual(["ideogram_4", "wan_t2v"]);
-    expect(pick(() => ({ model: "svd_xt" }))).toEqual(["z_image_turbo", "wan_t2v"]);
+    expect(pick(() => ({ model: "image_conditioned_video" }))).toEqual(["z_image_turbo", "wan_t2v"]);
   });
 
   it("reads the last selection from the Advanced settings snapshot and the Simple studio store", () => {
     localStorage.clear();
-    localStorage.setItem("sceneworks-studio-video-project-1", JSON.stringify({ mode: "image_to_video", model: "svd" }));
-    expect(advancedLastSelection("project-1")("Video")).toEqual({ mode: "image_to_video", model: "svd" });
+    localStorage.setItem("sceneworks-studio-video-project-1", JSON.stringify({ mode: "image_to_video", model: "wan_i2v" }));
+    expect(advancedLastSelection("project-1")("Video")).toEqual({ mode: "image_to_video", model: "wan_i2v" });
     expect(advancedLastSelection("project-1")("Characters")).toEqual({});
 
     const store = createStudioStateStore();

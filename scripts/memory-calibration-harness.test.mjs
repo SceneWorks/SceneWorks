@@ -1421,26 +1421,11 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // MiniMax-H3 now implements staged residency, so its six Candle rows must inherit the lane
   // default. The historical Resident-only capability dump is not the current pinned contract.
   //
-  // …and Bernini's six plus LTX-2.3's two on the THIRD derived source, because the dump cannot speak
-  // for them: both plan a `deferred_materialization` load shape and the dump publishes only
-  // `eager_materialization` surfaces for those contracts, so it has no surface to answer with. Their
-  // engine declarations do — `candle-gen-bernini` and `candle-gen-ltx`'s `memory_strategy.rs` both
-  // publish `StagedResidency` as `Missing` — and `readDeclaredStrategySupport` reads exactly that off
-  // the pinned checkout. This was invisible until sc-22737 taught the parser Bernini's declaration
-  // shape: before that the rule died on the unreadable shape instead of judging these eight rows.
   // SW-7440/SW-7441 (OPT-13/14): candle-gen-ltx (LTX-2.3 & LTX-2.5), candle-gen-scail2, and
   // candle-gen-supra2 now implement `staged_residency`, so their bare Candle rows inherit the lane
-  // default alongside MiniMax-H3. Bernini still declares `staged_residency: Missing`.
+  // default alongside MiniMax-H3. (The retired Bernini rows were the last Resident-only overrides
+  // that rode the pinned engine's own `Missing` declaration; SW-7541 removed them.)
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
-  for (const key of [
-    ...["bf16", "q4", "q8"].flatMap((tier) => [
-      `bernini:${tier}:candle`,
-      `bernini_image:${tier}:candle`,
-    ]),
-  ]) {
-    assert.deepEqual(plan.anchors[key].strategy, { rung: "resident", engagedRungs: ["resident"] }, key);
-    assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
-  }
   for (const key of [
     ...["minimax_h3", "minimax_h3_ref", "scail2_14b", "ltx_2_5"].flatMap((model) =>
       ["bf16", "q4", "q8"].map((tier) => `${model}:${tier}:candle`),
@@ -1466,8 +1451,6 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
     assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
   }
   assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
-    "bernini:bf16:candle", "bernini:q4:candle", "bernini:q8:candle",
-    "bernini_image:bf16:candle", "bernini_image:q4:candle", "bernini_image:q8:candle",
     ...["bf16", "fp8", "int8-convrot", "nf4", "q4", "q8"]
       .map(tier => `ideogram_4_6_dev:${tier}:candle`),
   ]);

@@ -622,13 +622,12 @@ fn owner(spec: &ModelSpec) -> Result<&'static str, String> {
             | "qwen-image" | "qwen-image-2-1" | "z-image" | "kolors" | "sdxl" | "instantid" => {
                 "ENG-2/ENG-5/APP-5"
             }
-            "wan-video" | "scail2" | "svd" | "mochi" => "ENG-3/ENG-5/APP-6",
+            "wan-video" | "scail2" | "mochi" => "ENG-3/ENG-5/APP-6",
             "krea_2" => "ENG-4b/APP-5",
             "flux3" | "moss_image" | "iris" | "ideogram" | "ideogram-4-6-dev" | "supra2" => {
                 "ENG-5/APP-5"
             }
-            "ltx-video" | "minimax-h3" | "minimax-h3-image" | "sensenova-u1" | "bernini"
-            | "krea-realtime" => "ENG-6/APP-5/APP-6",
+            "ltx-video" | "minimax-h3" | "minimax-h3-image" | "sensenova-u1" => "ENG-6/APP-5/APP-6",
             other => return Err(format!("no migration owner for {}/{other}", product.id)),
         },
         other => {
@@ -667,6 +666,8 @@ fn registry_owner(
                 | "qwen-image" | "qwen-image-2-1" | "z-image" | "kolors" | "sdxl" | "instantid" => {
                     "ENG-2/ENG-5"
                 }
+                // `svd` / `bernini` / `krea_realtime` are retired from the product (SW-7541) but the
+                // pinned inference exports still register their generators until the pin moves.
                 "wan" | "scail2" | "svd" | "mochi" => "ENG-3/ENG-5",
                 "krea_2" => "ENG-4b",
                 "flux3" | "moss_image" | "iris" | "ideogram" | "supra2" => "ENG-5",
@@ -1909,47 +1910,6 @@ mod tests {
             .collect();
         assert_eq!(ios.len(), 7);
         assert!(!ios.iter().any(|id| id.starts_with("flux1")));
-    }
-
-    #[test]
-    fn an_exception_explains_a_candle_gap_but_never_hides_an_mlx_loss() {
-        // Krea Realtime is MLX-only by an approved sequencing decision: its Candle cells are
-        // reported as exception-covered. Dropping its MLX route from sga.capabilities/2 must
-        // surface the MLX cells as missing; the register cannot explain them away.
-        fn without_krea_realtime(source: &str) -> String {
-            let mut value: Value = serde_json::from_str(source).unwrap();
-            value["routes"]
-                .as_object_mut()
-                .unwrap()
-                .remove("krea_realtime_14b");
-            serde_json::to_string(&value).unwrap()
-        }
-        let krea = |r: &RouteCoverage| -> Vec<String> {
-            r.exceptions
-                .iter()
-                .filter(|e| e.cell.contains("/krea_realtime_14b/"))
-                .map(|e| e.cell.clone())
-                .collect()
-        };
-        let baseline = generation_route_coverage().unwrap();
-        assert!(krea(&baseline)
-            .iter()
-            .all(|cell| cell.starts_with("cuda/candle/")));
-        assert!(!krea(&baseline).is_empty());
-        let report = reconcile(
-            &without_krea_realtime(MACOS_MLX_JSON),
-            &without_krea_realtime(CANDLE_CUDA_JSON),
-        )
-        .unwrap();
-        assert_eq!(
-            report.missing,
-            [
-                "macos/mlx/krea_realtime_14b/operation/image_to_video",
-                "macos/mlx/krea_realtime_14b/operation/text_to_video",
-                "macos/mlx/krea_realtime_14b/operation/video_to_video",
-            ]
-        );
-        assert_eq!(krea(&report), krea(&baseline));
     }
 
     #[test]

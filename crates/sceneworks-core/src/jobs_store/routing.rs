@@ -54,16 +54,13 @@ pub fn video_mode_conditioning_requirements(mode: &str) -> &'static [&'static [&
     match mode {
         "image_to_video" => &[&["reference"]],
         "first_last_frame" => &[&["keyframe"]],
-        "video_to_video" | "multi_video_to_video" => &[&["videoClip"]],
         // Subject-reference conditioning is consumable through EITHER descriptor surface
-        // (sc-18650): the heterogeneous `multiReference` bundle (bernini, and the scail/edit
-        // convention), or the ordered singular `reference` kind — MiniMax-H3's omni-reference
+        // (sc-18650): the heterogeneous `multiReference` bundle (the scail/edit convention), or the ordered singular `reference` kind — MiniMax-H3's omni-reference
         // surface, where gen-core has no heterogeneous-reference variant and the engines instead
         // declare the ordered vec `[Keyframe, Reference, ReferenceVideo, ReferenceAudio]` (the
         // request's own order carries the semantics). Same in-group alternatives idiom as
         // `replace_person` below.
         "reference_to_video" => &[&["multiReference", "reference"]],
-        "reference_video_to_video" | "ads2v" => &[&["videoClip"], &["multiReference"]],
         "replace_person" | "animate_character" => {
             &[&["controlClip"], &["reference", "multiReference"]]
         }
@@ -124,40 +121,9 @@ pub fn canonical_video_route_probe(model: &str, mode: &str) -> Result<JobSnapsho
                 "sourceClipAssetId": "probe-clip"
             }),
         ),
-        "video_to_video" => (
-            JobType::VideoGenerate,
-            json!({ "model": model, "mode": mode, "sourceClipAssetId": "probe" }),
-        ),
         "reference_to_video" => (
             JobType::VideoGenerate,
             json!({ "model": model, "mode": mode, "referenceAssetIds": ["probe"] }),
-        ),
-        "reference_video_to_video" => (
-            JobType::VideoGenerate,
-            json!({
-                "model": model,
-                "mode": mode,
-                "sourceClipAssetId": "probe",
-                "referenceAssetIds": ["probe-reference"]
-            }),
-        ),
-        "multi_video_to_video" => (
-            JobType::VideoGenerate,
-            json!({
-                "model": model,
-                "mode": mode,
-                "sourceClipAssetIds": ["probe-a", "probe-b"]
-            }),
-        ),
-        "ads2v" => (
-            JobType::VideoGenerate,
-            json!({
-                "model": model,
-                "mode": mode,
-                "sourceClipAssetId": "probe",
-                "referenceClipAssetId": "probe-reference-video",
-                "referenceAssetIds": ["probe-reference-image"]
-            }),
         ),
         "text_to_video" => (
             JobType::VideoGenerate,

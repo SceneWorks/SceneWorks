@@ -526,7 +526,7 @@ impl<'r> DataDrivenImageRouteResolver<'r> {
             }
             ImageRouteClass::TextToImage => {
                 if let Some(desc) = self.registry.generator_descriptor(base) {
-                    if desc.modality == Modality::Image || base == "bernini" {
+                    if desc.modality == Modality::Image {
                         let route_name = request
                             .route_name_override
                             .clone()

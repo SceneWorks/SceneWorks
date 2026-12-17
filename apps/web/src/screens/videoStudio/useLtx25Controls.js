@@ -97,7 +97,7 @@ export function useLtx25Controls({
   );
 
   // Clip-conditioning strengths for the LTX IC-LoRA extend/bridge paths (sc-3522,
-  // sc-3755) and for Krea Realtime's video_to_video (sc-8445). The worker reads these from
+  // sc-3755). The worker reads these from
   // `advanced` (default 1.0 when absent): the source/left clip uses videoConditioningStrength,
   // the bridge right clip uses bridgeRightVideoConditioningStrength.
   const [videoConditioningStrength, setVideoConditioningStrength] = useState(saved.videoConditioningStrength ?? "");

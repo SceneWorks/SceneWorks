@@ -85,7 +85,7 @@ pub(super) fn scail2_available(_request: &VideoRequest, settings: &Settings) -> 
 
 /// Resolve the SCAIL-2 MLX snapshot dir: env override (`SCENEWORKS_MLX_SCAIL2_DIR`) → app-managed
 /// `<data>/models/mlx/scail2` → the turnkey download-on-first-use `SceneWorks/scail2-mlx` snapshot
-/// (mirrors `resolve_bernini_model_dir`). Errors clearly if none is present (no stub fallback).
+/// (the shared MLX family-dir resolver). Errors clearly if none is present (no stub fallback).
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_scail2_model_dir(settings: &Settings) -> WorkerResult<PathBuf> {
     resolve_mlx_family_dir(
@@ -98,7 +98,7 @@ pub(super) fn resolve_scail2_model_dir(settings: &Settings) -> WorkerResult<Path
 
 /// MLX quantization for a SCAIL-2 load: Q4 default, Q8 opt-in via the advanced `mlxQuantize: 8`
 /// control, explicit `<= 0` ⇒ bf16 (power users with ample RAM). Delegates to the shared
-/// [`resolve_mlx_dense_quant`] (sc-8830) — the byte-identical `resolve_bernini_quant` twin.
+/// [`resolve_mlx_dense_quant`] (sc-8830).
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_scail2_quant(request: &VideoRequest) -> Option<Quant> {
     resolve_mlx_dense_quant(request)
@@ -229,7 +229,7 @@ async fn ensure_scail2_tier_present(
         .map(|_| ())
 }
 
-/// Raw-settings recorded on a real MLX SCAIL-2 asset (mirrors `bernini_raw_settings`). When the
+/// Raw-settings recorded on a real MLX SCAIL-2 asset. When the
 /// lightx2v lightning LoRA is applied (`lightning`, sc-5700), records the effective step-distill recipe
 /// the worker dispatched — so the chosen steps/CFG/shift is inspectable on the asset, not silent
 /// (mirrors `wan_raw_settings`).

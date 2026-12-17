@@ -191,7 +191,7 @@ fn sga_supports_strategy(
             // Request-scoped Candle 3-stage image providers (e.g. Chroma, Ideogram 4, SD3.5, Anima,
             // Kolors, Sana) execute prompt_encode -> denoise -> decode phase staging without exposing
             // an OffloadPolicy::Sequential knob, so SGA reports staged_residency_availability =
-            // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, Bernini with
+            // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, or a route with
             // conditioning_encode) declare StagedResidency unsupported and must not match here.
             let candle_request_scoped = backend == MemoryBackend::Candle
                 && route.memory.has_memory_behavior
@@ -561,7 +561,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
 
     let mlx = sga_capabilities::macos_mlx();
     assert!(
-        mlx.routes.len() >= 68,
+        mlx.routes.len() >= 64,
         "macos-mlx route count regressed: {}",
         mlx.routes.len()
     );
@@ -571,7 +571,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
         .filter(|route| route.memory.has_memory_contract)
         .count();
     assert!(
-        mlx_mc >= 59,
+        mlx_mc >= 55,
         "macos-mlx has_memory_contract count regressed: {mlx_mc}"
     );
     let mlx_flux = &mlx.routes["flux1_dev"];
@@ -584,7 +584,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
 
     let cuda = sga_capabilities::candle_cuda();
     assert!(
-        cuda.routes.len() >= 77,
+        cuda.routes.len() >= 74,
         "candle-cuda route count regressed: {}",
         cuda.routes.len()
     );
@@ -594,7 +594,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
         .filter(|route| route.memory.has_memory_contract)
         .count();
     assert!(
-        cuda_mc >= 52,
+        cuda_mc >= 49,
         "candle-cuda has_memory_contract count regressed: {cuda_mc}"
     );
     let cuda_flux = &cuda.routes["flux1_dev"];
@@ -608,7 +608,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
 
     let cpu = sga_capabilities::candle_cpu();
     assert!(
-        cpu.routes.len() >= 76,
+        cpu.routes.len() >= 73,
         "candle-cpu route count regressed: {}",
         cpu.routes.len()
     );
@@ -618,7 +618,7 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
         .filter(|route| route.memory.has_memory_contract)
         .count();
     assert!(
-        cpu_mc >= 26,
+        cpu_mc >= 25,
         "candle-cpu has_memory_contract count regressed: {cpu_mc}"
     );
 

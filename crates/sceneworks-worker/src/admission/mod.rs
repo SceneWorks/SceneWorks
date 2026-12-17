@@ -36,14 +36,13 @@ pub use sceneworks_core::admission::{
     PricedPlan, PricingError, PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
     ResolvedVideoAnchorMinimum, RouteAdmissionProfile, RouteFailurePolicy, SubmitCapacityDecision,
     TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery, MEMORY_STRATEGY_KEY,
-    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 
 /// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `SW-7421`, `SW-7422`, `SW-7423`, `E3`, `D8`, `D12`).
 ///
 /// Registers Iris training (`CatalogOnly`), non-Iris training (`DeferredToLane`: LoRA across
-/// every trainable family, full fine-tune, and ControlNet), Candle SVD (`CatalogOnly`), image
-/// jobs (`DeferredToLane`), non-SVD video jobs (`DeferredToLane`), LLM/VLM lanes (`CatalogOnly`
+/// every trainable family, full fine-tune, and ControlNet), image
+/// jobs (`DeferredToLane`), video jobs (`DeferredToLane`), LLM/VLM lanes (`CatalogOnly`
 /// for tiered describers, Loop, and SenseNova; `DeferredToLane` for all other LLM/VLM lanes),
 /// audio (`AudioRefusalRuleProvider`), RefMod (`RefModDeferredRefusalRuleProvider`), and SAM3 /
 /// dataset upscale / model convert (`UtilityMinimumDeferredRefusalRuleProvider`).
@@ -53,7 +52,6 @@ pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
         Box::new(training::TrainingDeferredRefusalRuleProvider),
         Box::new(training::ImageDeferredRefusalRuleProvider),
         Box::new(utility::LlmVlmRefusalRuleProvider),
-        Box::new(video::SvdRefusalRuleProvider),
         Box::new(video::VideoDeferredRefusalRuleProvider),
         Box::new(audio::AudioRefusalRuleProvider),
         Box::new(utility::RefModDeferredRefusalRuleProvider),
@@ -545,7 +543,7 @@ pub(crate) const fn classify_mlx_image_route_admission(
     use AdmissionRouteFamily as F;
     use RouteAdmissionDisposition::{NotRouted, Routed};
     match route {
-        R::Mlx | R::Bernini | R::SdxlAdvanced => Routed(F::MlxImageRequest),
+        R::Mlx | R::SdxlAdvanced => Routed(F::MlxImageRequest),
         R::ZImageControl
         | R::ZImageBaseControl
         | R::QwenControl
@@ -595,8 +593,7 @@ pub(crate) const fn classify_candle_image_route_admission(
         | R::KreaMultiPhase
         | R::ZimageComfyui
         | R::QwenImageComfyui
-        | R::Flux2Comfyui
-        | R::Bernini => Routed(F::CandleBespokeBaseFloor),
+        | R::Flux2Comfyui => Routed(F::CandleBespokeBaseFloor),
         R::KolorsIpAdapter
         | R::FluxIpAdapter
         | R::Pulid
@@ -630,14 +627,9 @@ pub(crate) const fn classify_mlx_video_route_admission(
     use AdmissionRouteFamily as F;
     use RouteAdmissionDisposition::{NotRouted, Routed};
     match route {
-        R::Wan(_)
-        | R::Ltx(_)
-        | R::Svd(_)
-        | R::Bernini(_)
-        | R::KreaRealtime(_)
-        | R::Mochi(_)
-        | R::ReplacePersonWanVace
-        | R::WanVaceExtendBridge => Routed(F::VideoStandard),
+        R::Wan(_) | R::Ltx(_) | R::Mochi(_) | R::ReplacePersonWanVace | R::WanVaceExtendBridge => {
+            Routed(F::VideoStandard)
+        }
         R::ReplacePersonScail2(_) | R::Scail2(_) | R::ReplacePersonWanVaceFun | R::MiniMaxH3(_) => {
             Routed(F::VideoFailClosed)
         }
@@ -656,11 +648,9 @@ pub(crate) const fn classify_candle_video_route_admission(
     use AdmissionRouteFamily as F;
     use RouteAdmissionDisposition::{NotRouted, Routed};
     match route {
-        R::CandleVideo
-        | R::Bernini(_)
-        | R::WanComfyui
-        | R::ReplacePersonWanVace
-        | R::WanVaceExtendBridge => Routed(F::VideoStandard),
+        R::CandleVideo | R::WanComfyui | R::ReplacePersonWanVace | R::WanVaceExtendBridge => {
+            Routed(F::VideoStandard)
+        }
         R::ReplacePersonScail2(_)
         | R::AnimateScail2(_)
         | R::ReplacePersonWanVaceFun

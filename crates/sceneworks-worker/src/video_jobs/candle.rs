@@ -16,7 +16,6 @@ use super::{
         resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
     },
     scail2::{scail2_engine_video_mode, scail2_raw_settings, SCAIL2_REPO, SCAIL2_REVISION},
-    svd::{resolved_svd_f32, resolved_svd_i32, svd_raw_settings, svd_steps, SVD_REPO},
     vace::{
         build_extend_bridge_vace_conditioning, build_vace_conditioning, extend_anchor_frames,
         load_clip_anchor_frames, load_source_video_frames, replacement_mode_from,
@@ -32,7 +31,7 @@ use super::{
 
 // ---------------------------------------------------------------------------
 // Candle (Windows/CUDA) video lane. LTX/Eros and Wan5 serve their native conditioned modes and
-// adapters; Wan14 keeps its existing T2V/I2V surfaces; SVD and Mochi remain adapter-free. This is the
+// adapters; Wan14 keeps its existing T2V/I2V surfaces; Mochi remains adapter-free. This is the
 // video sibling of the candle image lane (image_jobs.rs `generate_candle_stream`): it builds a
 // `VideoGenInput` and drives the SAME neutral streaming harness (`generate_video` →
 // `run_loaded_video_generation` → the registry-resolved candle generator), reusing the shared
@@ -47,8 +46,6 @@ pub(super) const CANDLE_WAN_ADAPTER: &str = "candle_wan";
 pub(super) const CANDLE_WAN_VACE_FUN_ADAPTER: &str = "candle_wan_vace_fun";
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 const CANDLE_LTX_ADAPTER: &str = "candle_ltx";
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-const CANDLE_SVD_ADAPTER: &str = "candle_svd";
 /// Adapter id recorded on a candle Mochi 1 asset (epic 1788 / sc-11992). Distinct from the MLX
 /// [`MOCHI_ADAPTER`] so the sidecar records which backend rendered the clip, matching the
 /// `candle_wan`/`mlx_wan` and `candle_ltx`/`mlx_ltx` pairs.
@@ -82,8 +79,8 @@ const CANDLE_WAN_VACE_REPO: &str = "Wan-AI/Wan2.1-VACE-14B-diffusers";
 /// SceneWorks video model id → candle registry engine id, or `None` for an id the candle video lane
 /// does not serve. Note ltx maps to `ltx_2_3_distilled` (the candle provider's id), not the MLX
 /// `ltx_2_3`. Covers the base txt2video ids (5B + ltx) plus the Wan2.2 **14B** dual-expert MoE pair
-/// (sc-5174 / sc-5175): `wan_2_2_t2v_14b` (text→video) and `wan_2_2_i2v_14b` (image→video), plus `svd`
-/// (image→video, sc-5493 / epic 5481). `ltx_2_3_eros` is deliberately absent (sc-18902): exact-head
+/// (sc-5174 / sc-5175): `wan_2_2_t2v_14b` (text→video) and `wan_2_2_i2v_14b` (image→video).
+/// `ltx_2_3_eros` is deliberately absent (sc-18902): exact-head
 /// Candle/CUDA acceptance run 31766800005 produced unresolved noise with no prompt subject. Its
 /// required two-pass cond_safe distill LoRA does not fit Candle's single-pass adapter surface, so the
 /// worker must not silently run the undistilled dense checkpoint through this distilled engine.
@@ -95,8 +92,6 @@ pub(super) fn candle_video_engine_id(model: &str) -> Option<&'static str> {
         "wan_2_2_i2v_14b" => Some("wan2_2_i2v_14b"),
         "ltx_2_3" => Some("ltx_2_3_distilled"),
         "ltx_2_5" => Some("ltx_2_5_distilled"),
-        // SVD-XT image→video (sc-5493 / epic 5481): the candle-gen-svd provider's `svd_xt` engine.
-        "svd" => Some("svd_xt"),
         // Mochi 1 (epic 1788 / sc-11992). The sceneworks id IS the engine id: `candle-gen-mochi`
         // registers the SAME `MODEL_ID = "mochi_1"` as `mlx-gen-mochi` (no `_distilled`-style split),
         // and its descriptor is `mac_only: false` — the off-Mac lane is real and CUDA-validated on
@@ -125,7 +120,6 @@ pub(super) fn is_candle_video_engine(model: &str) -> bool {
 pub(super) fn candle_video_adapter_label(engine_id: &str) -> &'static str {
     match engine_id {
         "ltx_2_3_distilled" | "ltx_2_5_distilled" => CANDLE_LTX_ADAPTER,
-        "svd_xt" => CANDLE_SVD_ADAPTER,
         "mochi_1" => CANDLE_MOCHI_ADAPTER,
         _ => CANDLE_WAN_ADAPTER,
     }
@@ -140,7 +134,6 @@ pub(super) fn candle_video_default_repo(engine_id: &str) -> &'static str {
     match engine_id {
         "ltx_2_3_distilled" => LTX_BUNDLE_REPO,
         "ltx_2_5_distilled" => LTX25_BUNDLE_REPO,
-        "svd_xt" => SVD_REPO,
         "wan2_2_t2v_14b" => CANDLE_WAN_T2V_14B_REPO,
         "wan2_2_i2v_14b" => CANDLE_WAN_I2V_14B_REPO,
         // Mochi 1 (epic 1788 / sc-11992): ONE repo serves BOTH backends — candle ingests the same
@@ -565,7 +558,7 @@ pub(super) fn candle_video_raw_settings(request: &VideoRequest, repo: &str) -> V
 }
 
 /// Per-request conditioning for a Candle video generation. LTX/Eros and Wan TI2V-5B share the native
-/// Reference/Keyframe helpers with MLX; Wan 14B I2V and SVD-XT each require one Reference. Clip and
+/// Reference/Keyframe helpers with MLX; Wan 14B I2V requires one Reference. Clip and
 /// masked replacement conditioning is asynchronous and is resolved in [`generate_candle_video_using`]
 /// before this helper is reached. The provider seam repeats the router's shape checks so a mis-routed
 /// request fails clearly instead of silently dropping its source.
@@ -582,9 +575,9 @@ pub(super) fn resolve_candle_video_conditioning(
     if engine_id == "wan2_2_ti2v_5b" {
         return resolve_wan_conditioning(settings, request, project_path, engine_id);
     }
-    // The Wan2.2 14B I2V engine (sc-5175) and SVD-XT (sc-5493) condition on a single source image;
-    // the remaining engines are unconditioned in this synchronous branch.
-    if engine_id != "wan2_2_i2v_14b" && engine_id != "svd_xt" {
+    // The Wan2.2 14B I2V engine (sc-5175) conditions on a single source image; the remaining
+    // engines are unconditioned in this synchronous branch.
+    if engine_id != "wan2_2_i2v_14b" {
         return Ok(Vec::new());
     }
     let asset_id = request
@@ -616,109 +609,6 @@ pub(super) fn resolve_candle_video_conditioning(
         image,
         strength: None,
     }])
-}
-
-/// The SVD pre-flight's gated result (sc-14492). The frame count used by the engine is obtainable only
-/// by passing the CUDA VRAM check, so the generation arm cannot accidentally bypass admission while
-/// still compiling.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SvdVramPreflight {
-    pub(super) frames: u32,
-    pub(super) decode_chunk_size: u32,
-    pub(super) steps: u32,
-}
-
-/// Refuse an SVD burst that exceeds the profile validated on this physical VRAM class before resolving
-/// the checkpoint or loading any component. `budget` is resolved by the caller so the decision stays
-/// deterministic under the `SCENEWORKS_CUDA_VRAM_CAP_GB` hardware-emulation lane.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) fn svd_vram_preflight(
-    request: &VideoRequest,
-    gpu_id: &str,
-    budget: Option<crate::vram_gate::VramBudget>,
-    exact_replay_pinned: bool,
-) -> WorkerResult<SvdVramPreflight> {
-    let frames = resolved_svd_i32(request, "numFrames", "numFrames", 25, 1, 25) as u32;
-    let decode_chunk_size =
-        resolved_svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
-    let steps = svd_steps(request);
-    let minimum = crate::admission::video::compute_video_minimum_for_request(
-        "svd",
-        "candle",
-        "fp16",
-        request.width,
-        request.height,
-        frames,
-        "image_to_video",
-        None,
-        None,
-        0,
-        exact_replay_pinned,
-    );
-    match crate::vram_gate::svd_fit_error_with_minimum(
-        frames,
-        decode_chunk_size,
-        steps,
-        request.width,
-        request.height,
-        gpu_id,
-        budget,
-        minimum.as_ref(),
-    ) {
-        Some(error) => Err(error),
-        None => Ok(SvdVramPreflight {
-            frames,
-            decode_chunk_size,
-            steps,
-        }),
-    }
-}
-
-/// Build the exact SVD input consumed by the production arm after admission. Keeping this in one
-/// helper makes the measured fit gate inseparable from the sequential residency policy it was
-/// measured under; the SVD arm returns before the generic Wan/LTX input builder below.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) fn candle_svd_input(
-    engine_id: &'static str,
-    model_dir: PathBuf,
-    conditioning: Vec<Conditioning>,
-    request: &VideoRequest,
-    preflight: SvdVramPreflight,
-) -> VideoGenInput {
-    VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id,
-        model_dir,
-        conditioning,
-        width: request.width,
-        height: request.height,
-        frames: preflight.frames,
-        fps: request.fps,
-        steps: Some(preflight.steps),
-        seed: resolve_video_seed(request) as u64,
-        motion_bucket_id: Some(resolved_svd_i32(
-            request,
-            "motionBucketId",
-            "motionBucketId",
-            127,
-            1,
-            255,
-        ) as f32),
-        noise_aug_strength: Some(resolved_svd_f32(
-            request,
-            "noiseAugStrength",
-            "noiseAugStrength",
-            0.02,
-        )),
-        decode_chunk_size: Some(preflight.decode_chunk_size),
-        conditioning_fps: Some(
-            resolved_svd_i32(request, "conditioningFps", "condFps", 7, 1, 30) as u32,
-        ),
-        offload_policy: candle_video_offload_policy(engine_id),
-        ..VideoGenInput::default()
-    }
 }
 
 /// The candle Mochi pre-flight's gated result (sc-12306): the tier's baked-in quant marker, obtainable
@@ -825,16 +715,11 @@ pub(super) fn mochi_vram_preflight_with_replay_pin(
 /// `candle.vramGbByTier` peak (see the `wan_2_2` candle block) instead of the ~46 GiB RESIDENT peak
 /// sc-12631 (PR #1598) shipped — so a ~24 GB card can run the 5B where the resident gate needed ~48.
 ///
-/// SVD-XT joins that same contract in sc-14625: the provider stages image encoder + source VAE
-/// encode → UNet → VAE decode, so selecting `Sequential` here is what activates its proven
-/// one-phase-at-a-time residency and memory-aware decode. LTX still has no offload lifecycle and
-/// remains resident.
+/// LTX has no offload lifecycle and remains resident.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn candle_video_offload_policy(engine_id: &str) -> OffloadPolicy {
     match engine_id {
-        "svd_xt" | "wan2_2_ti2v_5b" | "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
-            OffloadPolicy::Sequential
-        }
+        "wan2_2_ti2v_5b" | "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => OffloadPolicy::Sequential,
         _ => OffloadPolicy::Resident,
     }
 }
@@ -853,10 +738,9 @@ pub(super) fn candle_video_offload_policy(engine_id: &str) -> OffloadPolicy {
 /// tiers under-count by ~9-11 GiB (which is why a card that cannot fit the job is admitted and then
 /// OOMs — sc-12402's story) and the dense tier over-counts by ~44 GiB.
 ///
-/// `ltx`/`svd` carry no `candle` block and read `0` weights, so both paths return `None` in this
-/// Wan-specific helper — their on-disk bytes are not their loaded set either, so any byte-derived floor
-/// would wall-reject working cards (recorded on `vram_gate::wan_weight_components`; sc-12397). SVD is
-/// independently protected by [`svd_vram_preflight`]'s frame-aware hardware-class gate (sc-14492).
+/// `ltx` carries no `candle` block and reads `0` weights, so both paths return `None` in this
+/// Wan-specific helper — its on-disk bytes are not its loaded set either, so any byte-derived floor
+/// would wall-reject working cards (recorded on `vram_gate::wan_weight_components`; sc-12397).
 ///
 /// **Takes and returns `model_dir` rather than borrowing it**, so the gate cannot be deleted without
 /// breaking the build — the same "unskippable by construction" property [`MochiVramPreflight`] gets from
@@ -1204,7 +1088,7 @@ pub(super) fn scail2_cold_load_plan(
 /// driver. Returns the decoded clip + the candle adapter label.
 ///
 /// Admission is family-specific and happens before load: Mochi's frame-dependent decode gate
-/// (sc-12306), SVD's 32 GB / long-burst gate (sc-14492), and the Wan gate — the tier's MEASURED
+/// (sc-12306) and the Wan gate — the tier's MEASURED
 /// `candle.vramGbByTier` peak where the manifest carries one (sc-12402), else sc-12344's on-disk
 /// weights floor. LTX uses its provider-owned exact component footprint rather than a recursive
 /// directory sum, including the external Gemma encoder and conditioned VAE encoder.
@@ -1265,33 +1149,18 @@ pub(super) async fn generate_candle_video_using(
         &prepared,
     )
     .await?;
-    if prepared.engine_id == "svd_xt" {
-        execute_candle_svd_route(
-            api,
-            settings,
-            job,
-            request,
-            backend,
-            prepared,
-            conditioning,
-            replacement_status,
-            load_generator,
-        )
-        .await
-    } else {
-        execute_candle_registry_video_route(
-            api,
-            settings,
-            job,
-            request,
-            backend,
-            prepared,
-            conditioning,
-            replacement_status,
-            load_generator,
-        )
-        .await
-    }
+    execute_candle_registry_video_route(
+        api,
+        settings,
+        job,
+        request,
+        backend,
+        prepared,
+        conditioning,
+        replacement_status,
+        load_generator,
+    )
+    .await
 }
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) struct PreparedCandleVideoRoute {
@@ -1300,7 +1169,6 @@ pub(super) struct PreparedCandleVideoRoute {
     repo: String,
     is_mochi: bool,
     is_ltx: bool,
-    svd_preflight: Option<SvdVramPreflight>,
     pub(super) model_dir: PathBuf,
     wan_quant: Option<Quant>,
     ltx25_options: Option<super::ltx::Ltx25GenerationOptions>,
@@ -1362,22 +1230,6 @@ pub(super) async fn prepare_candle_video_route(
     if engine_id == "ltx_2_3_distilled" {
         ensure_candle_ltx_q8_present(api, settings, job, request).await?;
     }
-    // sc-14492: gate SVD before even resolving its already-installed snapshot. A full/default
-    // 25-frame burst OOMed twice on real 32 GB hardware, while the reduced 8-frame / chunk-1 / 12-step
-    // recipe completed. The returned recipe fields are the only ones the SVD generation arm can
-    // consume, making this check load-bearing.
-    let svd_preflight = if engine_id == "svd_xt" {
-        let exact_replay_pinned =
-            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
-        Some(svd_vram_preflight(
-            request,
-            &settings.gpu_id,
-            candle_video_vram_budget(settings).await,
-            exact_replay_pinned,
-        )?)
-    } else {
-        None
-    };
     // SW-7285: a packed LTX tier the catalog platform-splits onto a Candle twin loads from the twin
     // snapshot this OS installs, at the twin row's pinned revision.
     let ltx_twin = candle_ltx_twin_source(request, engine_id);
@@ -1416,7 +1268,7 @@ pub(super) async fn prepare_candle_video_route(
     // lanes use (sc-11992), so the candle stride can never drift from the MLX one. Computed HERE, above
     // the tier binding, because Mochi's fit gate (sc-12306) needs the coerced count: the decode peak is
     // linear in frames, so gating on the raw request would size the check against a length that never
-    // renders. (The SVD arm below returns before this is read; it derives its own model-fixed burst.)
+    // renders.
     let frames = ltx25_options.map_or_else(
         || video_frame_count(&request.model, request.raw_frame_count()),
         |options| options.planning_frames,
@@ -1474,8 +1326,7 @@ pub(super) async fn prepare_candle_video_route(
         // the sc-12090 lesson; `candle_wan_tier_key` derives the manifest key from the resolver's own
         // marker for exactly that reason) and BEFORE `ensure_wan_lightning_present` below, so a
         // card that cannot fit the job is refused without first paying for the Lightning fetch. A no-op
-        // for `ltx`/`svd`, which are exempt from THIS Wan gate — SVD already passed its bespoke
-        // frame-aware hardware-class preflight above; see `vram_gate::wan_weight_components`.
+        // for `ltx`, which is exempt from THIS Wan gate; see `vram_gate::wan_weight_components`.
         let tier_key = candle_wan_tier_key(quant);
         let wan_minimum = crate::admission::video::compute_video_minimum_for_request(
             &request.model,
@@ -1519,7 +1370,6 @@ pub(super) async fn prepare_candle_video_route(
         repo,
         is_mochi,
         is_ltx,
-        svd_preflight,
         model_dir,
         wan_quant,
         ltx25_options,
@@ -1540,7 +1390,7 @@ async fn resolve_candle_video_route_conditioning(
     let engine_id = prepared.engine_id;
     let is_ltx = prepared.is_ltx;
     // Resolve the exact native conditioning lane: LTX replace/clip modes are asynchronous; I2V/FLF
-    // and the older Wan14/SVD reference lanes use the synchronous helper.
+    // and the older Wan14 reference lane use the synchronous helper.
     Ok(if is_ltx && request.mode == "replace_person" {
         let (conditioning, status) = resolve_ltx_replace_conditioning(
             api,
@@ -1562,65 +1412,6 @@ async fn resolve_candle_video_route_conditioning(
             resolve_candle_video_conditioning(settings, request, project_path, engine_id)?,
             None,
         )
-    })
-}
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-// Preserve the existing borrowed job context and one-shot loader ownership.
-#[allow(clippy::too_many_arguments)]
-async fn execute_candle_svd_route(
-    api: &ApiClient,
-    settings: &Settings,
-    job: &JobSnapshot,
-    request: &VideoRequest,
-    backend: &str,
-    prepared: PreparedCandleVideoRoute,
-    conditioning: Vec<Conditioning>,
-    replacement_status: Option<Value>,
-    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
-        + Send
-        + 'static,
-) -> WorkerResult<VideoRouteOutcome> {
-    let PreparedCandleVideoRoute {
-        engine_id,
-        model_dir,
-        svd_preflight,
-        repo,
-        adapter,
-        ..
-    } = prepared;
-    // SVD-XT (sc-5493): image→video only — no prompt / negative / guidance (the engine uses its
-    // frame-wise CFG ramp), a model-fixed burst (≤25 frames), the user `fps` as the playback cadence,
-    // and the motion micro-conditioning knobs (motion_bucket_id / noise_aug_strength / decode_chunk /
-    // conditioning_fps). Mirrors the MLX `generate_svd`; the conditioning is the source `Reference`
-    // resolved above.
-
-    let input = candle_svd_input(
-        engine_id,
-        model_dir,
-        conditioning,
-        request,
-        svd_preflight.expect("svd_xt must pass its VRAM preflight before model resolution"),
-    );
-    let mut raw_settings = svd_raw_settings(request);
-    if let Value::Object(map) = &mut raw_settings {
-        map.insert("repo".to_owned(), Value::String(repo.clone()));
-    }
-    let decoded = generate_video_using(
-        api,
-        settings,
-        job,
-        backend,
-        (request.options(), &request.portable_aux),
-        input,
-        load_generator,
-    )
-    .await?;
-    Ok(VideoRouteOutcome {
-        decoded,
-        adapter,
-        raw_settings,
-        replacement_status,
     })
 }
 
@@ -1661,7 +1452,7 @@ async fn execute_candle_registry_video_route(
     // toggle is on, then resolve the adapter specs (Lightning + user LoRAs, per-expert on the MoE). The
     // candle Wan engine applies these additively on a packed q4/q8 tier (candle-gen sc-10094/10095) or
     // folds them on a dense tier. Candle LTX consumes the same user adapter specs as MLX through its
-    // additive attention-projection path; SVD and Mochi keep an empty adapter stack.
+    // additive attention-projection path; Mochi keeps an empty adapter stack.
     let adapters = if is_wan {
         ensure_wan_lightning_present(api, settings, job, request, engine_id).await?;
         resolve_wan_adapters(settings, request, engine_id)?
@@ -1787,8 +1578,8 @@ async fn execute_candle_registry_video_route(
         text_encoder_dir: ltx_gemma_dir,
         // The candle A14B renders with sequential component offload + MoE expert-swap (sc-12631): the
         // residency the measured `candle.vramGbByTier` peak was taken under, so the gate's admission
-        // number is only truthful when the load actually takes it. The 5B and SVD-XT also take their
-        // own sequential lifecycles; only LTX remains resident.
+        // number is only truthful when the load actually takes it. The 5B also takes its own
+        // sequential lifecycle; only LTX remains resident.
         offload_policy: candle_video_offload_policy(engine_id),
         ..VideoGenInput::default()
     };

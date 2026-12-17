@@ -14,10 +14,6 @@ export const CAPABILITY_LABELS = {
   interleave: "Interleaved",
   image_to_video: "Image to Video",
   text_to_video: "Text to Video",
-  // sc-8445: Krea Realtime advertises text/image/video-to-video, and without this row its third
-  // chip fell to the humanized fallback ("video to video") — visibly out of style beside the two
-  // title-cased siblings on the same card.
-  video_to_video: "Video to Video",
   image_to_svg: "Image to SVG",
   text_to_svg: "Text to SVG",
   first_last_frame: "First / Last Frame",
@@ -27,8 +23,15 @@ export const CAPABILITY_LABELS = {
 };
 
 // Modes the app has retired. A stale imported/catalog record may still carry the token; turning it
-// back into a visible affordance would advertise something no studio can run.
-export const RETIRED_MODEL_CAPABILITIES = new Set(["style_variations"]);
+// back into a visible affordance would advertise something no studio can run. The four video-edit
+// modes retired with Bernini and Krea Realtime (SW-7541) have no remaining serving model.
+export const RETIRED_MODEL_CAPABILITIES = new Set([
+  "style_variations",
+  "video_to_video",
+  "reference_video_to_video",
+  "multi_video_to_video",
+  "ads2v",
+]);
 
 export function capabilityLabel(capability) {
   return CAPABILITY_LABELS[capability] ?? String(capability).replaceAll("_", " ");

@@ -121,50 +121,6 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sc-18791/ltx25-mlx-evidence.seed.json"),
     ),
     (
-        "docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-bf16-mlx-exceeded-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-bf16-candle-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-bf16-candle-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-q4-candle-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-q4-candle-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-q4-mlx-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-q4-mlx-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-q8-candle-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-q8-candle-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-image-q8-mlx-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-image-q8-mlx-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-q4-candle-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-q4-candle-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-q4-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-q4-mlx-exceeded-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-q8-candle-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-q8-candle-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/bernini-q8-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/bernini-q8-mlx-exceeded-evidence.json"),
-    ),
-    (
         "docs/calibration/sc-22738/chroma1-base-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sc-22738/chroma1-base-bf16-candle-evidence.json"),
     ),
@@ -487,18 +443,6 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sc-22738/krea-2-turbo-q8-mlx-evidence.json",
         include_str!("../../../docs/calibration/sc-22738/krea-2-turbo-q8-mlx-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json"),
-    ),
-    (
-        "docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json",
-        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/ltx-2-3-bf16-mlx-evidence.json",
@@ -2157,10 +2101,6 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/krea-2-turbo-q8-mlx-optimized-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-mlx-optimized-evidence.json"),
-    ),
-    (
-        "docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json",
-        include_str!("../../../docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/ltx-2-3-bf16-mlx-evidence.json",

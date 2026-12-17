@@ -59,10 +59,18 @@ const shipped = (id) => {
 
 const MINIMAX = shipped("minimax_h3");
 const MINIMAX_REF = shipped("minimax_h3_ref");
-// Bernini is the OTHER model serving `reference_to_video`, and it is the control leg for every
-// per-model gate below: its engine encodes reference IMAGES only, so a change that loosened the
-// reference rules globally rather than per-model would show up here.
-const BERNINI = shipped("bernini");
+// Wan 2.2 is the control leg for every per-model gate below: it declares no Steps floor, no
+// attribution, and a default duration that is not its first menu entry, so a change that loosened
+// a rule globally rather than per-model would show up here.
+const WAN = shipped("wan_2_2");
+// A model whose `reference_to_video` engine encodes reference IMAGES only (Bernini was the shipped
+// one until it was retired, SW-7541): it declares no reference-clip or audio cap.
+const REFERENCE_IMAGES_ONLY = {
+  ...WAN,
+  id: "reference_images_only",
+  name: "Reference images only",
+  capabilities: [...WAN.capabilities, "reference_to_video"],
+};
 
 const asset = (id, type, name) => ({
   id,
@@ -199,14 +207,14 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
   });
 
   it("preselects the declared default duration, not the first menu entry", async () => {
-    // Asserted on BERNINI, because MiniMax-H3's `defaults.duration` and `limits.durations[0]` are
+    // Asserted on Wan 2.2, because MiniMax-H3's `defaults.duration` and `limits.durations[0]` are
     // the same 5.1667 — on H3 alone the two claims are indistinguishable, and substituting
-    // `durations[0]` for `defaults.duration` in the studio leaves every H3 test green. Bernini is
-    // the model where they differ, so it is the only place this assertion means anything.
-    expect(BERNINI.defaults.duration).not.toBe(BERNINI.limits.durations[0]);
-    await render(baseContext({ videoModels: [BERNINI] }));
-    expect(Number(selectLabelled("Duration").value)).toBe(BERNINI.defaults.duration);
-    expect(Number(selectLabelled("Duration").value)).not.toBe(BERNINI.limits.durations[0]);
+    // `durations[0]` for `defaults.duration` in the studio leaves every H3 test green. Wan is a
+    // model where they differ, so it is where this assertion means anything.
+    expect(WAN.defaults.duration).not.toBe(WAN.limits.durations[0]);
+    await render(baseContext({ videoModels: [WAN] }));
+    expect(Number(selectLabelled("Duration").value)).toBe(WAN.defaults.duration);
+    expect(Number(selectLabelled("Duration").value)).not.toBe(WAN.limits.durations[0]);
 
     // The H3 leg still runs: the default has to be ON the twenty-two-rung lattice, which is a claim
     // about the menu rather than about which entry is preselected.
@@ -241,7 +249,7 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
   });
 
   it("takes the Steps floor from the model rather than a hardcoded 1", async () => {
-    const context = baseContext({ videoModels: [MINIMAX, BERNINI] });
+    const context = baseContext({ videoModels: [MINIMAX, WAN] });
     await render(context);
     await openSettingsTab("Sampling");
     expect(labelStartingWith("Steps").querySelector("input").getAttribute("min")).toBe(
@@ -251,9 +259,9 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     // The other leg: a model that declares no floor keeps the historical 1, so this is a per-model
     // fact and not a new blanket.
     await openSettingsTab("Model");
-    await act(async () => setSelect(selectLabelled("Model"), "bernini"));
+    await act(async () => setSelect(selectLabelled("Model"), "wan_2_2"));
     await openSettingsTab("Sampling");
-    expect(BERNINI.limits.hardMinSteps).toBeUndefined();
+    expect(WAN.limits.hardMinSteps).toBeUndefined();
     expect(labelStartingWith("Steps").querySelector("input").getAttribute("min")).toBe("1");
   });
 
@@ -265,8 +273,8 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     const payload=context.createVideoJob.mock.calls[0][0];expect(payload.mode).toBe("image_to_video");expect(payload.model).toBe("minimax_h3");expect(payload.sourceAssetId).toBeNull();expect(payload.lastFrameAssetId).toBe("last");
   });
   it("does not admit last-only Image-to-Video for other families", async () => {
-    window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({mode:"image_to_video",model:"bernini",prompt:"A cyclist rides",lastFrameAssetId:"last",sourceAssetId:""}));
-    await render(baseContext({videoModels:[BERNINI],assets:[asset("last","image","last")]}));expect(fieldLabelled("Last frame")).toBeFalsy();
+    window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({mode:"image_to_video",model:"wan_2_2",prompt:"A cyclist rides",lastFrameAssetId:"last",sourceAssetId:""}));
+    await render(baseContext({videoModels:[WAN],assets:[asset("last","image","last")]}));expect(fieldLabelled("Last frame")).toBeFalsy();
     expect([...container.querySelectorAll("button")].find(b=>b.textContent.includes("Render clip")).disabled).toBe(true);
   });
 
@@ -679,11 +687,11 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
       .toEqual([]);
   });
 
-  it("gives Bernini's reference→video images only, not clips or audio", async () => {
-    // The per-model half of the gate. Bernini declares no reference-clip or audio cap, so the
+  it("gives an images-only reference→video model images only, not clips or audio", async () => {
+    // The per-model half of the gate. The model declares no reference-clip or audio cap, so the
     // blanket clip default (8) must NOT be read as "this model takes reference clips" — its engine
     // encodes images and would ignore them, which is invisible in the output.
-    await render(baseContext({ videoModels: [BERNINI] }));
+    await render(baseContext({ videoModels: [REFERENCE_IMAGES_ONLY] }));
     await click(modeTab("Reference → Video"));
     expect(fieldLabelled("Reference images")).toBeTruthy();
     expect(fieldLabelled("Reference clips")).toBeFalsy();
@@ -923,15 +931,15 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
   it("carries the licence-required attribution on the studio", async () => {
     // MiniMax H3 Community License §IV.2. Read from the manifest — never a second hard-coded copy
     // of a string the licence specifies.
-    await render(baseContext({ videoModels: [MINIMAX, BERNINI] }));
+    await render(baseContext({ videoModels: [MINIMAX, WAN] }));
     const line = container.querySelector(".studio-model-attribution");
     expect(line).toBeTruthy();
     expect(line.textContent).toBe(MINIMAX.ui.attribution);
     expect(line.textContent).toContain("MiniMax H3");
 
     // Per-model, never a global banner: a model that declares none renders no line.
-    await act(async () => setSelect(selectLabelled("Model"), "bernini"));
-    expect(BERNINI.ui.attribution).toBeUndefined();
+    await act(async () => setSelect(selectLabelled("Model"), "wan_2_2"));
+    expect(WAN.ui?.attribution).toBeUndefined();
     expect(container.querySelector(".studio-model-attribution")).toBeNull();
   });
 });

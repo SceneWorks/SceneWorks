@@ -163,5 +163,6 @@ fn public_video_operations_are_backed_by_compiled_native_modes() {
             );
         }
     }
-    assert!(video_models > 10);
+    // Ten shipped video models after SW-7541 retired Bernini, Krea Realtime and SVD.
+    assert!(video_models >= 10);
 }
