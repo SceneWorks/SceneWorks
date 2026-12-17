@@ -233,6 +233,11 @@ pub fn resolve_adapter_for_model(
             path.is_file().then(|| path.to_path_buf())
         };
     }
+    resolve_exact_adapter_file(path, declared)
+}
+
+/// Resolve an exact adapter without falling back from a declared file to a sibling checkpoint.
+pub fn resolve_exact_adapter_file(path: &Path, declared: Option<&str>) -> Option<PathBuf> {
     if let Some(name) = declared {
         if name.is_empty()
             || name == "."
@@ -245,7 +250,7 @@ pub fn resolve_adapter_for_model(
         }
     }
     if path.is_dir() && declared.is_some_and(|name| !path.join(name).is_file()) {
-        return None; // Exact FLUX3 declarations never fall back to another training checkpoint.
+        return None;
     }
     let candidate = if path.is_dir() {
         resolve_adapter_in_dir(path, declared)?

@@ -1594,6 +1594,7 @@ pub(crate) async fn validate_job_lora_compatibility_with(
     // sc-4202 (F-API-3): validate_lora_specs_for_model reads safetensors headers off
     // disk (validate_lora_safetensors_header) inline. Run it on the blocking pool so a
     // slow/network volume can't stall a tokio worker thread on the job-creation path.
+    let data_dir = state.settings.data_dir.clone();
     let normalized = tokio::task::spawn_blocking(move || {
         let mut normalized = validate_lora_specs_for_model_in_mode(
             models.as_slice(),
@@ -1604,6 +1605,11 @@ pub(crate) async fn validate_job_lora_compatibility_with(
             "LoRA",
             mode.as_deref(),
         )?;
+        let first_catalog_adapter = if allow_inline_loras {
+            normalized.len()
+        } else {
+            0
+        };
         prompt_directives::append_resolved(
             models.as_slice(),
             catalog_loras.as_slice(),
@@ -1612,6 +1618,15 @@ pub(crate) async fn validate_job_lora_compatibility_with(
             &directives,
             &mut normalized,
         );
+        if model_id == "ltx_2_3" {
+            attest_ltx23_adapters(
+                &mut normalized[first_catalog_adapter..],
+                catalog_loras.as_slice(),
+                &sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+                    &data_dir,
+                ),
+            )?;
+        }
         Ok::<_, ApiError>(normalized)
     })
     .await
@@ -1720,8 +1735,13 @@ pub(crate) fn validate_lora_specs_for_model_in_mode(
         } else {
             lora
         };
-        let inspected =
-            validate_lora_safetensors_header_for_model(lora_id, inspected_lora, model_id)?;
+        let inspected = if model_id == "ltx_2_3" && catalog_backed && is_ic_lora_catalog_role(lora)
+        {
+            let file = exact_ltx23_adapter_file(lora_id, lora)?;
+            Some((read_safetensors_header_for_api(lora_id, &file)?, file))
+        } else {
+            validate_lora_safetensors_header_for_model(lora_id, inspected_lora, model_id)?
+        };
         let header = inspected.as_ref().map(|(header, _)| header.clone());
         if model_id == sceneworks_core::training::ideogram::BASE_ID {
             let (header, file) = inspected.as_ref().ok_or_else(|| {
@@ -1986,6 +2006,83 @@ pub(crate) fn validate_lora_specs_for_model_in_mode(
     Ok(normalized_loras)
 }
 
+fn is_ic_lora_catalog_role(entry: &Value) -> bool {
+    entry.get("icLora").and_then(Value::as_bool) == Some(true)
+        || entry
+            .get("conditioningRole")
+            .and_then(Value::as_str)
+            .is_some_and(|role| role.replace('-', "_").eq_ignore_ascii_case("ic_lora"))
+}
+
+fn exact_ltx23_adapter_file(lora_id: &str, catalog: &Value) -> Result<PathBuf, ApiError> {
+    use sceneworks_core::lora_family::{
+        adapter_record_path, declared_adapter_file, is_safetensors_file, resolve_exact_adapter_file,
+    };
+
+    let missing = || {
+        ApiError::bad_request(format!(
+        "LTX-2.3 IC-LoRA {lora_id} requires its exact installed safetensors file. Reinstall it from the catalog."
+    ))
+    };
+    let path = adapter_record_path(catalog).ok_or_else(&missing)?;
+    let declared = declared_adapter_file(catalog)
+        .or_else(|| catalog.pointer("/source/file").and_then(Value::as_str))
+        .and_then(|name| FsPath::new(name).file_name())
+        .and_then(|name| name.to_str());
+    if path.is_dir() {
+        if declared.is_none() {
+            return Err(missing());
+        }
+    } else if !is_safetensors_file(&path)
+        || declared
+            .is_some_and(|name| path.file_name().and_then(|name| name.to_str()) != Some(name))
+    {
+        return Err(missing());
+    }
+    resolve_exact_adapter_file(&path, declared).ok_or_else(missing)
+}
+
+fn attest_ltx23_adapters(
+    selected: &mut [Value],
+    catalog: &[Value],
+    cache: &sceneworks_core::verified_source_cache::VerifiedSourceCache,
+) -> Result<(), ApiError> {
+    for selected in selected {
+        let Some(id) = job_lora_id(selected) else {
+            continue;
+        };
+        let Some(entry) = catalog.iter().find(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(id) && is_ic_lora_catalog_role(entry)
+        }) else {
+            continue;
+        };
+        let file = exact_ltx23_adapter_file(id, entry)?;
+        let unverifiable = || {
+            ApiError::bad_request(format!(
+            "The installed LTX-2.3 IC-LoRA {id} could not be verified. Reinstall it from the catalog."
+        ))
+        };
+        let canonical = file.canonicalize().map_err(|_| unverifiable())?;
+        let (digest, _) = cache
+            .sha256(&canonical, &|| Ok(()))
+            .map_err(|_| unverifiable())?;
+        let hash = digest.strip_prefix("sha256:").ok_or_else(unverifiable)?;
+        let recorded = entry
+            .get("sha256")
+            .or_else(|| entry.pointer("/source/sha256"))
+            .and_then(Value::as_str)
+            .map(|value| value.strip_prefix("sha256:").unwrap_or(value));
+        if recorded.is_some_and(|recorded| !hash.eq_ignore_ascii_case(recorded)) {
+            return Err(ApiError::bad_request(format!(
+                "The installed LTX-2.3 IC-LoRA {id} changed. Reinstall its catalog file."
+            )));
+        }
+        selected["installedPath"] = json!(file);
+        selected["ltx23IcLoraAttested"] = json!(hash);
+    }
+    Ok(())
+}
+
 pub(crate) fn hydrate_lora_spec<'a>(
     catalog_loras: &'a [Value],
     attached_lora: &'a Value,
@@ -2016,18 +2113,13 @@ pub(crate) fn hydrate_lora_spec<'a>(
         .as_object_mut()
         .expect("job LoRA is an object");
     normalized.remove("ltx23IcLoraAttested");
-    if let Some(entry) = catalog_lora.filter(|entry| {
-        entry.get("icLora").and_then(Value::as_bool) == Some(true)
-            || entry
-                .get("conditioningRole")
-                .and_then(Value::as_str)
-                .is_some_and(|role| role.replace('-', "_").eq_ignore_ascii_case("ic_lora"))
-    }) {
+    if let Some(entry) = catalog_lora.filter(|entry| is_ic_lora_catalog_role(entry)) {
         // The job can choose this installed role and its strength. It cannot attach the
         // role to a different file by overriding a locator on the selected catalog entry.
         for key in [
             "installedPath",
             "sourcePath",
+            "path",
             "files",
             "source",
             "conditioningRole",
@@ -2039,7 +2131,6 @@ pub(crate) fn hydrate_lora_spec<'a>(
                 normalized.remove(key);
             }
         }
-        normalized.insert("ltx23IcLoraAttested".to_owned(), Value::Bool(true));
     }
     Ok(Some((
         lora_id,
@@ -2629,7 +2720,7 @@ mod huggingface_receipt_tests {
         let (_, _, selected, _) = hydrate_lora_spec(&catalog, &claimed, false, "LoRA")
             .unwrap()
             .unwrap();
-        assert_eq!(selected["ltx23IcLoraAttested"], true);
+        assert!(selected.get("ltx23IcLoraAttested").is_none());
         assert_eq!(selected["installedPath"], catalog[0]["installedPath"]);
         assert_eq!(selected["files"], catalog[0]["files"]);
         assert_eq!(selected["source"], catalog[0]["source"]);
