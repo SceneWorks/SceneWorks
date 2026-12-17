@@ -9,7 +9,7 @@
 //   node scripts/lib/cargo-target-dir.mjs --github-env NAME       appends NAME=<folder> to
 //                                                                 $GITHUB_ENV (any step shell)
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,7 +42,9 @@ export function cargoBinary(name, { profile = "release", root = repoRoot, platfo
   return path.join(cargoTargetDir(root, options), profile, platform === "win32" ? `${name}.exe` : name);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths so a call through a symlinked checkout still runs as a CLI.
+const invokedAs = (() => { try { return realpathSync(process.argv[1] ?? ""); } catch { return null; } })();
+if (invokedAs && invokedAs === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const value = (flag) => {
     const i = args.indexOf(flag);

@@ -121,7 +121,8 @@ test("both Linux packaging lanes inspect finished AppImages before upload", () =
     assert.ok(guard < body.indexOf(upload), name);
     const step = body.slice(guard, body.indexOf("\n      - name:", guard));
     assert.match(step, /"\$SCENEWORKS_TARGET_DIR"\/release\/bundle\/appimage\/\*\.AppImage/);
-    assert.ok(body.indexOf("cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR") < guard, name);
+    const resolve = body.indexOf("cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR");
+    assert.ok(resolve >= 0 && resolve < guard, name);
     assert.match(step, /check:linux-drivers -- --appimage "\$appimage"/);
     assert.ok(body.includes("squashfs-tools"), name);
   }
