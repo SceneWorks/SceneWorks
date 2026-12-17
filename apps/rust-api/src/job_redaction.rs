@@ -76,6 +76,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     }
     for map in [&mut job.payload, &mut job.result] {
         map.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
+        map.remove(sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY);
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
         for key in crate::h3_sources::INPUT_KEYS
@@ -119,6 +120,7 @@ pub(super) fn redact_private_binding_markers(value: &mut Value) {
             fields.remove(sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY);
             fields.remove(sceneworks_core::project_store::LTX_CONTINUITY_INPUTS_KEY);
             fields.remove("ltx23IcLoraAttested");
+            fields.remove(sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY);
             for key in crate::ltx_sources::INPUT_KEYS {
                 fields.remove(key);
             }

@@ -1,10 +1,13 @@
-//! Resolve the three independent LTX-2.3 inputs through owned project video assets.
+//! Resolve LTX-2.3 continuity inputs and decoded guides through owned project video assets.
 
 use super::*;
+use sceneworks_core::admission::ltx_guides::{ltx_guide_host_bytes, LTX_GUIDE_FRAME_COUNTS_KEY};
 use sceneworks_core::options::ltx_continuity::{
-    ltx_continuity_authored, ltx_continuity_options, LtxContinuitySource, LTX_CONTINUITY_END_KEY,
-    LTX_CONTINUITY_SCENE_KEY, LTX_CONTINUITY_SOURCE_KEY,
+    ltx23_video_span, ltx_continuity_authored, ltx_continuity_options, LtxContinuitySource,
+    LTX23_CONTINUITY_MODEL, LTX_CONTINUITY_END_KEY, LTX_CONTINUITY_SCENE_KEY,
+    LTX_CONTINUITY_SOURCE_KEY,
 };
+use sceneworks_core::options::video_windows::{video_windows_options, VideoWindowFamily};
 use sceneworks_core::project_store::{LTX_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_INPUTS_KEY};
 use sceneworks_core::video_request::VideoRequest;
 
@@ -209,6 +212,91 @@ pub(crate) async fn bind_ltx_continuity_sources(
     Ok(())
 }
 
+/// Price decoded guides using the owning project's recorded video frame counts.
+pub(crate) async fn bind_ltx_guide_frame_counts(
+    state: &AppState,
+    project_id: Option<&str>,
+    payload: &mut JsonObject,
+) -> Result<(), ApiError> {
+    if payload.contains_key(LTX_GUIDE_FRAME_COUNTS_KEY) {
+        // Retry and duplicate shallow-merge over what the previous attempt saved.
+        payload.insert(LTX_GUIDE_FRAME_COUNTS_KEY.to_owned(), Value::Null);
+    }
+    if payload.get("model").and_then(Value::as_str) != Some(LTX23_CONTINUITY_MODEL) {
+        return Ok(());
+    }
+    let Some(guides) = payload
+        .get("sourceClipAssetIds")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty())
+    else {
+        return Ok(());
+    };
+
+    let request = VideoRequest::from_payload(payload);
+    let windows = video_windows_options(payload, &request.model, &request.mode)
+        .map_err(ApiError::bad_request)?;
+    let continuous = windows
+        .as_ref()
+        .is_some_and(|options| options.family == VideoWindowFamily::Ltx23);
+    if !continuous && !ltx_continuity_authored(payload) {
+        return Ok(());
+    }
+    if request.source_clip_asset_ids.len() != guides.len() {
+        return Err(ApiError::bad_request(
+            "Each LTX-2.3 guide must identify a project video.",
+        ));
+    }
+    let project_id = project_id
+        .filter(|&id| payload.get("projectId").and_then(Value::as_str) == Some(id))
+        .ok_or_else(|| ApiError::bad_request("LTX-2.3 guides must belong to the owning project."))?
+        .to_owned();
+    let physical_frames = windows.as_ref().map_or_else(
+        || request.frame_count(),
+        |options| options.largest_window_frames(),
+    );
+    let (width, height) = (request.width, request.height);
+    let counts = project_call(state.clone(), move |store| {
+        request
+            .source_clip_asset_ids
+            .iter()
+            .map(|id| {
+                let asset = store.get_asset(&project_id, id)?;
+                let media_path = asset
+                    .pointer("/file/path")
+                    .and_then(Value::as_str)
+                    .filter(|_| {
+                        matches!(asset.get("type").and_then(Value::as_str), Some("video" | "render"))
+                            && asset.pointer("/status/trashed").and_then(Value::as_bool) != Some(true)
+                    })
+                    .ok_or_else(|| ProjectStoreError::BadRequest(
+                        "Select an available project video as the LTX-2.3 guide.".to_owned(),
+                    ))?;
+                store.project_file(&project_id, media_path)?;
+                let count = asset
+                    .pointer("/file/frameCount")
+                    .and_then(Value::as_u64)
+                    .map(|frames| {
+                        u32::try_from(frames).map_err(|_| ProjectStoreError::BadRequest(
+                            "The selected LTX-2.3 guide exceeds the supported frame count.".to_owned(),
+                        ))
+                    })
+                    .transpose()?;
+                if continuous && count.is_some_and(|frames| !ltx23_video_span(frames)) {
+                    return Err(ProjectStoreError::BadRequest(
+                        "Continuous LTX-2.3 guides require a frame count of 8n+1, up to 1025. Trim the guide or choose another clip.".to_owned(),
+                    ));
+                }
+                Ok(count)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await?;
+    ltx_guide_host_bytes(width, height, physical_frames, &counts).map_err(ApiError::bad_request)?;
+    payload.insert(LTX_GUIDE_FRAME_COUNTS_KEY.to_owned(), json!(counts));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +414,80 @@ mod tests {
             .persist_generated_asset(project_id, "job", "set", &facts[0])
             .unwrap();
         digest
+    }
+
+    #[tokio::test]
+    async fn ltx_guide_admission_binds_ordered_project_frame_counts() {
+        use sceneworks_core::admission::ltx_guides::ltx_guide_host_bytes_from_payload;
+
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let (_, project) = create_project(app.clone(), "LTX guides").await;
+        let (_, foreign) = create_project(app, "Foreign guide").await;
+        let project_id = project["id"].as_str().unwrap();
+        let save_guide = |project: &Value, id: &str, frames: Option<u32>| {
+            let media = format!("assets/videos/set/{id}.mp4");
+            let path = FsPath::new(project["path"].as_str().unwrap()).join(&media);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture movie").unwrap();
+            state
+                .project_store
+                .persist_generated_asset(
+                    project["id"].as_str().unwrap(),
+                    "job",
+                    "set",
+                    &json!({
+                        "assetId":id,"type":"video","mimeType":"video/mp4","displayName":id,
+                        "createdAt":"2026-12-17T00:00:00Z","mediaPath":media,
+                        "width":1280,"height":704,"encodedFrameCount":frames,
+                    }),
+                )
+                .unwrap();
+        };
+        save_guide(&project, "known", Some(65));
+        save_guide(&project, "legacy", None);
+        save_guide(&project, "long", Some(369));
+        save_guide(&project, "off-grid", Some(66));
+        save_guide(&foreign, "outside", Some(65));
+
+        let mut payload = json!({
+            "projectId":project_id,"model":"ltx_2_3","mode":"text_to_video",
+            "width":1280,"height":704,"fps":24,"sourceClipAssetIds":["known","legacy"],
+            "ltxGuideFrameCounts":[1,1],"advanced":{"videoWindows":{"totalFrames":1027}}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
+            .await
+            .unwrap();
+        assert_eq!(payload[LTX_GUIDE_FRAME_COUNTS_KEY], json!([65, null]));
+        assert_eq!(
+            ltx_guide_host_bytes_from_payload(1280, 704, 361, &payload).unwrap(),
+            1280 * 704 * 6 * (66 + 362)
+        );
+
+        for (id, status) in [
+            ("outside", StatusCode::NOT_FOUND),
+            ("long", StatusCode::BAD_REQUEST),
+            ("off-grid", StatusCode::BAD_REQUEST),
+        ] {
+            payload.insert("sourceClipAssetIds".to_owned(), json!([id]));
+            let error = bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
+                .await
+                .unwrap_err();
+            assert_eq!(error.status, status, "{id}: {error:?}");
+        }
+        payload.insert("sourceClipAssetIds".to_owned(), json!(["known", " "]));
+        let error = bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        payload.remove("advanced");
+        bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
+            .await
+            .unwrap();
+        assert!(payload[LTX_GUIDE_FRAME_COUNTS_KEY].is_null());
     }
 
     #[tokio::test]

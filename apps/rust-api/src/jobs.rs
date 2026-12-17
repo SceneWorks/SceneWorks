@@ -1069,6 +1069,22 @@ pub(crate) async fn exact_replay_job(
             Some(&replay_source.payload),
         )
         .await?;
+        let key = sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(
+            &state,
+            replay_source.project_id.as_deref(),
+            &mut replay_payload,
+        )
+        .await?;
+        if replay_source
+            .payload
+            .get(key)
+            .is_some_and(|saved| !saved.is_null() && replay_payload.get(key) != Some(saved))
+        {
+            return Err(ApiError::bad_request(
+                "An LTX-2.3 guide changed after this job was saved. Submit a new take with the current guide.",
+            ));
+        }
     }
     crate::h3_sequences::revalidate_linked_export(&state, &replay_source, &JsonObject::new())
         .await?;
@@ -2254,6 +2270,8 @@ async fn validate_and_canonicalize_merged_generation_payload(
             Some(&persisted),
         )
         .await?;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(state, project_id.as_deref(), &mut merged)
+            .await?;
     }
     if job_type != JobType::VideoGenerate
         && sceneworks_core::options::video_windows::video_windows_authored(&merged)
