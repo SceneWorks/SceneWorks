@@ -123,7 +123,28 @@ pub(crate) async fn bind_ltx_continuity_sources(
     let project_id = project_id.to_owned();
     let original_identities = original
         .filter(|original| ltx_continuity_authored(original))
-        .map(identities);
+        .map(|original| {
+            let previous = VideoRequest::from_payload(original);
+            let settings = ltx_continuity_options(
+                original, &previous.model, &previous.mode, Some(previous.frame_count()),
+            ).map_err(ApiError::bad_request)?.ok_or_else(|| {
+                ApiError::bad_request("The saved LTX-2.3 recipe has no valid continuity settings.")
+            })?;
+            let frozen = identities(original);
+            let required = [
+                settings.overlap.is_some(), settings.scene.asset_id.is_some(),
+                settings.end_anchor.is_some(),
+            ];
+            if INPUT_KEYS.into_iter().zip(required).any(|(key, required)| {
+                required && !frozen.contains_key(key)
+            }) {
+                return Err(ApiError::bad_request(
+                    "The saved LTX-2.3 recipe has no verified input identity. Submit a new take with the selected inputs.",
+                ));
+            }
+            Ok(frozen)
+        })
+        .transpose()?;
     let snapshots = project_call(state.clone(), move |store| {
         let exact_recipe = recipe_id.is_some();
         let expected = match (original_identities, recipe_id) {
@@ -386,6 +407,55 @@ mod tests {
         bind_ltx_continuity_sources(&state, Some(project_id), &mut authorized_recipe, None)
             .await
             .unwrap();
+        let mut unbound_retry = bound.clone();
+        unbound_retry.remove(LTX_CONTINUITY_SOURCE_KEY);
+        let rejection = bind_ltx_continuity_sources(
+            &state,
+            Some(project_id),
+            &mut bound.clone(),
+            Some(&unbound_retry),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            rejection.detail.contains("no verified input identity"),
+            "{rejection:?}"
+        );
+
+        let sequence = format!("/api/v1/projects/{project_id}/assets/saved/ltx-sequence");
+        let (status, preview) = request(app.clone(), "GET", &sequence, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["plan"]["frameCount"], 105);
+        assert_eq!(preview["plan"]["audioSampleCount"], 210_000);
+        assert_eq!(preview["plan"]["takes"][0]["assetId"], "motion");
+        assert!(preview["plan"]["takes"][0].get("mediaSha256").is_none());
+        let (status, export) = request(
+            app.clone(),
+            "POST",
+            &sequence,
+            json!({"audioFeatherSamples":240}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{export}");
+        assert_eq!(export["type"], "timeline_export");
+        assert_eq!(export["payload"]["ltxSequenceTipAssetId"], "saved");
+        assert!(export["payload"].get("ltxSequence").is_none());
+        let export = state
+            .jobs_store
+            .get_job(export["id"].as_str().unwrap())
+            .unwrap();
+        let media =
+            FsPath::new(project["path"].as_str().unwrap()).join("assets/videos/set/motion.mp4");
+        assert_eq!(
+            export.payload["ltxSequence"]["takes"][0]["mediaSha256"],
+            sceneworks_core::hashing::sha256_file(&media).unwrap()
+        );
+        std::fs::write(media, b"replacement movie").unwrap();
+        let error =
+            crate::h3_sequences::revalidate_linked_export(&state, &export, &JsonObject::new())
+                .await
+                .unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
         let new_scene = save_take(&state, &project, "scene", 6, None);
         assert_ne!(new_scene, scene);
         let rejected = bind_ltx_continuity_sources(&state, Some(project_id), &mut recipe, None)

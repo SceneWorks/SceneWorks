@@ -23,6 +23,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         job.payload.remove("imagePaths");
     }
     if (sceneworks_core::h3_sequence::is_linked_sequence_export(&job)
+        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload)
         || job
             .payload
             .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY))
