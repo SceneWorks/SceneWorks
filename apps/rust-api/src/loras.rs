@@ -2026,20 +2026,17 @@ fn exact_ltx23_adapter_file(lora_id: &str, catalog: &Value) -> Result<PathBuf, A
     };
     let path = adapter_record_path(catalog).ok_or_else(&missing)?;
     let declared = declared_adapter_file(catalog)
-        .or_else(|| catalog.pointer("/source/file").and_then(Value::as_str))
-        .and_then(|name| FsPath::new(name).file_name())
-        .and_then(|name| name.to_str());
+        .or_else(|| catalog.pointer("/source/file").and_then(Value::as_str));
     if path.is_dir() {
-        if declared.is_none() {
-            return Err(missing());
-        }
-    } else if !is_safetensors_file(&path)
-        || declared
-            .is_some_and(|name| path.file_name().and_then(|name| name.to_str()) != Some(name))
+        let name = declared.ok_or_else(&missing)?;
+        return resolve_exact_adapter_file(&path, Some(name)).ok_or_else(missing);
+    }
+    if !is_safetensors_file(&path)
+        || declared.is_some_and(|name| FsPath::new(name).file_name() != path.file_name())
     {
         return Err(missing());
     }
-    resolve_exact_adapter_file(&path, declared).ok_or_else(missing)
+    resolve_exact_adapter_file(&path, None).ok_or_else(missing)
 }
 
 fn attest_ltx23_adapters(
@@ -2069,8 +2066,8 @@ fn attest_ltx23_adapters(
         let hash = digest.strip_prefix("sha256:").ok_or_else(unverifiable)?;
         let recorded = entry
             .get("sha256")
-            .or_else(|| entry.pointer("/source/sha256"))
             .and_then(Value::as_str)
+            .or_else(|| entry.pointer("/source/sha256").and_then(Value::as_str))
             .map(|value| value.strip_prefix("sha256:").unwrap_or(value));
         if recorded.is_some_and(|recorded| !hash.eq_ignore_ascii_case(recorded)) {
             return Err(ApiError::bad_request(format!(
@@ -2702,6 +2699,75 @@ pub(crate) fn lora_base_model(lora: &Value) -> Option<String> {
 mod huggingface_receipt_tests {
     use super::*;
     use crate::tests::support::isolate_hf_cache;
+
+    #[tokio::test]
+    async fn ltx23_ic_lora_submission_freezes_only_catalog_selected_bytes() {
+        use crate::tests::support::{test_settings, write_test_safetensors_with_keys};
+
+        let temp = tempfile::tempdir().unwrap();
+        let settings = test_settings(&temp);
+        let catalog_dir = settings.config_dir.join("manifests");
+        let install = settings.data_dir.join("loras/trusted-ic-guide");
+        let guide = install.join("guide.safetensors");
+        let sibling = install.join("ordinary-style.safetensors");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&catalog_dir).unwrap();
+        write_test_safetensors_with_keys(&guide, &["blocks.0.attn.to_q.lora_A.weight".to_owned()]);
+        write_test_safetensors_with_keys(
+            &sibling,
+            &["blocks.1.attn.to_q.lora_A.weight".to_owned()],
+        );
+        let good_digest = sceneworks_core::hashing::sha256_file(&guide).unwrap();
+        let wrong_digest = sceneworks_core::hashing::sha256_file(&sibling).unwrap();
+        assert_ne!(good_digest, wrong_digest);
+        std::fs::write(
+            catalog_dir.join("user.loras.jsonc"),
+            serde_json::to_vec(&json!({
+                "schemaVersion":1, "loras":[{
+                    "id":"trusted-ic-guide", "name":"Trusted IC guide", "family":"ltx-video",
+                    "modelIds":["ltx_2_3"], "conditioningRole":"ic_lora",
+                    "files":["guide.safetensors"],
+                    "source":{"path":install,"file":"guide.safetensors","sha256":good_digest}
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (_, state) = crate::create_app_with_state(settings).unwrap();
+        let mut payload = json!({"model":"ltx_2_3","mode":"text_to_video","loras":[{
+            "id":"trusted-ic-guide","weight":0.5,"installedPath":sibling,"sourcePath":sibling,
+            "path":sibling,"source":{"path":sibling},"files":["ordinary-style.safetensors"],
+            "ltx23IcLoraAttested":wrong_digest
+        }]})
+        .as_object()
+        .unwrap()
+        .clone();
+        validate_job_lora_compatibility(&state, None, &mut payload, false)
+            .await
+            .unwrap();
+        let forwarded = &payload["loras"][0];
+        assert_eq!(forwarded["installedPath"], json!(guide));
+        assert_eq!(forwarded["files"], json!(["guide.safetensors"]));
+        assert_eq!(forwarded["ltx23IcLoraAttested"], good_digest);
+        assert_eq!(forwarded["weight"], 0.5);
+
+        // The catalog directory still contains an installed sibling, and the retry carries the
+        // old SHA. Neither gives the other file the installed guide's identity.
+        std::fs::remove_file(&guide).unwrap();
+        let mut missing = payload.clone();
+        let error = validate_job_lora_compatibility(&state, None, &mut missing, false)
+            .await
+            .unwrap_err();
+        assert!(
+            error.detail.contains("exact installed safetensors"),
+            "{error:?}"
+        );
+        std::fs::copy(&sibling, &guide).unwrap();
+        let error = validate_job_lora_compatibility(&state, None, &mut payload, false)
+            .await
+            .unwrap_err();
+        assert!(error.detail.contains("changed"), "{error:?}");
+    }
 
     #[test]
     fn ltx23_ic_lora_attestation_uses_the_resolved_catalog_artifact() {
