@@ -15,7 +15,8 @@ use serde_json::Value;
 
 use crate::project_store::{
     confine_h3_continuity_file, h3_continuity_file_rel, is_h3_continuity_path,
-    ltx_continuity_file_rel, H3ContinuityAttachment, LinkedVideoFamily, LtxContinuityAttachment,
+    ltx_carry_matches_request, ltx_continuity_file_rel, read_ltx_carry_header,
+    H3ContinuityAttachment, LinkedVideoFamily, LtxContinuityAttachment,
     H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY, LTX_CONTINUITY_ATTACHMENT_KEY,
     LTX_CONTINUITY_SETTINGS_KEY,
 };
@@ -253,6 +254,7 @@ struct CarryCompanion {
     target: String,
     digest: String,
     family: LinkedVideoFamily,
+    ltx_attachment: Option<LtxContinuityAttachment>,
 }
 
 fn invalid_carry(family: LinkedVideoFamily, reason: &str) -> AttemptStagingError {
@@ -325,18 +327,28 @@ fn continuity_companion(
         .get("assetId")
         .and_then(Value::as_str)
         .ok_or_else(&invalid)?;
-    let (target, digest) = match family {
+    let parse_error = |error: crate::project_store::ProjectStoreError| {
+        AttemptStagingError::InvalidPath(error.to_string())
+    };
+    let (target, digest, ltx_attachment) = match family {
         LinkedVideoFamily::H3 => (
             h3_continuity_file_rel(asset_id),
-            H3ContinuityAttachment::parse(attachment, asset_id).map(|value| value.digest),
+            H3ContinuityAttachment::parse(attachment, asset_id)
+                .map_err(parse_error)?
+                .digest,
+            None,
         ),
-        LinkedVideoFamily::Ltx23 => (
-            ltx_continuity_file_rel(asset_id),
-            LtxContinuityAttachment::parse(attachment, asset_id).map(|value| value.digest),
-        ),
+        LinkedVideoFamily::Ltx23 => {
+            let attachment =
+                LtxContinuityAttachment::parse(attachment, asset_id).map_err(parse_error)?;
+            (
+                ltx_continuity_file_rel(asset_id),
+                attachment.digest.clone(),
+                Some(attachment),
+            )
+        }
     };
     let target = target.map_err(|_| invalid())?;
-    let digest = digest.map_err(|error| AttemptStagingError::InvalidPath(error.to_string()))?;
     let companion = states.next().ok_or_else(&invalid)?;
     let attempt = attempt_id.ok_or_else(&invalid)?;
     let media = fact
@@ -366,6 +378,7 @@ fn continuity_companion(
         target,
         digest,
         family,
+        ltx_attachment,
     }))
 }
 
@@ -374,12 +387,37 @@ fn continuity_companion(
 fn verify_continuity_companion(
     path: &Path,
     attachment: &CarryCompanion,
+    fact: &Value,
 ) -> Result<(), AttemptStagingError> {
     let invalid = || invalid_carry(attachment.family, "is corrupt");
     let mut file = fs::File::open(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => invalid(),
         _ => AttemptStagingError::Io(error),
     })?;
+    if let Some(ltx) = &attachment.ltx_attachment {
+        let dimension = |key| {
+            fact.get(key)
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(&invalid)
+        };
+        let metadata =
+            read_ltx_carry_header(&mut file, ltx, dimension("width")?, dimension("height")?)
+                .map_err(|error| match error {
+                    crate::project_store::ProjectStoreError::Io(error) => {
+                        AttemptStagingError::Io(error)
+                    }
+                    _ => invalid(),
+                })?;
+        if let Some(bindings) = fact.get(crate::project_store::LTX_CONTINUITY_INPUTS_KEY) {
+            if !ltx_carry_matches_request(&metadata, &fact[LTX_CONTINUITY_SETTINGS_KEY], bindings) {
+                return Err(invalid_carry(
+                    attachment.family,
+                    "does not match the selected motion, scene or end hold",
+                ));
+            }
+        }
+    }
     let digest_len = 32;
     let payload_len = file
         .metadata()?
@@ -409,6 +447,7 @@ fn verify_carry_locations(
     job_id: &str,
     attempt_id: &str,
     attachment: &CarryCompanion,
+    fact: &Value,
     allow_promoted: bool,
 ) -> Result<(), AttemptStagingError> {
     let resolve = |path| {
@@ -429,14 +468,14 @@ fn verify_carry_locations(
     let staged_exists = exists(&staged)?;
     let target_exists = exists(&target)?;
     if staged_exists {
-        verify_continuity_companion(&staged, attachment)?;
+        verify_continuity_companion(&staged, attachment, fact)?;
     } else if !allow_promoted || !target_exists {
         return Err(invalid_carry(attachment.family, "is missing"));
     }
     if target_exists {
         // The bytes must match even when a valid copy is still staged. Check the immutable
         // destination up front so an unrelated file cannot block publication after video moves.
-        verify_continuity_companion(&target, attachment)?;
+        verify_continuity_companion(&target, attachment, fact)?;
     }
     Ok(())
 }
@@ -454,7 +493,7 @@ pub fn preflight_carry_staging(
         let companions = staged_companion_files(fact)?;
         if let Some(attachment) = continuity_companion(fact, job_id, Some(attempt_id), &companions)?
         {
-            verify_carry_locations(root, job_id, attempt_id, &attachment, false)?;
+            verify_carry_locations(root, job_id, attempt_id, &attachment, fact, false)?;
             let staged = fact[STAGED_MEDIA_PATH_KEY]
                 .as_str()
                 .expect("staging validated");
@@ -801,7 +840,7 @@ pub fn promote_asset_write_staged_files(
     let carry = continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
     if let Some(attempt) = resolved_attempt.as_deref() {
         if let Some(attachment) = carry {
-            verify_carry_locations(project_path, job_id, attempt, &attachment, true)?;
+            verify_carry_locations(project_path, job_id, attempt, &attachment, fact, true)?;
         }
         // Check the entire footprint before moving any file. Unowned links and missing
         // companions must never leave the primary output partially promoted.

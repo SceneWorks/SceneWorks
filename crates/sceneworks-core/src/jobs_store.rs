@@ -5630,7 +5630,7 @@ impl JobsStore {
         token: &str,
         capability: Option<&str>,
         result: &Map<String, Value>,
-    ) -> JobsStoreResult<Option<String>> {
+    ) -> JobsStoreResult<Option<(String, JsonObject)>> {
         let connection = self.open_connection()?;
         let current = self.get_job_on_connection(&connection, job_id)?;
         if current.worker_id.as_deref() != Some(worker_id)
@@ -5670,7 +5670,7 @@ impl JobsStore {
             Some(result),
         )
         .map_err(JobsStoreError::InvalidResultItem)?;
-        Ok(current.project_id)
+        Ok(current.project_id.map(|project| (project, current.payload)))
     }
 
     /// Preserve active or unpublished work, and allow recovery from the latest unsuccessful
