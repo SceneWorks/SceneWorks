@@ -4049,12 +4049,21 @@ fn reference_audio_job_snapshot(id: &str) -> JobSnapshot {
 async fn continuous_video_refuses_missing_or_foreign_job_projects_before_media_access() {
     let settings = crate::test_env::offline_settings();
     let api = ApiClient::new(&settings);
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let h3 = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "minimax_h3")
+        .unwrap();
     for project_id in [None, Some("authorized-project".to_owned())] {
         let mut job = reference_audio_job_snapshot("job-foreign-window-video");
         job.project_id = project_id;
         job.payload = json!({
             "projectId": "other-project",
             "model": "minimax_h3",
+            "modelManifestEntry": h3,
             "mode": "text_to_video",
             "prompt": "A window opens.",
             "longVideoRunId": "0123456789abcdef0123456789abcdef",
