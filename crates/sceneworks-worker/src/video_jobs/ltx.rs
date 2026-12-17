@@ -1353,6 +1353,13 @@ pub(super) fn resolve_ltx_user_adapters(
     let mut specs = PreparedVideoAdapters::default();
     for lora in &request.loras {
         let (file, kind) = specs.user(settings, lora, &request.model)?;
+        if request.model == "ltx_2_3"
+            && kind == gen_core::AdapterKind::Lora
+            && lora.get("ltx23IcLoraAttested").and_then(Value::as_bool) == Some(true)
+        {
+            let pin = specs.pins.get(&file).expect("resolved adapter pin");
+            specs.ltx23_ic_loras.push(pin.clone());
+        }
         specs
             .specs
             .push(AdapterSpec::new(file, lora_scale(lora), kind));
@@ -2177,6 +2184,180 @@ pub(super) async fn resolve_ltx_replace_conditioning(
     Ok((conditioning, status))
 }
 
+#[cfg(native_lane)]
+pub(super) async fn resolve_ltx_window_conditioning(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    frames: u32,
+) -> WorkerResult<Vec<Conditioning>> {
+    let mut conditioning = resolve_ltx_conditioning(settings, request, project_path)?;
+    let strength = request
+        .options()
+        .video_conditioning_strength
+        .as_ref()
+        .map_or(1.0, |value| value.value as f32);
+    for asset_id in &request.source_clip_asset_ids {
+        if !loras_contain_ic_lora(&request.loras) {
+            return Err(WorkerError::InvalidPayload(
+                "A decoded LTX-2.3 guide requires a compatible installed IC-LoRA.".into(),
+            ));
+        }
+        // Read one extra frame so a long guide is refused instead of silently cropped.
+        let decoded = extract_clip_frames(
+            api,
+            settings,
+            job,
+            &request.project_id,
+            project_path,
+            asset_id,
+            request.width,
+            request.height,
+            frames + 1,
+        )
+        .await?;
+        if decoded.len() > frames as usize {
+            return Err(WorkerError::InvalidPayload(
+                "The selected LTX-2.3 guide exceeds the physical window.".into(),
+            ));
+        }
+        conditioning.push(Conditioning::VideoClip {
+            frames: decoded,
+            frame_idx: 0,
+            strength,
+        });
+    }
+    Ok(conditioning)
+}
+
+#[cfg(native_lane)]
+pub(super) fn ltx_audio_mode(request: &VideoRequest) -> Option<String> {
+    request
+        .options()
+        .no_audio
+        .as_ref()
+        .is_some_and(|value| value.value)
+        .then(|| "no_audio".to_owned())
+}
+
+#[cfg(native_lane)]
+pub(super) fn record_ltx23_tier(input: &VideoGenInput, raw: &mut Value) -> WorkerResult<()> {
+    #[cfg(target_os = "macos")]
+    let bits = match crate::mlx_fit_gate::resolved_video_numeric_tier(
+        input.engine_id,
+        &super::wan::video_load_spec(input),
+    )?
+    .quant
+    {
+        Some(gen_core::Quant::Q4) => 4,
+        Some(gen_core::Quant::Q8) => 8,
+        None => 16,
+        _ => {
+            return Err(WorkerError::InvalidPayload(
+                "The selected LTX-2.3 numeric tier is unsupported.".into(),
+            ))
+        }
+    };
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let bits = {
+        let config = input.model_dir.join("quantize_config.json");
+        match std::fs::read(config) {
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                .map_err(WorkerError::Json)?
+                .pointer("/quantization/bits")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        "The LTX-2.3 tier omits its quantization width.".into(),
+                    )
+                })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 16,
+            Err(error) => return Err(error.into()),
+        }
+    };
+    raw["ltx23Tier"] = json!(match bits {
+        4 => "q4",
+        8 => "q8",
+        16 => "bf16",
+        _ =>
+            return Err(WorkerError::InvalidPayload(
+                "The selected LTX-2.3 numeric tier is unsupported.".into()
+            )),
+    });
+    Ok(())
+}
+
+/// The regular provider routes own load and input resolution for both outputs.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn generate_ltx_windows(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    backend: &str,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+    execution: super::long_video::WindowExecution,
+) -> WorkerResult<(super::long_video::WindowOutput, Value, &'static str)> {
+    if request.model != "ltx_2_3" {
+        return Err(WorkerError::InvalidPayload(
+            super::ltx_continuity::ROUTE_REQUIRED.into(),
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    let (input, mut raw, adapter) = {
+        let (input, _) = prepare_mlx_ltx_input(
+            api,
+            settings,
+            job,
+            request,
+            project_path,
+            engine_id,
+            Some(options),
+            None,
+        )
+        .await?;
+        (input, ltx_raw_settings(request), LTX_ADAPTER)
+    };
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let (input, mut raw, adapter) = super::candle::prepare_candle_ltx_windows_input(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        options,
+    )
+    .await?;
+    if input.engine_id != engine_id {
+        return Err(WorkerError::InvalidPayload(
+            super::ltx_continuity::ROUTE_REQUIRED.into(),
+        ));
+    }
+    record_ltx23_tier(&input, &mut raw)?;
+    let output = super::wan::generate_video_with_windows_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        Some(execution),
+        crate::inference_runtime::load,
+    )
+    .await?;
+    let super::wan::VideoLaneOutput::Windows(output) = output else {
+        return Err(WorkerError::Engine(
+            "Continuous LTX-2.3 returned a short clip.".into(),
+        ));
+    };
+    Ok((*output, raw, adapter))
+}
+
 /// Raw-settings recorded on a real MLX LTX asset (`advanced` knobs + real-inference markers).
 #[cfg(target_os = "macos")]
 pub(super) fn ltx_raw_settings(request: &VideoRequest) -> Value {
@@ -2201,7 +2382,58 @@ pub(super) async fn generate_ltx(
     project_path: &Path,
     engine_id: &'static str,
     backend: &str,
-) -> WorkerResult<(DecodedVideo, Option<Value>)> {
+) -> WorkerResult<(DecodedVideo, Option<Value>, Value)> {
+    let mut carry = super::ltx_continuity::PreparedLtxTake::resolve(
+        settings,
+        job,
+        request,
+        project_path,
+        ltx_frame_count(request.raw_frame_count()),
+    )
+    .await?;
+    let (input, replacement_status) = prepare_mlx_ltx_input(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        None,
+        carry.as_ref(),
+    )
+    .await?;
+    let mut raw = ltx_raw_settings(request);
+    if carry.is_some() {
+        record_ltx23_tier(&input, &mut raw)?;
+    }
+    let mut decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
+    if let Some(carry) = carry.take() {
+        carry.finish(&mut decoded, &mut raw)?;
+    }
+    Ok((decoded, replacement_status, raw))
+}
+
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_mlx_ltx_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    windows: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+    carry: Option<&super::ltx_continuity::PreparedLtxTake>,
+) -> WorkerResult<(VideoGenInput, Option<Value>)> {
     // Validate and resolve an explicit encoder choice before any clip decoding, model download, or
     // engine setup. A bad request must remain a cheap, actionable InvalidPayload.
     let (use_uncensored_enhancer, uncensored_enhancer_dir) = resolve_ltx_text_encoder_for_model(
@@ -2221,12 +2453,7 @@ pub(super) async fn generate_ltx(
         .enhance_prompt
         .as_ref()
         .is_some_and(|v| v.value);
-    let video_mode = request
-        .options()
-        .no_audio
-        .as_ref()
-        .is_some_and(|v| v.value)
-        .then(|| "no_audio".to_owned());
+    let video_mode = ltx_audio_mode(request);
     let enhance_max_tokens = request
         .options()
         .enhance_max_tokens
@@ -2241,7 +2468,22 @@ pub(super) async fn generate_ltx(
     // extend_clip / video_bridge build in-context VideoClip conditioning from decoded source
     // clips (async ffmpeg extraction); every other mode resolves keyframe/reference conditioning
     // synchronously from images.
+    let physical_frames = windows.map_or(ltx25_options.planning_frames, |options| {
+        options.largest_window_frames()
+    });
     let (conditioning, replacement_status) = match request.mode.as_str() {
+        mode if windows.is_some() || (carry.is_some() && mode != "video_bridge") => (
+            resolve_ltx_window_conditioning(
+                api,
+                settings,
+                job,
+                request,
+                project_path,
+                physical_frames,
+            )
+            .await?,
+            None,
+        ),
         "extend_clip" | "video_bridge" => (
             resolve_video_clip_conditioning(api, settings, job, request, project_path).await?,
             None,
@@ -2311,7 +2553,7 @@ pub(super) async fn generate_ltx(
         negative_prompt: ltx25_dev.then(|| request.negative_prompt.clone()),
         width: request.width,
         height: request.height,
-        frames: ltx25_options.planning_frames,
+        frames: physical_frames,
         fps: request.fps,
         auto_duration: ltx25_options.auto_duration,
         temporal_upsample_rounds: ltx25_options.temporal_upsample_rounds,
@@ -2319,9 +2561,17 @@ pub(super) async fn generate_ltx(
         // The dev checkpoint's SC-18759 schedule is a fixed 30-transition contract. Its video and
         // audio CFG/STG/rescale/modality scales are likewise checkpoint-native, not the generic
         // request guidance axis; `ltx25_generation_options` rejects a forged override above.
-        steps: ltx25_dev.then_some(30),
+        steps: if windows.is_some() {
+            Some(gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS)
+        } else {
+            ltx25_dev.then_some(30)
+        },
         guidance: None,
-        seed: resolve_video_seed(request) as u64,
+        seed: windows.map_or_else(
+            || resolve_video_seed(request) as u64,
+            |options| options.seed,
+        ),
+        ltx_continuity: carry.map(|carry| carry.native.clone()),
         control_scale: None,
         video_mode,
         enhance_prompt,
@@ -2332,15 +2582,5 @@ pub(super) async fn generate_ltx(
         uncensored_enhancer_dir,
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(
-        api,
-        settings,
-        job,
-        backend,
-        request.options(),
-        &request.portable_aux,
-        input,
-    )
-    .await?;
-    Ok((decoded, replacement_status))
+    Ok((input, replacement_status))
 }

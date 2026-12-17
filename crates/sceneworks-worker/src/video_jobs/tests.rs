@@ -1316,6 +1316,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
                 gen_core::AdapterKind::Lora,
             )],
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         conditioning: scail2(1),
         ..Default::default()
@@ -1373,6 +1374,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
                 })
                 .collect(),
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         ..Default::default()
     };
@@ -1433,6 +1435,7 @@ fn bernini_adapter_overlay_records_exact_artifact_identity() {
                 gen_core::AdapterKind::Lora,
             )],
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         ..Default::default()
     };
@@ -4975,7 +4978,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&decoded);
@@ -5002,7 +5005,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&zero_fps);
@@ -5032,7 +5035,7 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
     let track = AudioTrack {
@@ -12976,6 +12979,7 @@ fn wan_a14b_lightning_additive_ondevice() {
             adapters: PreparedVideoAdapters {
                 specs: adapters,
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             prompt: "a calm ocean wave at sunset, cinematic".to_owned(),
             width: 256,
@@ -13142,6 +13146,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             adapters: PreparedVideoAdapters {
                 specs: adapters,
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             conditioning: conditioning.clone(),
             prompt: "a calm ocean wave at sunset, cinematic".to_owned(),
@@ -15103,6 +15108,7 @@ fn video_load_spec_threads_text_encoder_dir() {
                 gen_core::AdapterKind::Lora,
             )],
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         ..VideoGenInput::default()
     };
@@ -17064,7 +17070,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             step_cache: None,
             execution_report: None,
             #[cfg(native_lane)]
-            h3_carry: None,
+            continuity_capture: None,
             memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
@@ -17117,7 +17123,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
@@ -17169,7 +17175,7 @@ async fn linked_h3_source_mux_keeps_the_absolute_pcm_endpoint() {
             step_cache: None,
             execution_report: None,
             #[cfg(native_lane)]
-            h3_carry: None,
+            continuity_capture: None,
             memory_decision: None,
         };
         let path = scratch.path().join(format!("linked-{frames}.mp4"));
@@ -18076,7 +18082,7 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
 
@@ -18276,6 +18282,7 @@ mod candle_video_label_tests {
             adapters: PreparedVideoAdapters {
                 specs: vec![AdapterSpec::new(adapter, 1.0, gen_core::AdapterKind::Lora)],
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             ..VideoGenInput::default()
         };
@@ -22787,7 +22794,7 @@ async fn stage_minimax_h3_clip_asset(
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     };
     encode_media(&media_path, decoded, None, None, false)
