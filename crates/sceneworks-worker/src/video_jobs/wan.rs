@@ -4085,13 +4085,20 @@ pub(super) async fn generate_video_with_windows_using(
                 }
                 let receipt_scope = comfyui_receipts.as_ref().map(|receipts| &receipts.scope);
                 let mut generate = || {
-                    if let (Some(windows), Some((window_plan, _))) = (&windows, &window_plan) {
-                        // The loaded provider's native window entry point owns its actual
-                        // per-window fit, memory strategy and conditioning scratch lifecycle.
-                        // The app selection adds window bytes when choosing the shared rung.
+                    if let (Some(windows), Some((window_plan, allowance))) =
+                        (&windows, &window_plan)
+                    {
+                        let native_workspace_bytes = match crate::video_admission::LANE {
+                            sceneworks_core::video_request::VideoLane::Mlx => 0,
+                            sceneworks_core::video_request::VideoLane::Candle => {
+                                allowance.device_bytes
+                            }
+                        };
                         let mut output = windows.render(
                             generator,
-                            &request,
+                            &mut request,
+                            context.as_ref(),
+                            native_workspace_bytes,
                             window_plan,
                             &host_probe_runtime,
                             &mut on_progress,

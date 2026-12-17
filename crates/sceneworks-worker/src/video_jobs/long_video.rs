@@ -130,10 +130,13 @@ impl WindowExecution {
         Ok((plan, allowance))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render(
         &self,
         generator: &dyn Generator,
-        request: &GenerationRequest,
+        request: &mut GenerationRequest,
+        context: Option<&gen_core::MemoryRunContext>,
+        native_workspace_bytes: u64,
         plan: &H3WindowPlan,
         runtime: &tokio::runtime::Handle,
         on_progress: &mut dyn FnMut(Progress),
@@ -144,12 +147,13 @@ impl WindowExecution {
             .prefix("h3-window-media-")
             .tempdir_in(&self.attempt_root)?;
         let late_steps = plan.schedule().num_evals() - self.native.handoff_step;
+        let cancel = request.cancel.clone();
         let mut collector = WindowCollector {
             execution: self,
             plan,
             runtime,
             on_activity,
-            cancel: &request.cancel,
+            cancel: &cancel,
             scratch: scratch.path(),
             movie: None,
             preview_window: None,
@@ -158,14 +162,21 @@ impl WindowExecution {
             activity: ProgressThrottle::default(),
             late_steps,
         };
-        let run = generator
-            .generate_video_windows(request, &self.native, &mut collector, on_progress)
-            .map_err(|error| match error {
-                gen_core::Error::Backend(inner) if inner.is::<WorkerError>() => *inner
-                    .downcast::<WorkerError>()
-                    .expect("confirmed worker error type"),
-                other => crate::classify_engine_error("Continuous H3 generation failed", other),
-            })?;
+        let run = crate::memory_strategy::generate_video_windows_with_scope(
+            generator,
+            request,
+            context,
+            native_workspace_bytes,
+            &self.native,
+            &mut collector,
+            on_progress,
+        )
+        .map_err(|error| match error {
+            gen_core::Error::Backend(inner) if inner.is::<WorkerError>() => *inner
+                .downcast::<WorkerError>()
+                .expect("confirmed worker error type"),
+            other => crate::classify_engine_error("Continuous H3 generation failed", other),
+        })?;
         check_local_cancel(&request.cancel)?;
         let WindowCollector {
             movie,
