@@ -5,7 +5,16 @@ use super::run_ffmpeg_with_stdin_chunks;
 use super::write_wav_pcm16;
 
 /// Movie clock divisible by both H3's 24 fps and 32 kHz PCM sample clocks.
-pub(crate) const LINKED_H3_MOVIE_TIMESCALE: &str = "96000";
+
+/// 96 kHz is exact for both native soundtracks and blends with any requested picture rate.
+pub(crate) fn linked_movie_timescale(fps: u32) -> u64 {
+    let mut a = 96_000;
+    let mut b = u64::from(fps.max(1));
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    96_000 * u64::from(fps.max(1)) / a
+}
 
 // ---------------------------------------------------------------------------
 // Encode pipeline: frames → mp4 (+ optional AAC audio) → faststart → poster.
@@ -151,7 +160,7 @@ async fn encode_inner(
                 mux_tmp,
                 [
                     "-movie_timescale".to_owned(),
-                    LINKED_H3_MOVIE_TIMESCALE.to_owned(),
+                    linked_movie_timescale(fps).to_string(),
                     "-movflags".to_owned(),
                     "+faststart".to_owned(),
                 ],

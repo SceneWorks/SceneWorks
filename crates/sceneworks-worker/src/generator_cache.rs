@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
@@ -222,6 +223,7 @@ pub(crate) struct LoadIdentity {
     extra_controls: Vec<CacheWeightsSource>,
     ip_adapter: Option<CacheWeightsSource>,
     adapters: Vec<CacheAdapterSpec>,
+    ltx23_ic_lora_digests: BTreeMap<PathBuf, [u8; 32]>,
     // Per-generation PiD decoder aux-weights (epic 7840, sc-7849): `(checkpoint, gemma)` when the
     // generator was loaded with `LoadSpec::with_pid`, else `None`. Keyed so a PiD-equipped load is a
     // distinct cache entry from the plain VAE load — toggling `usePid` reloads rather than reusing a
@@ -354,6 +356,7 @@ impl LoadIdentity {
             extra_controls,
             ip_adapter,
             adapters,
+            ltx23_ic_lora_digests,
             pid,
             identity,
             text_encoder,
@@ -384,6 +387,7 @@ impl LoadIdentity {
         field!(extra_controls);
         field!(ip_adapter);
         field!(adapters);
+        field!(ltx23_ic_lora_digests);
         field!(pid);
         field!(identity);
         field!(text_encoder);
@@ -408,6 +412,7 @@ impl LoadIdentity {
                     .any(|adapter| adapter.path == pin.loader_path())
             });
             result.adapters.clear();
+            result.ltx23_ic_lora_digests.clear();
             result
         };
         base(self) == base(other)
@@ -488,6 +493,7 @@ impl LoadIdentity {
                 .iter()
                 .map(|adapter| CacheAdapterSpec::from_spec(spec, adapter))
                 .collect::<gen_core::Result<_>>()?,
+            ltx23_ic_lora_digests: spec.ltx23_ic_lora_digests().clone(),
             pid: spec
                 .pid
                 .as_ref()

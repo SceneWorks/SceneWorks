@@ -2008,10 +2008,39 @@ pub(crate) fn hydrate_lora_spec<'a>(
         )));
     }
     let source_lora = catalog_lora.unwrap_or(attached_lora);
-    let normalized_lora = match catalog_lora {
+    let mut normalized_lora = match catalog_lora {
         Some(catalog_lora) => serialize_job_lora(catalog_lora, attached_lora, lora_id),
         None => normalize_inline_job_lora(attached_lora, lora_id),
     };
+    let normalized = normalized_lora
+        .as_object_mut()
+        .expect("job LoRA is an object");
+    normalized.remove("ltx23IcLoraAttested");
+    if let Some(entry) = catalog_lora.filter(|entry| {
+        entry.get("icLora").and_then(Value::as_bool) == Some(true)
+            || entry
+                .get("conditioningRole")
+                .and_then(Value::as_str)
+                .is_some_and(|role| role.replace('-', "_").eq_ignore_ascii_case("ic_lora"))
+    }) {
+        // The job can choose this installed role and its strength. It cannot attach the
+        // role to a different file by overriding a locator on the selected catalog entry.
+        for key in [
+            "installedPath",
+            "sourcePath",
+            "files",
+            "source",
+            "conditioningRole",
+            "icLora",
+        ] {
+            if let Some(value) = entry.get(key) {
+                normalized.insert(key.to_owned(), value.clone());
+            } else {
+                normalized.remove(key);
+            }
+        }
+        normalized.insert("ltx23IcLoraAttested".to_owned(), Value::Bool(true));
+    }
     Ok(Some((
         lora_id,
         source_lora,
@@ -2582,6 +2611,41 @@ pub(crate) fn lora_base_model(lora: &Value) -> Option<String> {
 mod huggingface_receipt_tests {
     use super::*;
     use crate::tests::support::isolate_hf_cache;
+
+    #[test]
+    fn ltx23_ic_lora_attestation_uses_the_resolved_catalog_artifact() {
+        let catalog = [
+            json!({
+                "id": "guide", "conditioningRole": "ic-lora", "installedPath": "installed/guide",
+                "files": ["guide.safetensors"], "source": {"path":"installed/guide"}
+            }),
+            json!({"id":"style", "installedPath":"installed/style.safetensors"}),
+        ];
+        let claimed = json!({
+            "id": "guide", "installedPath": "other/different.safetensors",
+            "files": ["different.safetensors"], "source": {"path":"other/different.safetensors"},
+            "weight": 0.5, "ltx23IcLoraAttested": true
+        });
+        let (_, _, selected, _) = hydrate_lora_spec(&catalog, &claimed, false, "LoRA")
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected["ltx23IcLoraAttested"], true);
+        assert_eq!(selected["installedPath"], catalog[0]["installedPath"]);
+        assert_eq!(selected["files"], catalog[0]["files"]);
+        assert_eq!(selected["source"], catalog[0]["source"]);
+        assert_eq!(selected["weight"], 0.5);
+
+        let (_, _, inline, _) = hydrate_lora_spec(&catalog, &claimed, true, "LoRA")
+            .unwrap()
+            .unwrap();
+        assert!(inline.get("ltx23IcLoraAttested").is_none());
+        let spoofed_style =
+            json!({"id":"style", "conditioningRole":"ic_lora", "ltx23IcLoraAttested":true});
+        let (_, _, style, _) = hydrate_lora_spec(&catalog, &spoofed_style, false, "LoRA")
+            .unwrap()
+            .unwrap();
+        assert!(style.get("ltx23IcLoraAttested").is_none());
+    }
 
     #[test]
     fn normalized_catalog_exposes_only_a_file_identity_validated_lora_hash() {
