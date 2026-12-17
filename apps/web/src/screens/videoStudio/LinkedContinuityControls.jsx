@@ -1,4 +1,5 @@
 import React from "react";
+import { LtxSceneControls } from "./LtxSceneControls.jsx";
 import { H3SceneControls } from "./H3SceneControls.jsx";
 import { tierLabel } from "../../quantTier.js";
 import {
@@ -11,37 +12,51 @@ import {
   minimaxH3SavedContinuity,
 } from "../../minimaxH3Composition.js";
 
-export function h3FrameDuration(frames) {
-  return `${frames} ${frames === 1 ? "frame" : "frames"} (${(frames / MINIMAX_H3_FPS).toFixed(2)} s)`;
+import { ltxCarryLengths, ltxContinuitySummary, ltxInitialCapture, ltxInitialLinkedSettings, ltxSavedContinuity } from "../../ltxContinuity.js";
+
+export function linkedFrameDuration(frames, fps = MINIMAX_H3_FPS) {
+  return `${frames} ${frames === 1 ? "frame" : "frames"} (${(frames / fps).toFixed(2)} s)`;
 }
 
-function FrameOptions({ values, format = h3FrameDuration }) {
+function FrameOptions({ values, format }) {
   return values.map((frames) => <option key={frames} value={frames}>{format(frames)}</option>);
 }
 
-export function H3ContinuityControls({
+export function LinkedContinuityControls({
   kind, settings, setSettings, frames, source, sceneOrigin, linkedTier, ready, onStartNewScene,
-  anchorAssets = [], effectiveSteps = 50, replacementAsset,
+  anchorAssets = [], effectiveSteps = 50, replacementAsset, ltx = false, fps, noAudio,
+  canLink = true,
 }) {
   const linked = kind === "linked";
-  const saved = minimaxH3SavedContinuity(source);
+  const saved = ltx ? ltxSavedContinuity(source) : minimaxH3SavedContinuity(source);
   const hasAudio = saved?.hasAudio === true;
-  const summary = settings ? minimaxH3ContinuitySummary(settings, frames) : null;
-  const captureLengths = minimaxH3CarryLengths(frames);
-  const autoCaptureTail = minimaxH3ContinuitySummary({}, frames).captureTail;
-  const overlapLengths = minimaxH3CarryLengths(frames, saved?.tailFrames);
+  const canHoldAudio = hasAudio && !noAudio;
+  const summarize = (value) => ltx ? ltxContinuitySummary(value, frames, canHoldAudio) : minimaxH3ContinuitySummary(value, frames);
+  const summary = settings ? summarize(settings) : null;
+  const captureLengths = ltx ? ltxCarryLengths(frames) : minimaxH3CarryLengths(frames);
+  const autoCaptureTail = summarize({}).captureTail;
+  const overlapLengths = ltx ? ltxCarryLengths(Math.min(frames - 1, (saved?.windowFrames ?? frames) - 1, saved?.tailFrames ?? 0))
+    : minimaxH3CarryLengths(frames, saved?.tailFrames);
+  const duration = (value) => linkedFrameDuration(value, fps);
+  const temporalStep = ltx ? 8 : 17;
   const overlap = summary?.overlap ?? MINIMAX_H3_DEFAULT_OVERLAP;
   const redrawLengths = overlapLengths.includes(overlap)
-    ? Array.from({ length: Math.ceil(overlap / 17) }, (_, index) => index * 17)
+    ? Array.from({ length: Math.ceil(overlap / temporalStep) }, (_, index) => index * temporalStep)
     : [0];
   const setNumber = (key, value) => setSettings({ ...settings, [key]: value === "" ? undefined : Number(value) });
-  const replacedScene = anchorAssets.find((asset) => asset.id === settings?.protection?.sceneAssetId);
+  const sceneSource = ltx ? settings?.scene?.source : settings?.protection?.scene;
+  const replacedSceneId = ltx ? settings?.scene?.assetId : settings?.protection?.sceneAssetId;
+  const replacedScene = anchorAssets.find((asset) => asset.id === replacedSceneId);
+  const initialSettings = () => {
+    if (ltx) return linked ? ltxInitialLinkedSettings(saved, frames) : ltxInitialCapture(frames);
+    return linked ? minimaxH3InitialLinkedSettings(saved) : { ...MINIMAX_H3_NEW_CAPTURE };
+  };
   const inheritedSceneName = saved?.sceneOriginAssetId === source?.id
     ? "Source clip"
     : sceneOrigin?.displayName ?? sceneOrigin?.name ?? "Original scene saved with this take";
-  const sceneName = settings?.protection?.scene === "reset"
+  const sceneName = sceneSource === "reset"
     ? "New scene from this take"
-    : settings?.protection?.scene === "replace"
+    : sceneSource === "replace"
       ? replacedScene?.displayName ?? replacedScene?.name ?? "Choose a replacement take"
       : inheritedSceneName;
   return (
@@ -49,10 +64,8 @@ export function H3ContinuityControls({
       <label className="checkline">
         <input
           checked={Boolean(settings)}
-          disabled={linked && !saved && !settings}
-          onChange={(event) => setSettings(event.target.checked
-            ? linked ? minimaxH3InitialLinkedSettings(saved) : { ...MINIMAX_H3_NEW_CAPTURE }
-            : null)}
+          disabled={linked && (!saved || !canLink) && !settings}
+          onChange={(event) => setSettings(event.target.checked ? initialSettings() : null)}
           type="checkbox"
         />
         {linked ? "Use linked continuation" : "Save continuity for linked clips"}
@@ -65,6 +78,7 @@ export function H3ContinuityControls({
           <p className="field-hint">
             Source take: {source.displayName ?? source.name ?? "Selected clip"} · Scene origin: {sceneName}
             {linkedTier ? ` · Model tier: ${tierLabel(linkedTier)}` : ""}
+            {ltx ? ` · ${fps} fps` : ""}
           </p>
           <label>
             Motion overlap
@@ -73,7 +87,7 @@ export function H3ContinuityControls({
               onChange={(event) => setNumber("overlapFrames", event.target.value)}
             >
               {!overlapLengths.includes(overlap) ? <option value="" disabled>{overlap} frames (unavailable)</option> : null}
-              <FrameOptions values={overlapLengths} />
+              <FrameOptions values={overlapLengths} format={duration} />
             </select>
           </label>
           <label>
@@ -83,17 +97,18 @@ export function H3ContinuityControls({
               onChange={(event) => setNumber("regenerateFrames", event.target.value)}
             >
               {!redrawLengths.includes(summary.regenerate) ? <option value="" disabled>{summary.regenerate} frames (unavailable)</option> : null}
-              <FrameOptions values={redrawLengths} format={(value) => value === 0 ? "None" : h3FrameDuration(value)} />
+              <FrameOptions values={redrawLengths} format={(value) => value === 0 ? "None" : duration(value)} />
             </select>
           </label>
           {!hasAudio ? <p className="field-hint">The source has no saved audio. The joined source span stays silent.</p> : null}
-          {hasAudio || summary.audioHold > 0 ? (
+          {noAudio ? <p className="field-hint">The new take will be silent.</p> : null}
+          {canHoldAudio || summary.audioHold > 0 ? (
             <label>
               Audio hold (frames)
               <input
                 min={0}
                 max={overlap}
-                placeholder={`Auto (${hasAudio ? summary.retained : 0})`}
+                placeholder={`Auto (${canHoldAudio ? summary.retained : 0})`}
                 step={1}
                 type="number"
                 value={settings.audioHoldFrames ?? ""}
@@ -103,11 +118,11 @@ export function H3ContinuityControls({
           ) : null}
           {ready ? (
             <>
-              <p className="field-hint">Render {h3FrameDuration(frames)}. Add {h3FrameDuration(summary.netAdded)} when joined.</p>
+              <p className="field-hint">Render {duration(frames)}. Add {duration(summary.netAdded)} when joined.</p>
               <p className="field-hint">
-                {summary.regenerate ? `Replace the source’s last ${h3FrameDuration(summary.regenerate)} in the join. ` : ""}
+                {summary.regenerate ? `Replace the source’s last ${duration(summary.regenerate)} in the join. ` : ""}
                 For the join, trim {summary.regenerate} frames from the source tail and {summary.retained} from the new clip’s start.
-                {hasAudio ? ` Keep ${summary.audioHold} frames of source audio in the overlap.` : ""}
+                {canHoldAudio ? ` Keep ${summary.audioHold} frames of source audio in the overlap.` : ""}
                 Each take stores the full render.
               </p>
             </>
@@ -125,7 +140,7 @@ export function H3ContinuityControls({
             {settings.captureTailFrames != null && !captureLengths.includes(settings.captureTailFrames) ? (
               <option value={settings.captureTailFrames} disabled>{settings.captureTailFrames} frames (unavailable)</option>
             ) : null}
-            <FrameOptions values={captureLengths} />
+            <FrameOptions values={captureLengths} format={duration} />
           </select>
         </label>
       ) : null}
@@ -138,11 +153,13 @@ export function H3ContinuityControls({
               {settings.captureHeadFrames != null && !captureLengths.includes(settings.captureHeadFrames) ? (
                 <option value={settings.captureHeadFrames} disabled>{settings.captureHeadFrames} frames (unavailable)</option>
               ) : null}
-              <FrameOptions values={captureLengths} />
+              <FrameOptions values={captureLengths} format={duration} />
             </select>
           </label>
-          <H3SceneControls assets={anchorAssets} settings={settings} setSettings={setSettings} frames={frames}
-            linked={linked} effectiveSteps={effectiveSteps} retained={linked ? summary.retained : 0} />
+          {ltx ? <LtxSceneControls assets={anchorAssets} settings={settings} setSettings={setSettings} frames={frames}
+            linked={linked} retained={linked ? summary.retained : 0} noAudio={noAudio} />
+            : <H3SceneControls assets={anchorAssets} settings={settings} setSettings={setSettings} frames={frames}
+              linked={linked} effectiveSteps={effectiveSteps} retained={linked ? summary.retained : 0} />}
         </>
       ) : null}
       {settings?.replacesAssetId ? (
@@ -159,7 +176,10 @@ export function H3ContinuityControls({
         </button>
       ) : null}
       {!linked && settings ? (
-        <p className="field-hint">Future linked takes can use this take’s saved scene reference and motion.</p>
+        <p className="field-hint">
+          {ltx && ready ? `Render ${duration(frames)}. ` : ""}
+          Future linked takes can use this take’s saved scene reference and motion.
+        </p>
       ) : null}
     </div>
   );

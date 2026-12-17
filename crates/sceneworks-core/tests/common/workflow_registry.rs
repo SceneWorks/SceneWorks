@@ -211,6 +211,8 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
             "replacementModeLabel",
             "lightning",
             "videoConditioningStrength",
+            "ltxContinuity",
+            "noAudio",
             "videoWindows",
         ],
         minimum_keys: 20,

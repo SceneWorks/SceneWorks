@@ -6114,3 +6114,27 @@ fn the_cfg_interval_travels_only_as_a_number_pair() {
         );
     }
 }
+
+#[test]
+fn portable_ltx_video_keeps_mute_without_project_continuity() {
+    use sceneworks_core::workflow_share::sanitize_advanced;
+    let advanced = serde_json::json!({
+        "noAudio": true,
+        "ltxContinuity": {
+            "scene": {"source": "replace", "assetId": "private-scene"},
+            "endAnchor": {"assetId": "private-head", "frames": 9},
+            "replacesAssetId": "private-take"
+        },
+        "ltxContinuitySource": {"digest": "private-state"},
+        "ltxContinuityScene": {"digest": "private-scene-state"},
+        "ltxContinuityEnd": {"digest": "private-end-state"},
+        "ltxRecipeAssetId": "private-recipe",
+        "ltx23Tier": "q8",
+        "videoWindows": {"windows": [{"window": 0, "prompt": "private window direction"}]}
+    });
+    let kept = sanitize_advanced(advanced.as_object().unwrap());
+    assert_eq!(
+        serde_json::to_value(kept).unwrap(),
+        serde_json::json!({"noAudio": true})
+    );
+}

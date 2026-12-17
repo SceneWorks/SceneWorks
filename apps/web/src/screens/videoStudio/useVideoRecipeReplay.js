@@ -6,6 +6,7 @@ import { VIDEO_MODES } from "../../modelEligibility.js";
 import { recipeReferenceResize } from "../../minimaxH3ReferenceResize.js";
 import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution, recipeVideoWindows } from "../../recipeFields.js";
+import { LTX23_CONTINUITY_MODEL } from "../../ltxContinuity.js";
 import { replayVideoWindowSeeds } from "../../videoWindows.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
@@ -71,7 +72,10 @@ export function useVideoRecipeReplay({
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
-  setH3Continuity,
+  setContinuityDraft,
+  setLtxNoAudio,
+  setLtxGuideAssetIds,
+  setVideoWindowsModel,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -111,6 +115,8 @@ export function useVideoRecipeReplay({
     const recordedVideoWindows = recipeVideoWindows(recipe);
     const videoWindows = recordedVideoWindows ? replayVideoWindowSeeds(recordedVideoWindows, keepSeed) : null;
     setVideoWindowsDraft?.(videoWindows);
+    setVideoWindowsModel?.(videoWindows ? (recipe.model ?? null) : null);
+    setLtxNoAudio?.((settings.noAudio ?? rawSettings.noAudio) === true);
     const { loraIds, loraWeights: recipeWeights } = recipeLoraSelection(recipe);
     // Fold a mode the tabs no longer expose back to text_to_video, so a replay never lands on a
     // missing tab (the image lane's normalizeImageMode does the same).
@@ -217,7 +223,7 @@ export function useVideoRecipeReplay({
     // same-model q4/q8 SCAIL Candle replays used to escape the narrowed tier set through this setter,
     // then serialize no mlxQuantize and silently run bf16.
     const recipeTier = sourcePrecisionLabel(videoModels.find((item) => item.id === recipe.model))
-      ? null : quantizeTier(rawSettings.mlxQuantize);
+      ? null : (rawSettings.ltx23Tier ?? quantizeTier(rawSettings.mlxQuantize));
     if (recipeTier) {
       const recipeTierModelId = recipe.model && recipeModelAvailable ? recipe.model : model;
       setRecipeTierRequest({
@@ -256,10 +262,16 @@ export function useVideoRecipeReplay({
         : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
     );
     setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
-    const continuity = settings.h3Continuity ?? rawSettings.h3Continuity;
-    setH3Continuity?.(continuity && typeof continuity === "object" && !Array.isArray(continuity)
+    const ltxContinuity = settings.ltxContinuity ?? rawSettings.ltxContinuity;
+    setLtxGuideAssetIds?.(recipe.model === LTX23_CONTINUITY_MODEL && (ltxContinuity || videoWindows) &&
+      Array.isArray(settings.sourceClipAssetIds) ? settings.sourceClipAssetIds : []);
+    const continuity = ltxContinuity ?? settings.h3Continuity ?? rawSettings.h3Continuity;
+    const recipeAssetId = ltxContinuity ? launchRequest.ltxRecipeAssetId : launchRequest.h3RecipeAssetId;
+    const replace = ltxContinuity ? launchRequest.replaceLtxTake : launchRequest.replaceH3Take;
+    setContinuityDraft?.(continuity && typeof continuity === "object" && !Array.isArray(continuity)
       ? {
           kind: nextMode === "extend_clip" ? "linked" : "capture",
+          ...(ltxContinuity ? { family: "ltx" } : {}),
           settings: {
             ...(continuity.captureTailFrames != null ? { captureTailFrames: continuity.captureTailFrames } : {}),
             ...(continuity.overlapFrames != null ? { overlapFrames: continuity.overlapFrames } : {}),
@@ -268,13 +280,14 @@ export function useVideoRecipeReplay({
             ...(continuity.captureHeadFrames != null ? { captureHeadFrames: continuity.captureHeadFrames } : {}),
             ...(continuity.protection != null ? { protection: continuity.protection } : {}),
             ...(continuity.endAnchor != null ? { endAnchor: continuity.endAnchor } : {}),
-            ...(launchRequest.replaceH3Take ? { replacesAssetId: launchRequest.assetId } : {}),
+            ...(continuity.scene != null ? { scene: continuity.scene } : {}),
+            ...(replace ? { replacesAssetId: launchRequest.assetId } : {}),
           },
-          ...(launchRequest.h3RecipeAssetId ? {
+          ...(recipeAssetId ? {
             recipeIdentity: {
-              assetId: launchRequest.h3RecipeAssetId,
+              assetId: recipeAssetId,
               sourceClipAssetId: settings.sourceClipAssetId ?? null,
-              sceneAssetId: continuity.protection?.sceneAssetId ?? null,
+              sceneAssetId: continuity.scene?.assetId ?? continuity.protection?.sceneAssetId ?? null,
               endAssetId: continuity.endAnchor?.assetId ?? null,
             },
           } : {}),

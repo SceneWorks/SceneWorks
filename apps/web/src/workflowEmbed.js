@@ -308,6 +308,7 @@ export const WORKFLOW_FIELDS_NOT_IN_FILE = Object.freeze([
   ["replacementMode", N_PERSON],
   ["advanced.selectedPersonTrack", N_PERSON],
   ["advanced.replacementModeLabel", N_PERSON],
+  ["advanced.ltxContinuity", "settings and saved video and audio latents for linked LTX-2.3 takes"],
   ["advanced.h3Continuity", "settings and saved video and audio latents for linked MiniMax-H3 takes"],
   ["advanced.videoWindows", "continuous-video window prompts, timing and review settings"],
   ["advanced.timelineContext", N_TIMELINE],

@@ -13,6 +13,7 @@ export function useVideoExecutionTier({
   preferencesHydrated,
   recipeTierRequest: savedRecipeTierRequest,
   linkedTier = null,
+  ltx23NativeWorkflow = false,
   videoModels,
   macVideoModels,
   mode,
@@ -38,7 +39,7 @@ export function useVideoExecutionTier({
   // jobs_store/routing/candle.rs), so it is refused at submit or never claimed by a worker.
   const nativeTierLane =
     !fixedSource && (activeBackend === "mlx" ||
-    (activeBackend === "candle" && candleVideoTierPickerAvailable(selectedModel)));
+    (activeBackend === "candle" && (ltx23NativeWorkflow || candleVideoTierPickerAvailable(selectedModel))));
 
   const scail2CandleTierLane =
     !fixedSource && activeBackend === "candle" && selectedModel?.family === "scail2" && selectedModel?.type === "video";
@@ -47,8 +48,8 @@ export function useVideoExecutionTier({
   // but narrow every tier vocabulary the shared picker understands. The original model object still
   // reaches Model Manager unchanged, so q4/q8 install and repair metadata remain visible there.
   const executionTierModel = useMemo(
-    () => videoExecutionTierModel(selectedModel, activeBackend),
-    [selectedModel, activeBackend],
+    () => videoExecutionTierModel(selectedModel, activeBackend, { ltx23NativeWorkflow }),
+    [selectedModel, activeBackend, ltx23NativeWorkflow],
   );
 
   const tierOptions = useMemo(

@@ -1020,4 +1020,171 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       });
     });
   });
+
+  describe("LTX-2.3 linked and continuous video", () => {
+    const model = {
+      ...shipped("ltx_2_3"),
+      hasVariantMatrix: true,
+      variants: ["q4", "q8"].map((variant) => ({ variant, installState: "installed" })),
+    };
+    const take = (id, hasAudio = true) => ({
+      id, listView: "summary", type: "video", projectId: "project_1", displayName: id,
+      file: { width: 384, height: 256, duration: 65 / 24, path: `video/${id}.mp4` },
+      recipe: { model: model.id, mode: "text_to_video", rawAdapterSettings: { ltx23Tier: "q8" } },
+      ltxContinuity: { version: 1, fps: 24, startFrame: 0, sceneOriginAssetId: id,
+        windowFrames: 65, tailFrames: 49, headFrames: 25, hasAudio },
+    });
+    const button = (label) => [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === label);
+    const generateContinuous = () => [...container.querySelectorAll(".studio-generate")].find((node) => node.textContent.startsWith("Render continuous video"));
+    const field = (label) => [...container.querySelectorAll("label")].find((node) => node.firstChild.textContent.trim() === label);
+    const check = (label) => [...container.querySelectorAll("label")].find((node) => node.textContent.trim() === label)?.querySelector("input[type=checkbox]");
+    const continuous = () => container.querySelector('[aria-label="Continuous video settings"]');
+    const renderRequest = async (context, control = generate()) => {
+      expect(control?.disabled, container.querySelector(".studio-generate")?.closest("form")?.querySelector("[role=alert]")?.textContent).toBe(false);
+      await click(control);
+      return context.createVideoJob.mock.calls.at(-1)[0];
+    };
+
+    it.each(["macos", "linux"])("uses a silent summary's exact geometry, rate and tier after reopening on %s", async (platform) => {
+      const parent = take("LTX parent", false);
+      const other = take("LTX alternate");
+      const context = baseContext({
+        videoModels: [model], assets: [parent, other], recentVideoAssets: [parent],
+        macCapabilities: { platform, macGatingActive: platform === "macos", candleGatingActive: platform === "linux" },
+      });
+      window.localStorage.setItem("sceneworks-last-tier", JSON.stringify({ video: { [model.id]: "q4" } }));
+      await render(context, { openTab: false });
+      await click(button("Continue linked clip"));
+      await unmountRoot(root, container);
+      ({ container, root } = mountRoot());
+      await render({ ...context, assets: [], assetCatalogComplete: false }, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      await render(context, { openTab: false });
+      await render({ ...context, selectedAsset: other, selectedAssetId: other.id }, { openTab: false });
+      expect(container.textContent).toContain("Source take: LTX parent");
+      expect(container.textContent).toContain("Model tier: Q8");
+      expect(container.textContent).toContain("The source has no saved audio.");
+      expect(field("Motion overlap").querySelector("select").value).toBe("25");
+      const request = await renderRequest(context);
+      expect(request).toMatchObject({
+        mode: "extend_clip", model: model.id, width: 384, height: 256, fps: 24, sourceClipAssetId: parent.id,
+        advanced: { mlxQuantize: 8, ltxContinuity: { overlapFrames: 25, audioHoldFrames: 0 } },
+      });
+      expect(request.advanced).not.toHaveProperty("h3Continuity");
+      expect(request.advanced).not.toHaveProperty("noAudio");
+
+      await click(check("Use linked continuation"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.fps).toBe(25);
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+      if (platform === "macos") expect(ordinary.advanced.mlxQuantize).toBe(4);
+      else expect(ordinary.advanced).not.toHaveProperty("mlxQuantize");
+    });
+
+    it("captures standalone motion and keeps the mute choice in ordinary LTX replay", async () => {
+      const context = baseContext({ videoModels: [model] });
+      await render(context, { openTab: false });
+      expect((await renderRequest(context)).advanced).not.toHaveProperty("ltxContinuity");
+      await click(check("Save continuity for linked clips"));
+      await click(check("Mute generated audio"));
+      expect(await renderRequest(context)).toMatchObject({
+        model: model.id, mode: "text_to_video", sourceClipAssetId: null,
+        advanced: { ltxContinuity: { captureHeadFrames: 25 }, noAudio: true },
+      });
+      await render({ ...context, studioLaunch: {
+        id: "replay-muted-portable", view: "Video",
+        recipe: { model: model.id, mode: "text_to_video", prompt: "A light breeze",
+          rawAdapterSettings: { noAudio: true } },
+      } }, { openTab: false });
+      const portable = await renderRequest(context);
+      expect(portable.advanced.noAudio).toBe(true);
+      expect(portable.advanced).not.toHaveProperty("ltxContinuity");
+    });
+
+    it("replays and regenerates a branch with saved scene and end inputs, then resets appearance independently", async () => {
+      const parent = take("parent");
+      const scene = take("scene");
+      const end = take("end");
+      const target = { ...take("earlier branch"), ltxContinuity: { ...take("earlier branch").ltxContinuity, parentAssetId: parent.id } };
+      const ltxContinuity = {
+        captureTailFrames: 49, captureHeadFrames: 25, overlapFrames: 25, regenerateFrames: 8, audioHoldFrames: 12,
+        scene: { source: "replace", assetId: scene.id, strength: 0.25 },
+        endAnchor: { assetId: end.id, frames: 17, audioHoldFrames: 8 },
+      };
+      const context = baseContext({
+        videoModels: [model], assets: [parent, scene, end, target],
+        studioLaunch: {
+          id: "replace-ltx", view: "Video", assetId: target.id, ltxRecipeAssetId: target.id, replaceLtxTake: true,
+          recipe: { model: model.id, mode: "extend_clip", prompt: "A car pulls away",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, ltxContinuity } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(field("Scene strength").querySelector("input").value).toBe("0.25");
+      expect(field("End hold (frames)").querySelector("select").value).toBe("17");
+      expect(await renderRequest(context)).toMatchObject({
+        ltxRecipeAssetId: target.id, sourceClipAssetId: parent.id, advanced: {
+          ltxContinuity: { ...ltxContinuity, replacesAssetId: target.id },
+        },
+      });
+      await act(async () => setSelect(field("Scene reference").querySelector("select"), "reset"));
+      const reset = await renderRequest(context);
+      expect(reset).not.toHaveProperty("ltxRecipeAssetId");
+      expect(reset.sourceClipAssetId).toBe(parent.id);
+      expect(reset.advanced.ltxContinuity.scene).toEqual({ source: "reset", strength: 0 });
+    });
+
+    it("keeps the continuous draft bound to LTX-2.3 across a model change and restores legacy controls on exit", async () => {
+      const newer = shipped("ltx_2_5");
+      const context = baseContext({ videoModels: [model, newer] });
+      await render(context, { openTab: false });
+      await click(check("Continuous video"));
+      await act(async () => setInput(field("Total duration (frames)").querySelector("input"), "1027"));
+      await act(async () => setSelect([...container.querySelectorAll("select")].find((node) => [...node.options].some((option) => option.textContent === "24 fps")), "24"));
+      expect(continuous().textContent).toContain("1,027 frames · 42.792 s at 24 fps · 3 windows");
+      expect(continuous().textContent).toContain("2,054,000 audio samples at 48 kHz");
+      expect(check("Preserve the opening scene at handoff")).toBeUndefined();
+      expect(field("Window length").querySelector("select").value).toBe("361");
+      expect(field("Window overlap").querySelector("select").value).toBe("25");
+      await act(async () => setSelect(field("Render through").querySelector("select"), "blend"));
+      await act(async () => setInput(field("Pause after blended steps").querySelector("input"), "7"));
+      expect(await renderRequest(context, generateContinuous())).toMatchObject({
+        model: model.id, fps: 24, advanced: { videoWindows: { totalFrames: 1027, windowFrames: 361, overlapFrames: 25, pauseAfterBlendStep: 7 } },
+      });
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).not.toHaveProperty("duration");
+
+      await act(async () => setSelect(container.querySelector(".settings-field-model select"), newer.id));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Restore the model used for this continuous video draft");
+      expect(field("Total duration (frames)")).toBeUndefined();
+      await click(check("Continuous video"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.model).toBe(newer.id);
+      expect(ordinary.advanced).not.toHaveProperty("videoWindows");
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+    });
+
+    it("requires an IC-LoRA for an additional decoded guide and leaves a bare link usable", async () => {
+      const parent = take("parent");
+      const guide = take("guide");
+      const context = baseContext({
+        videoModels: [model], assets: [parent, guide],
+        studioLaunch: {
+          id: "replay-decoded-guide", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Keep driving",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, sourceClipAssetIds: [guide.id],
+              ltxContinuity: { overlapFrames: 25 } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Decoded clip guides need a compatible IC-LoRA");
+      const picker = [...container.querySelectorAll(".asset-picker-field")].find((node) => node.textContent.includes("Decoded clip guides"));
+      await click(picker.querySelector("button.asset-picker-clear"));
+      expect(await renderRequest(context)).toMatchObject({
+        sourceClipAssetId: parent.id, sourceClipAssetIds: [], advanced: { ltxContinuity: { overlapFrames: 25 } },
+      });
+    });
+  });
+
 });

@@ -54,7 +54,10 @@ export function useVideoSubmission({
   h3ContinuationAdvanced = null,
   h3Continuity = null,
   h3RecipeAssetId = null,
-  h3ContinuityBlocked = false,
+  continuityBlocked = false,
+  ltxContinuity = null,
+  ltxRecipeAssetId = null,
+  noAudio = false,
   videoWindows = null,
   videoWindowsBlocked = false,
   referenceClipAssetId,
@@ -116,7 +119,7 @@ export function useVideoSubmission({
     // when a general sets aspect, the snapped resolution. The client is authoritative for the
     // composed prompt, so presetPromptResolvedClientSide tells the server to skip its fold.
     // (Video has no `count` field, so the stack's variations don't apply here.)
-    const stackResolution = stackActive && composedStack.resolution && !(h3Continuing && h3Continuity)
+    const stackResolution = stackActive && composedStack.resolution && !(mode === "extend_clip" && (h3Continuity || ltxContinuity))
       ? parseResolution(composedStack.resolution)
       : null;
     return {
@@ -133,6 +136,7 @@ export function useVideoSubmission({
       model,
       expectedImportedModelRef: expectedImportedModelRef ?? undefined,
       ...(h3RecipeAssetId ? { h3RecipeAssetId } : {}),
+      ...(ltxRecipeAssetId ? { ltxRecipeAssetId } : {}),
       // The duration head chooses a legal duration only when the user explicitly opts in. Do not
       // send the visible manual-picker value alongside it: provider precedence is intentionally
       // represented by absence, so an explicit duration always wins by switching this toggle off.
@@ -224,6 +228,8 @@ export function useVideoSubmission({
         // its emitted key from the source scanner; this is the same enabled-only wire shape.
         ...(veda?.enabled ? { veda } : {}),
         ...(h3Continuity ? { h3Continuity } : {}),
+        ...(ltxContinuity ? { ltxContinuity } : {}),
+        ...(noAudio ? { noAudio } : {}),
         ...(videoWindows ? { videoWindows } : {}),
         // SW-6060: the MiniMax-H3 continuation guide (`motionAnchorFrames`, `trimOverlap`).
         ...(h3ContinuationAdvanced
@@ -336,7 +342,7 @@ export function useVideoSubmission({
   async function submit(event) {
     event.preventDefault();
     // Also gate direct form submission on the native tier and linked source checks.
-    if (submitting || executionTierBlockMessage || h3ContinuityBlocked || videoWindowsBlocked) {
+    if (submitting || executionTierBlockMessage || continuityBlocked || videoWindowsBlocked) {
       return;
     }
     setSubmitting(true);
