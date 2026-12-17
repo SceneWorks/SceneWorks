@@ -38,6 +38,9 @@ function LongVideoRun({ projectId, job, successor, assets, jobAction, onSelectJo
   const output = complete && job.result?.assetIds?.length ? jobVideoResultAssets(job, assets)[0] : null;
   const { plan } = planVideoWindows(original, {
     steps: Math.max(Number(job.payload.advanced.steps) || 50, (original.handoffStep ?? 0) + 1),
+    model: job.payload.model,
+    fps: Number(job.payload.fps) || 24,
+    noAudio: job.payload.advanced.noAudio === true,
   });
   const count = run?.windowCount ?? plan?.count;
   const selected = Math.min(Math.max(windowIndex, 0), (count ?? 1) - 1);
@@ -80,7 +83,7 @@ function LongVideoRun({ projectId, job, successor, assets, jobAction, onSelectJo
       {previewWindow != null ? <WindowReview projectId={projectId} job={job} previewWindow={previewWindow} /> : null}
       {paused && !successor && previewWindow == null ? <p role="status">Paused at a saved checkpoint. Resume to finish the video.</p> : null}
       {complete ? (
-        <p className="field-hint">Finished video · {run.frameCount.toLocaleString()} frames · {formatVideoWindowDuration(run.frameCount)} · {run.audioSampleCount.toLocaleString()} audio samples.</p>
+        <p className="field-hint">Finished video · {run.frameCount.toLocaleString()} frames · {formatVideoWindowDuration(run.frameCount, plan?.fps)} · {run.audioSampleCount.toLocaleString()} audio samples.</p>
       ) : null}
       {output ? (
         <div className="h3-sequence-actions">

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "../../api.js";
 import { AppContext } from "../../context/AppContext.js";
 import { click, mountRoot, setSelect, unmountRoot } from "../../testUtils/dom.js";
-import { H3SequencePanel } from "./H3SequencePanel.jsx";
+import { LinkedSequencePanel } from "./LinkedSequencePanel.jsx";
 
 vi.mock("../../api.js", async (original) => ({ ...(await original()), apiFetch: vi.fn() }));
 
@@ -51,13 +51,13 @@ describe("linked take sequence review", () => {
 
   const byButton = (label) => [...container.querySelectorAll("button")].find((button) => button.textContent === label);
 
-  function View({ jobs = [], onUseRecipe = vi.fn(), onContinue = vi.fn() }) {
-    const [tip, setTip] = useState("a");
+  function View({ jobs = [], catalog = assets, initialTip = "a", onUseRecipe = vi.fn(), onContinue = vi.fn(), onPreview = vi.fn() }) {
+    const [tip, setTip] = useState(initialTip);
     return (
       <AppContext.Provider value={{ jobs }}>
-        <H3SequencePanel projectId="project" token="token" assets={assets} jobs={jobs}
+        <LinkedSequencePanel projectId="project" token="token" assets={catalog} jobs={jobs}
           selectedTipId={tip} onSelectTip={setTip} featherMs={30} onChangeFeatherMs={vi.fn()}
-          onContinue={onContinue} onUseRecipe={onUseRecipe} onPreview={vi.fn()} onCancel={vi.fn()} onOpenQueue={vi.fn()} />
+          onContinue={onContinue} onUseRecipe={onUseRecipe} onPreview={onPreview} onCancel={vi.fn()} onOpenQueue={vi.fn()} />
       </AppContext.Provider>
     );
   }
@@ -110,4 +110,47 @@ describe("linked take sequence review", () => {
     await click(byButton("Regenerate take as a branch"));
     expect(onUseRecipe).toHaveBeenCalledWith(assets[0], { replaceH3Take: true });
   });
+
+  it("exports the chosen LTX branch at its recorded frame rate and 48 kHz feather", async () => {
+    const ltx = (id, name, parentAssetId = null) => ({
+      id, displayName: name, type: "video", projectId: "project",
+      ltxContinuity: { version: 1, tailFrames: 49, fps: 25, parentAssetId },
+    });
+    const rootTake = ltx("ltx-root", "LTX root");
+    const tip = ltx("ltx-tip", "LTX branch", rootTake.id);
+    const published = { id: "ltx-export", projectId: "project", type: "render", file: { path: "renders/ltx branch.mp4" } };
+    const queuedLtx = {
+      ...queued, payload: { ltxSequenceTipAssetId: tip.id, audioFeatherSamples: 1440 },
+    };
+    const reviewRecipe = vi.fn(async () => ({ ok: true }));
+    const onPreview = vi.fn();
+    const catalog = [rootTake, tip, ...assets, published];
+    const plan = {
+      fps: 25, audioSampleRate: 48000, frameCount: 105, audioSampleCount: 201600, width: 384, height: 256,
+      takes: [segment(rootTake.id, [0, 57], [0, 99840]),
+        segment(tip.id, [17, 65], [0, 101760], { audioFeather: [98400, 99840], join: { dropPreviousFrames: 8 } })],
+    };
+    vi.mocked(apiFetch).mockImplementation(async (_path, _token, options) =>
+      options.method === "POST" ? queuedLtx : { plan, descendantAssetIds: [] });
+
+    await act(async () => root.render(<View catalog={catalog} initialTip={tip.id} onUseRecipe={reviewRecipe} onPreview={onPreview} />));
+    expect(apiFetch).toHaveBeenCalledWith(
+      "/api/v1/projects/project/assets/ltx-tip/ltx-sequence?audioFeatherSamples=1440", "token", expect.anything(),
+    );
+    expect(container.textContent).toContain("105 frames (4.20 s) · 201,600 audio samples");
+    expect(container.textContent).toContain("30.0 ms audio feather");
+    await click(byButton("Regenerate take as a branch"));
+    expect(reviewRecipe).toHaveBeenCalledWith(tip, { replaceLtxTake: true });
+
+    await click(byButton("Export this path"));
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/v1/projects/project/assets/ltx-tip/ltx-sequence", "token", {
+      method: "POST", body: JSON.stringify({ audioFeatherSamples: 1440 }),
+    });
+    const completed = { ...queuedLtx, status: "completed", result: { assetIds: [published.id] } };
+    await act(async () => root.render(<View catalog={catalog} initialTip={tip.id} jobs={[completed]} onPreview={onPreview} />));
+    expect(container.querySelector("a[download]").getAttribute("href")).toContain("/renders/ltx%20branch.mp4");
+    await click(byButton("Play export"));
+    expect(onPreview).toHaveBeenCalledWith(published, [published]);
+  });
+
 });

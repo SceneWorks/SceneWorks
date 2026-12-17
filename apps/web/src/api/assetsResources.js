@@ -1,7 +1,12 @@
 import { apiFetch } from "../api.js";
 
-const h3SequencePath = (projectId, tipId) =>
-  `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(tipId)}/h3-sequence`;
+const sequencePath = (projectId, tipId, family) =>
+  `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(tipId)}/${family}-sequence`;
+
+const loadSequence = (family) => (projectId, tipId, audioFeatherSamples, token, options = {}) =>
+  apiFetch(`${sequencePath(projectId, tipId, family)}?audioFeatherSamples=${encodeURIComponent(audioFeatherSamples)}`, token, options);
+const exportSequence = (family) => (projectId, tipId, audioFeatherSamples, token) =>
+  apiFetch(sequencePath(projectId, tipId, family), token, { method: "POST", body: JSON.stringify({ audioFeatherSamples }) });
 
 // assets route ownership. Dynamic path identifiers are encoded as single segments;
 // serialized query suffixes and RequestInit (including multipart and abort) stay intact.
@@ -26,13 +31,10 @@ export const assetsApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-library`, token, options),
   moveToCharacter: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-character`, token, options),
-  h3Sequence: (projectId, tipId, audioFeatherSamples, token, options = {}) =>
-    apiFetch(`${h3SequencePath(projectId, tipId)}?audioFeatherSamples=${encodeURIComponent(audioFeatherSamples)}`, token, options),
-  exportH3Sequence: (projectId, tipId, audioFeatherSamples, token) =>
-    apiFetch(h3SequencePath(projectId, tipId), token, {
-      method: "POST",
-      body: JSON.stringify({ audioFeatherSamples }),
-    }),
+  h3Sequence: loadSequence("h3"),
+  exportH3Sequence: exportSequence("h3"),
+  ltxSequence: loadSequence("ltx"),
+  exportLtxSequence: exportSequence("ltx"),
   item: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, token, options),
   purge: (projectId, assetId, token, options = {}) =>

@@ -30,3 +30,29 @@ describe("continuous H3 planning", () => {
     expect(settings.windows[0].seed).toBe("18446744073709551615");
   });
 });
+
+
+describe("continuous LTX-2.3 planning", () => {
+  const model = "ltx_2_3";
+
+  it("uses the native two-stage clocks and crops only the final output boundary", () => {
+    const { plan, error } = planVideoWindows({ totalFrames: 1027, pauseAfterBlendStep: 7 }, { model, fps: 24 });
+    expect(error).toBeNull();
+    expect(plan).toMatchObject({ fps: 24, audioRate: 48000, count: 3, stride: 336, handoffStep: 2, audioSampleCount: 2054000 });
+    expect([0, 1, 2].map((index) => videoWindowAt(plan, index))).toEqual([
+      { start: 0, physicalFrames: 361, outputStart: 0, outputEnd: 348 },
+      { start: 336, physicalFrames: 361, outputStart: 348, outputEnd: 684 },
+      { start: 672, physicalFrames: 361, outputStart: 684, outputEnd: 1027 },
+    ]);
+    expect(planVideoWindows({ totalFrames: 1027, pauseAfterBlendStep: 8 }, { model, fps: 24 }).error)
+      .toContain("within the blended steps");
+  });
+
+  it("accepts a one-frame logical video and keeps a single-frame overlap legal on the catalog’s 30 fps frame lattice", () => {
+    const { plan } = planVideoWindows({ totalFrames: 1 }, { model, fps: 25, noAudio: true });
+    expect(videoWindowAt(plan, 0)).toMatchObject({ physicalFrames: 1, outputEnd: 1 });
+    expect(plan.audioSampleCount).toBe(0);
+    expect(planVideoWindows({ totalFrames: 129, windowFrames: 9, overlapFrames: 1 }, { model, fps: 30 }).error)
+      .toBeNull();
+  });
+});
