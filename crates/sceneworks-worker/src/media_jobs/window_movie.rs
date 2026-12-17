@@ -234,6 +234,7 @@ fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec
     .to_vec()
 }
 
+#[cfg(native_lane)]
 pub(crate) fn disk_reserve(
     (width, height): (u32, u32),
     largest_window: u64,
