@@ -88,13 +88,15 @@ if [ -z "${SCENEWORKS_FFMPEG:-}" ] && ! command -v ffmpeg >/dev/null 2>&1; then
   exit 1
 fi
 
+TARGET_DIR="$(node "$ROOT/scripts/lib/cargo-target-dir.mjs" --root "$ROOT")"
+: "${TARGET_DIR:?cargo build folder unknown}"
 echo "film-harness-smoke: building sceneworks-rust-api + film-harness ($PROFILE)"
 if [ "$PROFILE" = "release" ]; then
-  cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/release"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/release"
 else
-  cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/debug"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/debug"
 fi
 
 API_PID=""

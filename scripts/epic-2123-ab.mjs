@@ -40,6 +40,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -408,7 +409,7 @@ function resolveBinary(opts, { gpu }) {
   // back to debug (which only CPU phases accept).
   const profile =
     opts.profile ??
-    (opts.build || fs.existsSync(path.join(REPO, "target", "release", "sceneworks-rust-api")) ? "release" : "debug");
+    (opts.build || fs.existsSync(path.join(cargoTargetDir(REPO), "release", "sceneworks-rust-api")) ? "release" : "debug");
   if (gpu && profile !== "release" && !opts.allowDebugBuild) {
     throw new Error(
       "GPU phases need the RELEASE build (a debug-build trainer is many times slower). Build it with " +
@@ -416,7 +417,7 @@ function resolveBinary(opts, { gpu }) {
     );
   }
   if (opts.build) buildBinary(profile);
-  const bin = path.join(REPO, "target", profile, "sceneworks-rust-api");
+  const bin = path.join(cargoTargetDir(REPO), profile, "sceneworks-rust-api");
   if (!fs.existsSync(bin)) {
     throw new Error(`${bin} does not exist; rerun with --build (or --profile/--bin).`);
   }

@@ -95,8 +95,8 @@ async function assertDesktopLinuxPackagingWorkflow() {
     "sceneworks-worker --features backend-candle",
     "sceneworks-rust-api --features embed-web,backend-candle",
     "npm --prefix apps/desktop run build:linux",
-    "target/release/bundle/appimage/*.AppImage",
-    "target/release/bundle/deb/*.deb",
+    "${{ env.SCENEWORKS_TARGET_DIR }}/release/bundle/appimage/*.AppImage",
+    "${{ env.SCENEWORKS_TARGET_DIR }}/release/bundle/deb/*.deb",
     "if-no-files-found: error",
   ];
   for (const command of requiredCommands) {
@@ -125,7 +125,7 @@ async function assertDesktopLinuxReleaseWorkflow() {
     "sceneworks-worker --features backend-candle",
     "sceneworks-rust-api --features embed-web,backend-candle",
     "--bundles appimage,deb --config updater.release.conf.json",
-    "tar -cf release-linux.tar -C target/release/bundle appimage deb",
+    'tar -cf release-linux.tar -C "$SCENEWORKS_TARGET_DIR"/release/bundle appimage deb',
     "name: release-linux",
     "if-no-files-found: error",
   ]) {

@@ -162,8 +162,11 @@ jobs:
       # the opaque `.dmg` (no pure-JS reader) from a hard failure to a warning: its
       # contents are the same .app the loose-tree walk already covered. NC weights
       # (Anima / CircleStone, FLUX NC, Ideogram, Krea, SANA, …) must never ship.
+      - name: Resolve the cargo build folder
+        # Outside the checkout when CARGO_TARGET_DIR points at a dev-host build slot.
+        run: node scripts/lib/cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR
       - name: Guard against NC model weights in the desktop bundle (sc-10526, sc-10551)
-        run: node scripts/check-no-nc-weights.mjs --dir target/release/bundle --scan-archives --skip-uninspectable
+        run: node scripts/check-no-nc-weights.mjs --dir "$SCENEWORKS_TARGET_DIR"/release/bundle --scan-archives --skip-uninspectable
 
       # Tauri staples the .app but not the wrapping .dmg — staple the DMG so the
       # downloaded artifact verifies offline (shared script; same as `release:mac`).
@@ -190,17 +193,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
-          dmgs=(target/release/bundle/dmg/*.dmg)
+          dmgs=("$SCENEWORKS_TARGET_DIR"/release/bundle/dmg/*.dmg)
           if [ ${#dmgs[@]} -eq 0 ]; then
-            echo "No DMG produced under target/release/bundle/dmg/" >&2
+            echo "No DMG produced under $SCENEWORKS_TARGET_DIR/release/bundle/dmg/" >&2
             exit 1
           fi
           # The auto-updater payload (createUpdaterArtifacts): the .app.tar.gz the
           # app downloads + the .sig whose contents go into latest.json (sc-1355).
-          tarballs=(target/release/bundle/macos/*.app.tar.gz)
-          sigs=(target/release/bundle/macos/*.app.tar.gz.sig)
+          tarballs=("$SCENEWORKS_TARGET_DIR"/release/bundle/macos/*.app.tar.gz)
+          sigs=("$SCENEWORKS_TARGET_DIR"/release/bundle/macos/*.app.tar.gz.sig)
           if [ ${#tarballs[@]} -eq 0 ] || [ ${#sigs[@]} -eq 0 ]; then
-            echo "No macOS updater artifacts under target/release/bundle/macos/ (*.app.tar.gz[.sig])" >&2
+            echo "No macOS updater artifacts under $SCENEWORKS_TARGET_DIR/release/bundle/macos/ (*.app.tar.gz[.sig])" >&2
             exit 1
           fi
           notes=$(printf '%s\n' \
@@ -400,17 +403,21 @@ jobs:
       # check and the source-tree scan in check.yml (a weight cannot reach an installer
       # without first tripping one of those), NOT by decompression. NC weights must
       # never ship.
+      - name: Resolve the cargo build folder
+        # Outside the checkout when CARGO_TARGET_DIR points at a dev-host build slot.
+        shell: bash
+        run: node scripts/lib/cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR
       - name: Guard against NC model weights in the desktop bundle (sc-10526, sc-10551)
         shell: bash
-        run: node scripts/check-no-nc-weights.mjs --dir target/release/bundle --scan-archives --skip-uninspectable
+        run: node scripts/check-no-nc-weights.mjs --dir "$SCENEWORKS_TARGET_DIR"/release/bundle --scan-archives --skip-uninspectable
       # Preserve the signed installers and updater signature for the publication
       # job, which runs only after all platform builds have succeeded.
       - name: Pack signed Windows installers
         shell: bash
         run: |
-          test -d target/release/bundle/msi
-          test -d target/release/bundle/nsis
-          tar -cf release-windows.tar -C target/release/bundle msi nsis
+          test -d "$SCENEWORKS_TARGET_DIR"/release/bundle/msi
+          test -d "$SCENEWORKS_TARGET_DIR"/release/bundle/nsis
+          tar -cf release-windows.tar -C "$SCENEWORKS_TARGET_DIR"/release/bundle msi nsis
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
@@ -525,22 +532,26 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm --prefix apps/desktop run build -- --bundles appimage,deb --config updater.release.conf.json
 
+      - name: Resolve the cargo build folder
+        # Outside the checkout when CARGO_TARGET_DIR points at a dev-host build slot.
+        run: node scripts/lib/cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR
+
       - name: Reject host NVIDIA drivers in finished AppImages
         run: |
-          for appimage in "$GITHUB_WORKSPACE"/target/release/bundle/appimage/*.AppImage; do
+          for appimage in "$SCENEWORKS_TARGET_DIR"/release/bundle/appimage/*.AppImage; do
             npm --prefix apps/desktop run check:linux-drivers -- --appimage "$appimage"
           done
 
       # The 0.11.0 native CUDA API is 1,189,780,296 B inside the deb's data.tar.gz.
       # Allow a bounded 1.5 GiB entry; retain compressed/total/count/depth guards.
       - name: Guard against NC model weights in the desktop bundle (sc-10526, sc-10551)
-        run: node scripts/check-no-nc-weights.mjs --dir target/release/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736
+        run: node scripts/check-no-nc-weights.mjs --dir "$SCENEWORKS_TARGET_DIR"/release/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736
 
       - name: Pack signed Linux packages
         run: |
-          test -d target/release/bundle/appimage
-          test -d target/release/bundle/deb
-          tar -cf release-linux.tar -C target/release/bundle appimage deb
+          test -d "$SCENEWORKS_TARGET_DIR"/release/bundle/appimage
+          test -d "$SCENEWORKS_TARGET_DIR"/release/bundle/deb
+          tar -cf release-linux.tar -C "$SCENEWORKS_TARGET_DIR"/release/bundle appimage deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux

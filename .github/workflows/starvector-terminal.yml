@@ -44,8 +44,6 @@ env:
   STARVECTOR_TERMINAL_METRICS_PYTHON: /Users/Shared/SceneWorks/starvector-terminal/metrics/bin/python
   STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
   STARVECTOR_TERMINAL_LEASE_ROOT: /Users/Shared/SceneWorks/terminal-leases
-  STARVECTOR_TERMINAL_LEASE_HELPER: ${{ github.workspace }}/target/release/starvector_terminal_lease
-  STARVECTOR_TERMINAL_SANITIZER: ${{ github.workspace }}/target/release/starvector_terminal_sanitize
   STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}/scripts/starvector-terminal-route.mjs
 
 jobs:
@@ -76,8 +74,6 @@ jobs:
       STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
       STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
-      STARVECTOR_TERMINAL_LEASE_HELPER: ${{ github.workspace }}\\target\\release\\starvector_terminal_lease.exe
-      STARVECTOR_TERMINAL_SANITIZER: ${{ github.workspace }}\\target\\release\\starvector_terminal_sanitize.exe
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,6 +89,12 @@ jobs:
           foreach ($line in $pinEnvironment) { $parts = $line -split '=', 2; [Environment]::SetEnvironmentVariable($parts[0], $parts[1], 'Process') }
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_lease --bin starvector_terminal_sanitize
           if ($LASTEXITCODE -ne 0) { throw 'terminal helpers failed to build' }
+          $target = node scripts/lib/cargo-target-dir.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build folder resolution failed' }
+          $env:STARVECTOR_TERMINAL_LEASE_HELPER = "$target\release\starvector_terminal_lease.exe"
+          $env:STARVECTOR_TERMINAL_SANITIZER = "$target\release\starvector_terminal_sanitize.exe"
+          "STARVECTOR_TERMINAL_LEASE_HELPER=$env:STARVECTOR_TERMINAL_LEASE_HELPER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "STARVECTOR_TERMINAL_SANITIZER=$env:STARVECTOR_TERMINAL_SANITIZER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           & $env:STARVECTOR_TERMINAL_METRICS_PYTHON -I scripts/ci/windows_cuda_execution.py --actor starvector-upstream --budget-minutes 300 --physical-indices 0 -- node scripts/starvector-terminal-upstream.mjs run "$env:GITHUB_WORKSPACE" "$env:RUNNER_TEMP/starvector-upstream"
           if ($LASTEXITCODE -ne 0) { throw 'upstream reference failed' }
       - name: Preserve upstream reference and partial failure evidence
@@ -128,6 +130,9 @@ jobs:
       - name: Validate immutable dispatch plan and pre-provisioned controller inputs
         run: |
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_lease --bin starvector_terminal_sanitize
+          target="$(node scripts/lib/cargo-target-dir.mjs)"
+          export STARVECTOR_TERMINAL_LEASE_HELPER="$target/release/starvector_terminal_lease" STARVECTOR_TERMINAL_SANITIZER="$target/release/starvector_terminal_sanitize"
+          printf 'STARVECTOR_TERMINAL_LEASE_HELPER=%s\nSTARVECTOR_TERMINAL_SANITIZER=%s\n' "$STARVECTOR_TERMINAL_LEASE_HELPER" "$STARVECTOR_TERMINAL_SANITIZER" >> "$GITHUB_ENV"
           node scripts/starvector-terminal-campaign.mjs validate-dispatch release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_PERMANENT_PIN" "$STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID"
           test -x "$STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND"
           test -f "$STARVECTOR_TERMINAL_INFERENCE_ROOT/release/starvector-terminal-receipt-v1.schema.json"
@@ -171,6 +176,9 @@ jobs:
       - name: Run production vector_generate route for MLX 8B
         run: |
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_lease --bin starvector_terminal_sanitize
+          target="$(node scripts/lib/cargo-target-dir.mjs)"
+          export STARVECTOR_TERMINAL_LEASE_HELPER="$target/release/starvector_terminal_lease" STARVECTOR_TERMINAL_SANITIZER="$target/release/starvector_terminal_sanitize"
+          printf 'STARVECTOR_TERMINAL_LEASE_HELPER=%s\nSTARVECTOR_TERMINAL_SANITIZER=%s\n' "$STARVECTOR_TERMINAL_LEASE_HELPER" "$STARVECTOR_TERMINAL_SANITIZER" >> "$GITHUB_ENV"
           node scripts/starvector-terminal-campaign.mjs validate-dispatch release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_PERMANENT_PIN" "$STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID"
           export STARVECTOR_TERMINAL_CASE_BUNDLE="$RUNNER_TEMP/starvector-terminal/mlx-8b/case-bundle.json"
           node scripts/starvector-terminal-owned-tuple.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/starvector-terminal/mlx-8b" "$STARVECTOR_TERMINAL_PERMANENT_PIN" "$STARVECTOR_TERMINAL_API_URL" "$STARVECTOR_TERMINAL_WEIGHTS_ROOT" mlx:8b "$STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID" 960
@@ -194,8 +202,6 @@ jobs:
       STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
       STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
-      STARVECTOR_TERMINAL_LEASE_HELPER: ${{ github.workspace }}\\target\\release\\starvector_terminal_lease.exe
-      STARVECTOR_TERMINAL_SANITIZER: ${{ github.workspace }}\\target\\release\\starvector_terminal_sanitize.exe
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,6 +225,12 @@ jobs:
         shell: powershell
         run: |
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_lease --bin starvector_terminal_sanitize
+          $target = node scripts/lib/cargo-target-dir.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build folder resolution failed' }
+          $env:STARVECTOR_TERMINAL_LEASE_HELPER = "$target\release\starvector_terminal_lease.exe"
+          $env:STARVECTOR_TERMINAL_SANITIZER = "$target\release\starvector_terminal_sanitize.exe"
+          "STARVECTOR_TERMINAL_LEASE_HELPER=$env:STARVECTOR_TERMINAL_LEASE_HELPER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "STARVECTOR_TERMINAL_SANITIZER=$env:STARVECTOR_TERMINAL_SANITIZER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           node scripts/starvector-terminal-campaign.mjs validate-dispatch release/starvector-terminal-campaign-v1.json "$env:STARVECTOR_TERMINAL_PERMANENT_PIN" "$env:STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID"
           if ($LASTEXITCODE -ne 0) { throw 'terminal dispatch input validation failed' }
           $env:STARVECTOR_TERMINAL_CASE_BUNDLE = "$env:RUNNER_TEMP\\starvector-terminal\\cuda-1b\\case-bundle.json"
@@ -246,8 +258,6 @@ jobs:
       STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
       STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
-      STARVECTOR_TERMINAL_LEASE_HELPER: ${{ github.workspace }}\\target\\release\\starvector_terminal_lease.exe
-      STARVECTOR_TERMINAL_SANITIZER: ${{ github.workspace }}\\target\\release\\starvector_terminal_sanitize.exe
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -271,6 +281,12 @@ jobs:
         shell: powershell
         run: |
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_lease --bin starvector_terminal_sanitize
+          $target = node scripts/lib/cargo-target-dir.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build folder resolution failed' }
+          $env:STARVECTOR_TERMINAL_LEASE_HELPER = "$target\release\starvector_terminal_lease.exe"
+          $env:STARVECTOR_TERMINAL_SANITIZER = "$target\release\starvector_terminal_sanitize.exe"
+          "STARVECTOR_TERMINAL_LEASE_HELPER=$env:STARVECTOR_TERMINAL_LEASE_HELPER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "STARVECTOR_TERMINAL_SANITIZER=$env:STARVECTOR_TERMINAL_SANITIZER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           node scripts/starvector-terminal-campaign.mjs validate-dispatch release/starvector-terminal-campaign-v1.json "$env:STARVECTOR_TERMINAL_PERMANENT_PIN" "$env:STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID"
           if ($LASTEXITCODE -ne 0) { throw 'terminal dispatch input validation failed' }
           $env:STARVECTOR_TERMINAL_CASE_BUNDLE = "$env:RUNNER_TEMP\\starvector-terminal\\cuda-8b\\case-bundle.json"

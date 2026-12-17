@@ -59,6 +59,9 @@ import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 
+// The harness asks cargo for the build folder; these fixtures are not cargo workspaces, so name one.
+process.env.CARGO_TARGET_DIR ??= path.join(tmpdir(), "sc-20738-test-cargo-target"); // dev-host: allow-path test fixture
+
 const profile = () => structuredClone(loadProfile());
 const recoveryArtifactProfile = () => {
   const legacy = profile();

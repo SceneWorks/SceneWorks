@@ -8,6 +8,7 @@ import { lstat, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { validateServiceReceipts } from "./starvector-terminal-provision.mjs";
 import { isExecutedModule } from "./starvector-terminal-cli.mjs";
+import { cargoBinary } from "./lib/cargo-target-dir.mjs";
 
 const PROMPT_REVISION = "bba3ae01dfd94089f173c05edd4e1a4c551f2599";
 const IDENTITIES = [
@@ -165,7 +166,7 @@ export async function stopSourceChildren(children, {
 
 export async function installSourceClosure({ root, stateRoot, url }) {
   if (!path.isAbsolute(root)) die("absolute repository root is required");
-  const binary = path.join(root, "target", "debug", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+  const binary = cargoBinary("sceneworks-rust-api", { root, profile: "debug" });
   const binaryInfo = await lstat(binary).catch(() => null);
   if (!binaryInfo?.isFile()) die(`build the current-tree product service first: ${binary}`);
   const { env, dataDir, hfHome } = sourceInstallEnvironment(stateRoot, url);

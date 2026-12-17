@@ -24,6 +24,7 @@ import {
 } from "./build-sidecar-platform.mjs";
 import { verifyReleaseSidecar } from "../../../scripts/release-sidecar-artifact.mjs";
 import { candleFlashSourceSha256, fetchPrebuilt } from "../../../scripts/fetch-flash-prebuilt.mjs";
+import { cargoTargetDir } from "../../../scripts/lib/cargo-target-dir.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(scriptDir, ".."); // apps/desktop
@@ -64,7 +65,7 @@ function run(cmd, args, extraEnv = {}) {
 // the build graph is not enough — inspect the artifact we are about to package. Requires
 // `cuobjdump`, which ships in the same CUDA toolkit bin dir as the nvcc this build just ran.
 function verifyCandleQuantFatbin(computeCap) {
-  const buildRoot = join(repoRoot, "target", "release", "build");
+  const buildRoot = join(cargoTargetDir(repoRoot), "release", "build");
   const candidates = [];
   if (existsSync(buildRoot)) {
     for (const entry of readdirSync(buildRoot)) {
@@ -240,7 +241,7 @@ if (prebuiltRoot) {
   verifyCandleQuantFatbin(buildPlan.computeCap);
 }
 
-const builtBinary = join(repoRoot, "target", "release", `sceneworks-rust-api${exe}`);
+const builtBinary = join(cargoTargetDir(repoRoot), "release", `sceneworks-rust-api${exe}`);
 const outDir = join(desktopDir, "binaries");
 mkdirSync(outDir, { recursive: true });
 
@@ -328,13 +329,13 @@ mkdirSync(mlxDir, { recursive: true });
 if (triple.includes("apple-darwin")) {
   const metallibSrc = findMacMetallib({
     exactPath: process.env.PMETAL_METALLIB_PATH,
-    buildRoot: join(repoRoot, "target", "release", "build"), // dev-host: allow-path existing source-build fallback
+    buildRoot: join(cargoTargetDir(repoRoot), "release", "build"),
     legacyPath: join(os.homedir(), ".cache", "pmetal", "lib", "mlx.metallib"), // dev-host: allow-path existing source-build fallback
   });
   if (!metallibSrc) {
     console.error(
       "build-sidecar: could not locate mlx.metallib under " +
-        `${join(repoRoot, "target", "release", "build")}/pmetal-mlx-sys-*/out/build/lib/ ` +
+        `${join(cargoTargetDir(repoRoot), "release", "build")}/pmetal-mlx-sys-*/out/build/lib/ ` +
         "or ~/.cache/pmetal/lib/ — a macOS build without it ships an app that fails on " +
         "first MLX use (sc-10349). The api build above compiles pmetal-mlx-sys, which " +
         "produces it, so this usually means that build did not run or was redirected.",
