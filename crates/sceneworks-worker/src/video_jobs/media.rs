@@ -4,6 +4,9 @@ use super::prelude::*;
 use super::run_ffmpeg_with_stdin_chunks;
 use super::write_wav_pcm16;
 
+/// Movie clock divisible by both H3's 24 fps and 32 kHz PCM sample clocks.
+pub(crate) const LINKED_H3_MOVIE_TIMESCALE: &str = "96000";
+
 // ---------------------------------------------------------------------------
 // Encode pipeline: frames → mp4 (+ optional AAC audio) → faststart → poster.
 // Reuses `media_jobs::run_ffmpeg`. Pure of the API except the optional `ctx`
@@ -18,6 +21,7 @@ pub(super) async fn encode_media(
     decoded: DecodedVideo,
     workflow_metadata: Option<&Path>,
     ctx: Option<FfmpegContext<'_>>,
+    linked_h3: bool,
 ) -> WorkerResult<()> {
     let enc_tmp = media_path.with_extension("enc.mp4");
     let wav_tmp = media_path.with_extension("audio.wav");
@@ -27,6 +31,7 @@ pub(super) async fn encode_media(
         decoded,
         workflow_metadata,
         ctx,
+        linked_h3,
         &enc_tmp,
         &wav_tmp,
         &mux_tmp,
@@ -49,12 +54,14 @@ async fn encode_inner(
     decoded: DecodedVideo,
     workflow_metadata: Option<&Path>,
     ctx: Option<FfmpegContext<'_>>,
+    linked_h3: bool,
     enc_tmp: &Path,
     wav_tmp: &Path,
     mux_tmp: &Path,
 ) -> WorkerResult<()> {
     let fps = decoded.fps.max(1);
     let audio = decoded.audio;
+    let exact_audio = linked_h3 && audio.is_some();
     let frames = decoded.frames;
     if frames.is_empty() {
         return Err(WorkerError::InvalidPayload(
@@ -135,11 +142,24 @@ async fn encode_inner(
     // 2. Mux the audio track (LTX, MiniMax-H3) as AAC, else the video-only mp4 is the result.
     let finished_tmp = if let Some(audio) = audio {
         write_wav_pcm16(&audio, wav_tmp)?;
-        run_ffmpeg(
-            audio_mux_args(enc_tmp, wav_tmp, mux_tmp, frame_count, fps),
-            ctx,
-        )
-        .await?;
+        let args = if exact_audio {
+            // Native carry already fitted this track to two rounded absolute sample
+            // boundaries. A local frame-duration -t can truncate its last sample.
+            audio_mux_args_with_timing(
+                enc_tmp,
+                wav_tmp,
+                mux_tmp,
+                [
+                    "-movie_timescale".to_owned(),
+                    LINKED_H3_MOVIE_TIMESCALE.to_owned(),
+                    "-movflags".to_owned(),
+                    "+faststart".to_owned(),
+                ],
+            )
+        } else {
+            audio_mux_args(enc_tmp, wav_tmp, mux_tmp, frame_count, fps)
+        };
+        run_ffmpeg(args, ctx).await?;
         mux_tmp
     } else {
         enc_tmp
@@ -147,7 +167,9 @@ async fn encode_inner(
 
     // 3. Publish atomically, then best-effort faststart + poster (mirrors Python).
     tokio::fs::rename(finished_tmp, media_path).await?;
-    faststart_mp4(media_path).await;
+    if !exact_audio {
+        faststart_mp4(media_path).await;
+    }
     write_poster_frame(media_path).await;
     Ok(())
 }
@@ -227,7 +249,21 @@ pub(crate) fn audio_mux_args(
     frame_count: usize,
     fps: u32,
 ) -> Vec<String> {
-    vec![
+    audio_mux_args_with_timing(
+        video,
+        wav,
+        out,
+        ["-t".to_owned(), picture_bound_seconds(frame_count, fps)],
+    )
+}
+
+fn audio_mux_args_with_timing(
+    video: &Path,
+    wav: &Path,
+    out: &Path,
+    timing: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let mut args = vec![
         "ffmpeg".to_owned(),
         "-nostdin".to_owned(),
         "-y".to_owned(),
@@ -239,8 +275,9 @@ pub(crate) fn audio_mux_args(
         "copy".to_owned(),
         "-c:a".to_owned(),
         "aac".to_owned(),
-        "-t".to_owned(),
-        picture_bound_seconds(frame_count, fps),
+    ];
+    args.extend(timing);
+    args.extend([
         // Explicit, though it is also ffmpeg's default for a multi-input command: the
         // container metadata — including the sc-15956 workflow tag written in step 1 —
         // comes from the VIDEO, never from the WAV. Stated because "the default happens to
@@ -249,7 +286,8 @@ pub(crate) fn audio_mux_args(
         "-map_metadata".to_owned(),
         "0".to_owned(),
         out.to_string_lossy().into_owned(),
-    ]
+    ]);
+    args
 }
 
 /// Best-effort `+faststart` remux (moov atom to the front so WKWebView can start
