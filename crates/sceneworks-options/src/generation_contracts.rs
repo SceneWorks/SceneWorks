@@ -179,6 +179,9 @@ pub struct VideoJobRequest<A = Value> {
     /// entry: the server resolves today's plan and refuses if it no longer matches this identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_imported_model_ref: Option<Value>,
+    /// The project's saved linked take whose input identities should be used when replaying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h3_recipe_asset_id: Option<String>,
     /// Clip length in seconds, or `None` when the caller named none — which the MCP server does
     /// whenever *its* caller does (`server.rs` omits the key rather than sending a default).
     ///

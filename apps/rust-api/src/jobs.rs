@@ -219,6 +219,17 @@ pub(crate) async fn create_job(
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     if payload
         .payload
+        .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
+        || payload
+            .payload
+            .contains_key(crate::h3_sequences::H3_SEQUENCE_TIP_KEY)
+    {
+        return Err(ApiError::bad_request(
+            "Export linked takes from their project sequence.",
+        ));
+    }
+    if payload
+        .payload
         .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
     {
         return Err(ApiError::bad_request(
@@ -1812,6 +1823,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    crate::h3_sequences::revalidate_h3_export(state, &job, payload_changes).await?;
     validate_ltx_clip_replay(&job.payload, payload_changes)?;
     if job.job_type == JobType::PromptRefine {
         // A catalog caption is associated with a single shot and job id. A
@@ -4768,6 +4780,7 @@ pub(crate) async fn persist_reported_assets(
         &mut asset_writes,
         model_provenance.as_ref(),
     );
+    crate::h3_sources::stamp_h3_input_history(&job.payload, &mut asset_writes);
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
     // Read tags from the durable job, so completion/recovery never depends on an open UI.
     if let Some(tags) = job

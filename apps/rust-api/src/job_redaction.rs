@@ -22,6 +22,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
+    job.payload.remove(crate::h3_sequences::H3_SEQUENCE_KEY);
     let private_resolution = job
         .payload
         .get_mut("modelManifestEntry")
@@ -59,12 +60,15 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         for fact in writes.iter_mut().filter_map(Value::as_object_mut) {
             fact.remove(STAGED_COMPANIONS_KEY);
             fact.remove(STAGED_MEDIA_PATH_KEY);
+            fact.remove("h3Inputs");
         }
     }
     for map in [&mut job.payload, &mut job.result] {
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
-        map.remove(sceneworks_core::options::h3_continuity::H3_CONTINUITY_SOURCE_KEY);
+        for key in crate::h3_sources::INPUT_KEYS {
+            map.remove(key);
+        }
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
         for value in map.values_mut() {
             redact_private_binding_markers(value);

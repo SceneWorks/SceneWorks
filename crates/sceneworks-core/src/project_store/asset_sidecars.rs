@@ -534,7 +534,12 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         normalized[H3_CONTINUITY_ATTACHMENT_KEY] = settings.clone();
     }
     if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
-        for key in ["parentAssetId", "sceneOriginAssetId"] {
+        for key in [
+            "parentAssetId",
+            "sceneOriginAssetId",
+            "sceneSourceAssetId",
+            "endAnchorAssetId",
+        ] {
             if let Some(id) = attachment.get(key).filter(|id| {
                 id.as_str()
                     .is_some_and(|id| fact.get("assetId").and_then(Value::as_str) != Some(id))
@@ -557,7 +562,7 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "rawAdapterSettings": fact.get("rawAdapterSettings").cloned().unwrap_or_else(|| json!({})),
     });
     stamp_imported_model_ref(&mut recipe, fact);
-    let lineage = json!({
+    let mut lineage = json!({
         "parents": parents,
         "sourceAssetId": get("sourceAssetId"),
         "lastFrameAssetId": get("lastFrameAssetId"),
@@ -571,6 +576,9 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "timeline": fact.get("timelineContext").cloned().unwrap_or_else(|| json!({})),
         "jobId": job_id,
     });
+    if let Some(bindings) = fact.get("h3Inputs") {
+        lineage["h3Inputs"] = bindings.clone();
+    }
     (file, recipe, lineage)
 }
 
