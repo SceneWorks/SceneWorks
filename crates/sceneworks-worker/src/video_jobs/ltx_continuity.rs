@@ -621,7 +621,7 @@ mod tests {
                 "endAnchor":{"assetId":"end", "frames":17}
             }}
         }).as_object().unwrap().clone();
-        let request = VideoRequest::from_payload(&payload);
+        let request = VideoRequest::from_resolved(&payload, &payload).unwrap();
         assert_eq!((request.width, request.height, request.fps), (256, 256, 24));
         let jobs = JobsStore::new(root.path().join("worker-fixture.sqlite"));
         jobs.initialize().unwrap();
