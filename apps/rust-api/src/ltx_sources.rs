@@ -222,14 +222,16 @@ pub(crate) async fn bind_ltx_guide_frame_counts(
         // Retry and duplicate shallow-merge over what the previous attempt saved.
         payload.insert(LTX_GUIDE_FRAME_COUNTS_KEY.to_owned(), Value::Null);
     }
-    if payload.get("model").and_then(Value::as_str) != Some(LTX23_CONTINUITY_MODEL)
-        || !payload
-            .get("sourceClipAssetIds")
-            .and_then(Value::as_array)
-            .is_some_and(|ids| !ids.is_empty())
-    {
+    if payload.get("model").and_then(Value::as_str) != Some(LTX23_CONTINUITY_MODEL) {
         return Ok(());
     }
+    let Some(guides) = payload
+        .get("sourceClipAssetIds")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty())
+    else {
+        return Ok(());
+    };
 
     let request = VideoRequest::from_payload(payload);
     let windows = video_windows_options(payload, &request.model, &request.mode)
@@ -239,6 +241,11 @@ pub(crate) async fn bind_ltx_guide_frame_counts(
         .is_some_and(|options| options.family == VideoWindowFamily::Ltx23);
     if !continuous && !ltx_continuity_authored(payload) {
         return Ok(());
+    }
+    if request.source_clip_asset_ids.len() != guides.len() {
+        return Err(ApiError::bad_request(
+            "Each LTX-2.3 guide must identify a project video.",
+        ));
     }
     let project_id = project_id
         .filter(|&id| payload.get("projectId").and_then(Value::as_str) == Some(id))
@@ -471,6 +478,11 @@ mod tests {
                 .unwrap_err();
             assert_eq!(error.status, status, "{id}: {error:?}");
         }
+        payload.insert("sourceClipAssetIds".to_owned(), json!(["known", " "]));
+        let error = bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
         payload.remove("advanced");
         bind_ltx_guide_frame_counts(&state, Some(project_id), &mut payload)
             .await
