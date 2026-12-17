@@ -459,10 +459,10 @@ impl PcmWindow {
             }
             Ok(blended)
         } else {
-            Ok(self
-                .samples
-                .as_ref()
-                .map_or_else(|| vec![0; range.len()], |bytes| bytes[range].to_vec()))
+            Ok(match &self.samples {
+                Some(bytes) => bytes[range].to_vec(),
+                None => vec![0; range.len()],
+            })
         }
     }
 
