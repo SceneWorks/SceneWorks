@@ -583,7 +583,7 @@ pub fn staged_media_size_matches(
     let target = field("mediaPath")?;
     let attempt = validate_staged_relative_path(staged, job_id, expected_attempt_id)?;
     validate_generated_output_target_rel(target)?;
-    let strict_path = |relative| {
+    let strict_path = |relative: &str| {
         crate::project_store::confined_deletion_target(project_path, relative, "Staged movie")
             .map_err(|error| match error {
                 crate::project_store::ProjectStoreError::Io(error) => {
