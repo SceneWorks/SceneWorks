@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gen_core::video_windows::{
     VideoWindowChunk, VideoWindowEvaluation, VideoWindowFusion, VideoWindowRequest, VideoWindowRun,
@@ -9,21 +10,25 @@ use gen_core::video_windows::{
 };
 use gen_core::{CancelFlag, GenerationRequest, Generator, Progress};
 use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
-use sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY;
+use sceneworks_core::project_store::{LongVideoWorkspace, LONG_VIDEO_RUN_ID_KEY};
 use sceneworks_core::video_request::{native_video_window_request, VideoWindowOptions};
 
 use super::{EncodedClip, VideoPlan, CANCEL_MESSAGE};
+use crate::generation_lane::consumer::StreamEvent;
 use crate::generation_lane::staging::{shared_stager, AttemptContext, AttemptOutputStager};
 use crate::generation_lane::video_adapter::{
     attach_staged_video_paths, commit_staged_generation_outcome, StagedAssetAttemptPublisher,
 };
 use crate::generation_lane::{GenerationLanePlan, TypedGenerationOutput};
-use crate::media_jobs::window_movie::{check_local_cancel, disk_reserve, WindowMovie};
-use crate::media_jobs::{run_ffmpeg, FfmpegContext};
+use crate::media_jobs::window_movie::{
+    check_local_cancel, disk_reserve, encode_window_segment, WindowMovie,
+};
+use crate::media_jobs::FfmpegContext;
 use crate::{
     check_cancel, json, update_job, ApiClient, JobSnapshot, JobStatus, JsonObject, ProgressStage,
     ProjectStore, Settings, Value, WorkerError, WorkerResult,
 };
+use tokio::sync::mpsc::Sender;
 
 const FPS: u32 = gen_core::h3_continuity::H3_CONTINUITY_FPS;
 pub(super) const ROUTE_REQUIRED: &str =
@@ -37,6 +42,7 @@ pub(super) struct WindowExecution {
     job_id: String,
     backend: String,
     attempt: AttemptContext,
+    cache_read_budget: Duration,
 }
 
 pub(super) struct WindowOutput {
@@ -52,7 +58,7 @@ struct WindowCollector<'a> {
     execution: &'a WindowExecution,
     plan: &'a H3WindowPlan,
     runtime: &'a tokio::runtime::Handle,
-    on_activity: &'a mut dyn FnMut() -> bool,
+    watchdog_events: &'a Sender<StreamEvent>,
     cancel: &'a CancelFlag,
     scratch: &'a Path,
     movie: Option<WindowMovie>,
@@ -60,6 +66,7 @@ struct WindowCollector<'a> {
     completed: Option<VideoWindowRun>,
     progress: ProgressThrottle,
     activity: ProgressThrottle,
+    cache_read_budget: Duration,
     late_steps: usize,
 }
 
@@ -127,6 +134,9 @@ impl WindowExecution {
             )));
         }
         self.native.checkpoint_byte_limit = Some(cap);
+        let late_steps = plan.schedule().num_evals() - self.native.handoff_step;
+        self.cache_read_budget =
+            checkpoint_sweep_budget(known, allowance, self.native.handoff_step, late_steps);
         Ok((plan, allowance))
     }
 
@@ -140,7 +150,7 @@ impl WindowExecution {
         plan: &H3WindowPlan,
         runtime: &tokio::runtime::Handle,
         on_progress: &mut dyn FnMut(Progress),
-        on_activity: &mut dyn FnMut() -> bool,
+        watchdog: (&Sender<StreamEvent>, bool),
     ) -> WorkerResult<WindowOutput> {
         check_local_cancel(&request.cancel)?;
         let scratch = tempfile::Builder::new()
@@ -152,7 +162,12 @@ impl WindowExecution {
             execution: self,
             plan,
             runtime,
-            on_activity,
+            watchdog_events: watchdog.0,
+            cache_read_budget: if watchdog.1 {
+                self.cache_read_budget
+            } else {
+                Duration::ZERO
+            },
             cancel: &cancel,
             scratch: scratch.path(),
             movie: None,
@@ -261,6 +276,29 @@ fn verify_native_result(
     Ok(())
 }
 
+fn checkpoint_sweep_budget(
+    retained_bytes: u64,
+    allowance: H3WindowAllowance,
+    early_steps: usize,
+    late_steps: usize,
+) -> Duration {
+    // Each cached late barrier verifies at most its predictions and blended slots.
+    // Native allowance reserves at least one initial, all early, and both late slot
+    // generations for every window. Use a conservative local read+hash throughput.
+    const CACHE_READ_BYTES_PER_SECOND: u64 = 8 * 1024 * 1024;
+    let slot_generations = (1 + early_steps + 2 * late_steps) as u64;
+    let sweep_bytes = allowance
+        .checkpoint_bytes
+        .div_ceil(slot_generations)
+        .saturating_mul(2);
+    Duration::from_secs(
+        retained_bytes
+            .min(sweep_bytes)
+            .div_ceil(CACHE_READ_BYTES_PER_SECOND),
+    )
+    .min(Duration::from_secs(12 * 60 * 60))
+}
+
 fn owned_checkpoint_bytes(workspace: &Path, cancel: &CancelFlag) -> WorkerResult<u64> {
     // The provider owns this versioned directory. Credit only its confined sealed slots,
     // not transient files, previous previews or arbitrary files in the project workspace.
@@ -336,10 +374,15 @@ impl WindowCollector<'_> {
                 if preview { chunk.frame_start } else { 0 },
             )?),
         };
-        let (args, raw) = movie.append_picture_and_sound(chunk, self.cancel)?;
+        let (args, raw) = movie.append_picture_and_sound(chunk, self.cancel, || {
+            pulse(self.cancel, &mut self.activity, self.watchdog_events)
+        })?;
+        let watchdog = self.watchdog_events.clone();
         self.runtime.block_on(crate::progress::with_active_attempt(
             Some(self.execution.attempt.clone()),
-            run_ffmpeg(args, Some(self.execution.context(self.cancel))),
+            encode_window_segment(args, Some(self.execution.context(self.cancel)), move || {
+                let _ = watchdog.try_send(StreamEvent::Activity);
+            }),
         ))?;
         fs::remove_file(raw)?;
         if preview {
@@ -349,11 +392,19 @@ impl WindowCollector<'_> {
     }
 
     fn pulse(&mut self) -> WorkerResult<()> {
-        if self.activity.should_report() && !(self.on_activity)() {
-            self.cancel.cancel();
-        }
-        check_local_cancel(self.cancel)
+        pulse(self.cancel, &mut self.activity, self.watchdog_events)
     }
+}
+
+fn pulse(
+    cancel: &CancelFlag,
+    activity: &mut ProgressThrottle,
+    events: &Sender<StreamEvent>,
+) -> WorkerResult<()> {
+    if activity.should_report() && events.blocking_send(StreamEvent::Activity).is_err() {
+        cancel.cancel();
+    }
+    check_local_cancel(cancel)
 }
 
 impl VideoWindowSink for WindowCollector<'_> {
@@ -374,7 +425,20 @@ impl VideoWindowSink for WindowCollector<'_> {
     }
 
     fn checkpoint(&mut self, run: &VideoWindowRun) -> gen_core::Result<()> {
-        self.pulse().map_err(sink_error)?;
+        let cache_read_budget =
+            if run.early_windows == run.window_count && run.blend_steps < self.late_steps {
+                self.cache_read_budget
+            } else {
+                Duration::ZERO
+            };
+        if self
+            .watchdog_events
+            .blocking_send(StreamEvent::CheckpointActivity { cache_read_budget })
+            .is_err()
+        {
+            self.cancel.cancel();
+        }
+        check_local_cancel(self.cancel).map_err(sink_error)?;
         if !self.progress.should_report() {
             return Ok(());
         }
@@ -510,6 +574,7 @@ pub(super) async fn run(
         job_id: job.id.clone(),
         backend: backend.to_owned(),
         attempt,
+        cache_read_budget: Duration::ZERO,
     };
     let (mut output, raw_settings, adapter) = super::minimax_h3::generate_h3_windows(
         api,
@@ -541,25 +606,8 @@ pub(super) async fn run(
             tokio::fs::rename(&preview, &preview_path).await?;
         }
         check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
-        drop(workspace);
         drop(preload_heartbeat);
-        crate::progress::update_job_terminal_with_redelivery(
-            api,
-            &job.id,
-            super::video_progress(
-                JobStatus::Interrupted,
-                ProgressStage::Interrupted,
-                render_fraction(&output.run, output.late_steps),
-                "Continuous video paused for review.",
-                Some(result_metadata(
-                    &output.run,
-                    "paused",
-                    output.preview_window,
-                )),
-                backend,
-            ),
-        )
-        .await?;
+        report_pause(workspace, api, &job.id, backend, &output).await?;
         return Ok(());
     }
     update_job(
@@ -636,10 +684,123 @@ pub(super) async fn run(
     Ok(())
 }
 
+async fn report_pause(
+    workspace: LongVideoWorkspace,
+    api: &ApiClient,
+    job_id: &str,
+    backend: &str,
+    output: &WindowOutput,
+) -> WorkerResult<()> {
+    // An authorized successor may claim the retry as soon as the API commits Interrupted.
+    // Release the workspace after its preview is durable and before the terminal request.
+    drop(workspace);
+    crate::progress::update_job_terminal_with_redelivery(
+        api,
+        job_id,
+        super::video_progress(
+            JobStatus::Interrupted,
+            ProgressStage::Interrupted,
+            render_fraction(&output.run, output.late_steps),
+            "Continuous video paused for review.",
+            Some(result_metadata(
+                &output.run,
+                "paused",
+                output.preview_window,
+            )),
+            backend,
+        ),
+    )
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gen_core::video_windows::VideoWindowBlend;
+
+    #[tokio::test]
+    async fn continuous_pause_releases_workspace_before_terminal_acknowledgment() {
+        use axum::{routing::post, Json, Router};
+        use sceneworks_core::contracts::{CreateJob, JobType, ProgressRequest};
+        use sceneworks_core::jobs_store::JobsStore;
+        use sceneworks_core::project_store::new_long_video_run_id;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectStore::new(root.path().to_owned(), "worker");
+        let project = store.create_project("Continuous preview lock").unwrap();
+        let run_id = new_long_video_run_id().unwrap();
+        let workspace = store
+            .lock_long_video_workspace(&project.id, &run_id)
+            .unwrap();
+        let jobs = JobsStore::new(root.path().join("fixture.sqlite"));
+        jobs.initialize().unwrap();
+        let mut job = jobs
+            .create_job(CreateJob {
+                job_type: JobType::VideoGenerate,
+                project_id: Some(project.id.clone()),
+                project_name: None,
+                payload: JsonObject::new(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        job.status = JobStatus::Interrupted;
+        let job_id = job.id.clone();
+        fs::write(
+            workspace.preview_path(&job_id, "first-attempt").unwrap(),
+            b"review movie",
+        )
+        .unwrap();
+        let owner = root.path().to_owned();
+        let handler = move |Json(progress): Json<ProgressRequest>| {
+            let job = job.clone();
+            let run_id = run_id.clone();
+            let project_id = project.id.clone();
+            let owner = owner.clone();
+            async move {
+                assert_eq!(progress.status, JobStatus::Interrupted);
+                let store = ProjectStore::new(owner, "successor");
+                let resumed = store
+                    .lock_long_video_workspace(&project_id, &run_id)
+                    .unwrap();
+                let reviewed = resumed.preview_path(&job.id, "first-attempt").unwrap();
+                assert_eq!(fs::read(reviewed).unwrap(), b"review movie");
+                Json(job)
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let app = Router::new().route("/api/v1/jobs/:job_id/progress", post(handler));
+        let mut settings = crate::test_env::offline_settings();
+        settings.api_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = ApiClient::new(&settings);
+        let output = WindowOutput {
+            run: VideoWindowRun {
+                status: VideoWindowStatus::Paused,
+                window_count: 2,
+                early_windows: 1,
+                blend_steps: 0,
+                reused_checkpoints: 0,
+                written_checkpoints: 3,
+                auxiliary_evaluations: 0,
+                frames: 245,
+                sample_frames: 326_667,
+            },
+            preview_window: Some(0),
+            movie: None,
+            scratch: tempfile::tempdir().unwrap(),
+            late_steps: 2,
+            memory_decision: None,
+        };
+        let result = report_pause(workspace, &api, &job_id, "mlx", &output).await;
+        server.abort();
+        result.unwrap();
+    }
 
     #[test]
     fn continuous_result_only_accepts_requested_review_and_verified_completion() {
