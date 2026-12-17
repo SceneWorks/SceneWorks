@@ -80,6 +80,7 @@ pub(super) struct MinimaxH3StallRequest<'a> {
     /// The request-level RefMod composition (SW-6059); copies, axes and scrambling change how many
     /// RefMod rows the engine packs. `None` = the identity composition.
     pub(super) refmods: Option<&'a gen_core::refmod::RefModComposition>,
+    pub(super) trailing_scene: bool,
 }
 
 #[cfg(test)]
@@ -91,6 +92,7 @@ impl MinimaxH3StallRequest<'_> {
         reference_image_short_edge: None,
         reference_image_resize_mode: None,
         refmods: None,
+        trailing_scene: false,
     };
 }
 
@@ -111,6 +113,7 @@ pub(super) fn minimax_h3_packed_rows(
 ) -> Option<u64> {
     gen_core_h3::veda::workspace::h3_row_bound(gen_core_h3::veda::workspace::Request {
         veda: None,
+        trailing_scene: request.trailing_scene,
         width,
         height,
         frames: legal_frames(frames),
@@ -149,6 +152,7 @@ pub(super) fn minimax_h3_stall_timeout(
 ) -> VideoStallTimeoutPolicy {
     let text_only = MinimaxH3StallRequest {
         conditioning: &[],
+        trailing_scene: false,
         ..request
     };
     let baseline = minimax_h3_packed_rows(BASELINE_SHORT_EDGE, BASELINE_LONG_EDGE, 0, text_only);

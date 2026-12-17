@@ -1,19 +1,24 @@
 //! Adapt project-owned H3 carry attachments to the native render request.
 
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use gen_core::h3_continuity::{
     clock_boundary, H3CarryCapture, H3CarryInput, H3CarryMetadata, H3CarrySink, H3CarryState,
-    H3Continuity, H3_CONTINUITY_FPS,
+    H3Continuity, H3EndAnchor, H3_CONTINUITY_FPS,
+};
+use gen_core::h3_protection::{
+    H3Protection, H3ProtectionAttention, H3SceneAnchor, H3SceneFrame, H3SceneSource,
 };
 use sceneworks_core::admission::{
-    h3_continuity::h3_capture_state_bytes, BudgetDomain, DomainBudget,
+    h3_continuity::h3_capture_state_bytes_with_head, BudgetDomain, DomainBudget,
 };
 use sceneworks_core::attempt_staging::{StagedCompanionFile, STAGED_COMPANIONS_KEY};
 use sceneworks_core::options::h3_continuity::{
-    H3ContinuitySource, H3_CONTINUITY_KEY, H3_CONTINUITY_SOURCE_KEY,
+    H3ContinuitySource, H3SceneFrame as SceneFrameOption, H3SceneSelection, H3_CONTINUITY_END_KEY,
+    H3_CONTINUITY_KEY, H3_CONTINUITY_SCENE_KEY, H3_CONTINUITY_SOURCE_KEY,
 };
 use sceneworks_core::project_store::{
     h3_continuity_file_rel, H3ContinuityAttachment, H3ContinuityJoin, ProjectStore,
@@ -44,7 +49,7 @@ pub(super) fn explain_native_refusal(
 ) -> WorkerError {
     match error {
         WorkerError::Engine(detail)
-            if carry.is_some_and(|carry| carry.source.is_some())
+            if carry.is_some()
                 && detail.contains("minimax-h3 continuity:") =>
         {
             WorkerError::InvalidPayload(format!(
@@ -57,15 +62,25 @@ pub(super) fn explain_native_refusal(
 
 struct H3TakeSource {
     parent_asset_id: String,
-    scene_origin_asset_id: String,
     digest: [u8; 32],
     join: H3ContinuityJoin,
 }
 
+#[derive(Default)]
+struct H3TakeLineage {
+    motion: Option<H3TakeSource>,
+    scene_origin_asset_id: Option<String>,
+    scene_source_digest: Option<[u8; 32]>,
+    scene_source_asset_id: Option<String>,
+    end_anchor: Option<(String, [u8; 32])>,
+    replaces_asset_id: Option<String>,
+}
+
 pub(super) struct PreparedH3Take {
+    pub(super) protection: Option<Box<H3Protection>>,
     pub(super) native_request: Option<H3Continuity>,
     received: Arc<Mutex<Option<H3CarryState>>>,
-    source: Option<H3TakeSource>,
+    lineage: H3TakeLineage,
     settings: Value,
 }
 
@@ -84,11 +99,13 @@ impl PreparedH3Take {
             return Ok(None);
         };
 
-        let capture_bytes = h3_capture_state_bytes(
+        let capture_bytes = h3_capture_state_bytes_with_head(
             request.width,
             request.height,
             frames,
             options.capture_tail_frames,
+            options.capture_head_frames,
+            options.overlap.is_some() || options.protection.is_some(),
         )
         .map_err(|error| {
             crate::classify_engine_error("H3 continuity storage planning failed", error)
@@ -100,42 +117,25 @@ impl PreparedH3Take {
         .await
         .map_err(|error| crate::task_join_error("check H3 continuity disk space", error))??;
 
-        let (input, source) = if let Some(overlap) = options.overlap.as_ref() {
-            let parent_asset_id = request
+        let checkpoint =
+            minimax_h3_catalog_checkpoint(&request.model).ok_or_else(native_route_required)?;
+        let mut reader = H3TakeReader {
+            settings,
+            job,
+            request,
+            checkpoint,
+            loaded: BTreeMap::new(),
+        };
+        let mut lineage = H3TakeLineage {
+            replaces_asset_id: options.replaces_asset_id.clone(),
+            ..Default::default()
+        };
+        let input = if let Some(overlap) = options.overlap.as_ref() {
+            let asset_id = request
                 .source_clip_asset_id
-                .clone()
-                .ok_or_else(|| source_error("requires a source clip"))?;
-            let project_id = job
-                .project_id
                 .as_deref()
-                .filter(|project| *project == request.project_id)
-                .ok_or_else(|| source_error("does not belong to this job's project"))?;
-            let queued_source: H3ContinuitySource = job
-                .payload
-                .get(H3_CONTINUITY_SOURCE_KEY)
-                .cloned()
-                .and_then(|value| serde_json::from_value(value).ok())
-                .ok_or_else(|| source_error("was not verified when this job was queued"))?;
-            let data_dir = settings.data_dir.clone();
-            let source_project_id = project_id.to_owned();
-            let source_id = parent_asset_id.clone();
-            let (file, attachment) = crate::load_progress::spawn_blocking(move || {
-                ProjectStore::new(data_dir, "worker")
-                    .open_h3_continuity(&source_project_id, &source_id)
-                    .map_err(|_| source_error("is unavailable in this project"))
-            })
-            .await
-            .map_err(|error| crate::task_join_error("open H3 continuity", error))??;
-            let state_bytes = file.metadata()?.len();
-            verify_queued_attachment(
-                &queued_source,
-                project_id,
-                &parent_asset_id,
-                &attachment,
-                state_bytes,
-            )?;
-            // The pinned H3 video providers always produce stereo and require matching
-            // source geometry even when no audio rows are held.
+                .ok_or_else(|| source_error("requires a source clip"))?;
+            let (state, attachment) = reader.load(H3_CONTINUITY_SOURCE_KEY, asset_id).await?;
             overlap
                 .validate_source(
                     attachment.tail_frames as u32,
@@ -143,29 +143,6 @@ impl PreparedH3Take {
                     attachment.has_audio,
                 )
                 .map_err(WorkerError::InvalidPayload)?;
-            let available = crate::admission::budget::probe_host_ram_pre_guard_snapshot()
-                .await
-                .ok()
-                .and_then(|snapshot| {
-                    snapshot
-                        .domain(BudgetDomain::HostRam)
-                        .map(DomainBudget::free_bytes)
-                });
-            crate::video_admission::admit_h3_host_bytes(state_bytes, available)?;
-            let state = crate::load_progress::spawn_blocking(move || {
-                H3CarryState::read_from(file).map_err(|_| source_error("is unreadable or corrupt"))
-            })
-            .await
-            .map_err(|error| crate::task_join_error("read H3 continuity", error))??;
-            verify_attachment(&state, &attachment)?;
-            let metadata = state.metadata();
-            if (metadata.geometry.width, metadata.geometry.height)
-                != (request.width, request.height)
-            {
-                return Err(source_error("uses a different canvas size"));
-            }
-            let checkpoint =
-                minimax_h3_catalog_checkpoint(&request.model).ok_or_else(native_route_required)?;
             let input = H3CarryInput {
                 state,
                 overlap_frames: overlap.overlap_frames as usize,
@@ -173,15 +150,81 @@ impl PreparedH3Take {
                 audio_hold_frames: overlap.audio_hold_frames as usize,
             };
             let join = plan_join(&input, checkpoint, frames as usize, request.fps)?;
-            let source = H3TakeSource {
-                parent_asset_id,
-                scene_origin_asset_id: attachment.scene_origin_asset_id,
+            lineage.scene_origin_asset_id = Some(attachment.scene_origin_asset_id);
+            lineage.scene_source_digest = Some(native_scene_source_digest(&input.state));
+            lineage.motion = Some(H3TakeSource {
+                parent_asset_id: asset_id.to_owned(),
                 digest: input.state.digest(),
                 join,
-            };
-            (Some(input), Some(source))
+            });
+            Some(input)
         } else {
-            (None, None)
+            None
+        };
+        let end = if let Some(end) = options.end_anchor.as_ref() {
+            let (state, attachment) = reader.load(H3_CONTINUITY_END_KEY, &end.asset_id).await?;
+            end.validate_source(
+                attachment.head_frames.map(|n| n as u32),
+                attachment.has_audio,
+            )
+            .map_err(WorkerError::InvalidPayload)?;
+            lineage.end_anchor = Some((end.asset_id.clone(), state.digest()));
+            Some(H3EndAnchor {
+                state,
+                frames: end.frames as usize,
+                audio_hold_frames: end.audio_hold_frames as usize,
+            })
+        } else {
+            None
+        };
+        let protection = if let Some(protection) = options.protection.as_ref() {
+            let scene = match protection.scene {
+                H3SceneSelection::Inherit => H3SceneSource::Inherit,
+                H3SceneSelection::Reset => {
+                    lineage.scene_origin_asset_id = None;
+                    lineage.scene_source_digest = None;
+                    H3SceneSource::Reset
+                }
+                H3SceneSelection::Replace => {
+                    let id = protection
+                        .scene_asset_id
+                        .as_deref()
+                        .ok_or_else(|| source_error("requires a scene reference asset"))?;
+                    let (state, attachment) = reader.load(H3_CONTINUITY_SCENE_KEY, id).await?;
+                    lineage.scene_origin_asset_id = Some(attachment.scene_origin_asset_id);
+                    lineage.scene_source_asset_id = Some(id.to_owned());
+                    lineage.scene_source_digest = Some(native_scene_source_digest(&state));
+                    H3SceneSource::Replace(state)
+                }
+            };
+            let anchor = |option: sceneworks_core::options::h3_continuity::H3SceneAnchorOptions| {
+                H3SceneAnchor {
+                    frame: match option.frame {
+                        SceneFrameOption::Origin => H3SceneFrame::Origin,
+                        SceneFrameOption::Tail => H3SceneFrame::Tail,
+                    },
+                    start_step: option.start_step as usize,
+                }
+            };
+            Some(Box::new(H3Protection {
+                scene,
+                front: protection.front.map(anchor),
+                trailing: protection.trailing.map(anchor),
+                context_noise: protection.context_noise,
+                attention: protection
+                    .attention
+                    .as_ref()
+                    .map(|attention| H3ProtectionAttention {
+                        balance: attention.balance,
+                        blocks: attention
+                            .blocks
+                            .iter()
+                            .map(|&block| block as usize)
+                            .collect(),
+                    }),
+            }))
+        } else {
+            None
         };
 
         let received = Arc::new(Mutex::new(None));
@@ -190,20 +233,111 @@ impl PreparedH3Take {
             *slot.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(state);
         });
         Ok(Some(Self {
+            protection,
             native_request: Some(H3Continuity {
                 input,
-                end: None,
+                end,
                 capture: Some(H3CarryCapture {
                     tail_frames: options.capture_tail_frames as usize,
-                    head_frames: None,
+                    head_frames: options.capture_head_frames.map(|n| n as usize),
                     sink,
                 }),
             }),
             received,
-            source,
+            lineage,
             settings: serde_json::to_value(options).map_err(WorkerError::Json)?,
         }))
     }
+}
+
+struct H3TakeReader<'a> {
+    settings: &'a Settings,
+    job: &'a JobSnapshot,
+    request: &'a VideoRequest,
+    checkpoint: gen_core::H3Checkpoint,
+    loaded: BTreeMap<String, (H3CarryState, H3ContinuityAttachment, u64)>,
+}
+
+impl H3TakeReader<'_> {
+    async fn load(
+        &mut self,
+        key: &str,
+        asset_id: &str,
+    ) -> WorkerResult<(H3CarryState, H3ContinuityAttachment)> {
+        let project_id = self
+            .job
+            .project_id
+            .as_deref()
+            .filter(|project| *project == self.request.project_id)
+            .ok_or_else(|| source_error("does not belong to this job's project"))?;
+        let queued: H3ContinuitySource = self
+            .job
+            .payload
+            .get(key)
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .ok_or_else(|| source_error("was not verified when this job was queued"))?;
+        if let Some((state, attachment, size)) = self.loaded.get(asset_id) {
+            verify_queued_attachment(&queued, project_id, asset_id, attachment, *size)?;
+            return Ok((state.clone(), attachment.clone()));
+        }
+        let data_dir = self.settings.data_dir.clone();
+        let source_project_id = project_id.to_owned();
+        let source_id = asset_id.to_owned();
+        let (file, attachment) = crate::load_progress::spawn_blocking(move || {
+            ProjectStore::new(data_dir, "worker")
+                .open_h3_continuity(&source_project_id, &source_id)
+                .map_err(|_| source_error("is unavailable in this project"))
+        })
+        .await
+        .map_err(|error| crate::task_join_error("open H3 continuity", error))??;
+        let size = file.metadata()?.len();
+        verify_queued_attachment(&queued, project_id, asset_id, &attachment, size)?;
+        let available = crate::admission::budget::probe_host_ram_pre_guard_snapshot()
+            .await
+            .ok()
+            .and_then(|snapshot| {
+                snapshot
+                    .domain(BudgetDomain::HostRam)
+                    .map(DomainBudget::free_bytes)
+            });
+        crate::video_admission::admit_h3_host_bytes(size, available)?;
+        let state = crate::load_progress::spawn_blocking(move || {
+            H3CarryState::read_from(file).map_err(|_| source_error("is unreadable or corrupt"))
+        })
+        .await
+        .map_err(|error| crate::task_join_error("read H3 continuity", error))??;
+        verify_attachment(&state, &attachment)?;
+        let metadata = state.metadata();
+        if (metadata.geometry.width, metadata.geometry.height)
+            != (self.request.width, self.request.height)
+        {
+            return Err(source_error("uses a different canvas size"));
+        }
+        if metadata.checkpoint != self.checkpoint {
+            return Err(source_error("uses a different native H3 checkpoint"));
+        }
+        // Identical states can serve more than one role without holding duplicate native tensors.
+        let state = self
+            .loaded
+            .values()
+            .find(|(loaded, ..)| loaded == &state)
+            .map_or_else(|| state.clone(), |(loaded, ..)| loaded.clone());
+        self.loaded.insert(
+            asset_id.to_owned(),
+            (state.clone(), attachment.clone(), size),
+        );
+        Ok((state, attachment))
+    }
+}
+
+fn native_scene_source_digest(state: &H3CarryState) -> [u8; 32] {
+    state
+        .metadata()
+        .scene
+        .as_ref()
+        .and_then(|scene| scene.source)
+        .unwrap_or_else(|| state.digest())
 }
 
 fn digest_string(state: &H3CarryState) -> String {
@@ -226,6 +360,15 @@ fn verify_queued_attachment(
         || queued.tail_frames as usize != attachment.tail_frames
         || queued.window_frames as usize != attachment.window_frames
         || queued.has_audio != attachment.has_audio
+        || queued.head_frames.map(|n| n as usize) != attachment.head_frames
+        || (queued.has_scene_tail != attachment.has_scene_tail
+            && !(queued.has_scene_tail
+                && attachment.version == 1
+                && attachment.parent_asset_id.is_none()))
+        || queued
+            .scene_origin_asset_id
+            .as_ref()
+            .is_some_and(|origin| origin != &attachment.scene_origin_asset_id)
     {
         return Err(source_error(
             "changed or no longer matches the source verified for this job",
@@ -244,6 +387,9 @@ fn verify_attachment(
         || attachment.head_frames != meta.head_frames
         || attachment.window_frames != meta.geometry.frames
         || attachment.has_audio != meta.geometry.has_audio()
+        || attachment.has_scene_tail != state.scene_tail().is_some()
+        || attachment.end_anchor_asset_id.is_some() != meta.end_anchor.is_some()
+        || attachment.version != if meta.scene.is_some() { 2 } else { 1 }
         || attachment.parent_asset_id.is_some() != meta.parent.is_some()
         || attachment.join.as_ref().map(|join| join.start_frame)
             != meta.parent.map(|_| meta.start_frame)
@@ -266,6 +412,11 @@ fn plan_join(
     let metadata = input.state.metadata();
     let mut geometry = metadata.geometry;
     geometry.frames = frames;
+    if !geometry.has_audio() {
+        // Current native providers render stereo even when previous motion comes from a silent take.
+        geometry.audio_channels = usize::from(gen_core_h3::h3_memory::AUDIO_OUTPUT_CHANNELS);
+        geometry.audio_features = usize::from(gen_core_h3::h3_plan::H3_AUDIO_LATENT_CHANNELS);
+    }
     let mut request = gen_core::GenerationRequest {
         fps: Some(fps),
         ..Default::default()
@@ -287,18 +438,15 @@ fn plan_join(
             .map(|range| [range.start, range.end])
             .map_err(|error| source_error(&format!("cannot be timed ({error})")))
     };
-    let (previous_audio_samples, incoming_audio_samples) = if geometry.has_audio() {
-        (
-            Some(audio_range(
-                join.previous_audio_samples(MINIMAX_H3_AUDIO_SAMPLE_RATE),
-            )?),
-            Some(audio_range(
-                join.incoming_audio_samples(MINIMAX_H3_AUDIO_SAMPLE_RATE),
-            )?),
-        )
-    } else {
-        (None, None)
-    };
+    let previous_audio_samples = Some(audio_range(
+        join.previous_audio_samples(MINIMAX_H3_AUDIO_SAMPLE_RATE),
+    )?);
+    let incoming_audio_samples = Some(audio_range(
+        join.incoming_audio_samples(MINIMAX_H3_AUDIO_SAMPLE_RATE),
+    )?);
+    let silence = join
+        .previous_silence_samples(MINIMAX_H3_AUDIO_SAMPLE_RATE)
+        .map_err(|error| source_error(&format!("cannot be timed ({error})")))?;
     Ok(H3ContinuityJoin {
         start_frame: join.start_frame,
         video_join_frame: join.video_join_frame,
@@ -308,12 +456,13 @@ fn plan_join(
         net_added_frames: frames - input.overlap_frames,
         previous_audio_samples,
         incoming_audio_samples,
+        previous_silence_samples: (silence != 0).then_some(silence),
     })
 }
 
 pub(super) struct CapturedH3Take {
     state: H3CarryState,
-    source: Option<H3TakeSource>,
+    lineage: H3TakeLineage,
     settings: Value,
 }
 
@@ -331,11 +480,28 @@ pub(super) fn finish_capture(
             .ok_or_else(|| {
                 WorkerError::Engine("MiniMax-H3 returned no linked continuity state.".to_owned())
             })?;
-        validate_capture(&state, &decoded, carry.source.as_ref())?;
+        validate_capture(&state, &decoded, carry.lineage.motion.as_ref())?;
+        if state.metadata().end_anchor
+            != carry.lineage.end_anchor.as_ref().map(|(_, digest)| *digest)
+        {
+            return Err(WorkerError::Engine(
+                "MiniMax-H3 returned continuity state for a different end anchor.".to_owned(),
+            ));
+        }
+        if state
+            .metadata()
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.source != carry.lineage.scene_source_digest)
+        {
+            return Err(WorkerError::Engine(
+                "MiniMax-H3 returned continuity state for a different scene reference.".to_owned(),
+            ));
+        }
         raw_settings[H3_CONTINUITY_KEY] = carry.settings.clone();
         decoded.h3_carry = Some(CapturedH3Take {
             state,
-            source: carry.source,
+            lineage: carry.lineage,
             settings: carry.settings,
         });
     }
@@ -403,21 +569,26 @@ impl CapturedH3Take {
             .prepare_staged_target(&target_path)?;
         let metadata = self.state.metadata();
         let attachment = H3ContinuityAttachment {
-            version: 1,
+            version: if metadata.scene.is_some() { 2 } else { 1 },
             digest: digest_string(&self.state),
-            scene_origin_asset_id: self.source.as_ref().map_or_else(
-                || asset_id.to_owned(),
-                |source| source.scene_origin_asset_id.clone(),
-            ),
+            scene_origin_asset_id: self
+                .lineage
+                .scene_origin_asset_id
+                .unwrap_or_else(|| asset_id.to_owned()),
+            scene_source_asset_id: self.lineage.scene_source_asset_id,
+            end_anchor_asset_id: self.lineage.end_anchor.map(|(id, _)| id),
+            replaces_asset_id: self.lineage.replaces_asset_id,
             parent_asset_id: self
-                .source
+                .lineage
+                .motion
                 .as_ref()
                 .map(|source| source.parent_asset_id.clone()),
             tail_frames: metadata.tail_frames,
             head_frames: metadata.head_frames,
             has_audio: metadata.geometry.has_audio(),
+            has_scene_tail: self.state.scene_tail().is_some(),
             window_frames: metadata.geometry.frames,
-            join: self.source.map(|source| source.join),
+            join: self.lineage.motion.map(|source| source.join),
         };
         let state = self.state;
         crate::load_progress::spawn_blocking(move || {
@@ -519,13 +690,27 @@ pub(super) fn additional_cuda_host_bytes(
     request: &gen_core::GenerationRequest,
     carry_host_bytes: u64,
 ) -> gen_core::Result<u64> {
-    let resident = request
-        .extensions
-        .h3
+    let Some(h3) = request.extensions.h3.as_ref() else {
+        return Ok(0);
+    };
+    let carry = h3.continuity.as_ref();
+    let input = carry.and_then(|carry| carry.input.as_ref().map(|source| &source.state));
+    let end = carry.and_then(|carry| carry.end.as_ref().map(|source| &source.state));
+    let scene = h3
+        .protection
         .as_ref()
-        .and_then(|h3| h3.continuity.as_ref())
-        .and_then(|carry| carry.input.as_ref())
-        .map_or(Ok(0), |source| state_rows_bytes(source.state.metadata()))?;
+        .and_then(|protection| match &protection.scene {
+            H3SceneSource::Replace(state) => Some(state),
+            _ => None,
+        });
+    let mut seen = std::collections::BTreeSet::new();
+    let resident = [input, end, scene]
+        .into_iter()
+        .flatten()
+        .filter(|state| seen.insert(state.digest()))
+        .try_fold(0u64, |total, state| {
+            state_rows_bytes(state.metadata()).map(|bytes| total.saturating_add(bytes))
+        })?;
     Ok(carry_host_bytes.saturating_sub(resident))
 }
 
@@ -563,6 +748,7 @@ mod tests {
             parent: None,
             end_anchor: None,
             invocation: [2; 32],
+            scene: None,
             sampling: H3CarrySampling {
                 seed: 42,
                 steps: 50,
@@ -570,7 +756,7 @@ mod tests {
                 shift: 12.0,
             },
         };
-        let [origin, video, audio, _, _] = metadata.value_counts().unwrap();
+        let [origin, video, audio, _, _, _] = metadata.value_counts().unwrap();
         H3CarryState::new(
             metadata,
             H3CarryBuffers {
@@ -579,6 +765,7 @@ mod tests {
                 audio_tail: with_audio.then(|| vec![0.25; audio]),
                 video_head: None,
                 audio_head: None,
+                scene_tail: None,
             },
         )
         .unwrap()
@@ -611,8 +798,9 @@ mod tests {
         assert!(plan_join(&input, H3Checkpoint::Base, 192, 24).is_err());
         input.audio_hold_frames = 0;
         let join = plan_join(&input, H3Checkpoint::Base, 192, 24).unwrap();
-        assert_eq!(join.previous_audio_samples, None);
-        assert_eq!(join.incoming_audio_samples, None);
+        assert_eq!(join.previous_audio_samples, Some([0, 0]));
+        assert_eq!(join.previous_silence_samples, Some(181_333));
+        assert_eq!(join.incoming_audio_samples, Some([0, 256_000]));
         assert_eq!(join.net_added_frames, 153);
     }
 
@@ -630,6 +818,10 @@ mod tests {
             version: 1,
             digest: digest_string(&original),
             scene_origin_asset_id: "asset-h3".to_owned(),
+            scene_source_asset_id: None,
+            end_anchor_asset_id: None,
+            replaces_asset_id: None,
+            has_scene_tail: false,
             parent_asset_id: None,
             tail_frames: 56,
             head_frames: None,
@@ -645,6 +837,9 @@ mod tests {
             window_frames: 175,
             has_audio: true,
             state_bytes: bytes.len() as u64,
+            head_frames: None,
+            has_scene_tail: false,
+            scene_origin_asset_id: None,
         };
         verify_queued_attachment(
             &queued,
@@ -744,8 +939,9 @@ mod tests {
         let settings = json!({"captureTailFrames": 56});
         let prepared = PreparedH3Take {
             native_request: None,
+            protection: None,
             received,
-            source: None,
+            lineage: H3TakeLineage::default(),
             settings: settings.clone(),
         };
         let (mut decoded, raw) = finish_capture(Some(prepared), decoded, json!({})).unwrap();

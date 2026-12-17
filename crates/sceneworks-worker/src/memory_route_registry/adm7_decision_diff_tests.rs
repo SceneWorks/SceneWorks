@@ -3717,6 +3717,7 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                         );
                         let native_req = NativeQuantRequest {
                             shape: gen_core_h3::veda::workspace::Request {
+                                trailing_scene: false,
                                 veda: None,
                                 width,
                                 height,
