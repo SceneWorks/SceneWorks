@@ -422,7 +422,7 @@ fn wired_pose_membership_follows_typed_routes_and_control_engines() {
             expected
         );
         assert!(!wired_pose_family("sdxl", backend));
-        assert!(!wired_pose_family("chroma1_base", backend));
+        assert!(!wired_pose_family("flux_schnell", backend));
     }
 }
 
@@ -449,7 +449,7 @@ fn flux1_ipadapter_pose_combination_resolved(execution: &ResolvedImageExecution)
 /// to [`prepare_image_route`] lets source-bound audits ask the router whether a model really has a
 /// strict-control lane instead of attaching arbitrary control bytes to a base provider.
 ///
-/// Chroma, FLUX.1 Schnell, and FLUX.2 Klein deliberately resolve to `None`: none ships a control
+/// FLUX.1 Schnell and FLUX.2 Klein deliberately resolve to `None`: neither ships a control
 /// checkpoint. Only the two Dev bases route to their dedicated registry providers.
 #[cfg(target_os = "macos")]
 pub(crate) fn mlx_flux_strict_control_engine_id(model: &str) -> Option<&'static str> {
@@ -2006,14 +2006,10 @@ pub(super) fn candle_adapter_label(model: &str) -> &'static str {
         // MiniMax-H3-Image (SW-7100): the off-Mac sibling of the `mlx_minimax_h3_image` label.
         "ideogram_4_6_dev" => "candle_ideogram_4_6_dev",
         "minimax_h3_image" => "candle_minimax_h3_image",
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" => "candle_chroma",
         "kolors" => "candle_kolors",
-        "sensenova_u1_8b"
-        | "sensenova_u1_8b_infographic_v2"
-        | "sensenova_u1_8b_infographic_v3"
-        | "sensenova_u1_8b_fast"
-        | "sensenova_u1_8b_infographic_v2_fast"
-        | "sensenova_u1_8b_infographic_v3_fast" => "candle_sensenova",
+        "sensenova_u1_8b_infographic_v3" | "sensenova_u1_8b_infographic_v3_fast" => {
+            "candle_sensenova"
+        }
         "ideogram_4" | "ideogram_4_turbo" => "candle_ideogram",
         "krea_2_turbo" | "krea_2_raw" => "candle_krea",
         // Stable Diffusion 3.5 (sc-7880): Large / Large Turbo / Medium share the candle SD3.5 engine.

@@ -421,15 +421,6 @@ fn request_for(steps: u32, guidance: Option<f32>) -> impl Fn(u32, u32) -> Genera
     }
 }
 
-/// Chroma carries its CFG scale in `true_cfg` and rejects the ordinary `guidance` field.
-fn request_for_true_cfg(steps: u32, true_cfg: f32) -> impl Fn(u32, u32) -> GenerationRequest {
-    let make_request = request_for(steps, None);
-    move |width, height| GenerationRequest {
-        true_cfg: Some(true_cfg),
-        ..make_request(width, height)
-    }
-}
-
 const SDXL_SENTINEL: &str = "unet/diffusion_pytorch_model.safetensors";
 const SDXL_BF16_SENTINEL: &str = "unet/diffusion_pytorch_model.fp16.safetensors";
 // Krea's dense bf16 DiT is sharded, so its tier-presence sentinel is the shard index.
@@ -633,34 +624,16 @@ fn sweep_kolors_q8() {
 }
 
 #[test]
-#[ignore = "sc-16209 resolution sweep; needs SceneWorks/chroma1-hd-mlx q8 cached + an Apple-Silicon Mac"]
-fn sweep_chroma1_hd_q8() {
-    let dir = resolve_tier_dir(
-        "RS_CHROMA1_HD_DIR",
-        "SceneWorks/chroma1-hd-mlx",
-        "q8",
-        DIT_SENTINEL,
-    );
-    sweep_tier(
-        "chroma1_hd",
-        "q8",
-        "chroma1_hd",
-        &dir,
-        request_for_true_cfg(40, 3.0),
-    );
-}
-
-#[test]
-#[ignore = "sc-16209 resolution sweep; needs SceneWorks/sensenova-u1-8b-mlx q8 cached + an Apple-Silicon Mac"]
-fn sweep_sensenova_u1_8b_q8() {
+#[ignore = "sc-16209 resolution sweep; needs SceneWorks/sensenova-u1-8b-infographic-v3-mlx q8 cached + an Apple-Silicon Mac"]
+fn sweep_sensenova_u1_8b_infographic_v3_q8() {
     let dir = resolve_tier_dir(
         "RS_SENSENOVA_DIR",
-        "SceneWorks/sensenova-u1-8b-mlx",
+        "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
         "q8",
         FLAT_MODEL_SENTINEL,
     );
     sweep_tier(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         "q8",
         "sensenova_u1_8b",
         &dir,

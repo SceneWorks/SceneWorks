@@ -16,7 +16,7 @@ pub(super) fn gib_to_bytes(gib: f64) -> u64 {
 /// would SIGKILL. `supports_sequential_offload` is precisely the provider's own machine-readable
 /// attestation that it wired that lifecycle (the gen-core discovery signal, sc-11126). Reading it
 /// per-engine makes the gate self-maintaining: every family the mlx-gen Phase-1 fan-out wires
-/// (sc-10840 — sd3/sana/flux/flux2/chroma/ideogram/kolors/anima/boogu alongside the earlier
+/// (sc-10840 — sd3/sana/flux/flux2/ideogram/kolors/anima/boogu alongside the earlier
 /// sdxl/z-image/qwen/lens/krea families) is covered the moment its descriptor advertises the bit, with
 /// no lockstep edit here. Providers that stage unconditionally (for example Bernini) deliberately
 /// leave the selectable-control bit `false`; an engine that cannot benefit from staging (for example

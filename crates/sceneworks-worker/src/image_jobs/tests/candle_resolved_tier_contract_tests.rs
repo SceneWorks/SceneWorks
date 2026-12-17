@@ -43,9 +43,6 @@ fn bound_request(value: Value) -> ImageRequest {
 #[test]
 fn packed_turnkeys_keep_load_quantization_none_for_every_public_route() {
     for model in [
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
         "sd3_5_large",
         "sd3_5_large_turbo",
         "sd3_5_medium",

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 #[test]
 fn selection_memory_matches_contract_with_explicit_candle_resident_boundary() {
-    let mut contract = chroma_probe_contract(None, 0, 0);
+    let mut contract = staged_probe_contract(None, 0, 0);
     contract.load_shape = gen_core::LoadShape::DeferredMaterialization;
     contract.strategies = MemoryStrategy::ALL
         .into_iter()
@@ -680,13 +680,15 @@ fn ideogram_warm_sequential_binding_fails_closed_without_exact_staged_evidence()
     assert_eq!(context.cache_state, MemoryCacheState::Cold);
 }
 
-fn chroma_probe_contract(
+fn staged_probe_contract(
     adapter_identity: Option<&str>,
     adapter_bytes: u64,
     pid_bytes: u64,
 ) -> gen_core::MemoryProviderContract {
+    // A neutral staged-receipt fixture route: the shared base every family probe below specializes
+    // (SW-F408 retired the Chroma routes this fixture was first minted for).
     let mut contract = gen_core::MemoryProviderContract::compatibility_default(
-        "chroma1_base",
+        "staged_probe_route",
         gen_core::MemoryBackendRealization::CandleCuda {
             device_residency: true,
             host_backed_weights: true,
@@ -732,7 +734,7 @@ fn chroma_probe_contract(
     }
     if pid_bytes > 0 {
         resident_components.push(gen_core::MemoryResidentComponent {
-            id: "chroma.pid.flux-student-and-gemma".to_owned(),
+            id: "staged_probe.pid.student-and-encoder".to_owned(),
             kind: gen_core::MemoryComponentKind::AdapterStack,
             resident_bytes: pid_bytes,
             bounded_by: Some(MemoryStrategy::StagedResidency),
@@ -761,7 +763,7 @@ fn chroma_probe_contract(
 }
 
 fn sana_probe_contract(provider: &str) -> gen_core::MemoryProviderContract {
-    let mut contract = chroma_probe_contract(None, 0, 0);
+    let mut contract = staged_probe_contract(None, 0, 0);
     contract.provider_id = provider.to_owned();
     contract.load_shape = gen_core::LoadShape::DeferredMaterialization;
     contract.strategies = MemoryStrategy::ALL
@@ -844,7 +846,7 @@ fn sd35_probe_contract(
     adapter_identity: Option<&str>,
 ) -> gen_core::MemoryProviderContract {
     let adapter_bytes = adapter_identity.map_or(0, |_| gib(1));
-    let mut contract = chroma_probe_contract(None, 0, 0);
+    let mut contract = staged_probe_contract(None, 0, 0);
     contract.provider_id = provider.to_owned();
     contract.strategies = MemoryStrategy::ALL
         .into_iter()
@@ -900,7 +902,7 @@ fn sd35_probe_contract(
     contract
 }
 
-fn chroma_structural_manifest() -> JsonObject<String, Value> {
+fn receipt_priced_structural_manifest() -> JsonObject<String, Value> {
     json!({
         "candle": {
             "vramGbByTier": { "q4": 18.0 },
@@ -909,7 +911,7 @@ fn chroma_structural_manifest() -> JsonObject<String, Value> {
         }
     })
     .as_object()
-    .expect("Chroma structural manifest")
+    .expect("receipt-priced structural manifest")
     .clone()
 }
 
@@ -936,7 +938,7 @@ fn kolors_bespoke_probe_contract(
     use_pid: bool,
 ) -> gen_core::MemoryProviderContract {
     let (conditioning_gib, transformer_gib, decoder_gib) = kolors_tier_gib(tier);
-    let mut contract = chroma_probe_contract(None, 0, 0);
+    let mut contract = staged_probe_contract(None, 0, 0);
     contract.provider_id = provider.to_owned();
     contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
         "kolors-candle-staged-chatglm-unet-f32-vae-v1",
@@ -1558,7 +1560,7 @@ fn ideogram_probe_contract(
     include_turbo: bool,
     include_pid: bool,
 ) -> gen_core::MemoryProviderContract {
-    let mut contract = chroma_probe_contract(None, 0, 0);
+    let mut contract = staged_probe_contract(None, 0, 0);
     contract.provider_id = provider.to_owned();
     contract.strategies = MemoryStrategy::ALL
         .into_iter()
@@ -1662,40 +1664,11 @@ fn ideogram_probe_contract(
     contract
 }
 
-#[test]
-fn chroma_structural_rows_are_complete_differentiated_and_unmeasured() {
-    // The production projection: product rows with their typed memory evidence (SW-7031).
-    let root: Value = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
-        .expect("embedded model manifest")
-        .clone();
-    for model_id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let model = root["models"]
-            .as_array()
-            .expect("models array")
-            .iter()
-            .find(|model| model["id"] == model_id)
-            .expect("Chroma model");
-        let candle = &model["candle"];
-        assert_eq!(candle["measured"], false);
-        for tier in ["q4", "q8", "bf16"] {
-            let resident = candle["vramGbByTier"][tier]
-                .as_f64()
-                .expect("resident structural row");
-            let staged = candle["sequentialPeakGb"][tier]
-                .as_f64()
-                .expect("staged structural row");
-            assert!(staged > 0.0 && staged < resident, "{model_id}/{tier}");
-        }
-        assert!(candle["vramGbByTier"]["q4"] != candle["vramGbByTier"]["q8"]);
-        assert!(candle["vramGbByTier"]["q8"] != candle["vramGbByTier"]["bf16"]);
-    }
-}
-
 /// Epic 25899, through the Candle priced ladder (`evaluate_shared_image_inner_priced`): the
 /// prefix KV cache is added rung-for-rung and never refuses an admissible request.
 ///
-/// The receipt-priced Chroma ladder (a 25 GiB resident receipt above an 18 GiB staged floor,
-/// both pad-carrying) is admitted twice at every budget on a scan — once with no cache (`None`,
+/// The receipt-priced SD3.5 Large ladder (a resident receipt above a lower staged floor, both
+/// pad-carrying) is admitted twice at every budget on a scan — once with no cache (`None`,
 /// today's admission) and once with a 2 GiB surcharge — so each budget is graded against its own
 /// shed twin:
 ///
@@ -1715,11 +1688,11 @@ fn chroma_structural_rows_are_complete_differentiated_and_unmeasured() {
 /// context or `predicted_peak_gb`; dropping `write_onto` on a Resident selection.
 #[test]
 fn candle_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_request() {
-    let identity = format!("{CHROMA_ADAPTER_OVERLAY_PREFIX}{}", "a".repeat(64));
-    let contract = chroma_probe_contract(Some(&identity), gib(2), gib(3));
-    let manifest = chroma_structural_manifest();
-    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("sealed-chroma-q4")))
-        .with_resolved_route("chroma1_base");
+    let identity = format!("{SD35_ADAPTER_RECEIPT_PREFIX}{}", "a".repeat(64));
+    let contract = sd35_probe_contract("sd3_5_large", Some(&identity));
+    let manifest = receipt_priced_structural_manifest();
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("sealed-sd35-q4")))
+        .with_resolved_route("sd3_5_large");
     let geometry = MemoryGeometry {
         width: 1024,
         height: 1024,
@@ -1734,8 +1707,8 @@ fn candle_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_re
             total_gb: 96.0,
         });
         evaluate_shared_image_inner_priced(
-            "chroma1_base",
-            "chroma1_base",
+            "sd3_5_large",
+            "sd3_5_large",
             &spec,
             true,
             &manifest,
@@ -1745,7 +1718,7 @@ fn candle_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_re
             Some("lora"),
             geometry,
             false,
-            true,
+            false,
             false,
             false,
             budget,
@@ -1755,7 +1728,7 @@ fn candle_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_re
             MemoryCacheState::Cold,
             None,
             Some(contract.clone()),
-            Some(crate::memory_route_registry::CHROMA_REQUEST_EVIDENCE_REVISION),
+            Some(SD35_REQUEST_EVIDENCE_REVISION),
             None,
             surcharge,
             None,
@@ -1842,124 +1815,6 @@ fn candle_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_re
             "(a) the scan must hold a budget where Resident runs Prefill although staged + cache \
              fits: resident prefill at {resident_prefill:?}, lowest staged cached {lowest_staged_cached}"
         );
-}
-
-#[test]
-fn chroma_selects_receipt_priced_staged_and_refuses_crossed_or_no_fit_requests() {
-    let identity = format!("{CHROMA_ADAPTER_OVERLAY_PREFIX}{}", "a".repeat(64));
-    let contract = chroma_probe_contract(Some(&identity), gib(2), gib(3));
-    let manifest = chroma_structural_manifest();
-    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("sealed-chroma-q4")))
-        .with_resolved_route("chroma1_base");
-    let geometry = MemoryGeometry {
-        width: 1024,
-        height: 1024,
-        batch: 1,
-        frames: 1,
-        reference_count: 0,
-    };
-    let evaluate = |free_gb: f64, provider_overlay: Option<&str>, contract| {
-        evaluate_shared_image_inner(
-            "chroma1_base",
-            "chroma1_base",
-            &spec,
-            true,
-            &manifest,
-            "q4",
-            "text_to_image",
-            Some("lora"),
-            provider_overlay,
-            geometry,
-            false,
-            true,
-            false,
-            false,
-            Some(VramBudget {
-                free_gb,
-                total_gb: 96.0,
-            }),
-            reserve_for(Some(VramBudget {
-                free_gb,
-                total_gb: 96.0,
-            })),
-            crate::vram_gate::predicted_peak_gb(&manifest, "q4"),
-            gib(80),
-            MemoryCacheState::Cold,
-            None,
-            Some(contract),
-            Some(crate::memory_route_registry::CHROMA_REQUEST_EVIDENCE_REVISION),
-            None,
-        )
-    };
-
-    // The raw staged estimate is 11 + 2 headroom + 2 adapter + 3 PiD = 18 GiB, widened by the
-    // candle recapture spread. That floor CARRIES its pad, so it pays no reserve on the budget
-    // side (`memory_strategy::ReserveCharge`, sc-22664 D1/D4): the admission threshold is the
-    // widened floor itself, against the unreserved pool. 22 GiB free fits staged while the
-    // 25 GiB resident receipt does not. The deliberately bogus 80 GiB generic adapter input
-    // must not affect this receipt-priced result.
-    let staged = evaluate(22.0, Some("lora"), contract.clone())
-        .expect("exact Chroma evaluation")
-        .expect("staged strategy fits");
-    assert_eq!(
-        staged.context.selection.strategy,
-        MemoryStrategy::StagedResidency
-    );
-    assert_eq!(staged.context.overlay.as_deref(), Some(identity.as_str()));
-    assert_eq!(staged.context.predicted_peak_bytes, gib(18));
-    assert_eq!(
-        staged.context.optimization_authority,
-        gen_core::MemoryOptimizationAuthority::Estimated
-    );
-    let staged_threshold_gb = staged.admitted.needed_gb;
-    assert!(
-        (staged_threshold_gb - 18.0 * (1.0 + crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD))
-            .abs()
-            < 1e-6,
-        "{staged_threshold_gb}"
-    );
-    assert_eq!(
-        staged.admitted.available_gb, 22.0,
-        "a pad-carrying structural floor compares against the UNRESERVED pool"
-    );
-    assert!(staged.admitted.reserve_gb > 0.0);
-
-    // The single charge, straddled: the widened floor fits one hundredth above itself and
-    // fails closed one hundredth below. MUTATION: charging the reserve against this floor as
-    // well (`ReserveCharge::EveryCandidate` in `evaluate_shared_image_inner`) refuses the
-    // upper arm.
-    let just_fits = evaluate(staged_threshold_gb + 0.01, Some("lora"), contract.clone())
-        .expect("exact Chroma evaluation")
-        .expect("the widened floor fits at its own threshold");
-    assert_eq!(
-        just_fits.context.selection.strategy,
-        MemoryStrategy::StagedResidency
-    );
-    let no_fit = evaluate(staged_threshold_gb - 0.01, Some("lora"), contract.clone())
-        .err()
-        .expect("a budget below the widened exact staged floor must fail closed");
-    assert!(no_fit.to_string().contains("no exact resident or staged"));
-
-    let crossed = evaluate(22.0, Some("lora"), chroma_probe_contract(None, 0, gib(3)))
-        .err()
-        .expect("a public adapter cell without its exact provider receipt must fail");
-    assert!(crossed
-        .to_string()
-        .contains("singular exact provider receipt"));
-
-    let stale = evaluate(22.0, Some("lora"), contract.clone())
-        .expect("the declared public cell resolves the receipt internally")
-        .expect("staged still fits");
-    assert_ne!(stale.context.overlay.as_deref(), Some("lora"));
-
-    let mut crossed_facts = contract;
-    crossed_facts.asset_facts.overlay_bytes = gib(4);
-    let crossed = evaluate(22.0, Some("lora"), crossed_facts)
-        .err()
-        .expect("typed adapter/PiD bytes must equal the aggregate footprint");
-    assert!(crossed
-        .to_string()
-        .contains("materialized Chroma asset facts"));
 }
 
 #[test]
@@ -2427,7 +2282,7 @@ fn sd35_manifest_declares_only_exact_resident_and_staged_cells() {
 fn ideogram_selects_exact_receipt_priced_staged_and_refuses_crossed_auxiliaries() {
     let identity = format!("{IDEOGRAM_ADAPTER_OVERLAY_PREFIX}{}", "a".repeat(64));
     let contract = ideogram_probe_contract("ideogram_4_turbo", Some(&identity), true, true);
-    let manifest = chroma_structural_manifest();
+    let manifest = receipt_priced_structural_manifest();
     let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("sealed-ideogram-q4")))
         .with_resolved_route("ideogram_4_turbo");
     let geometry = MemoryGeometry {
@@ -2564,7 +2419,7 @@ fn ideogram_selects_exact_receipt_priced_staged_and_refuses_crossed_auxiliaries(
     .expect("missing PiD receipt must fail")
     .to_string()
     .contains("materialized asset facts"));
-    let crossed = format!("{CHROMA_ADAPTER_OVERLAY_PREFIX}{}", "d".repeat(64));
+    let crossed = format!("{SD35_ADAPTER_RECEIPT_PREFIX}{}", "d".repeat(64));
     assert!(evaluate(
         23.0,
         ideogram_probe_contract("ideogram_4_turbo", Some(&crossed), true, true),
@@ -2702,28 +2557,6 @@ fn ideogram_pid_receipt_only_allows_the_native_hires_refinement_coordinate() {
     assert!(ideogram_physical_receipt_identity(&contract)
         .expect("physical receipt")
         .starts_with(IDEOGRAM_PHYSICAL_RECEIPT_PREFIX));
-}
-
-/// sc-20799: Chroma's receipt is bound to its ROUTE, exactly as SANA's and SD3.5's are. The
-/// three Chroma turnkeys are different physical tensor sets under one family name, so without
-/// `provider_id == engine_id` a contract minted by `chroma1_base` prices a `chroma1_hd`
-/// request.
-#[test]
-fn chroma_asset_facts_bind_the_exact_route_identity() {
-    let contract = chroma_probe_contract(None, 0, 0);
-    assert_eq!(contract.provider_id, "chroma1_base");
-    validate_chroma_asset_facts("chroma1_base", &contract)
-        .expect("the minting route prices its own request");
-    for crossed in ["chroma1_hd", "chroma1_flash"] {
-        assert!(
-            validate_chroma_asset_facts(crossed, &contract).is_err(),
-            "{crossed} must not price a request from another Chroma turnkey's contract"
-        );
-    }
-    assert!(
-        validate_chroma_asset_facts("sana_1600m", &contract).is_err(),
-        "a non-Chroma route must not reach the Chroma receipt at all"
-    );
 }
 
 /// sc-20799: SDXL's overlay identity used to be `control:{N}` / `ip-adapter` / `pid` —

@@ -597,33 +597,6 @@ const LEGACY_RULES: &[MemoryRouteRule] = &[
     },
     MemoryRouteRule {
         backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_hd",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_base",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_flash",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
         provider: "kolors",
         tiers: BF16_ONLY,
         modes: KOLORS_MODES,
@@ -2671,7 +2644,6 @@ pub(crate) enum MemoryGateFamily {
     Flux1,
     Flux2Dev,
     Flux2Klein,
-    Chroma,
     Ideogram,
     Kolors,
     KolorsBespoke,
@@ -2693,7 +2665,6 @@ pub(crate) fn gate_family(engine_id: &str) -> Option<MemoryGateFamily> {
         "flux1_schnell" | "flux1_dev" | "flux1_dev_control" => Flux1,
         "flux2_dev" => Flux2Dev,
         "flux2_klein_9b" | "flux2_klein_9b_edit" | "flux2_klein_9b_kv_edit" => Flux2Klein,
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" => Chroma,
         "ideogram_4" | "ideogram_4_turbo" => Ideogram,
         "kolors" => Kolors,
         "candle_kolors_ipadapter" | "candle_kolors_control" => KolorsBespoke,
@@ -2735,10 +2706,6 @@ pub(crate) const IDEOGRAM_REQUEST_EVIDENCE_REVISION: &str =
     "sc-20789-candle-ideogram-request-scoped-staged-residency-v1";
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) const CHROMA_REQUEST_EVIDENCE_REVISION: &str =
-    "sc-20788-candle-chroma-staged-residency-v2";
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) const FLUX2_KLEIN_REQUEST_EVIDENCE_REVISION: &str =
     "sc-15831-candle-flux2-klein-request-scope-v1";
 
@@ -2766,7 +2733,6 @@ pub(crate) fn candle_gate_evidence_revision(engine_id: &str) -> Option<&'static 
         Some(Flux1) if engine_id != "flux1_dev_control" => FLUX1_REQUEST_EVIDENCE_REVISION,
         Some(Flux2Dev) => FLUX2_DEV_REQUEST_EVIDENCE_REVISION,
         Some(Flux2Klein) if engine_id == "flux2_klein_9b" => FLUX2_KLEIN_REQUEST_EVIDENCE_REVISION,
-        Some(Chroma) => CHROMA_REQUEST_EVIDENCE_REVISION,
         Some(Ideogram) => IDEOGRAM_REQUEST_EVIDENCE_REVISION,
         Some(Kolors | KolorsBespoke) => KOLORS_REQUEST_EVIDENCE_REVISION,
         Some(Sana) => SANA_REQUEST_EVIDENCE_REVISION,

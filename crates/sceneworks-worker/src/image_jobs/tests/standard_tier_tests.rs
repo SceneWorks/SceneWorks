@@ -443,7 +443,7 @@ fn resolves_flat_unified_backbone_tiers() {
 
 /// sc-14432: a SenseNova tier's backbone probe passes on the flat `model.safetensors` alone, so a
 /// tier missing the rest of what its loader reads short-circuited the chain and then died at load
-/// ("complete but unloadable"). Under the real `sensenova_u1_8b` id the resolver now folds in
+/// ("complete but unloadable"). Under the real `sensenova_u1_8b_infographic_v3` id the resolver now folds in
 /// `sensenova_tier_complete` and falls through to a complete sibling instead. Note the tokenizer is
 /// model-wide: a tier that ships none still loads by borrowing a sibling tier's copy, so it is
 /// `config.json` + the backbone that make a tier tier-specifically complete.
@@ -451,7 +451,7 @@ fn resolves_flat_unified_backbone_tiers() {
 fn sensenova_tier_selection_skips_a_torn_tier_for_a_complete_sibling() {
     let sensenova_request = |bits: serde_json::Value| {
         resolved_request(
-            json!({ "model": "sensenova_u1_8b", "advanced": { "mlxQuantize": bits } })
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
         )
@@ -1325,11 +1325,7 @@ fn sensenova_candle_tier_follows_the_request_not_a_forced_dense_tier() {
         )
     };
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
     ] {
         // An explicit pick is honored — the packed tiers are the point of the story.
@@ -1915,13 +1911,13 @@ fn resolved_tier_is_complete_flags_a_torn_sensenova_tier_and_a_fast_tier_missing
     seed("q8", false);
     seed("bf16", true);
 
-    let base = sensenova("sensenova_u1_8b");
+    let base = sensenova("sensenova_u1_8b_infographic_v3");
     assert!(!resolved_tier_is_complete(&base, &root.join("q8")));
     assert!(resolved_tier_is_complete(&base, &root.join("bf16")));
 
     // The bf16 tier satisfies the BASE contract but has no distill marker, so it is complete for the
     // base id and incomplete for the fast one — the discriminating pair for the fast arm.
-    let fast = sensenova("sensenova_u1_8b_fast");
+    let fast = sensenova("sensenova_u1_8b_infographic_v3_fast");
     assert!(!resolved_tier_is_complete(&fast, &root.join("bf16")));
     std::fs::write(root.join("bf16").join("distill_merged.json"), b"{}").unwrap();
     assert!(resolved_tier_is_complete(&fast, &root.join("bf16")));

@@ -188,7 +188,7 @@ fn sga_supports_strategy(
                     .request_memory_strategies
                     .iter()
                     .any(|name| name == "staged_residency");
-            // Request-scoped Candle 3-stage image providers (e.g. Chroma, Ideogram 4, SD3.5, Anima,
+            // Request-scoped Candle 3-stage image providers (e.g. Ideogram 4, SD3.5, Anima,
             // Kolors, Sana) execute prompt_encode -> denoise -> decode phase staging without exposing
             // an OffloadPolicy::Sequential knob, so SGA reports staged_residency_availability =
             // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, or a route with

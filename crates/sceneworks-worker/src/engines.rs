@@ -442,49 +442,6 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_guidance: 5.0,
         adapter_label: "mlx_kolors",
     },
-    // Chroma (epic 3531, sc-3843) — FLUX.1-schnell-derived DiT, T5-only conditioning. The engine
-    // is a TRUE-CFG family: its descriptor advertises `supports_guidance=false` +
-    // `supports_negative_prompt=true`, so the CFG scale is forwarded as `true_cfg` (NOT the
-    // distilled `guidance` scalar, which the engine rejects) — see [`uses_true_cfg`] /
-    // [`resolve_true_cfg`]. HD/Base are full true-CFG (the manifest pre-fills 40 steps + guidance
-    // 3.0; the engine's own defaults are 28 steps + 4.0 — the request carries the manifest values).
-    // Each SceneWorks id maps 1:1 to the engine registry id of the same name.
-    ModelRow {
-        sceneworks_id: "chroma1_hd",
-        engine_id: "chroma1_hd",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-HD.
-        default_repo: "SceneWorks/chroma1-hd-mlx",
-        default_steps: 40,
-        default_guidance: 3.0,
-        adapter_label: "mlx_chroma",
-    },
-    ModelRow {
-        sceneworks_id: "chroma1_base",
-        engine_id: "chroma1_base",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-Base.
-        default_repo: "SceneWorks/chroma1-base-mlx",
-        default_steps: 40,
-        default_guidance: 3.0,
-        adapter_label: "mlx_chroma",
-    },
-    // Flash is the few-step distilled checkpoint: ~12 Heun steps, CFG baked toward 1.0 (single forward —
-    // the negative prompt is effectively inert at true_cfg≈1). It shares the true-CFG descriptor,
-    // so `true_cfg` still carries the scale (default 1.0).
-    ModelRow {
-        sceneworks_id: "chroma1_flash",
-        engine_id: "chroma1_flash",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-Flash.
-        default_repo: "SceneWorks/chroma1-flash-mlx",
-        default_steps: 12,
-        default_guidance: 1.0,
-        adapter_label: "mlx_chroma",
-    },
     // SenseNova-U1 (epic 3180, sc-3900) — NEO-Unify: a dense dual-path Qwen3-MoT AR LLM + a
     // flow-matching image generator (no separate VAE / text encoder). Unlike every other family
     // here it uses BOTH CFG knobs: the descriptor's `supports_guidance=true` carries the text CFG
@@ -496,34 +453,14 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
     // [`generate_sensenova_edit_stream`] where the dual CFG + reference conditioning are built.
     // `_fast` is the same base weights with the 8-step distill LoRA merged internally at load
     // (`load_fast`); the worker only selects the engine id, the engine resolves + merges the
-    // curated distill LoRA itself (no user LoRA slot — `supports_lora=false`). Both ids map 1:1 to
-    // the engine registry id of the same name.
-    ModelRow {
-        sceneworks_id: "sensenova_u1_8b",
-        engine_id: "sensenova_u1_8b",
-        // sc-8771: SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed tiers, mlx-gen #623).
-        default_repo: "SceneWorks/sensenova-u1-8b-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V2 (epic 9959): coexisting checkpoint refresh of the base NEO-unify model.
-        // Its config + tensor layout are byte-identical to the base, so it rides the SAME engine
-        // (`engine_id: "sensenova_u1_8b"`) with no engine change — only a distinct SceneWorks
-        // quant-matrix re-host (q4/q8/bf16 packed tiers, epic 9959 S1). Same defaults as the base.
-        sceneworks_id: "sensenova_u1_8b_infographic_v2",
-        engine_id: "sensenova_u1_8b",
-        default_repo: "SceneWorks/sensenova-u1-8b-infographic-v2-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_sensenova",
-    },
+    // curated distill LoRA itself (no user LoRA slot — `supports_lora=false`). SW-F408 retired the
+    // U1 8B and Infographic V2 catalog ids; the two remaining catalog ids (Infographic V3 and its
+    // distilled twin) ride the `sensenova_u1_8b` / `sensenova_u1_8b_fast` ENGINE ids, which stay.
     ModelRow {
         // Infographic-V3 (epic 13095): tensor-identical checkpoint refresh of the base NEO-unify model
-        // (config.json + 1,116 tensor keys byte-identical to V2, verified), so it rides the SAME engine
-        // (`engine_id: "sensenova_u1_8b"`) with no engine change — only a distinct SceneWorks quant-matrix
-        // re-host. Same defaults as the base. Coexists with V2 (new id; V2 stays loadable).
+        // (config.json + 1,116 tensor keys byte-identical to the U1 8B base, verified), so it rides the
+        // `sensenova_u1_8b` engine with no engine change — only a distinct SceneWorks quant-matrix
+        // re-host (q4/q8/bf16 packed tiers).
         sceneworks_id: "sensenova_u1_8b_infographic_v3",
         engine_id: "sensenova_u1_8b",
         default_repo: "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
@@ -532,35 +469,10 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         adapter_label: "mlx_sensenova",
     },
     ModelRow {
-        sceneworks_id: "sensenova_u1_8b_fast",
-        engine_id: "sensenova_u1_8b_fast",
-        // sc-8775: SceneWorks MLX quant-matrix re-host of the *distilled* variant — q4/q8/bf16 packed
-        // tiers with the 8-step distill LoRA PRE-MERGED into the generation path at convert time (a
-        // distinct checkpoint from the base re-host). Each tier carries a `distill_merged.json` marker
-        // so the engine's `load_fast` loads it directly without re-merging (a packed base can't
-        // re-merge). Replaces the old dense-base + distill-LoRA-at-load path.
-        default_repo: "SceneWorks/sensenova-u1-8b-fast-mlx",
-        default_steps: 8,
-        default_guidance: 1.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V2 8-step distilled variant (epic 9959, sc-9963): the V1 distill LoRA merges
-        // cleanly onto V2 (296/296 gen-path targets) and renders coherent 8-step infographics. Same
-        // pre-merged + packed layout as the base fast (distill_merged.json marker → load_fast skip),
-        // so it rides the SAME `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
-        sceneworks_id: "sensenova_u1_8b_infographic_v2_fast",
-        engine_id: "sensenova_u1_8b_fast",
-        default_repo: "SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx",
-        default_steps: 8,
-        default_guidance: 1.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V3 8-step distilled variant (epic 13095): the V1 distill LoRA is expected to merge
-        // onto V3 as cleanly as onto V2 (tensor-identical gen-path targets — verified in the re-host, S3).
-        // Same pre-merged + packed layout as the base fast (distill_merged.json marker → load_fast skip),
-        // so it rides the SAME `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
+        // Infographic-V3 8-step distilled variant (epic 13095): the U1 distill LoRA merges onto V3
+        // (tensor-identical gen-path targets — verified in the re-host, S3), pre-merged + packed per
+        // tier with a `distill_merged.json` marker so the engine's `load_fast` loads it directly. It
+        // rides the `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
         sceneworks_id: "sensenova_u1_8b_infographic_v3_fast",
         engine_id: "sensenova_u1_8b_fast",
         default_repo: "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx",
@@ -1107,7 +1019,9 @@ mod tests {
                 .any(|download| download["repo"] == row.default_repo));
             checked += 1;
         }
-        assert!(checked >= 49, "only {checked} retained image rows joined");
+        // SW-F408 retired the three Chroma rows and the SenseNova U1 8B / Infographic V2 pairs
+        // (49 -> 42).
+        assert!(checked >= 42, "only {checked} retained image rows joined");
     }
     use super::*;
     use sceneworks_core::contracts::WorkerCapability as Cap;
@@ -1771,7 +1685,6 @@ mod tests {
             "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => s::SD3,
             "sdxl" => s::SDXL,
             "kolors" => s::KOLORS,
-            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => s::CHROMA,
             "flux1_schnell" | "flux1_dev" => s::FLUX,
             "flux2_dev" | "flux2_klein_9b" => s::FLUX2,
             "ideogram_4" | "ideogram_4_turbo" => s::IDEOGRAM,
@@ -2087,7 +2000,6 @@ mod tests {
             ("sdxl", SDXL_KOLORS_STRIDE),
             ("kolors", SDXL_KOLORS_STRIDE),
             ("sd3_5_large", 16),
-            ("chroma1_hd", 16),
             ("flux1_dev", 16),
             ("flux2_klein_9b", 16),
             ("ideogram_4", 16),
