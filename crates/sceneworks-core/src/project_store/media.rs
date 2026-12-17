@@ -109,7 +109,7 @@ fn is_public_project_file(path: &Path) -> bool {
 /// be modified outside the application. A lexical `..` check is therefore not
 /// enough: an otherwise-normal component can be a symlink or Windows reparse
 /// point that redirects the later trash/remove operation outside the project.
-pub(super) fn confined_deletion_target(
+pub(crate) fn confined_deletion_target(
     project_path: &Path,
     relative_path: &str,
     label: &str,
