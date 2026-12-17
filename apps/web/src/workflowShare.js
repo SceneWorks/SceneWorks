@@ -592,7 +592,7 @@ export function revalidatePortableWorkflowShare(share, modelEntry = null, option
         ? firstPassSteps
         : Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
     const stepsOk =
-      !(Number.isFinite(steps) && steps > 0) || lowRes.k <= lowResStartMaxK(effectiveModelEntry, steps);
+      !(Number.isFinite(steps) && steps > 0) || lowRes.k <= lowResStartMaxK(steps);
     const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
     let dimsOk = true;
     if (Number.isFinite(share.width) && Number.isFinite(share.height)) {
