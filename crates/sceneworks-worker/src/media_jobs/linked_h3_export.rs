@@ -801,8 +801,10 @@ mod tests {
         let silent = marker(10, 20, None);
         let samples = |bytes: Vec<u8>| -> Vec<f32> {
             bytes
-                .chunks_exact(4)
-                .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|sample| f32::from_le_bytes(*sample))
                 .collect()
         };
         assert_eq!(
