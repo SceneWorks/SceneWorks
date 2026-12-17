@@ -1618,6 +1618,7 @@ pub(super) struct VideoGenInput {
     pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
     pub(super) h3_continuity: Option<gen_core::h3_continuity::H3Continuity>,
     pub(super) h3_protection: Option<Box<gen_core::h3_protection::H3Protection>>,
+    pub(super) ltx_continuity: Option<gen_core::ltx_continuity::LtxContinuity>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1761,6 +1762,7 @@ impl Default for VideoGenInput {
             h3_ref_mod_composition: None,
             h3_continuity: None,
             h3_protection: None,
+            ltx_continuity: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2563,14 +2565,17 @@ pub(super) fn take_video_request(
         h3.continuity = continuity;
         h3.protection = protection;
     }
+    let ltx_continuity = input.ltx_continuity.take();
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
         || input.use_uncensored_enhancer
+        || ltx_continuity.is_some()
     {
         let ltx = req.extensions.ltx_mut();
         ltx.auto_duration = input.auto_duration;
         ltx.temporal_upsample_rounds = input.temporal_upsample_rounds;
         ltx.use_uncensored_enhancer = input.use_uncensored_enhancer;
+        ltx.continuity = ltx_continuity;
     }
     if input.motion_bucket_id.is_some()
         || input.noise_aug_strength.is_some()
@@ -2728,7 +2733,7 @@ fn run_prepared_video_generation_with_receipts(
             veda_execution,
             step_cache,
             execution_report: Some(completed.execution),
-            h3_carry: None,
+            continuity_capture: None,
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
                 strategy: ctx.selection.strategy,
                 backend: if cfg!(target_os = "macos") {
@@ -3553,6 +3558,13 @@ pub(super) async fn generate_video_with_windows_using(
             let prepare_mode = admission_mode.clone();
             let prepared = crate::load_progress::spawn_blocking(move || {
                 let request = take_video_request(&mut input, &prepare_cancel);
+                let ltx_carry =
+                    super::ltx_continuity::memory_allowance(&request).map_err(|error| {
+                        crate::classify_engine_error(
+                            "LTX-2.3 continuity memory planning failed",
+                            error,
+                        )
+                    })?;
                 let character_count = if engine_id == "scail2_14b" {
                     gen_core::generator::Scail2CharacterReferences::from_request(
                         engine_id, &request,
@@ -3619,7 +3631,16 @@ pub(super) async fn generate_video_with_windows_using(
                     }
                     None => None,
                 };
-                Ok::<_, WorkerError>((input, request, plan, spec, plural_fit, windows, window_plan))
+                Ok::<_, WorkerError>((
+                    input,
+                    request,
+                    plan,
+                    spec,
+                    plural_fit,
+                    windows,
+                    window_plan,
+                    ltx_carry,
+                ))
             })
             .await
             .map_err(|error| WorkerError::Engine(error.to_string()))?;
@@ -3628,7 +3649,8 @@ pub(super) async fn generate_video_with_windows_using(
                     "Video generation canceled during reservation preparation.".into(),
                 ));
             }
-            let (input, mut request, plan, spec, plural_fit, windows, window_plan) = prepared?;
+            let (input, mut request, plan, spec, plural_fit, windows, window_plan, ltx_carry) =
+                prepared?;
             let is_plural = plural_fit.is_some();
             let cold_fit = plural_fit.clone();
             let fit_cancel = cancel.clone();
@@ -3862,6 +3884,13 @@ pub(super) async fn generate_video_with_windows_using(
                         sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
                     }),
                 };
+                let continuity_bytes =
+                    continuity_bytes.saturating_add(ltx_carry.map_or(0, |carry| {
+                        match crate::video_admission::LANE {
+                            sceneworks_core::video_request::VideoLane::Mlx => carry.unified_bytes(),
+                            sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
+                        }
+                    }));
                 let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {
                     planned,
                     continuity_bytes,
@@ -4010,7 +4039,23 @@ pub(super) async fn generate_video_with_windows_using(
                     }
                 }
                 let run_memory_warning = outcome.memory_warning.clone();
-                let context = apply_video_admission_outcome(&mut request, outcome)?;
+                let mut context = apply_video_admission_outcome(&mut request, outcome)?;
+                if let Some(carry) = ltx_carry {
+                    if crate::video_admission::LANE
+                        == sceneworks_core::video_request::VideoLane::Candle
+                    {
+                        super::ltx_continuity::admit_host(
+                            carry.capture_storage_bytes,
+                            host_probe_runtime
+                                .block_on(crate::admission::budget::probe_host_available_bytes()),
+                        )?;
+                        if let Some(context) = &mut context {
+                            context.mode = gen_core::MemoryMode::Other(
+                                super::ltx_continuity::CARRY_MEMORY_MODE.into(),
+                            );
+                        }
+                    }
+                }
                 if let Some(warning) = run_memory_warning {
                     host_probe_runtime.block_on(crate::progress::report_memory_warning(
                         &warning_api,

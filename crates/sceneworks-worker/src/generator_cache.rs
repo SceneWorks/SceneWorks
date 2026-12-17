@@ -222,6 +222,7 @@ pub(crate) struct LoadIdentity {
     extra_controls: Vec<CacheWeightsSource>,
     ip_adapter: Option<CacheWeightsSource>,
     adapters: Vec<CacheAdapterSpec>,
+    ltx23_ic_lora_digests: BTreeMap<PathBuf, [u8; 32]>,
     // Per-generation PiD decoder aux-weights (epic 7840, sc-7849): `(checkpoint, gemma)` when the
     // generator was loaded with `LoadSpec::with_pid`, else `None`. Keyed so a PiD-equipped load is a
     // distinct cache entry from the plain VAE load — toggling `usePid` reloads rather than reusing a
@@ -488,6 +489,7 @@ impl LoadIdentity {
                 .iter()
                 .map(|adapter| CacheAdapterSpec::from_spec(spec, adapter))
                 .collect::<gen_core::Result<_>>()?,
+            ltx23_ic_lora_digests: spec.ltx23_ic_lora_digests().clone(),
             pid: spec
                 .pid
                 .as_ref()

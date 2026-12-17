@@ -1,0 +1,171 @@
+//! Adapt native family plans to the worker's shared window sink and admission.
+
+use std::ops::Range;
+
+use gen_core::video_windows::VideoWindowRequest;
+use gen_core::GenerationRequest;
+use gen_core_h3::h3_windows::H3WindowPlan;
+use gen_core_ltx::ltx_windows::LtxWindowPlan;
+
+use crate::media_jobs::window_movie::WindowMovieClock;
+use crate::{WorkerError, WorkerResult};
+
+#[derive(Clone, Copy)]
+pub(super) enum WindowFamily {
+    H3,
+    Ltx,
+}
+
+impl WindowFamily {
+    pub(super) fn for_engine(engine: &str) -> WorkerResult<Self> {
+        match engine {
+            "minimax_h3" => Ok(Self::H3),
+            "ltx_2_3" | "ltx_2_3_distilled" => Ok(Self::Ltx),
+            _ => Err(WorkerError::InvalidPayload(
+                "Continuous video requires an installed native MiniMax-H3 or LTX-2.3 provider."
+                    .into(),
+            )),
+        }
+    }
+
+    pub(super) fn checkpoint_directory(self) -> &'static str {
+        match self {
+            Self::H3 => "h3-checkpoints-v1",
+            Self::Ltx => "ltx-checkpoints-v1",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WindowAllowance {
+    pub host_bytes: u64,
+    pub device_bytes: u64,
+    pub checkpoint_bytes: u64,
+}
+
+impl WindowAllowance {
+    pub(super) fn combined_bytes(self) -> u64 {
+        self.host_bytes.saturating_add(self.device_bytes)
+    }
+}
+
+pub(super) struct WindowPlan {
+    native: NativePlan,
+    pub canvas: (u32, u32),
+    pub clock: WindowMovieClock,
+    pub total_frames: u64,
+    pub largest_window: usize,
+    pub window_count: usize,
+    pub late_steps: usize,
+    pub slot_generations: usize,
+}
+
+enum NativePlan {
+    H3(H3WindowPlan),
+    Ltx(LtxWindowPlan),
+}
+
+impl WindowPlan {
+    pub(super) fn new(
+        family: WindowFamily,
+        request: &GenerationRequest,
+        job: &VideoWindowRequest,
+    ) -> WorkerResult<(Self, WindowAllowance)> {
+        let invalid = |error| crate::classify_engine_error("Continuous video window plan", error);
+        let total_frames = job.total_frames as u64;
+        let handoff = job.handoff_step;
+        match family {
+            WindowFamily::H3 => {
+                let plan = H3WindowPlan::new(request, job).map_err(invalid)?;
+                let (width, height) = plan.canvas();
+                let largest_window = plan
+                    .windows()
+                    .iter()
+                    .map(|window| window.frames)
+                    .max()
+                    .ok_or_else(no_windows)?;
+                let geometry = sceneworks_core::admission::video_windows::h3_video_window_geometry(
+                    width,
+                    height,
+                    largest_window as u32,
+                )
+                .map_err(invalid)?;
+                let allowance = plan.memory_allowance(geometry).map_err(invalid)?;
+                let late_steps = plan.schedule().num_evals() - handoff;
+                Ok((
+                    Self {
+                        canvas: (width, height),
+                        clock: WindowMovieClock::H3,
+                        total_frames,
+                        largest_window,
+                        window_count: plan.windows().len(),
+                        late_steps,
+                        slot_generations: 1 + handoff + 2 * late_steps,
+                        native: NativePlan::H3(plan),
+                    },
+                    WindowAllowance {
+                        host_bytes: allowance.host_bytes,
+                        device_bytes: allowance.device_bytes,
+                        checkpoint_bytes: allowance.checkpoint_bytes,
+                    },
+                ))
+            }
+            WindowFamily::Ltx => {
+                let plan = LtxWindowPlan::new(request, job).map_err(invalid)?;
+                let largest = plan
+                    .windows()
+                    .iter()
+                    .max_by_key(|window| window.frames)
+                    .ok_or_else(no_windows)?;
+                let geometry = plan.geometry(largest);
+                let allowance = plan.memory_allowance().map_err(invalid)?;
+                let early_steps = handoff + handoff.min(2);
+                let late_steps = (gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS
+                    + gen_core_ltx::LTX_STAGE2_STEPS) as usize
+                    - early_steps;
+                Ok((
+                    Self {
+                        canvas: (geometry.width, geometry.height),
+                        clock: WindowMovieClock::Ltx {
+                            fps: geometry.fps,
+                            audio: plan.audio_enabled(),
+                        },
+                        total_frames,
+                        largest_window: geometry.frames,
+                        window_count: plan.windows().len(),
+                        late_steps,
+                        slot_generations: 2 + early_steps + 2 * late_steps,
+                        native: NativePlan::Ltx(plan),
+                    },
+                    WindowAllowance {
+                        host_bytes: allowance.host_bytes,
+                        device_bytes: allowance.device_bytes,
+                        checkpoint_bytes: allowance.checkpoint_bytes,
+                    },
+                ))
+            }
+        }
+    }
+
+    pub(super) fn output_span(&self, index: usize, preview: bool) -> Option<Range<u64>> {
+        let (start, frames, output) = match &self.native {
+            NativePlan::H3(plan) => {
+                let window = plan.windows().get(index)?;
+                (window.start_frame, window.frames, &window.output_frames)
+            }
+            NativePlan::Ltx(plan) => {
+                let window = plan.windows().get(index)?;
+                (window.start_frame, window.frames, &window.output_frames)
+            }
+        };
+        Some(if preview {
+            start..(start + frames as u64).min(self.total_frames)
+        } else {
+            output.clone()
+        })
+    }
+}
+
+fn no_windows() -> WorkerError {
+    WorkerError::Engine("Continuous video planned zero windows.".into())
+}

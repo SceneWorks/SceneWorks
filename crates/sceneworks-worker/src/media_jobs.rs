@@ -2086,7 +2086,27 @@ pub(crate) async fn run_timeline_export_job(
         .payload
         .get(sceneworks_core::h3_sequence::H3_SEQUENCE_KEY)
     {
-        return linked_h3_export::run_linked_h3_export(api, settings, job, queued).await;
+        return linked_h3_export::run_linked_export(
+            api,
+            settings,
+            job,
+            queued,
+            linked_h3_export::LinkedVideoFamily::H3,
+        )
+        .await;
+    }
+    if let Some(queued) = job
+        .payload
+        .get(sceneworks_core::h3_sequence::LTX_SEQUENCE_KEY)
+    {
+        return linked_h3_export::run_linked_export(
+            api,
+            settings,
+            job,
+            queued,
+            linked_h3_export::LinkedVideoFamily::Ltx,
+        )
+        .await;
     }
     let request = export_request_from_job(job)?;
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");

@@ -114,11 +114,7 @@ use sceneworks_core::character_store::CharacterStore;
 // See `frames_are_the_mochi_lattice_not_wans` for the exact failure mode.
 #[cfg(native_lane)]
 use sceneworks_core::video_request::{video_frame_count, wan_frame_count};
-// `ltx_frame_count` is used by both native LTX conditioning lanes and by cross-platform tests.
-// `mochi_frame_count` is named only by tests that are themselves macOS/candle-gated.
-// Each is gated to exactly the configs that use it: an import left dead on a single cfg fails the
-// parity lane's `-D warnings` while a macOS check stays green (sc-10404's trap).
-#[cfg(any(native_lane, test))]
+// Check the LTX lattice at the job boundary on every build.
 use sceneworks_core::video_request::ltx_frame_count;
 #[cfg(all(test, native_lane))]
 use sceneworks_core::video_request::mochi_frame_count;
@@ -164,7 +160,7 @@ struct DecodedVideo {
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
     #[cfg(native_lane)]
-    h3_carry: Option<h3_continuity::CapturedH3Take>,
+    continuity_capture: Option<continuity_output::CapturedVideoTake>,
 }
 
 /// One RGB8 frame, row-major, `pixels.len() == width * height * 3` (the engine's
@@ -716,6 +712,21 @@ pub(crate) async fn run_video_generate_job(
         .h3_continuity(request.frame_count())
         .map_err(WorkerError::InvalidPayload)?
         .is_some();
+    let linked_ltx = request
+        .ltx_continuity(ltx_frame_count(request.raw_frame_count()))
+        .map_err(WorkerError::InvalidPayload)?
+        .is_some();
+    if linked_ltx && job.project_id.as_deref() != Some(request.project_id.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "Linked video's project does not match the authorized job project.".into(),
+        ));
+    }
+    #[cfg(not(native_lane))]
+    if linked_ltx {
+        return Err(WorkerError::InvalidPayload(
+            "Linked LTX-2.3 takes require an installed native LTX-2.3 Distilled provider.".into(),
+        ));
+    }
     #[cfg(not(native_lane))]
     if linked_h3 {
         return Err(WorkerError::InvalidPayload(
@@ -725,7 +736,7 @@ pub(crate) async fn run_video_generate_job(
     #[cfg(not(native_lane))]
     if video_windows.is_some() {
         return Err(WorkerError::InvalidPayload(
-            "Continuous MiniMax-H3 video requires the native MLX or CUDA worker.".to_owned(),
+            "Continuous video requires the native MLX or CUDA worker.".to_owned(),
         ));
     }
     // MLX route discovery may fetch the fallback snapshot. Reject missing physical
@@ -864,6 +875,11 @@ pub(crate) async fn run_video_generate_job(
     let resolved_mlx_route = resolve_video_route(&request, settings);
     #[cfg(target_os = "macos")]
     {
+        if linked_ltx && !matches!(resolved_mlx_route, VideoRoute::Ltx("ltx_2_3")) {
+            return Err(WorkerError::InvalidPayload(
+                ltx_continuity::ROUTE_REQUIRED.into(),
+            ));
+        }
         if linked_h3 && !matches!(resolved_mlx_route, VideoRoute::MiniMaxH3(_)) {
             return Err(h3_continuity::native_route_required());
         }
@@ -876,6 +892,11 @@ pub(crate) async fn run_video_generate_job(
     let resolved_candle_route = resolve_candle_video_route(&request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
+        if linked_ltx && !matches!(resolved_candle_route, CandleVideoRoute::CandleVideo) {
+            return Err(WorkerError::InvalidPayload(
+                ltx_continuity::ROUTE_REQUIRED.into(),
+            ));
+        }
         if linked_h3 && !matches!(resolved_candle_route, CandleVideoRoute::MiniMaxH3(_)) {
             return Err(h3_continuity::native_route_required());
         }
@@ -902,18 +923,24 @@ pub(crate) async fn run_video_generate_job(
     #[cfg(native_lane)]
     if let Some(options) = video_windows {
         #[cfg(target_os = "macos")]
-        let VideoRoute::MiniMaxH3(engine_id) = resolved_mlx_route
-        else {
-            return Err(WorkerError::InvalidPayload(
-                long_video::ROUTE_REQUIRED.into(),
-            ));
+        let engine_id = match resolved_mlx_route {
+            VideoRoute::MiniMaxH3(engine_id) => engine_id,
+            VideoRoute::Ltx(engine_id) if request.model == "ltx_2_3" => engine_id,
+            _ => {
+                return Err(WorkerError::InvalidPayload(
+                    long_video::ROUTE_REQUIRED.into(),
+                ))
+            }
         };
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        let CandleVideoRoute::MiniMaxH3(engine_id) = resolved_candle_route
-        else {
-            return Err(WorkerError::InvalidPayload(
-                long_video::ROUTE_REQUIRED.into(),
-            ));
+        let engine_id = match resolved_candle_route {
+            CandleVideoRoute::MiniMaxH3(engine_id) => engine_id,
+            CandleVideoRoute::CandleVideo if request.model == "ltx_2_3" => "ltx_2_3_distilled",
+            _ => {
+                return Err(WorkerError::InvalidPayload(
+                    long_video::ROUTE_REQUIRED.into(),
+                ))
+            }
         };
         return long_video::run(
             api,
@@ -975,10 +1002,10 @@ pub(crate) async fn run_video_generate_job(
         replacement_status,
     } = outcome;
     #[cfg(native_lane)]
-    let (decoded, h3_carry) = {
+    let (decoded, continuity_capture) = {
         let mut decoded = decoded;
-        let h3_carry = decoded.h3_carry.take();
-        (decoded, h3_carry)
+        let continuity_capture = decoded.continuity_capture.take();
+        (decoded, continuity_capture)
     };
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
 
@@ -1044,7 +1071,7 @@ pub(crate) async fn run_video_generate_job(
         .unwrap_or_else(|poison| poison.into_inner())
         .prepare_staged_target(&plan.media_rel)?;
     #[cfg(native_lane)]
-    let h3_carry = match h3_carry {
+    let continuity_capture = match continuity_capture {
         Some(capture) => Some(capture.stage(&attempt_stager, &plan.asset_id).await?),
         None => None,
     };
@@ -1067,7 +1094,7 @@ pub(crate) async fn run_video_generate_job(
         decoded,
         embedded.then_some(workflow_metadata.as_path()),
         Some(ctx),
-        linked_h3,
+        linked_h3 || linked_ltx,
     )
     .await;
     let _ = tokio::fs::remove_file(&workflow_metadata).await;
@@ -1095,7 +1122,7 @@ pub(crate) async fn run_video_generate_job(
         &staged_media_abs,
     )?;
     #[cfg(native_lane)]
-    if let Some(capture) = h3_carry {
+    if let Some(capture) = continuity_capture {
         capture.attach(&mut fact)?;
     }
     // PIPE-16 (§6.9): route the completed batch whole-clip artifact through the shared terminal
@@ -1375,7 +1402,7 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         step_cache: None,
         execution_report: None,
         #[cfg(native_lane)]
-        h3_carry: None,
+        continuity_capture: None,
         memory_decision: None,
     }
 }
@@ -1749,6 +1776,8 @@ pub(crate) mod wan;
 mod long_video;
 #[cfg(native_lane)]
 mod minimax_h3_sequence;
+#[cfg(native_lane)]
+mod window_plan;
 #[cfg(target_os = "macos")]
 use wan::{generate_wan, wan_available, wan_engine_id, wan_raw_settings, WAN_ADAPTER};
 #[cfg(native_lane)]
@@ -1787,14 +1816,20 @@ use krea_realtime::{
     generate_krea_realtime, krea_realtime_available, krea_realtime_engine_id, KREA_REALTIME_ADAPTER,
 };
 pub(crate) mod ltx;
+#[cfg(all(test, target_os = "macos"))]
+use ltx::ltx_raw_settings;
 #[cfg(target_os = "macos")]
-use ltx::{generate_ltx, ltx_available, ltx_engine_id, ltx_raw_settings, LTX_ADAPTER};
+use ltx::{generate_ltx, ltx_available, ltx_engine_id, LTX_ADAPTER};
 pub use ltx::{text_encoder_options_for_adapter, TextEncoderOption};
 mod mochi;
 #[cfg(target_os = "macos")]
 use mochi::{generate_mochi, mochi_available, mochi_engine_id, MOCHI_ADAPTER};
 #[cfg(native_lane)]
+mod continuity_output;
+#[cfg(native_lane)]
 mod h3_continuity;
+#[cfg(native_lane)]
+mod ltx_continuity;
 pub(crate) mod media;
 pub(crate) mod minimax_h3;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1991,6 +2026,7 @@ pub(crate) mod tests;
 struct PreparedVideoAdapters {
     specs: Vec<AdapterSpec>,
     pins: BTreeMap<PathBuf, gen_core::PinnedWeightsFile>,
+    ltx23_ic_loras: Vec<gen_core::PinnedWeightsFile>,
 }
 #[cfg(native_lane)]
 impl std::ops::Deref for PreparedVideoAdapters {
@@ -2013,6 +2049,7 @@ impl PreparedVideoAdapters {
             crate::adapter_resolution::retain_adapter_pin(&mut self.pins, pin)?;
         }
         self.specs.extend(other.specs);
+        self.ltx23_ic_loras.extend(other.ltx23_ic_loras);
         Ok(())
     }
     fn user(
@@ -2033,6 +2070,9 @@ impl PreparedVideoAdapters {
         }
         for pin in self.pins.values() {
             spec.set_prepared_file_pin(pin.loader_path(), pin.clone())?;
+        }
+        for pin in &self.ltx23_ic_loras {
+            spec.set_ltx23_ic_lora(pin.clone())?;
         }
         spec.prepare_file_sources()
     }

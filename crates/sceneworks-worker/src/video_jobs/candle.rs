@@ -1256,15 +1256,42 @@ pub(super) async fn generate_candle_video_using(
         + 'static,
 ) -> WorkerResult<VideoRouteOutcome> {
     let prepared = prepare_candle_video_route(api, settings, job, request).await?;
-    let (conditioning, replacement_status) = resolve_candle_video_route_conditioning(
-        api,
-        settings,
-        job,
-        request,
-        project_path,
-        &prepared,
-    )
-    .await?;
+    let carry = if request.model == "ltx_2_3" {
+        super::ltx_continuity::PreparedLtxTake::resolve(
+            settings,
+            job,
+            request,
+            project_path,
+            prepared.frames,
+        )
+        .await?
+    } else {
+        None
+    };
+    let (conditioning, replacement_status) = if carry.is_some() && request.mode != "video_bridge" {
+        (
+            super::ltx::resolve_ltx_window_conditioning(
+                api,
+                settings,
+                job,
+                request,
+                project_path,
+                prepared.frames,
+            )
+            .await?,
+            None,
+        )
+    } else {
+        resolve_candle_video_route_conditioning(
+            api,
+            settings,
+            job,
+            request,
+            project_path,
+            &prepared,
+        )
+        .await?
+    };
     if prepared.engine_id == "svd_xt" {
         execute_candle_svd_route(
             api,
@@ -1288,6 +1315,7 @@ pub(super) async fn generate_candle_video_using(
             prepared,
             conditioning,
             replacement_status,
+            carry,
             load_generator,
         )
         .await
@@ -1636,10 +1664,90 @@ async fn execute_candle_registry_video_route(
     prepared: PreparedCandleVideoRoute,
     conditioning: Vec<Conditioning>,
     replacement_status: Option<Value>,
+    carry: Option<super::ltx_continuity::PreparedLtxTake>,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
         + 'static,
 ) -> WorkerResult<VideoRouteOutcome> {
+    let (input, mut raw_settings, adapter) = prepare_candle_registry_input(
+        api,
+        settings,
+        job,
+        request,
+        prepared,
+        conditioning,
+        None,
+        carry.as_ref(),
+    )
+    .await?;
+    if carry.is_some() {
+        super::ltx::record_ltx23_tier(&input, &mut raw_settings)?;
+    }
+    let mut decoded = generate_video_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        load_generator,
+    )
+    .await?;
+    if let Some(carry) = carry {
+        carry.finish(&mut decoded, &mut raw_settings)?;
+    }
+    Ok(VideoRouteOutcome {
+        decoded,
+        adapter,
+        raw_settings,
+        replacement_status,
+    })
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) async fn prepare_candle_ltx_windows_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
+    let prepared = prepare_candle_video_route(api, settings, job, request).await?;
+    let conditioning = super::ltx::resolve_ltx_window_conditioning(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        options.largest_window_frames(),
+    )
+    .await?;
+    prepare_candle_registry_input(
+        api,
+        settings,
+        job,
+        request,
+        prepared,
+        conditioning,
+        Some(options),
+        None,
+    )
+    .await
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_candle_registry_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    prepared: PreparedCandleVideoRoute,
+    conditioning: Vec<Conditioning>,
+    windows: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+    carry: Option<&super::ltx_continuity::PreparedLtxTake>,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
     let PreparedCandleVideoRoute {
         engine_id,
         adapter,
@@ -1774,15 +1882,24 @@ async fn execute_candle_registry_video_route(
         negative_prompt,
         width: request.width,
         height: request.height,
-        frames,
+        frames: windows.map_or(frames, |options| options.largest_window_frames()),
         fps: request.fps,
         auto_duration: ltx25_options.and_then(|options| options.auto_duration),
         temporal_upsample_rounds: ltx25_options
             .and_then(|options| options.temporal_upsample_rounds),
         use_diffusion_decoder: ltx25_options.is_some_and(|options| options.use_diffusion_decoder),
-        steps,
+        steps: windows
+            .map(|_| gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS)
+            .or(steps),
         guidance,
-        seed: resolve_video_seed(request) as u64,
+        seed: windows.map_or_else(
+            || resolve_video_seed(request) as u64,
+            |options| options.seed,
+        ),
+        video_mode: (request.model == "ltx_2_3")
+            .then(|| super::ltx::ltx_audio_mode(request))
+            .flatten(),
+        ltx_continuity: carry.map(|carry| carry.native.clone()),
         // ltx's Gemma-3 encoder dir rides the LoadSpec (sc-8827); `None` for wan (bundled TE).
         text_encoder_dir: ltx_gemma_dir,
         // The candle A14B renders with sequential component offload + MoE expert-swap (sc-12631): the
@@ -1820,22 +1937,7 @@ async fn execute_candle_registry_video_route(
         .await?;
     }
     let raw_settings = candle_video_raw_settings(request, &repo);
-    let decoded = generate_video_using(
-        api,
-        settings,
-        job,
-        backend,
-        (request.options(), &request.portable_aux),
-        input,
-        load_generator,
-    )
-    .await?;
-    Ok(VideoRouteOutcome {
-        decoded,
-        adapter,
-        raw_settings,
-        replacement_status,
-    })
+    Ok((input, raw_settings, adapter))
 }
 
 // ---------------------------------------------------------------------------

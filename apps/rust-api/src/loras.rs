@@ -2008,10 +2008,23 @@ pub(crate) fn hydrate_lora_spec<'a>(
         )));
     }
     let source_lora = catalog_lora.unwrap_or(attached_lora);
-    let normalized_lora = match catalog_lora {
+    let mut normalized_lora = match catalog_lora {
         Some(catalog_lora) => serialize_job_lora(catalog_lora, attached_lora, lora_id),
         None => normalize_inline_job_lora(attached_lora, lora_id),
     };
+    let normalized = normalized_lora
+        .as_object_mut()
+        .expect("job LoRA is an object");
+    normalized.remove("ltx23IcLoraAttested");
+    if catalog_lora.is_some_and(|entry| {
+        entry.get("icLora").and_then(Value::as_bool) == Some(true)
+            || entry
+                .get("conditioningRole")
+                .and_then(Value::as_str)
+                .is_some_and(|role| role.replace('-', "_").eq_ignore_ascii_case("ic_lora"))
+    }) {
+        normalized.insert("ltx23IcLoraAttested".to_owned(), Value::Bool(true));
+    }
     Ok(Some((
         lora_id,
         source_lora,
