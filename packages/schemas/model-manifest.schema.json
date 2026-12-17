@@ -2556,6 +2556,7 @@
                     "iris_restore_train_lpips_lin",
                     "iris_restore_train_vgg16",
                     "joycaption_beta_one",
+                    "kandinsky_imagesr_2",
                     "kokoro_82m",
                     "kolors",
                     "krea_2_raw",

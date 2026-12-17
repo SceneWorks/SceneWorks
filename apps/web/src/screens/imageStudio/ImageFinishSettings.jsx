@@ -1,6 +1,6 @@
 import React from "react";
 import { showTransparencyToggle, transparencyPromptSuggestion, TRANSPARENCY_PROMPT_HINT } from "../../qwenAlpha.js";
-import { upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../upscaleEngines.js";
+import { upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../upscaleEngines.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
@@ -45,6 +45,8 @@ export function ImageFinishSettings({
   upscaleRestore,
   setUpscaleSoftness,
   upscaleSoftness,
+  setUpscaleCreativity,
+  upscaleCreativity,
   hiresFixDisabledReason,
   hiresFixDisabled,
   setHiresFixSteps,
@@ -131,6 +133,19 @@ export function ImageFinishSettings({
         parse: Number,
         onChange: setUpscaleSoftness,
         valueDisplay: upscaleSoftness.toFixed(2),
+      },
+    },
+    {
+      id: "image.upscale.creativity",
+      visible: upscaleEngineHasCreativity(upscaleEngine),
+      skipPredicate: true,
+      binding: {
+        ariaLabel: "Kandinsky ImageSR creativity",
+        disabled: !upscaleEnabled || usePid,
+        value: upscaleCreativity,
+        parse: Number,
+        onChange: setUpscaleCreativity,
+        valueDisplay: String(upscaleCreativity),
       },
     },
     /* Iris restoration (sc-25683): scale / input sizing / colour fix, with the engine

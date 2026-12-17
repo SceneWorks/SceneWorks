@@ -1098,6 +1098,9 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     // classify staged residency structurally not applicable and their anchors invert the same way.
     "iris_3b_depth",
     "iris_3b_restore",
+    // SW-F380: Kandinsky ImageSR 2.0 ships a baked zero-text checkpoint (no text encoder to stage),
+    // so its candle contract classifies staged residency structurally not applicable.
+    "kandinsky_imagesr_2",
   ];
   for (const modelId of NON_SENSENOVA_EXEMPT) {
     assert.ok(

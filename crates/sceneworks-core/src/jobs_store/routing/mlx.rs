@@ -1354,6 +1354,7 @@ pub(crate) fn upscale_job_is_mlx_eligible(job: &JobSnapshot) -> bool {
         engine.as_str(),
         "" | "real-esrgan" | "realesrgan" | "real_esrgan" | "seedvr2"
     ) || crate::image_restoration::is_iris_engine(&engine)
+        || crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(&engine)
 }
 
 /// Whether a `video_upscale` job is MLX-eligible (epic 4811 / sc-4816). The only Mac engine is the
@@ -1390,6 +1391,7 @@ pub(crate) fn upscale_job_requests_seedvr2(job: &JobSnapshot) -> bool {
             .is_some_and(|engine| {
                 engine.trim().eq_ignore_ascii_case("seedvr2")
                     || crate::image_restoration::is_iris_engine(engine)
+                    || crate::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine)
             })
 }
 

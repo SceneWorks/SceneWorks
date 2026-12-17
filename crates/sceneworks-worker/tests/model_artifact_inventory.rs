@@ -297,6 +297,14 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             entrypoint: TypedResolverEntrypoint::PinnedComponent,
         },
     },
+    // SW-7280: Kandinsky ImageSR 2.0 resolves its pinned 6-file snapshot cache-only.
+    ModelConsumerInventoryEntry {
+        source_files: &["crates/sceneworks-worker/src/kandinsky_imagesr.rs"],
+        categories: &[Category::Image, Category::OptionalComponent],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::PinnedComponent,
+        },
+    },
     ModelConsumerInventoryEntry {
         source_files: &["crates/sceneworks-worker/src/upscale_jobs.rs"],
         categories: &[Category::Image, Category::OptionalComponent],

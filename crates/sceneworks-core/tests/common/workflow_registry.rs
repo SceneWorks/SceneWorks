@@ -567,6 +567,16 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
         }]),
     },
     WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/image_jobs.rs",
+        function: "standalone_kandinsky_workflow_share",
+        lane: "POST /api/v1/jobs type=image_upscale engine=kandinsky-imagesr — the standalone \
+               Kandinsky ImageSR 2.0 upscale's own envelope (SW-7281)",
+        disposition: SeamDisposition::Embeds(&[WebBuilderRef {
+            path: "apps/web/src/imageJobs.js",
+            function: "buildUpscaleJobBody",
+        }]),
+    },
+    WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs/detail.rs",
         function: "run_image_detail_job",
         lane: "POST /api/v1/image/detail/jobs — writes the refined PNG (macOS-gated; the scan is \
@@ -581,6 +591,16 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
         function: "run_iris_restore_job_using",
         lane: "POST /api/v1/jobs type=image_upscale engine=iris — hands the standalone Iris \
                restoration's envelope to the shared single-child writer (sc-25683)",
+        disposition: SeamDisposition::Embeds(&[WebBuilderRef {
+            path: "apps/web/src/imageJobs.js",
+            function: "buildUpscaleJobBody",
+        }]),
+    },
+    WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/upscale_jobs.rs",
+        function: "run_kandinsky_imagesr_job_using",
+        lane: "POST /api/v1/jobs type=image_upscale engine=kandinsky-imagesr — hands the standalone \
+               Kandinsky ImageSR 2.0 envelope to the shared single-child writer (SW-7281)",
         disposition: SeamDisposition::Embeds(&[WebBuilderRef {
             path: "apps/web/src/imageJobs.js",
             function: "buildUpscaleJobBody",

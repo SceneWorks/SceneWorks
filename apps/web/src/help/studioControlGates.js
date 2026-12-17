@@ -84,6 +84,7 @@ const IMAGE = {
     "image.upscale.factor": everyModel,
     "image.upscale.engine": everyModel,
     "image.upscale.softness": everyModel,
+    "image.upscale.creativity": everyModel,
     "image.upscale.scale": everyModel,
     "image.hiresFix.enabled": hiresFix,
     "image.hiresFix.steps": hiresFix,
