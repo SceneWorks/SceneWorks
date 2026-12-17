@@ -224,7 +224,7 @@ export function assertRunnerTarget(target, runnerName) {
  */
 export function hfCacheSource(env) {
   if (env.PB_TILES_HF_HOME) return "PB_TILES_HF_HOME";
-  return ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"].find((key) => env[key]) ?? "default ~/.cache/huggingface";
+  return ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"].find((key) => env[key]) ?? "default ~/.cache/huggingface"; // dev-host: allow-path huggingface_hub default
 }
 
 /** The API's own `api_listening` announcement (SCENEWORKS_LOG_FORMAT=json) → its base URL. */
@@ -260,6 +260,7 @@ export function apiEnv(env, { state, hfHome = null, backend = "mlx", parentPid =
     ...out,
     SCENEWORKS_DATA_DIR: path.join(state, "data"),
     SCENEWORKS_CONFIG_DIR: path.join(state, "config"),
+    SCENEWORKS_CREDENTIALS_DIR: path.join(state, "credentials"),
     SCENEWORKS_API_HOST: "127.0.0.1",
     SCENEWORKS_API_PORT: "0",
     SCENEWORKS_LOG_FORMAT: "json",

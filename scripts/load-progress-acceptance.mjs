@@ -177,7 +177,7 @@ export function dispatchOptions(inputs, dispatchedSha) {
   // The hosted selector cannot attest the destination machine. Both runner preflight and the
   // native entry check it on-site. Legacy dev Mac execution still requires the explicit go here.
   const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesTieredDescriberInstall(selected.case) && selected.case !== LTX_CATALOG_CASE;
-  admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval});
+  admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval}); // dev-host: allow-path placeholder for the selector's admission check, never created
   return selected;
 }
 // Exact manifest filenames only: metadata/stat, no recursive scans, hashes or model reads.

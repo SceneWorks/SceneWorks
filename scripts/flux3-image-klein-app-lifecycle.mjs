@@ -32,7 +32,7 @@ const GIB = 1024 ** 3;
 export const BUILD_HEADROOM_BYTES = 32 * GIB;
 export const STATE_HEADROOM_BYTES = 16 * GIB;
 
-// Pure disk budget. Weights live in the persistent task-owned hub; the build target and state
+// Pure disk budget. Weights live in the shared Hugging Face hub; the build target and state
 // live under this attempt's output directory. When both are on one volume their needs add up.
 export function assertDiskBudget({ weightsFreeBytes, outputFreeBytes, sameVolume, presentRepoBytes, includeBuild }) {
   const remaining = Math.max(0, DECLARED_REPO_BYTES - Math.max(0, presentRepoBytes));
@@ -45,6 +45,17 @@ export function assertDiskBudget({ weightsFreeBytes, outputFreeBytes, sameVolume
     fact(Number.isFinite(free) && free >= need, `insufficient free disk on the ${label}: ${gb(free)} free, ${gb(need)} required (${gb(remaining)} of the ${gb(DECLARED_REPO_BYTES)} pinned repository not yet present${includeBuild ? ` + ${gb(BUILD_HEADROOM_BYTES)} build` : ""} + ${gb(STATE_HEADROOM_BYTES)} state headroom). Free space on this runner before re-dispatch; refusing before ${includeBuild ? "build or download" : "download"}.`);
   }
   return { remaining, checks: checks.map(([label, free, need]) => ({ label, free_bytes: free, required_bytes: need })) };
+}
+
+// The shared Hugging Face hub: HF_HUB_CACHE, else the Tower models share mounted on both Macs.
+// The product binds a library as HF_HOME/hub, so the hub must be a folder named hub; its parent is
+// resolved to the physical folder the API reports back after relocation.
+export async function sharedHub(env) {
+  const configured = path.resolve(env.HF_HUB_CACHE || "/Volumes/Models/huggingface/hub"); // dev-host: allow-path models mount, E2
+  fact(path.basename(configured) === "hub", "the Hugging Face hub must be a folder named hub (the product binds HF_HOME/hub)");
+  let weights;
+  try { weights = await realpath(path.dirname(configured)); } catch { fact(false, `Hugging Face hub parent ${path.dirname(configured)} is unreachable; mount the models share or set HF_HUB_CACHE`); }
+  return { weights, hub: path.join(weights, "hub") };
 }
 
 // Bytes of the pinned repository already in the hub (complete and partial blobs). Symlinks
@@ -333,9 +344,9 @@ export async function runLifecycle(env = process.env, { preflightOnly = false } 
     receipt.auth = { status: "passed", mechanism: auth.mechanism, pinned_file: "config.json", http_status: auth.httpStatus, sha256: auth.configSha256 };
     if (preflightOnly) { receipt.status = "passed"; return receipt; }
     const identity = attemptIdentity(output), { state, workerId } = identity; receipt.identity.attempt_nonce = identity.nonce; await mkdir(state); await mkdir(path.join(state, "data", "projects"), { recursive: true }); await mkdir(path.join(state, "credentials")); await cp(path.join(root, "config"), path.join(state, "config"), { recursive: true });
-    const weights = path.join(env.HOME, "sceneworks-flux3-app-weights"), hub = path.join(weights, "hub"), xet = path.join(weights, "xet");
+    const { weights, hub } = await sharedHub(env), xet = path.join(await realpath(output), "xet"); // Xet's cache is this attempt's own scratch
     await mkdir(hub, { recursive: true }); await mkdir(xet, { recursive: true });
-    fact(await realpath(weights) === weights && await realpath(hub) === hub, "physical task-owned model hub required");
+    fact(!(await lstat(hub)).isSymbolicLink() && await realpath(hub) === hub, "physical Hugging Face hub folder required");
     let childEnv = bindOwnedEnv(buildChildEnv(env, { state, weights, hub, xet, workerId, url: "http://127.0.0.1:0" }), identity);
     // Ordinary native downloader receives the runner login only in its environment.
     // Its online fetch installs the manifest-selected pinned package, not a fixture.

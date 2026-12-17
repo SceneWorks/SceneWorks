@@ -794,6 +794,7 @@ export async function resolveFfmpeg(explicit, { base = process.env, platform = p
 export function serviceDeviations(platform) {
   const out = [
     "SCENEWORKS_FFMPEG points to the probed host ffmpeg; the desktop points it at its bundled binary. Recording transcription uses this decoder.",
+    "SCENEWORKS_CREDENTIALS_DIR points to a run-owned folder beside the config folder; the desktop leaves it unset, so its services store credentials in the OS app-config folder the run must never write.",
   ];
   if (platform === "metal") {
     out.push("The Metal worker gets no SCENEWORKS_PARENT_PID: its parent-death exit drops the render mid-command-buffer, the host-wedging kill this driver never performs; the API keeps it.");
@@ -808,9 +809,10 @@ export function serviceDeviations(platform) {
  * built from a base with EVERY inherited SCENEWORKS_* / HF_* / CUDA_VISIBLE_DEVICES / TRANSFORMERS_*
  * variable removed, so the shell a run is started from cannot change what is measured.
  */
-export function serviceEnv({ platform, role, base = process.env, url, port, dataDir, configDir, hfHome, ffmpegBin, workerId, gpuId, driverPid = process.pid, offline = false, extra = {} }) {
+export function serviceEnv({ platform, role, base = process.env, url, port, dataDir, configDir, credentialsDir, hfHome, ffmpegBin, workerId, gpuId, driverPid = process.pid, offline = false, extra = {} }) {
   if (!["api", "worker"].includes(role)) fail(`unknown service role ${role}`);
   if (!ffmpegBin || !path.isAbsolute(ffmpegBin)) fail("a probed absolute ffmpeg path is required for both services");
+  if (!credentialsDir) fail("a run-owned credentials folder is required for both services");
   const cudaGpu = platform === "cuda" ? String(gpuId ?? PLATFORMS.cuda.gpuId) : null;
   if (cudaGpu !== null && !/^(0|[1-9]\d*)$/.test(cudaGpu)) fail("--gpu-id must select one physical CUDA GPU index");
   const env = {};
@@ -821,6 +823,7 @@ export function serviceEnv({ platform, role, base = process.env, url, port, data
   Object.assign(env, {
     SCENEWORKS_DATA_DIR: dataDir,
     SCENEWORKS_CONFIG_DIR: configDir,
+    SCENEWORKS_CREDENTIALS_DIR: credentialsDir,
     // The desktop sets HF_HOME only (macOS / Windows); the hub is <HF_HOME>/hub.
     HF_HOME: hfHome,
     SCENEWORKS_FFMPEG: ffmpegBin,
@@ -1013,6 +1016,7 @@ class Service {
       port: this.port,
       dataDir: this.paths.dataDir,
       configDir: this.paths.configDir,
+      credentialsDir: this.paths.credentialsDir,
       hfHome: this.paths.hfHome,
       ffmpegBin: this.options.ffmpegBin,
       workerId: this.workerId,
@@ -2353,6 +2357,7 @@ async function runAcceptance(options, completion) {
     logs: path.join(evidence, "logs"),
     dataDir,
     configDir: `${dataDir}-config`,
+    credentialsDir: `${dataDir}-credentials`,
     hfHome: path.resolve(options.hfHome ?? path.join(out, "hf-home")),
   };
   paths.hfHub = path.join(paths.hfHome, "hub");

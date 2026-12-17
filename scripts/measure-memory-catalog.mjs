@@ -2761,17 +2761,12 @@ function tierDownloadRevision(models, modelId, repo, tier, declared) {
 }
 
 export function hubRoots(hfCache = []) {
-  // Explicit --hf-cache roots first (repeatable), then the HF env convention, then the app cache.
-  const roots = [
+  // Explicit --hf-cache roots first (repeatable), then the HF env convention. Never the SceneWorks
+  // app's own data folder: measurement runs do not read or write user app data (E10).
+  return [
     ...hfCache,
-    process.env.HF_HUB_CACHE ?? (process.env.HF_HOME ? path.join(process.env.HF_HOME, "hub") : path.join(os.homedir(), ".cache", "huggingface", "hub")),
+    process.env.HF_HUB_CACHE ?? (process.env.HF_HOME ? path.join(process.env.HF_HOME, "hub") : path.join(os.homedir(), ".cache", "huggingface", "hub")), // dev-host: allow-path huggingface_hub default when neither HF_HUB_CACHE nor HF_HOME is set
   ];
-  if (process.platform === "darwin") {
-    roots.push(path.join(
-      os.homedir(), "Library", "Application Support", "SceneWorks", "data", "cache", "huggingface", "hub",
-    ));
-  }
-  return roots;
 }
 
 export function snapshotPath(hub, repo, revision, ...rest) {

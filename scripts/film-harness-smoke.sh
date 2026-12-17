@@ -5,7 +5,8 @@
 # native GPU worker from THIS checkout, waits for both to register, renders the selected shots of
 # the courier/workshop fixture through `film-harness run`, prints the run record path, and tears
 # both processes down. Everything the run touches lives under $SCENEWORKS_SMOKE_DIR (default
-# ./film-harness-runs/smoke-<utc>) except the model weights, which come from the ambient HF cache.
+# ./film-harness-runs/smoke-<utc>) except the model weights, which come from the caller's HF_HUB_CACHE
+# (default: the models volume's hub).
 #
 #   scripts/film-harness-smoke.sh                       # SH010 + SH020 on MiniMax-H3 q4 (MLX)
 #   SHOTS=SH010 scripts/film-harness-smoke.sh           # one shot
@@ -120,6 +121,8 @@ trap cleanup EXIT INT TERM
 
 export SCENEWORKS_DATA_DIR="$SMOKE_DIR/data"
 export SCENEWORKS_CONFIG_DIR="$SMOKE_DIR/config"
+export SCENEWORKS_CREDENTIALS_DIR="$SMOKE_DIR/credentials"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
 export SCENEWORKS_API_HOST=127.0.0.1
 export SCENEWORKS_API_PORT="$PORT"
 export SCENEWORKS_RUN_UTILITY_INPROCESS=1

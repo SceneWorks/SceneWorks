@@ -15,7 +15,7 @@ import { artifactStagingPlan } from './flux3-image-klein-terminal-artifacts.mjs'
 import { runTerminal, RETAINED_REPLAY_CASE, RETAINED_REPLAY_FIRST } from './flux3-image-klein-terminal-driver.mjs';
 import { productionResourceRequest } from './flux3-native-boundary-self-test.mjs';
 import { launchFlux3Resource } from './flux3-resource-launcher.mjs';
-const exec = promisify(execCb), ROOT = 'D:/tmp/sc26243-run';
+const exec = promisify(execCb), ROOT = 'D:/tmp/sc26243-run'; // dev-host: allow-path Windows host path until SW-F409
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 async function controlArtifact(binding) {
   assert(/^[a-f0-9]{64}$/.test(binding?.sha256 ?? ''));
@@ -207,7 +207,7 @@ async function runCampaignInner(env, trace) {
           assertGroupPassed(report, ids);
         } else {
           const pkg = inputSpec.packages[`${invocation.modelId}:candle:${invocation.tier}`], dense = inputSpec.packages[`${invocation.modelId}:candle:bf16`];
-          assert.equal(control.resourceInputRoot, 'D:/tmp/sc26243-run/resource-inputs');
+          assert.equal(control.resourceInputRoot, 'D:/tmp/sc26243-run/resource-inputs'); // dev-host: allow-path Windows host path until SW-F409
           const result = await launchFlux3Resource({ admission: resourceAdmission, request: productionResourceRequest(calibration, plan, invocation), invocationId: invocation.invocationId,
             resourceEnvironment: { SCENEWORKS_FLUX3_KLEIN_ROOT: pkg.root, SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT: dense.root, SCENEWORKS_FLUX3_KLEIN_REPOSITORY: dense.repository, SCENEWORKS_FLUX3_KLEIN_REVISION: dense.resolvedRevision, SCENEWORKS_FLUX3_RESOURCE_INPUT_ROOT: control.resourceInputRoot } });
           await milestone({ invocationId: invocation.invocationId, result: 'PASSED', spent: true, captureId: result.captureId, wallSeconds: (Date.now() - start) / 1000 });

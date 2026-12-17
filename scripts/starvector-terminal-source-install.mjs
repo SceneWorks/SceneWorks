@@ -42,6 +42,7 @@ export function sourceInstallEnvironment(stateRoot, url, inherited = process.env
     SCENEWORKS_API_URL: url,
     SCENEWORKS_DATA_DIR: dataDir,
     SCENEWORKS_CONFIG_DIR: path.join(stateRoot, "config"),
+    SCENEWORKS_CREDENTIALS_DIR: path.join(stateRoot, "credentials"),
     SCENEWORKS_JOBS_DB_PATH: path.join(dataDir, "cache", "jobs.db"),
     SCENEWORKS_GPU_ID: "cpu",
     SCENEWORKS_UTILITY_WORKERS: "1",

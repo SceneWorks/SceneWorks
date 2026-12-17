@@ -68,7 +68,8 @@ work_dir_unix() {
 #
 # Precedence: the dispatch input, then a runner-level $SCENEWORKS_MEMORY_CAMPAIGN_HF_CACHE, then
 # this lane's documented default ($DEFAULT_HF_CACHE, set per job). Roots that do not exist are NOT
-# an error -- `hubRoots()` already falls back to the HF env convention and the app cache, and an
+# an error -- `hubRoots()` already falls back to the HF env convention (HF_HUB_CACHE, else
+# HF_HOME/hub, else huggingface_hub's own default), never the SceneWorks app's data folder, and an
 # anchor whose snapshot is under none of them is reported `unavailable` by the plan rather than
 # failing the run -- so a missing root only earns a warning.
 hf_cache_roots() {

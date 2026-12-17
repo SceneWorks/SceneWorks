@@ -90,7 +90,7 @@ for (const contract of [
   "COPY docker/runpod-entrypoint.sh",
   "SCENEWORKS_API_URL=http://127.0.0.1:8010",
   "SCENEWORKS_VOLUME=/workspace",
-  "SCENEWORKS_JOBS_DB_PATH=/tmp/sceneworks/cache/jobs.db",
+  "SCENEWORKS_JOBS_DB_PATH=/tmp/sceneworks/cache/jobs.db", // dev-host: allow-path container path
   "SCENEWORKS_CANDLE_REQUIRED=1",
   'VOLUME ["/workspace"]',
   "/api/v1/health",
@@ -179,7 +179,7 @@ for (const contract of [
   "--env SCENEWORKS_ACCESS_TOKEN=",
   "--volume sceneworks-data:/workspace",
   "SCENEWORKS_VOLUME=/runpod-volume",
-  "/tmp/sceneworks/cache/jobs.db",
+  "/tmp/sceneworks/cache/jobs.db", // dev-host: allow-path container path
 ]) {
   assert.ok(readme.includes(contract), `RunPod deployment docs are missing ${contract}`);
 }

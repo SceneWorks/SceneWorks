@@ -33,6 +33,7 @@ test("source preparation clears terminal/offline inheritance and isolates both p
   assert.equal(hfHome, path.join(root, "hf-home"));
   assert.equal(env.HF_HOME, hfHome);
   assert.equal(env.HF_HUB_CACHE, path.join(hfHome, "hub"));
+  assert.equal(env.SCENEWORKS_CREDENTIALS_DIR, path.join(root, "credentials"));
   assert.equal(env.SCENEWORKS_GPU_ID, "cpu");
   for (const name of ["HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "SCENEWORKS_TERMINAL_CAMPAIGN", "SCENEWORKS_TERMINAL_NO_JOB_DOWNLOADS"]) assert.equal(env[name], undefined);
 });

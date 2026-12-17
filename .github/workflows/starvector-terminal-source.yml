@@ -16,10 +16,11 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, rw-starvector]
     timeout-minutes: 720
     env:
-      STARVECTOR_SOURCE_ROOT: /Users/Shared/SceneWorks/starvector-terminal-source
       STARVECTOR_SOURCE_API_URL: http://127.0.0.1:17831
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve the macOS source-closure root on the models share
+        run: node scripts/lib/starvector-terminal-host-roots.mjs source >> "$GITHUB_ENV"
       - name: Use the dev-host build slot
         # Inline (not a local action) so a checkout of an older source SHA still runs it.
         # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
@@ -38,14 +39,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: starvector-terminal-source-macos-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /Users/Shared/SceneWorks/starvector-terminal-source/source-closure.json
+          path: ${{ env.STARVECTOR_SOURCE_ROOT }}/source-closure.json
           if-no-files-found: warn
 
   source-windows:
     runs-on: [self-hosted, Windows, X64, cuda, real-weights]
     timeout-minutes: 720
     env:
-      STARVECTOR_SOURCE_ROOT: D:\sceneworks-terminal-source
+      STARVECTOR_SOURCE_ROOT: D:\sceneworks-terminal-source # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_SOURCE_API_URL: http://127.0.0.1:17832
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,5 +61,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: starvector-terminal-source-windows-${{ github.run_id }}-${{ github.run_attempt }}
-          path: D:\sceneworks-terminal-source\source-closure.json
+          path: D:\sceneworks-terminal-source\source-closure.json # dev-host: allow-path Windows host path until SW-F409
           if-no-files-found: warn

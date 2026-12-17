@@ -21,6 +21,7 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 const workflow = await readFile(".github/workflows/starvector-terminal-provision.yml", "utf8");
 const readinessWorkflow = await readFile(".github/workflows/starvector-terminal-readiness.yml", "utf8");
 const campaignWorkflow = await readFile(".github/workflows/starvector-terminal.yml", "utf8");
+const hostRootsHelper = await readFile("scripts/lib/starvector-terminal-host-roots.mjs", "utf8");
 const windowsWorkflow = await readFile(".github/workflows/desktop-windows.yml", "utf8");
 const windowsWheelWorkflow = await readFile(".github/workflows/starvector-metrics-windows.yml", "utf8");
 const macosPythonSelector = await readFile("scripts/select-starvector-macos-python.mjs", "utf8");
@@ -141,7 +142,7 @@ test("provision workflow is dispatch-only and never runs a model, service, campa
   assert.equal((workflow.match(/gh api "repos\//g) ?? []).length, 4);
   assert.equal((workflow.match(/artifact-ids: \$\{\{ steps\.preflight-transport\.outputs\.artifact-id \}\}/g) ?? []).length, 2);
   assert.doesNotMatch(workflow, /STARVECTOR_TERMINAL_ROOT[\\/]inference|STARVECTOR_TERMINAL_ROOT[\\/]inference-preflight|STARVECTOR_TERMINAL_ROOT[\\/]corpora/);
-  assert.match(workflow, /\/Users\/Shared\/SceneWorks\/starvector-terminal/);
+  assert.match(workflow, /node scripts\/lib\/starvector-terminal-host-roots\.mjs terminal >> "\$GITHUB_ENV"/);
   assert.ok(workflow.includes("D:\\sceneworks-terminal"));
   assert.equal((workflow.match(/path: sceneworks/g) ?? []).length, 2);
   assert.equal((workflow.match(/path: inference-source/g) ?? []).length, 2);
@@ -299,7 +300,10 @@ test("provision, readiness, and campaign share one pin-root formula with no lega
     assert.doesNotMatch(source, /starvector-terminal[\\/]inference-preflight(?:[\\/]|\s|$)/, `${label} legacy preflight fallback`);
     assert.doesNotMatch(source, /starvector-terminal[\\/]corpora[\\/]starvector-terminal-v1/, `${label} legacy corpus fallback`);
   }
-  for (const shared of ["weights", "metrics"]) assert.match(workflow + readinessWorkflow + campaignWorkflow, new RegExp(`starvector-terminal[\\\\/]${shared}`));
+  for (const [label, source, expectedCalls] of [["provision", workflow, 1], ["readiness", readinessWorkflow, 1], ["campaign", campaignWorkflow, 3]]) {
+    assert.equal((source.match(/node scripts\/lib\/starvector-terminal-host-roots\.mjs terminal >> "\$GITHUB_ENV"/g) ?? []).length, expectedCalls, `${label} macOS root resolution`);
+  }
+  for (const shared of ["weights", "metrics"]) assert.match(hostRootsHelper, new RegExp(`join\\(root, "${shared}"\\)`));
   assert.match(workflow, /Join-Path \$env:STARVECTOR_TERMINAL_ROOT 'python\\cpython-3\.12\.10-x64-nuget'/);
   assert.match(workflow, /Join-Path \$env:STARVECTOR_TERMINAL_ROOT '\.locks\\cpython-3\.12\.10-x64-nuget\.lock'/);
   assert.match(campaignWorkflow, /SceneWorks[\\\\/]terminal-leases|ProgramData[\\\\/]SceneWorks[\\\\/]terminal-leases/);
@@ -535,8 +539,8 @@ test("terminal metrics provisioning fixes CPython 3.12 and wheel-only installati
   assert.equal((workflow.match(/update-environment:/g) ?? []).length, 0);
   assert.match(workflow, /Select supported existing CPython 3\.12 arm64 for terminal metrics/);
   assert.match(workflow, /select-starvector-macos-python\.mjs select \/opt\/homebrew\/bin\/python3\.12 \/usr\/local\/bin\/python3\.12/);
-  assert.match(workflow, /select-starvector-macos-python\.mjs verify-venv "\$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "\$STARVECTOR_TERMINAL_ROOT\/metrics\/bin\/python"/);
-  assert.match(workflow, /remove-metrics-tree "\$STARVECTOR_TERMINAL_ROOT\/metrics" \/Users\/Shared\/SceneWorks\/starvector-terminal\/metrics/);
+  assert.match(workflow, /select-starvector-macos-python\.mjs verify-venv "\$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "\$STARVECTOR_TERMINAL_METRICS_PYTHON"/);
+  assert.match(workflow, /remove-metrics-tree "\$STARVECTOR_TERMINAL_METRICS_VENV" "\$\(node scripts\/lib\/starvector-terminal-host-roots\.mjs owned-metrics-venv\)"/);
   assert.doesNotMatch(workflow.slice(workflow.indexOf("  provision-macos:"), workflow.indexOf("  provision-windows:")), /actions\/setup-python|RUNNER_TOOL_CACHE|AGENT_TOOLSDIRECTORY|\/Users\/runner\/hostedtoolcache/);
   const windowsJob = workflow.slice(workflow.indexOf("  provision-windows:"));
   assert.doesNotMatch(windowsJob, /actions\/setup-python|RUNNER_TOOL_CACHE|AGENT_TOOLSDIRECTORY|D:\\actions-runner|cuda-windows-2/);
@@ -1046,7 +1050,7 @@ test("owned deep FILE paths exceed 300 characters under admitted short Git direc
         if (JSON.stringify(command) === JSON.stringify(["clone", "--no-hardlinks", "--no-checkout", source, staging])) roles.add("clone");
         else if (JSON.stringify(command) === JSON.stringify(["-C", staging, "checkout", "--detach", revision])) roles.add("checkout");
         else if ([staging, expected].some(directory => JSON.stringify(command) === JSON.stringify(["-C", directory, "rev-parse", "HEAD"]))) roles.add("rev-parse");
-        else if ([staging, expected].some(directory => JSON.stringify(command) === JSON.stringify(["-C", directory, "status", "--porcelain"]))) roles.add("status");
+        else if ([staging, expected].some(directory => JSON.stringify(command) === JSON.stringify(["-c", "core.fileMode=false", "-C", directory, "status", "--porcelain"]))) roles.add("status");
         else return false;
       }
       return roles.size === 4;
@@ -1108,6 +1112,16 @@ test("pinned inference checkout publication is same-pin idempotent and derives t
   );
   assert.equal(await readFile(path.join(foreignStaging, "owner"), "utf8"), "other provision");
   assert.equal(await installPinnedCheckout(source, hostRoot, revision), revision);
+  if (process.platform !== "win32") {
+    // The models share reports every file as 0777; executable-bit drift alone stays clean.
+    const evidence = path.join(expected, "scripts/release/starvector_terminal_evidence.mjs");
+    await chmod(evidence, 0o777);
+    assert.equal(await installPinnedCheckout(source, hostRoot, revision), revision);
+    assert.equal((await lstat(evidence)).mode & 0o777, 0o777, "a mode-only drift keeps the published checkout");
+    await writeFile(evidence, "drifted content");
+    assert.equal(await installPinnedCheckout(source, hostRoot, revision), revision);
+    assert.equal(await readFile(evidence, "utf8"), "scripts/release/starvector_terminal_evidence.mjs", "a content drift republishes the checkout");
+  }
   assert.equal((await execFile("git", ["-C", expected, "rev-parse", "HEAD"])).stdout.trim(), revision);
   assert.equal(await lstat(path.join(hostRoot, "inference")).catch((error) => error.code === "ENOENT" ? null : Promise.reject(error)), null);
   assert.deepEqual((await readdir(path.dirname(expected))).filter((name) => name.includes(`staging-${process.pid}-`)), []);

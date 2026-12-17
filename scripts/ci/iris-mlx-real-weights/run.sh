@@ -24,7 +24,7 @@
 # the speridlabs/iris-3b snapshot (+ restoration's three training resources): the Qwen3-VL text
 # encoder is provably absent from what they can resolve.
 #
-# Inputs (env): IRIS_SMOKE_FILTER = all | inference | training | full_ft | <one test name> | cleanup.
+# Inputs (env): IRIS_SMOKE_FILTER = all | inference | training | full_ft | <one test name>.
 # `all` / `training` do NOT include the two FULL fine-tune smokes (each is a ~90 GiB run of its
 # own); `full_ft` selects both, and each is selectable by name — one per dispatch fits the job's
 # 60-minute ceiling.
@@ -55,18 +55,21 @@ if (( mem_gib < 128 )); then
 fi
 
 if [[ "$filter" == "cleanup" ]]; then
-  # Only this lane's own build trees (from before the job built into its dev-host slot).
-  rm -rf "$HOME/sceneworks-iris-campaign-target"
-  echo "removed $HOME/sceneworks-iris-campaign-target" | tee -a "$out/host.txt"
-  exit 0
+  # Retired: it removed this lane's pre-dev-host build folder, which no longer exists on either
+  # Mac. The job builds into its dev-host slot, which dev-host owns and evicts.
+  echo "::error::the cleanup filter is retired: the old build folder is gone and the job builds into its dev-host slot; no GPU work was started"
+  exit 1
 fi
 
 # ---- 2. the weights (offline at test time) --------------------------------------------------------
-# The box's task-owned real-weight hub (inference's Iris lanes already materialized the generation
-# backbone, upscaler/, Qwen3-VL and the restoration training resources there). Anything pinned
-# below that is not yet resident (depth/, the REPA teacher the stage-1 full fine-tune aligns to) is
-# fetched here through the HF cache layout.
-hub="$HOME/sceneworks-rw-weights/hub"
+# The shared Hugging Face hub: HF_HUB_CACHE, else the Tower SMB share mounted on both Macs.
+# Anything pinned below that is not yet resident there is fetched into it through the HF cache
+# layout.
+hub="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
+if [[ ! -d "$hub" ]]; then
+  echo "::error::the Hugging Face hub $hub is not present (is the Tower models share mounted?); no GPU work was started"
+  exit 1
+fi
 iris_rev=7445443349bc9abe3c96f01ff793e2098ca012b3
 iris_repo_dir="$hub/models--speridlabs--iris-3b"
 qwen_dir="$hub/models--Qwen--Qwen3-VL-4B-Instruct"
@@ -116,11 +119,11 @@ test -d "$qwen_dir/snapshots/ebb281ec70b05090aa6165b016eac8ec08e71b17"
 test -s "$hub/models--facebook--dinov2-base/snapshots/f9e44c814b77203eaa57a6bdbbd535f21ede1415/model.safetensors"
 
 # The encoder-free hub for the depth / restoration jobs: the Iris repo (+ restoration's training
-# resources), and nothing else. A real directory tree whose files are APFS CLONES of the resolved
-# hub files (clone_hub.py: `cp -c`, no bytes copied): the worker canonicalizes a training base
-# path and requires it inside the app-managed hub, which a symlink into the shared hub would leave
-# — and a hard link would share the blob's inode, so a write through this hub could mutate the
-# shared one. A clone cannot.
+# resources), and nothing else. A real directory tree in the job's scratch whose files are real
+# COPIES of the resolved hub files (clone_hub.py; the shared hub is on the SMB share, so APFS
+# clones are impossible): the worker canonicalizes a training base path and requires it inside the
+# app-managed hub, which a symlink into the shared hub would leave — and a hard link would share
+# the blob's inode, so a write through this hub could mutate the shared one. A copy cannot.
 no_encoder="$RUNNER_TEMP/iris-hub-no-encoder"
 rm -rf "$no_encoder"
 mkdir -p "$no_encoder"

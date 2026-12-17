@@ -30,7 +30,7 @@ async function main() {
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim(), '', 'checkout dirty');
   const inferencePin = await inferenceRevision(ROOT);
   stage = 'cache';
-  const hub = path.resolve(process.env.HF_HUB_CACHE?.trim() || process.env.HUGGINGFACE_HUB_CACHE?.trim() || 'E:\\huggingface\\hub');
+  const hub = path.resolve(process.env.HF_HUB_CACHE?.trim() || process.env.HUGGINGFACE_HUB_CACHE?.trim() || 'E:\\huggingface\\hub'); // dev-host: allow-path models mount, E2
   const hubExists = (await stat(hub).catch(() => null))?.isDirectory() === true;
   const allCacheEntries = hubExists ? (await readdir(hub)).filter((name) => /^models--/i.test(name) && /sdxl|clip|vae/i.test(name)).sort() : [];
   const cacheEntries = allCacheEntries.slice(0, 50);

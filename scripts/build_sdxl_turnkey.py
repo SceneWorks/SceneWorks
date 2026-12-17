@@ -45,11 +45,11 @@ an f16 single-file, so for it upcast-from-f16 *is* the highest-precision source 
 
 Usage:
     python scripts/build_sdxl_turnkey.py build \
-        --source ~/.cache/.../Illustrious-XL-v1.0.safetensors \
+        --source <hf-hub>/.../Illustrious-XL-v1.0.safetensors \
         --out ./illustrious-xl-v1-mlx
     python scripts/build_sdxl_turnkey.py verify --built ./out --reference <published-snapshot>
 
-Runs in a torch+diffusers+mlx venv (macOS/Apple Silicon); `~/sceneworks-pytorch-harness/.venv`
+Runs in a torch+diffusers+mlx venv (macOS/Apple Silicon); the sceneworks-pytorch-harness venv
 already has torch/diffusers/transformers — add `mlx` to it.
 """
 
@@ -264,8 +264,8 @@ def leg1_single_file_to_diffusers(checkpoint: Path, out: Path) -> Path:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    source = Path(args.source).expanduser()
-    out = Path(args.out).expanduser()
+    source = Path(args.source).expanduser() # dev-host: allow-path user-supplied path
+    out = Path(args.out).expanduser() # dev-host: allow-path user-supplied path
     out.mkdir(parents=True, exist_ok=True)
 
     if source.is_file():
@@ -275,7 +275,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     else:
         raise SystemExit(f"--source is neither a file nor a directory: {source}")
 
-    reference = Path(args.reference_configs).expanduser() if args.reference_configs else None
+    reference = Path(args.reference_configs).expanduser() if args.reference_configs else None # dev-host: allow-path user-supplied path
     config_source = resolve_config_source(dense, reference)
 
     for tier in args.tiers:
@@ -290,8 +290,8 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     """Diff a built turnkey against a published one, classifying dense drift separately."""
-    built = Path(args.built).expanduser()
-    ref = Path(args.reference).expanduser()
+    built = Path(args.built).expanduser() # dev-host: allow-path user-supplied path
+    ref = Path(args.reference).expanduser() # dev-host: allow-path user-supplied path
     failures = 0
 
     for tier in args.tiers:

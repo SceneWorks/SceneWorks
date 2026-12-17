@@ -1155,37 +1155,14 @@ jobs:
           import os
           from huggingface_hub import snapshot_download
 
-          huggingface_cache = os.path.join(
-              os.environ["HOME"],
-              ".cache",
-              "huggingface",
-              "hub",
-          )
-          application_cache = os.path.join(
-              os.environ["HOME"],
-              "Library",
-              "Application Support",
-              "SceneWorks",
-              "data",
-              "cache",
-              "huggingface",
-              "hub",
-          )
-          repository_cache = os.path.join(
-              huggingface_cache,
-              "models--SceneWorks--qwen-image-mlx",
-          )
-          cache_dir = (
-              huggingface_cache
-              if os.path.isdir(repository_cache)
-              else application_cache
-          )
+          # No cache_dir: huggingface_hub resolves HF_HUB_CACHE, then HF_HOME/hub, then its
+          # own default, the same order "Resolve exact Qwen calibration snapshot" reads back.
+          # Never the SceneWorks app's data folder: runners do not touch user app data (E10).
           snapshot_download(
               repo_id="SceneWorks/qwen-image-mlx",
               repo_type="model",
               revision=os.environ["QWEN_REVISION"],
               allow_patterns=[f"{os.environ['QWEN_TIER']}/**"],
-              cache_dir=cache_dir,
               token=False,
               max_workers=4,
           )
@@ -1209,7 +1186,6 @@ jobs:
               repo_type="model",
               revision=os.environ["Z_IMAGE_REVISION"],
               allow_patterns=["q4/**"],
-              cache_dir=os.path.join(os.environ["HOME"], ".cache", "huggingface", "hub"),
               token=False,
               max_workers=4,
           )
@@ -1231,12 +1207,11 @@ jobs:
             fi
           fi
           if [[ -z "$QWEN_ROOT" ]]; then
-            QWEN_HF_ROOT="$HOME/.cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER"
-            QWEN_APP_ROOT="$HOME/Library/Application Support/SceneWorks/data/cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER"
+            HF_HUB_ROOT="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+            HF_HUB_ROOT="${HF_HUB_ROOT:-$HOME/.cache/huggingface/hub}" # dev-host: allow-path huggingface_hub default when neither HF_HUB_CACHE nor HF_HOME is set
+            QWEN_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER"
             if [[ -d "$QWEN_HF_ROOT" ]]; then
               QWEN_ROOT="$QWEN_HF_ROOT"
-            elif [[ -d "$QWEN_APP_ROOT" ]]; then
-              QWEN_ROOT="$QWEN_APP_ROOT"
             else
               echo "the exact Qwen calibration snapshot is not available on this runner" >&2
               exit 1
@@ -1261,12 +1236,11 @@ jobs:
           if [[ -n "$Z_IMAGE_ROOT_OVERRIDE" ]]; then
             Z_IMAGE_ROOT="$Z_IMAGE_ROOT_OVERRIDE"
           else
-            Z_IMAGE_HF_ROOT="$HOME/.cache/huggingface/hub/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
-            Z_IMAGE_APP_ROOT="$HOME/Library/Application Support/SceneWorks/data/cache/huggingface/hub/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
+            HF_HUB_ROOT="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+            HF_HUB_ROOT="${HF_HUB_ROOT:-$HOME/.cache/huggingface/hub}" # dev-host: allow-path huggingface_hub default when neither HF_HUB_CACHE nor HF_HOME is set
+            Z_IMAGE_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
             if [[ -d "$Z_IMAGE_HF_ROOT" ]]; then
               Z_IMAGE_ROOT="$Z_IMAGE_HF_ROOT"
-            elif [[ -d "$Z_IMAGE_APP_ROOT" ]]; then
-              Z_IMAGE_ROOT="$Z_IMAGE_APP_ROOT"
             else
               echo "the exact Z-Image reference snapshot is not available on this runner" >&2
               exit 1
@@ -1459,7 +1433,7 @@ jobs:
         run: node "$GITHUB_WORKSPACE/control/scripts/remote-macos-verification.mjs" check "$VERIFICATION_CANDIDATE_PATH"
       - name: Initialize owned paths and exact SDK
         run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH" # dev-host: allow-path toolchain install folder
           {
             echo "VERIFICATION_OUTPUT=$RUNNER_TEMP/macos-verification-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             echo "TMPDIR=$(mktemp -d "$RUNNER_TEMP/macos-verification-tmp.XXXXXX")"

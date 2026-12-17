@@ -1300,10 +1300,12 @@ test("persistent Qwen weights are an opt-in MLX step before both catalog passes"
 test("persistent Qwen cache binding preserves existing snapshots and rejects unrelated scope", async () => {
   const home = await mkdtemp(path.join(await realpath(tmpdir()), "qwen-persistent-"));
   const githubEnv = path.join(home, "github-env");
-  const env = { HOME: home, GITHUB_ENV: githubEnv, BACKEND: "mlx", MODELS_INPUT: "qwen_image_2_1" };
+  const hub = path.join(home, "huggingface", "hub");
+  await mkdir(hub, { recursive: true });
+  const env = { HF_HUB_CACHE: hub, GITHUB_ENV: githubEnv, BACKEND: "mlx", MODELS_INPUT: "qwen_image_2_1" };
   try {
     const root = await bindQwenPersistentCache(env);
-    assert.equal(root, path.join(home, "sceneworks-rw-weights", "hub"));
+    assert.equal(root, hub);
     const snapshot = path.join(root, "models--Qwen--Qwen-Image-2.1", "snapshots", "790c92633540aa0cb11d9abf19eb46d861714758");
     await mkdir(snapshot, { recursive: true });
     await writeFile(path.join(snapshot, "preserve"), "immutable fixture");
@@ -1318,16 +1320,16 @@ test("persistent Qwen cache binding preserves existing snapshots and rejects unr
     for (const invalid of [
       { BACKEND: "candle" }, { MODELS_INPUT: "" }, { MODELS_INPUT: "qwen_image_2_1 flux" },
       { HF_CACHE_INPUT: "/Volumes/Models/huggingface/hub" }, { ANCHORS_INPUT: "flux:q4:mlx" },
-      { ANCHORS_INPUT: "qwen_image_2_1:q4:candle" }, { HOME: "relative" },
+      { ANCHORS_INPUT: "qwen_image_2_1:q4:candle" }, { HF_HUB_CACHE: "relative" },
       // An anchor of a Qwen id the walk did not select is out of scope, in both directions.
       { ANCHORS_INPUT: "qwen_image_2_1_turbo:q4:mlx" },
       { MODELS_INPUT: "qwen_image_2_1_turbo", ANCHORS_INPUT: "qwen_image_2_1:q4:mlx" },
       { MODELS_INPUT: "qwen_image_2_1_turbo", ANCHORS_INPUT: "qwen_image_2_1_turbo:q4:candle" },
     ]) await assert.rejects(() => bindQwenPersistentCache({ ...env, ...invalid }));
-    const linkedHome = path.join(home, "linked-home");
-    await mkdir(linkedHome);
-    await symlink(path.join(home, "sceneworks-rw-weights"), path.join(linkedHome, "sceneworks-rw-weights"), process.platform === "win32" ? "junction" : "dir");
-    await assert.rejects(() => bindQwenPersistentCache({ ...env, HOME: linkedHome }), /physical directory/);
+    // A missing hub (an unmounted share) is refused and never created.
+    const missing = path.join(home, "unmounted", "hub");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: missing }), /existing directory/);
+    await assert.rejects(() => stat(missing), { code: "ENOENT" });
     assert.equal(await readFile(path.join(snapshot, "preserve"), "utf8"), "immutable fixture");
   } finally { await rm(home, { recursive: true, force: true }); }
 });
@@ -1748,7 +1750,7 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
     assert.match(job, /^ {6}group: imported-nvfp4-proof-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/m);
     assert.match(job, /^ {6}cancel-in-progress: false$/m);
     assert.match(job, /^ {4}runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]$/m);
-    assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'$/m);
+    assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'(?: # dev-host: allow-path [^\n]+)?$/m);
     assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/);
     // CI_IMPACT: source-only scope checks; runner context is valid in steps, not job env.
     assert.doesNotMatch(job.slice(0, job.indexOf("    steps:")), /\$\{\{ runner\./);
@@ -2786,15 +2788,14 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
     workflow,
     /models--SceneWorks--qwen-image-mlx\/snapshots\/\$QWEN_REVISION\/\$QWEN_TIER/,
   );
+  // The snapshot lives in the Hugging Face hub cache the runner configures (HF_HUB_CACHE, then
+  // HF_HOME/hub, then huggingface_hub's default). Never the SceneWorks app's data folder (E10).
   const huggingFaceRoot =
-    "$HOME/.cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
-  const sceneWorksRoot =
-    "$HOME/Library/Application Support/SceneWorks/data/cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
+    "$HF_HUB_ROOT/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
   assert.equal(workflow.split(huggingFaceRoot).length - 1, 1);
-  assert.equal(workflow.split(sceneWorksRoot).length - 1, 1);
-  assert.ok(workflow.indexOf(huggingFaceRoot) < workflow.indexOf(sceneWorksRoot));
+  assert.match(workflow, /HF_HUB_ROOT="\$\{HF_HUB_CACHE:-\$\{HF_HOME:\+\$HF_HOME\/hub\}\}"/);
   assert.match(workflow, /if \[\[ -d "\$QWEN_HF_ROOT" \]\]; then/);
-  assert.match(workflow, /elif \[\[ -d "\$QWEN_APP_ROOT" \]\]; then/);
+  assert.doesNotMatch(workflow, /Application Support|QWEN_APP_ROOT|Z_IMAGE_APP_ROOT|application_cache/);
   assert.doesNotMatch(workflow, /\bfind\b.*qwen|\bls\b.*qwen/i);
   assert.match(workflow, /command -v python3\.12 >\/dev\/null/);
   assert.match(workflow, /python3\.12 --version \| grep -E '\^Python 3\\\.12\\\.'/);
@@ -2817,16 +2818,7 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
   assert.match(workflow, /token=False/);
   assert.match(workflow, /HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"/);
   assert.match(workflow, /HF_HUB_DISABLE_PROGRESS_BARS: "1"/);
-  assert.match(workflow, /repository_cache = os\.path\.join\(/);
-  assert.match(
-    workflow,
-    /huggingface_cache\s+if os\.path\.isdir\(repository_cache\)\s+else application_cache/,
-  );
   assert.doesNotMatch(workflow, /raise SystemExit\(0\)/);
-  assert.match(
-    workflow,
-    /"Library",\s+"Application Support",\s+"SceneWorks",\s+"data",\s+"cache",\s+"huggingface",\s+"hub"/,
-  );
   const provisioning = workflow.slice(
     workflow.indexOf("- name: Set up runner Python 3.12 for Qwen provisioning"),
     workflow.indexOf("- name: Resolve exact Qwen calibration snapshot"),
@@ -4516,12 +4508,10 @@ const MLX_FATAL_GUARDS = [
   },
   {
     step: "Resolve exact Qwen calibration snapshot",
-    detects: "the Qwen snapshot is in NEITHER the HF cache nor the Application Support cache",
+    detects: "the Qwen snapshot is not in the runner's Hugging Face hub cache",
     branch: [
       'if [[ -d "$QWEN_HF_ROOT" ]]; then',
       'QWEN_ROOT="$QWEN_HF_ROOT"',
-      'elif [[ -d "$QWEN_APP_ROOT" ]]; then',
-      'QWEN_ROOT="$QWEN_APP_ROOT"',
       "else",
     ],
     diagnostic:
@@ -4545,12 +4535,10 @@ const MLX_FATAL_GUARDS = [
   },
   {
     step: "Resolve exact Z-Image reference snapshot",
-    detects: "the Z-Image snapshot is in NEITHER the HF cache nor the Application Support cache",
+    detects: "the Z-Image snapshot is not in the runner's Hugging Face hub cache",
     branch: [
       'if [[ -d "$Z_IMAGE_HF_ROOT" ]]; then',
       'Z_IMAGE_ROOT="$Z_IMAGE_HF_ROOT"',
-      'elif [[ -d "$Z_IMAGE_APP_ROOT" ]]; then',
-      'Z_IMAGE_ROOT="$Z_IMAGE_APP_ROOT"',
       "else",
     ],
     diagnostic:

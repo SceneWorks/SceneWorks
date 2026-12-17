@@ -67,7 +67,7 @@ test("dispatchPagAcceptanceOptions validates inputs and defaults preflight_only=
     moss_options_json: JSON.stringify({ suite: "pag-acceptance", preflight_only: false, stage_missing: true }),
   }, SRC_SHA);
   assert.equal(staged.stage_missing, true);
-  assert.ok(pagDefaultHubs("mlx", "/Users/runner").includes("/Users/runner/sceneworks-rw-weights/hub"));
+  assert.ok(pagDefaultHubs("mlx", "/Users/runner").includes("/Volumes/Models/huggingface/hub"));
   assert.ok(pagDefaultHubs("cuda", "C:\\Users\\Michael").includes("D:\\.cache\\huggingface\\hub"));
   const cfg = resolvePagConfig(
     {
@@ -79,7 +79,7 @@ test("dispatchPagAcceptanceOptions validates inputs and defaults preflight_only=
     { platform: "darwin", home: "/Users/runner" },
   );
   assert.equal(cfg.routes.length, PAG_ROUTES.length);
-  assert.ok(cfg.hubs.includes("/Users/runner/sceneworks-rw-weights/hub"));
+  assert.ok(cfg.hubs.includes("/Volumes/Models/huggingface/hub"));
 });
 
 test("MLX guidance follows the available provisioned role and stages pinned inputs on that runner", async () => {
@@ -103,7 +103,7 @@ test("MLX guidance follows the available provisioned role and stages pinned inpu
   assert.equal(dispatched({}).stage_missing, false);
   assert.equal(dispatched({ preflight_only: false }).stage_missing, true);
   assert.equal(dispatched({ preflight_only: false, stage_missing: false }).stage_missing, false);
-  assert.equal(pagDefaultHubs("mlx", "/Users/other", {})[0], "/Users/other/.cache/huggingface/hub");
+  assert.deepEqual(pagDefaultHubs("mlx", "/Users/other", {}), ["/Volumes/Models/huggingface/hub"]);
   assert.equal(pagDefaultHubs("mlx", "/Users/other", { HF_HOME: "/cache/huggingface" })[0], "/cache/huggingface/hub");
   assert.equal(pagDefaultHubs("mlx", "/Users/other", { HF_HUB_CACHE: "/custom/hub", HF_HOME: "/cache" })[0], "/custom/hub");
 });

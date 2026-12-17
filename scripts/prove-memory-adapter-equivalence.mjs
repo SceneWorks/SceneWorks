@@ -229,7 +229,7 @@ function parseHubSelection(value) {
   return text.split(/[;\r\n]+/).map((item) => item.trim()).filter(Boolean);
 }
 
-export function resolveEquivalenceConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
+export function resolveEquivalenceConfig(env, { platform = process.platform } = {}) {
   const paths = pathsFor(platform);
   const backend = env.TIER2_AB_BACKEND;
   fact(BACKENDS.includes(backend), `TIER2_AB_BACKEND must be one of ${BACKENDS.join("|")}`);
@@ -271,7 +271,7 @@ export function resolveEquivalenceConfig(env, { platform = process.platform, hom
   }
   const [routeId] = parseRouteSelection(env.TIER2_AB_ROUTES);
   const route = PROOF_ROUTE_SPECS[routeId];
-  const hubs = parseHubSelection(env.TIER2_AB_HUBS) ?? defaultHubs(backend, home, env);
+  const hubs = parseHubSelection(env.TIER2_AB_HUBS) ?? defaultHubs(backend, env);
   fact(
     hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)),
     "every hub root must be an absolute path",
@@ -1914,10 +1914,10 @@ export async function executePairedProof(env, cfg, info, signal, deps = {}) {
   };
 }
 
-async function cleanup(env, cfg, { home = os.homedir() } = {}) {
+async function cleanup(env, cfg) {
   const allowedRoots = [env.RUNNER_TEMP, env.GITHUB_WORKSPACE].filter(Boolean);
   fact(allowedRoots.length > 0, "--cleanup requires RUNNER_TEMP or GITHUB_WORKSPACE");
-  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend, home, env)];
+  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend, env)];
   let failed = 0;
   for (const target of [cfg.work, cfg.baseDir, cfg.headDir]) {
     try {
@@ -1946,10 +1946,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   const mode = modes[argv[0]];
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
-  const home = deps.home ?? os.homedir();
   const checkToolVersion = deps.toolVersion ?? toolVersion;
-  const cfg = resolveEquivalenceConfig(env, { platform, home });
-  if (mode === "cleanup") return cleanup(env, cfg, { home });
+  const cfg = resolveEquivalenceConfig(env, { platform });
+  if (mode === "cleanup") return cleanup(env, cfg);
 
   const startedAt = new Date().toISOString();
   const evidenceDir = path.join(cfg.work, "evidence");

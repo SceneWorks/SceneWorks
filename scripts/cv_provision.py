@@ -67,9 +67,9 @@ def candidates(asset, extra=None):
             roots.append(Path(os.environ[key]))
     if os.environ.get("HF_HOME"):
         roots.append(Path(os.environ["HF_HOME"]) / "hub")
-    roots.append(Path.home() / ".cache/huggingface/hub")
+    roots.append(Path.home() / ".cache/huggingface/hub") # dev-host: allow-path huggingface_hub default
     if sys.platform == "win32":
-        roots.append(Path("E:/huggingface/hub"))
+        roots.append(Path("E:/huggingface/hub")) # dev-host: allow-path models mount, E2
     for root in dict.fromkeys(roots):
         yield root / ("models--" + asset["repo"].replace("/", "--")) / "snapshots" / asset["revision"] / asset["name"]
 

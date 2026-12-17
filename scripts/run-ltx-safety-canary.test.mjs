@@ -73,6 +73,7 @@ import {
   boundedCarrierSuccessReceipt,
   canonicalPublicationClaimPath,
   containedCampaignExecutionClaimTarget,
+  containedCampaignRoot,
   canaryWatchdogEnvironment,
   canaryRequest,
   cargoSourceStatusIsClean,
@@ -1186,9 +1187,12 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
   t.after(() => cleanupCanaryScratch(root));
   const stagedOutput = path.join(root, "sc-20191", "staged.json");
   const boundedOutput = path.join(root, "sc-20318", "bounded.json");
+  const productionRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  assert.equal(productionRoot, path.join(root, "campaigns", "sceneworks", "sc-18946-ltx-safety-canary"));
+  assert.throws(() => containedCampaignRoot({}), /DEV_HOST_ROOT/);
   assert.equal(
-    containedCampaignExecutionClaimTarget(stagedOutput),
-    containedCampaignExecutionClaimTarget(boundedOutput),
+    containedCampaignExecutionClaimTarget(stagedOutput, productionRoot),
+    containedCampaignExecutionClaimTarget(boundedOutput, productionRoot),
     "production containment must not depend on each story's distinct output directory",
   );
   const stagedTarget = containedCampaignExecutionClaimTarget(stagedOutput, root);

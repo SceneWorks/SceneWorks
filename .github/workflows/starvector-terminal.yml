@@ -35,15 +35,12 @@ env:
   STARVECTOR_TERMINAL_PERMANENT_PIN: ${{ inputs.permanent_pin }}
   STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID: ${{ inputs.campaign_run_id }}
   STARVECTOR_TERMINAL_NO_JOB_DOWNLOADS: "1"
-  STARVECTOR_TERMINAL_ROOT: /Users/Shared/SceneWorks/starvector-terminal
-  # Produced by the exact post-merge inference `starvector-terminal` preflight
-  # and provisioned with its inventory/hook artifacts; never synthesized by a
-  # SceneWorks tuple job.
-  STARVECTOR_TERMINAL_WEIGHTS_ROOT: /Users/Shared/SceneWorks/starvector-terminal/weights
-  STARVECTOR_TERMINAL_METRICS_ROOT: /Users/Shared/SceneWorks/starvector-terminal/metrics
-  STARVECTOR_TERMINAL_METRICS_PYTHON: /Users/Shared/SceneWorks/starvector-terminal/metrics/bin/python
+  # The macOS terminal, weights, and metrics roots come from
+  # scripts/lib/starvector-terminal-host-roots.mjs in each macOS job: the weights are
+  # produced by the exact post-merge inference `starvector-terminal` preflight and
+  # provisioned with its inventory/hook artifacts, never synthesized by a SceneWorks tuple job.
   STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
-  STARVECTOR_TERMINAL_LEASE_ROOT: /Users/Shared/SceneWorks/terminal-leases
+  STARVECTOR_TERMINAL_LEASE_ROOT: /Users/Shared/SceneWorks/terminal-leases # dev-host: allow-path existing lock path, E1 exception
   STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}/scripts/starvector-terminal-route.mjs
 
 jobs:
@@ -68,12 +65,12 @@ jobs:
     timeout-minutes: 300
     env:
       STARVECTOR_TERMINAL_GPU_ID: "0"
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
-      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights
-      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics
-      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
-      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
+      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases # dev-host: allow-path existing lock path, E1 exception
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +122,8 @@ jobs:
         with:
           name: starvector-upstream-${{ env.STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID }}
           path: ${{ runner.temp }}/starvector-upstream
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Use the dev-host build slot
@@ -180,6 +179,8 @@ jobs:
         with:
           name: starvector-upstream-${{ env.STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID }}
           path: ${{ runner.temp }}/starvector-upstream
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Use the dev-host build slot
@@ -214,12 +215,12 @@ jobs:
     timeout-minutes: 960
     env:
       STARVECTOR_TERMINAL_GPU_ID: "0"
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
-      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights
-      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics
-      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
-      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
+      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases # dev-host: allow-path existing lock path, E1 exception
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -270,12 +271,12 @@ jobs:
     timeout-minutes: 1440
     env:
       STARVECTOR_TERMINAL_GPU_ID: "0"
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
-      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights
-      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics
-      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_TERMINAL_API_URL: http://127.0.0.1:17821
-      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases
+      STARVECTOR_TERMINAL_LEASE_ROOT: C:\\ProgramData\\SceneWorks\\terminal-leases # dev-host: allow-path existing lock path, E1 exception
       STARVECTOR_TERMINAL_PRODUCT_ROUTE_COMMAND: ${{ github.workspace }}\\scripts\\starvector-terminal-route.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -329,6 +330,8 @@ jobs:
         with:
           name: starvector-recovery-${{ env.STARVECTOR_TERMINAL_CAMPAIGN_RUN_ID }}
           path: ${{ runner.temp }}/starvector-recovery
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Validate immutable dispatch identity before artifact selection

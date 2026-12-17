@@ -12,7 +12,7 @@ import { assertPins, assertRunnerIdentity, buildChildEnv } from "./qwen-image-2-
 import {
   assertCheckoutIdentity, assertClaimedWithin, assertDownloadWorker,
   assertServedPng, attemptIdentity, bindOwnedEnv, boundApiUrl,
-  ownedApiController, redactSensitiveText, stopOwnedChildren,
+  ownedApiController, redactSensitiveText, sharedHub, stopOwnedChildren,
 } from "./flux3-image-klein-app-lifecycle.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -165,13 +165,13 @@ async function run(env, preflightOnly) {
     fact(process.platform === "darwin" && process.arch === "arm64", "native Apple Silicon worker required");
     const manifests = await Promise.all(["Cargo.toml", "crates/sceneworks-worker/Cargo.toml", "crates/sceneworks-memory-adapter/Cargo.toml"].map((file) => readFile(path.join(root, file), "utf8")));
     assertPins(manifests, await readFile(path.join(root, "Cargo.lock"), "utf8"), env.FLUX1_OWNER_INFERENCE_SHA);
-    const hubPath = path.join(env.HOME, "sceneworks-flux1-owner-proof-weights", "hub");
-    const remainingWeights = (await Promise.all(MODELS.map(async (model) => model.bytes - await presentModelBytes(hubPath, model)))).reduce((sum, bytes) => sum + bytes, 0);
+    const { weights, hub } = await sharedHub(env);
+    const remainingWeights = (await Promise.all(MODELS.map(async (model) => model.bytes - await presentModelBytes(hub, model)))).reduce((sum, bytes) => sum + bytes, 0);
     const free = async (directory) => { const fs = await statfs(directory, { bigint: true }); return Number(fs.bavail * fs.bsize); };
-    const sameVolume = (await stat(env.HOME)).dev === (await stat(output)).dev;
-    const homeFree = await free(env.HOME), outputFree = await free(output);
-    assertDiskBudget({ sameVolume, homeFree, outputFree, remainingWeights });
-    receipt.identity.disk_budget = { same_volume: sameVolume, remaining_model_bytes: remainingWeights, home_free_bytes: homeFree, output_free_bytes: outputFree };
+    const sameVolume = (await stat(weights)).dev === (await stat(output)).dev;
+    const cacheFree = await free(weights), outputFree = await free(output);
+    assertDiskBudget({ sameVolume, homeFree: cacheFree, outputFree, remainingWeights });
+    receipt.identity.disk_budget = { same_volume: sameVolume, remaining_model_bytes: remainingWeights, model_cache_free_bytes: cacheFree, output_free_bytes: outputFree };
     for (const model of MODELS) {
       const response = await fetch(`https://huggingface.co/${model.repo}/resolve/${model.revision}/q4/model_index.json`, { signal: AbortSignal.timeout(30_000), redirect: "follow" });
       fact(response.ok, `${model.id} pinned public q4 source unavailable (HTTP ${response.status})`);
@@ -182,9 +182,9 @@ async function run(env, preflightOnly) {
     const identity = attemptIdentity(output), { state, workerId } = identity;
     receipt.identity.attempt_nonce = identity.nonce;
     await mkdir(path.join(state, "data", "projects"), { recursive: true }); await mkdir(path.join(state, "credentials")); await cp(path.join(root, "config"), path.join(state, "config"), { recursive: true });
-    const weights = path.join(env.HOME, "sceneworks-flux1-owner-proof-weights"), hub = path.join(weights, "hub"), xet = path.join(weights, "xet");
+    const xet = path.join(await realpath(output), "xet"); // Xet's cache is this attempt's own scratch
     await mkdir(hub, { recursive: true }); await mkdir(xet, { recursive: true });
-    fact(await realpath(weights) === weights && await realpath(hub) === hub, "physical task-owned model cache required");
+    fact(!(await lstat(hub)).isSymbolicLink() && await realpath(hub) === hub, "physical Hugging Face hub folder required");
     let childEnv = bindOwnedEnv(buildChildEnv(env, { state, weights, hub, xet, workerId, url: "http://127.0.0.1:0" }), identity);
     delete childEnv.HF_HUB_OFFLINE; delete childEnv.TRANSFORMERS_OFFLINE;
     const buildEnv = cargoBuildEnv(root, { env }); // the checkout's dev-host build slot, else cargo's default

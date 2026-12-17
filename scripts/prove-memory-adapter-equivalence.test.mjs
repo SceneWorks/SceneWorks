@@ -225,7 +225,7 @@ test("resolveEquivalenceConfig validates inputs, pins GPU1 on CUDA, and rejects 
   assert.equal(mlx.backend, "mlx");
   assert.equal(mlx.adapterBackend, "mlx");
   assert.equal(mlx.routeId, DEFAULT_PROOF_ROUTE_ID);
-  assert.equal(mlx.hubs[0], "/Users/runner/.cache/huggingface/hub");
+  assert.equal(mlx.hubs[0], "/Volumes/Models/huggingface/hub");
 
   const cuda = resolveEquivalenceConfig(
     mlxEnv({

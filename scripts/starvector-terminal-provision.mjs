@@ -190,7 +190,8 @@ async function validatePublishedCheckout(destination, revision) {
   let dirty;
   try {
     head = (await execFile("git", [...checkoutGitOptions, "-C", destination, "rev-parse", "HEAD"])).stdout.trim();
-    dirty = (await execFile("git", [...checkoutGitOptions, "-C", destination, "status", "--porcelain"])).stdout.trim();
+    // The models share reports every file as 0777: compare content, not executable bits.
+    dirty = (await execFile("git", [...checkoutGitOptions, "-c", "core.fileMode=false", "-C", destination, "status", "--porcelain"])).stdout.trim();
   } catch {
     die("published inference checkout is not exact and clean");
   }

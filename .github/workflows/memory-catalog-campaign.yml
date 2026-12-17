@@ -87,7 +87,7 @@ on:
   workflow_dispatch:
     inputs:
       moss_options_json:
-        description: 'MOSS: {"enabled":true,"runner_label":"real-weights","phase":"capture"}; finalize adds original captureRunId/inspection, bounded-product selects one four-update CUDA API round trip. Load-progress: {"case":"image_cuda","hf_hub_cache":"E:/huggingface/hub","build_only":true,"mac_go":false}. Empty disables MOSS.'
+        description: 'MOSS: {"enabled":true,"runner_label":"real-weights","phase":"capture"}; finalize adds original captureRunId/inspection, bounded-product selects one four-update CUDA API round trip. Load-progress: {"case":"image_cuda","hf_hub_cache":"E:/huggingface/hub","build_only":true,"mac_go":false}. Empty disables MOSS.' # dev-host: allow-path models mount, E2
         required: false
         type: string
         default: "{}"
@@ -151,17 +151,17 @@ on:
           - run
         default: none
       flux3_terminal_control_sha256:
-        description: "FLUX3 terminal host step only: sha256 of $HOME/sc26243-run/control/<host>/<step>.json on that Mac. The default none is refused."
+        description: "FLUX3 terminal host step only: sha256 of control/<host>/<step>.json in the host script's run folder (scripts/flux3-terminal-host.mjs) on that Mac. The default none is refused."
         required: false
         type: string
         default: none
       flux3_queue_control_sha256:
-        description: "FLUX3 Windows queue only: sha256 of local D:/tmp/sc26243-run/queue-control.json. Default none refuses; an empty input never starts a campaign."
+        description: "FLUX3 Windows queue only: sha256 of the Windows host's local queue-control.json (the queue root in scripts/flux3-terminal-queue.mjs). Default none refuses; an empty input never starts a campaign."
         required: false
         type: string
         default: none
       iris_smoke_filter:
-        description: "Iris MLX real-weights only (sc-25690): all | inference | training | full_ft | <one smoke test name> | cleanup."
+        description: "Iris MLX real-weights only (sc-25690): all | inference | training | full_ft | <one smoke test name>."
         required: false
         type: string
         default: all
@@ -196,9 +196,9 @@ on:
       hf_cache_roots:
         description: >-
           Optional extra Hugging Face hub roots, one per line or ';'-separated. Empty falls back
-          to $SCENEWORKS_MEMORY_CAMPAIGN_HF_CACHE on the runner, then this lane's default:
-          /Volumes/Models/huggingface/hub for mlx (either Mac), E:\huggingface\hub for candle
-          (the Windows CUDA box).
+          to $SCENEWORKS_MEMORY_CAMPAIGN_HF_CACHE on the runner, then this lane's default
+          (DEFAULT_HF_CACHE): the models mount's hub for mlx (either Mac) and for candle (the
+          Windows CUDA box).
         required: false
         type: string
         default: ""
@@ -218,8 +218,9 @@ on:
         default: false
       qwen_persistent_weights:
         description: >-
-          MLX Qwen-Image 2.1-only: reuse ~/sceneworks-rw-weights/hub, shared with the
-          terminal real-weight evidence job. Missing manifest-pinned files can be fetched there
+          MLX Qwen-Image 2.1-only: bind the shared Hugging Face hub (HF_HUB_CACHE, else the
+          Tower models share) as the only hub root, the same hub the terminal real-weight
+          evidence job reads. Missing manifest-pinned files can be fetched there
           with download_missing. Requires models drawn from qwen_image_2_1 / qwen_image_2_1_turbo
           (space-separated) and empty hf_cache_roots.
           This catalog measures base anchors; overlay/training evidence belongs to real-weights.
@@ -677,10 +678,10 @@ jobs:
     env:
       CARGO_NET_OFFLINE: "true"
       BACKEND: mlx
-      DEFAULT_HF_CACHE: /Volumes/Models/huggingface/hub
-      # No INFERENCE_CLONE_DIR here: a job-level `env:` cannot expand $HOME, and the Macs want
-      # exactly the script's default, `$HOME/memory-catalog-inference`. The candle lane sets it
-      # because its clone belongs on D: rather than in the runner user's profile.
+      DEFAULT_HF_CACHE: /Volumes/Models/huggingface/hub # dev-host: allow-path models mount, E2
+      # No INFERENCE_CLONE_DIR here: the Macs want exactly the script's default, this host's
+      # DEV_HOST_ROOT cache folder (hosts/<host>/cache/sceneworks/memory-catalog-inference).
+      # The candle lane sets it to its managed DEV_HOST_ROOT cache.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -869,7 +870,7 @@ jobs:
       CARGO_NET_OFFLINE: "true"
       BACKEND: candle
       MEMORY_CAMPAIGN_PROFILE: ${{ inputs.profile || 'catalog' }}
-      DEFAULT_HF_CACHE: 'E:\huggingface\hub'
+      DEFAULT_HF_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       # The persistent inference object cache is resolved below under DEV_HOST_ROOT/cache,
       # outside disposable job work, so completed jobs do not force another full fetch.
     steps:

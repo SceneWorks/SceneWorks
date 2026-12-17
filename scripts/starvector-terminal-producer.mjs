@@ -44,6 +44,9 @@ export async function inventory(root, digestFile = fileSha256) {
 }
 
 async function git(root, args) { return (await execFile("git", ["-C", root, ...args])).stdout.trim(); }
+// The pinned inference checkout lives on the models share, which reports every file as 0777.
+// Its cleanliness is about content, so ignore executable-bit drift there.
+async function inferenceGit(root, args) { return (await execFile("git", ["-c", "core.fileMode=false", "-C", root, ...args])).stdout.trim(); }
 export async function verifyInferenceValidatorDiff(inferenceRoot, source) {
   try {
     await execFile("git", ["-C", inferenceRoot, "merge-base", "--is-ancestor", source.base_revision, source.revision]);
@@ -76,7 +79,7 @@ export async function verifyInferenceCheckout(inferenceRoot, contract) {
   if (contract?.receipt_schema !== RECEIPT_SCHEMA || contract?.receipt_schema_sha256 !== RECEIPT_SCHEMA_SHA256) die("selected outcome-parity receipt profile is missing or drifted");
   const source = validateInferenceValidatorSource(contract);
   if (await git(inferenceRoot, ["rev-parse", "HEAD"]) !== source.revision) die("inference checkout is not the exact validator-source revision");
-  if (await git(inferenceRoot, ["status", "--porcelain"])) die("inference checkout must be clean");
+  if (await inferenceGit(inferenceRoot, ["status", "--porcelain"])) die("inference checkout must be clean");
   for (const item of ["release/starvector-terminal-receipt-v1.schema.json", "release/starvector-terminal-corpus-v1.json", "scripts/release/starvector_terminal_evidence.mjs", contract.receipt_schema]) {
     const info = await lstat(path.join(inferenceRoot, item)).catch(() => null);
     if (!info?.isFile() || info.isSymbolicLink()) die(`missing pinned inference contract ${item}`);
@@ -219,7 +222,7 @@ export async function validateInferencePreflight(inferenceRoot, permanentPin, ex
   };
   const compatibility = await verifyInferenceValidatorCompatibility(inferenceRoot, selectedContract);
   if (permanentPin !== compatibility.revision) die("permanent pin does not equal the verified validator-source revision");
-  if (await git(inferenceRoot, ["rev-parse", "HEAD"]) !== compatibility.revision || await git(inferenceRoot, ["status", "--porcelain"])) die("inference checkout is not the exact clean validator-source revision");
+  if (await git(inferenceRoot, ["rev-parse", "HEAD"]) !== compatibility.revision || await inferenceGit(inferenceRoot, ["status", "--porcelain"])) die("inference checkout is not the exact clean validator-source revision");
   const configured = process.env.STARVECTOR_TERMINAL_INFERENCE_PREFLIGHT;
   if (!configured || !path.isAbsolute(configured)) die("exact inference preflight artifact index is required");
   const indexInfo = await lstat(configured); if (!indexInfo.isFile() || indexInfo.isSymbolicLink()) die("inference preflight artifact index must be a regular file");

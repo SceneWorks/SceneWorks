@@ -84,7 +84,6 @@ jobs:
       run:
         working-directory: ${{ github.workspace }}/sceneworks
     env:
-      STARVECTOR_TERMINAL_ROOT: /Users/Shared/SceneWorks/starvector-terminal
       STARVECTOR_INFERENCE_REVISION: ${{ inputs.inference_revision }}
       STARVECTOR_APP_DATA_SOURCE: ${{ inputs.mac_app_data_source }}
       STARVECTOR_HF_HOME_SOURCE: ${{ inputs.mac_hf_home_source }}
@@ -94,6 +93,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: sceneworks
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_INFERENCE_REVISION" >> "$GITHUB_ENV"
       - name: Validate sealed inference preflight transport
@@ -145,16 +146,18 @@ jobs:
         env:
           STARVECTOR_METRICS_BOOTSTRAP_PYTHON: ${{ steps.metrics-python.outputs.python-path }}
         run: |
-          if ! node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python"; then
-            node scripts/select-starvector-macos-python.mjs remove-metrics-tree "$STARVECTOR_TERMINAL_ROOT/metrics" /Users/Shared/SceneWorks/starvector-terminal/metrics
-            "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" -m venv "$STARVECTOR_TERMINAL_ROOT/metrics"
+          # The venv is host-local (dev-host cache); checkpoints and the environment record stay
+          # with the weights. Only the workflow-owned venv in this host's cache may be rebuilt.
+          if ! node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_METRICS_PYTHON"; then
+            node scripts/select-starvector-macos-python.mjs remove-metrics-tree "$STARVECTOR_TERMINAL_METRICS_VENV" "$(node scripts/lib/starvector-terminal-host-roots.mjs owned-metrics-venv)"
+            "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" -m venv "$STARVECTOR_TERMINAL_METRICS_VENV"
           fi
-          node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python"
-          "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --retries 5 --timeout 60 numpy==2.2.6 scikit-image==0.25.2 lpips==0.1.4 torch==2.7.0 torchvision==0.22.0 Pillow==13.0.0 open-clip-torch==3.1.0
-          node scripts/starvector-terminal-provision.mjs download https://raw.githubusercontent.com/richzhang/PerceptualSimilarity/master/lpips/weights/v0.1/alex.pth "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/lpips-v0.1-alex.pth" df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0
-          node scripts/starvector-terminal-provision.mjs download https://download.pytorch.org/models/alexnet-owt-7be5be79.pth "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/alexnet-owt-7be5be79.pth" 7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02
-          node scripts/starvector-terminal-provision.mjs download https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K/resolve/1a25a446712ba5ee05982a381eed697ef9b435cf/open_clip_pytorch_model.bin "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/open_clip_pytorch_model.bin" 1bd3c7172de5b207ceac554f5ab5266166f3b9baccc9af5989bc801016d080ad
-          node scripts/starvector-terminal-provision.mjs metrics "$GITHUB_WORKSPACE/sceneworks" "$STARVECTOR_TERMINAL_ROOT/metrics" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" "$STARVECTOR_CLIP_REVISION"
+          node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_METRICS_PYTHON"
+          "$STARVECTOR_TERMINAL_METRICS_PYTHON" -m pip install --disable-pip-version-check --only-binary=:all: --retries 5 --timeout 60 numpy==2.2.6 scikit-image==0.25.2 lpips==0.1.4 torch==2.7.0 torchvision==0.22.0 Pillow==13.0.0 open-clip-torch==3.1.0
+          node scripts/starvector-terminal-provision.mjs download https://raw.githubusercontent.com/richzhang/PerceptualSimilarity/master/lpips/weights/v0.1/alex.pth "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/lpips-v0.1-alex.pth" df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0
+          node scripts/starvector-terminal-provision.mjs download https://download.pytorch.org/models/alexnet-owt-7be5be79.pth "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/alexnet-owt-7be5be79.pth" 7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02
+          node scripts/starvector-terminal-provision.mjs download https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K/resolve/1a25a446712ba5ee05982a381eed697ef9b435cf/open_clip_pytorch_model.bin "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/open_clip_pytorch_model.bin" 1bd3c7172de5b207ceac554f5ab5266166f3b9baccc9af5989bc801016d080ad
+          node scripts/starvector-terminal-provision.mjs metrics "$GITHUB_WORKSPACE/sceneworks" "$STARVECTOR_TERMINAL_METRICS_ROOT" "$STARVECTOR_TERMINAL_METRICS_PYTHON" "$STARVECTOR_CLIP_REVISION"
       - name: Use the dev-host build slot
         # Inline (not a local action) so a checkout of an older source SHA still runs it.
         # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
@@ -173,7 +176,7 @@ jobs:
           fi
       - name: Read-only readiness validation
         if: ${{ always() }}
-        run: node scripts/starvector-terminal-readiness.mjs "$GITHUB_WORKSPACE/sceneworks" release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_INFERENCE_ROOT" "$STARVECTOR_TERMINAL_ROOT/weights" "$STARVECTOR_TERMINAL_ROOT/metrics" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" "$STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$STARVECTOR_INFERENCE_REVISION" "$RUNNER_TEMP/starvector-terminal-provision/macos.json"
+        run: node scripts/starvector-terminal-readiness.mjs "$GITHUB_WORKSPACE/sceneworks" release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_INFERENCE_ROOT" "$STARVECTOR_TERMINAL_ROOT/weights" "$STARVECTOR_TERMINAL_METRICS_ROOT" "$STARVECTOR_TERMINAL_METRICS_PYTHON" "$STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$STARVECTOR_INFERENCE_REVISION" "$RUNNER_TEMP/starvector-terminal-provision/macos.json"
       - name: Upload macOS provisioning readiness even on failure
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -189,7 +192,7 @@ jobs:
       run:
         working-directory: ${{ github.workspace }}\sceneworks
     env:
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_INFERENCE_REVISION: ${{ inputs.inference_revision }}
       STARVECTOR_APP_DATA_SOURCE: ${{ inputs.windows_app_data_source }}
       STARVECTOR_HF_HOME_SOURCE: ${{ inputs.windows_hf_home_source }}
@@ -283,7 +286,7 @@ jobs:
               $rebuildMetricsVenv = $existingProbe.ExitCode -ne 0 -or -not $existingIdentity -or -not $existingBasePython -or -not [StringComparer]::OrdinalIgnoreCase.Equals($bootstrapPython, $existingBasePython) -or $existingIdentity.version.Count -ne 3 -or [int]$existingIdentity.version[0] -ne [int]$bootstrapIdentity.version[0] -or [int]$existingIdentity.version[1] -ne [int]$bootstrapIdentity.version[1] -or [int]$existingIdentity.version[2] -ne [int]$bootstrapIdentity.version[2] -or [string]$existingIdentity.implementation -cne 'CPython' -or [string]$existingIdentity.architecture -cne 'AMD64' -or [int]$existingIdentity.pointer_bits -ne 64
             }
             if ($rebuildMetricsVenv) {
-              Remove-StarVectorWindowsDirectoryTree -TargetRoot $metricsRoot -AllowedRoot 'D:\sceneworks-terminal\metrics'
+              Remove-StarVectorWindowsDirectoryTree -TargetRoot $metricsRoot -AllowedRoot 'D:\sceneworks-terminal\metrics' # dev-host: allow-path Windows host path until SW-F409
               & $bootstrapPython -m venv --copies $metricsRoot
               if ($LASTEXITCODE -ne 0) { throw 'failed to create the terminal metrics venv with the selected Python interpreter' }
             }

@@ -165,11 +165,11 @@ export function validateAcceptancePlatform(backend, env, platform = process.plat
 }
 
 // The first hub is the staging destination. Other roots can satisfy a route from an existing snapshot.
-export function defaultHubs(backend, home = os.homedir(), env = process.env) {
-  if (backend === "cuda") return ["E:\\huggingface\\hub"];
-  const localHub = path.posix.join(home, ".cache/huggingface/hub");
-  const preferred = env.HF_HUB_CACHE || env.HUGGINGFACE_HUB_CACHE || (env.HF_HOME && path.posix.join(env.HF_HOME, "hub")) || localHub;
-  return [...new Set([preferred, localHub, "/Volumes/Models/huggingface/hub", path.posix.join(home, "sceneworks-flux1-owner-proof-weights/hub"), path.posix.join(home, "sceneworks-flux3-app-weights/hub")])];
+export function defaultHubs(backend, env = process.env) {
+  if (backend === "cuda") return ["E:\\huggingface\\hub"]; // dev-host: allow-path models mount, E2
+  const modelsHub = "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
+  const preferred = env.HF_HUB_CACHE || env.HUGGINGFACE_HUB_CACHE || (env.HF_HOME && path.posix.join(env.HF_HOME, "hub")) || modelsHub;
+  return [...new Set([preferred, modelsHub])];
 }
 
 const pathsFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
@@ -205,7 +205,7 @@ export function cudaLeaseMinFreeMiB(selection) {
     ? (SCAIL_CUDA_CAP + SCAIL_CUDA_RESERVE) / 1024 ** 2 : 75776;
 }
 
-export function resolveConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
+export function resolveConfig(env, { platform = process.platform } = {}) {
   const paths = pathsFor(platform);
   const backend = env.TIER2_AB_BACKEND;
   fact(BACKENDS.includes(backend), `TIER2_AB_BACKEND must be one of ${BACKENDS.join("|")}`);
@@ -258,7 +258,7 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
     assertKreaPins(baseSha, KREA_BASE_ENGINE, headSha, inferenceSha);
     fact(!env.TIER2_AB_ROUTES && !env.TIER2_AB_HUBS, "Krea uses its fixed routes and attempt-owned staging hub");
   }
-  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, home, env);
+  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, env);
   fact(hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)), "every hub root must be an absolute path");
   // Optional operator knob: one claim bound (minutes) for every route, e.g. to fail fast.
   const claimText = (env.TIER2_AB_CLAIM_MINUTES ?? "").trim();
@@ -1794,7 +1794,7 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
         && accepted.payload?.sourceClipAssetId === binding.sourceClipAssetId, "queued SCAIL assets differ from the uploaded order");
       record.segmentationSource = SAM3;
     }
-    const roots = { hub: plan.hub, "hf-home": path.dirname(plan.hub), state: await realpath(state), checkout: sideCfg.dir, work: cfg.work, home: os.homedir() };
+    const roots = { hub: plan.hub, "hf-home": path.dirname(plan.hub), state: await realpath(state), checkout: sideCfg.dir, work: cfg.work, home: os.homedir() }; // dev-host: allow-path redaction
     // Recorded at submission so a run that never completes still carries its payload identity.
     record.identity.payload = redactPaths(identitySubset(accepted.payload ?? {}), roots);
     await phase("submitted", { side, job: accepted.id });

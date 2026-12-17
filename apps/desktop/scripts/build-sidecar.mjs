@@ -23,7 +23,7 @@ import {
   stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
 import { verifyReleaseSidecar } from "../../../scripts/release-sidecar-artifact.mjs";
-import { candleFlashSourceSha256, fetchPrebuilt } from "../../../scripts/fetch-flash-prebuilt.mjs";
+import { candleFlashSourceSha256, fetchPrebuilt, flashPrebuiltCacheRoot } from "../../../scripts/fetch-flash-prebuilt.mjs";
 import { cargoTargetDir } from "../../../scripts/lib/cargo-target-dir.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -187,7 +187,7 @@ if (prebuiltRoot) {
 } else if (buildPlan.candle) {
   if (!process.env.CANDLE_FLASH_ATTN_PREBUILT_DIR) {
     const sourceSha256 = await candleFlashSourceSha256();
-    const cacheRoot = process.env.CANDLE_FLASH_ATTN_PREBUILT_CACHE || join(os.homedir(), ".cache", "sceneworks", "flash-attn");
+    const cacheRoot = flashPrebuiltCacheRoot();
     const prebuilt = await fetchPrebuilt({ sourceSha256, target: triple, cacheRoot });
     if (prebuilt) process.env.CANDLE_FLASH_ATTN_PREBUILT_DIR = prebuilt;
   }
@@ -336,7 +336,7 @@ if (triple.includes("apple-darwin")) {
     console.error(
       "build-sidecar: could not locate mlx.metallib under " +
         `${join(cargoTargetDir(repoRoot), "release", "build")}/pmetal-mlx-sys-*/out/build/lib/ ` +
-        "or ~/.cache/pmetal/lib/ — a macOS build without it ships an app that fails on " +
+        "or ~/.cache/pmetal/lib/ — a macOS build without it ships an app that fails on " + // dev-host: allow-path existing source-build fallback, named in the error
         "first MLX use (sc-10349). The api build above compiles pmetal-mlx-sys, which " +
         "produces it, so this usually means that build did not run or was redirected.",
     );

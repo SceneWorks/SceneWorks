@@ -39,10 +39,14 @@ if [[ "${RUNNER_NAME:-}" != "nax-macos-2" ]]; then
 fi
 
 # ---- 2. the weights (fetched here, offline at test time) ------------------------------------------
-# The box's task-owned real-weight hub. Exactly the pinned files the engine reads
-# (gen_core_checkpoint::supra2::{SUPRA2_SOURCE, FLAN_T5_BASE, SD_VAE}); the tests re-verify sizes + SHA-256.
-hub="$HOME/sceneworks-rw-weights/hub"
-mkdir -p "$hub"
+# The shared Hugging Face hub: HF_HUB_CACHE, else the Tower SMB share mounted on both Macs. Exactly
+# the pinned files the engine reads (gen_core_checkpoint::supra2::{SUPRA2_SOURCE, FLAN_T5_BASE,
+# SD_VAE}) are fetched there when missing; the tests re-verify sizes + SHA-256.
+hub="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
+if [[ ! -d "$hub" ]]; then
+  echo "::error::the Hugging Face hub $hub is not present (is the Tower models share mounted?); no GPU work was started"
+  exit 1
+fi
 python3.12 --version | grep -E '^Python 3\.12\.'
 python3.12 -m venv "$RUNNER_TEMP/supra2-hf-venv"
 "$RUNNER_TEMP/supra2-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
