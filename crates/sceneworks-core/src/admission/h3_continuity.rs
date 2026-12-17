@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::contracts::JsonObject;
 
 const F32_BYTES: u64 = size_of::<f32>() as u64;
-fn geometry(width: u32, height: u32, frames: u32) -> gen_core::Result<H3CarryGeometry> {
+pub(super) fn geometry(width: u32, height: u32, frames: u32) -> gen_core::Result<H3CarryGeometry> {
     gen_core_h3::h3_memory::validate_request_geometry(width, height, u64::from(frames), 1)?;
     Ok(H3CarryGeometry {
         width,

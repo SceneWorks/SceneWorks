@@ -1024,7 +1024,8 @@ fn video_request_is_candle_eligible_with_context(
     };
     if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
         model, payload,
-    ) {
+    ) || !sceneworks_options::video_windows::candle_supports_video_windows_options(payload)
+    {
         return false;
     }
     if candle_request_wants_torch_quantization_with_facts(context.options) {

@@ -862,7 +862,8 @@ pub struct PlatformReachabilitySweepStats {
 // SW-7190: version 5 routes by the top-level `variant` (bound over quantTier, mlxQuantize
 // and convRot), so a persisted pre-variant projection must be recomputed.
 // Version 7 gives LLM model/tier affinity its own key, including already queued requests.
-const CLAIM_ROUTING_FACTS_VERSION: i64 = 7;
+// Version 8 requires explicit worker support for continuous video.
+const CLAIM_ROUTING_FACTS_VERSION: i64 = 8;
 
 /// Payload-derived facts needed by worker compatibility and affinity scoring.
 ///
@@ -9199,6 +9200,11 @@ fn is_real_training_job(job: &JobSnapshot) -> bool {
 /// placeholder. Mirrors the dry-run training capability split.
 fn required_capability(job: &JobSnapshot) -> &str {
     match job.job_type {
+        JobType::VideoGenerate
+            if sceneworks_options::video_windows::video_windows_authored(&job.payload) =>
+        {
+            WorkerCapability::VideoWindows.as_str()
+        }
         JobType::VectorGenerate => match job.payload.get("mode").and_then(Value::as_str) {
             Some("image_to_svg") => WorkerCapability::VectorImageToSvg.as_str(),
             Some("text_to_svg") => WorkerCapability::VectorTextToSvg.as_str(),

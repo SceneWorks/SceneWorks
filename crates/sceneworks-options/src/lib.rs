@@ -386,6 +386,7 @@ pub mod sensenova_validation;
 pub mod source_precision;
 pub mod video_eligibility;
 pub mod video_request;
+pub mod video_windows;
 pub mod yue2_validation;
 pub const MAX_PROMPT_CHARS: usize = 4000;
 /// Characters per token used to turn an image model's declared prompt window

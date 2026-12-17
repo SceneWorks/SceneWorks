@@ -586,6 +586,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .limits(&["h3_continuity::h3_continuity_options"])
         .ui("Linked H3 take", "object")
         .recorded(),
+    opt!("videoWindows", Object("Continuous video timing, denoising and window direction"), Absent, H3, WhatToMake, "VideoWindowRequest")
+        .limits(&["video_windows::video_windows_options"])
+        .ui("Continuous video", "object")
+        .recorded(),
     opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda")
         .limits(&["h3_veda::requested_h3_veda"])
         .ui("Veda sparse attention", "h3Veda")
