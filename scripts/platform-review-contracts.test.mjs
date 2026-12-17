@@ -1740,8 +1740,11 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   assert.equal(defaults.run_imported_nvfp4_proof, "false");
   const events = standalone.slice(standalone.indexOf("\non:\n") + 1, standalone.indexOf("\npermissions:"));
   assert.deepEqual([...events.matchAll(/^ {2}([\w-]+):/gm)].map((match) => match[1]), ["workflow_dispatch"]);
-  assert.deepEqual([...events.matchAll(/^ {6}([\w-]+):$/gm)].map((match) => match[1]), ["format", "cache_backend", "mac_runner"]);
+  assert.deepEqual([...events.matchAll(/^ {6}([\w-]+):$/gm)].map((match) => match[1]), ["format", "cache_backend", "mac_runner", "scalar_fp8_checkpoint", "convrot_checkpoint", "nvfp4_checkpoint", "fp8_adapter", "sdxl_fp8_checkpoint", "bf16_checkpoint"]);
+  // Checkpoint paths are inputs so any fine-tune in a supported format can be validated; they reach steps only through env.
+  assert.doesNotMatch(standalone.slice(standalone.indexOf("\njobs:")), /run:[^\n]*\$\{\{ inputs\.\w*(checkpoint|adapter)/);
   assert.match(events, /^ {8}default: nvfp4$/m);
+  assert.match(events, /^ {6}nvfp4_checkpoint:\n(?: {8}.*\n)*? {8}default: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/m);
   assert.match(events, /options: \[nvfp4, fp8, convrot, all, sdxl-fp8-reference, quantization-cache\]/);
   assert.doesNotMatch(events, /pull_request|push|schedule|workflow_call/);
   const bridge = workflowJob(ordinary, "imported-nvfp4-worker-smoke");
@@ -1758,7 +1761,8 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
     assert.match(job, /^ {6}cancel-in-progress: false$/m);
     assert.match(job, /^ {4}runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]$/m);
     assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'(?: # dev-host: allow-path [^\n]+)?$/m);
-    assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/);
+    // The standalone job reads the dispatch input, whose default is the same pinned file.
+    assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: (?:'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'|\$\{\{ inputs\.nvfp4_checkpoint \}\})/);
     // CI_IMPACT: source-only scope checks; runner context is valid in steps, not job env.
     assert.doesNotMatch(job.slice(0, job.indexOf("    steps:")), /\$\{\{ runner\./);
     assert.doesNotMatch(job, /cargo (?:test|run).*imported_nvfp4_worker_gpu_smoke|continue-on-error:/);
