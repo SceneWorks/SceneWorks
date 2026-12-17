@@ -99,10 +99,10 @@ import {
   minimaxH3SavedContinuity,
 } from "../minimaxH3Composition.js";
 import {
-  authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowAt, videoWindowsAvailable,
+  authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowsAvailable,
 } from "../videoWindows.js";
 import {
-  LTX23_CONTINUITY_MODEL, ltx23GenerationMode, ltxContinuityError, ltxContinuousGuideError, ltxFrameCount,
+  LTX23_CONTINUITY_MODEL, ltx23GenerationMode, ltxContinuityError, ltxDecodedGuideError, ltxFrameCount,
   ltxInitialCapture, ltxInitialLinkedSettings, ltxLinkedTier, ltxSavedContinuity,
 } from "../ltxContinuity.js";
 import { linkedContinuationModel, savedLinkedContinuity } from "../linkedVideo.js";
@@ -1178,9 +1178,14 @@ export function VideoStudio() {
   const windowPlanning = currentVideoWindows ? planVideoWindows(currentVideoWindows, {
     model, steps: windowSteps, fps: Number(renderFps), noAudio: outgoingLtxNoAudio,
   }) : null;
-  const ltxGuideShapeIssue = ltxWindowsActive && windowPlanning?.plan && ltxContinuousGuideError(
+  const ltxRenderFrames = ltxFrameCount(duration, renderFps);
+  const continuousGuidePlan = ltxWindowsActive ? windowPlanning?.plan : null;
+  // The menu backend falls back to Candle in observe mode. Only an active gate identifies this lane.
+  const candleContinuity = outgoingLtxContinuity && activeGatingBackend(macCapabilities) === "candle";
+  const ltxGuideShapeIssue = (continuousGuidePlan || candleContinuity) && ltxDecodedGuideError(
     ltxGuideAssetIds.map((id) => videoAssets.find((asset) => asset.id === id)),
-    videoWindowAt(windowPlanning.plan, 0).physicalFrames,
+    continuousGuidePlan ? Math.min(continuousGuidePlan.windowFrames, continuousGuidePlan.totalFrames) : ltxRenderFrames,
+    { continuous: Boolean(continuousGuidePlan) },
   );
   const ltxGuideError = showLtxGuides && ltxGuideAssetIds.length > 0 && (
     ltxGuideAssetIds.length > refCaps.clips
@@ -1211,7 +1216,6 @@ export function VideoStudio() {
     recipeIdentity.endAssetId === (outgoingLtxContinuity.endAnchor?.assetId ?? null)
     ? recipeIdentity.assetId
     : null;
-  const ltxRenderFrames = ltxFrameCount(duration, renderFps);
   const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
   const h3AspectMessage = continuedClip && !linkedH3
     ? minimaxH3GuideAspectError(model, continuedClip.file?.width, continuedClip.file?.height, canvasWidth, canvasHeight)

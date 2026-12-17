@@ -66,18 +66,22 @@ function ltxAudioLatentBoundary(frame, fps) {
   return lower + Number(remainder * 2 > fps || (remainder * 2 === fps && lower % 2 === 1));
 }
 
-// A continuous guide keeps its decoded frame count when placed inside a physical window.
-export function ltxContinuousGuideError(guides, windowFrames) {
+// Both continuous backends and Candle continuity require the original decoded count on the grid.
+export function ltxDecodedGuideError(guides, frameLimit, { continuous }) {
+  const maxLegalFrames = frameLimit - (frameLimit - 1) % 8;
+  const workflow = continuous ? "continuous video" : "LTX-2.3 continuity on Candle";
+  const increase = continuous ? "increase the window length or total duration" : "increase the clip duration";
   for (const asset of guides) {
     const frames = asset?.file?.frameCount;
     if (!Number.isInteger(frames) || frames <= 0) continue;
     const name = asset.displayName ?? asset.name ?? "A decoded guide";
-    if (frames > windowFrames) {
-      return `${name} has ${frames} frames. Trim it to ${windowFrames} frames, choose a shorter guide, or increase the window length.`;
+    if (frames > frameLimit) {
+      return `${name} has ${frames} frames. Trim it to ${maxLegalFrames} frames, choose a shorter guide, or ${increase}.`;
     }
     if (frames % 8 !== 1) {
       const shorter = frames - (frames - 1) % 8;
-      return `${name} has ${frames} frames. Trim it to ${shorter} frames or choose a guide with ${shorter + 8} frames for continuous video.`;
+      const alternative = shorter + 8 <= frameLimit ? `a guide with ${shorter + 8} frames` : "another guide on the same frame grid";
+      return `${name} has ${frames} frames. Trim it to ${shorter} frames or choose ${alternative} for ${workflow}.`;
     }
   }
   return null;

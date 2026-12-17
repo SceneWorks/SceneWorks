@@ -139,7 +139,8 @@ Continues a **Source clip** with new footage after its last frame.
 - LTX-2.3 ordinary Extend guides the new shot with decoded frames and uses a compatible
   IC-LoRA. If the source take has saved continuity, **Use linked continuation** carries
   its native state directly. You can add separate **Decoded clip guides** with a compatible
-  IC-LoRA.
+  IC-LoRA. Candle requires one opening frame plus groups of eight for these guides, such
+  as 65 frames. MLX can pad guides internally.
 - **Clip strength** under [Sampling](#sampling) sets how closely the new part follows
   a decoded guide on supported models.
 
@@ -468,8 +469,9 @@ generation model. Set the exact number of frames for the output. Studio shows it
 at the selected frame rate, the audio sample count and the number of native windows.
 Use **Window length** and **Window overlap** to plan how much each window renders and
 shares with the next one. LTX-2.3 offers 24, 25 or 30 fps and renders audio at 48 kHz.
-MiniMax-H3 uses 24 fps and 32 kHz audio. LTX-2.3 decoded guides must fit a window
-and have an opening frame plus groups of eight frames, such as 65 frames.
+MiniMax-H3 uses 24 fps and 32 kHz audio. For continuous LTX-2.3, decoded guides must fit
+both a window and the total duration. A guide needs an opening frame plus groups of eight
+frames, such as 65 frames.
 
 The main prompt directs the entire video. Under **Window direction**, choose a window number
 to give it its own prompt or seed. **Handoff and blending** sets when windows start sharing
