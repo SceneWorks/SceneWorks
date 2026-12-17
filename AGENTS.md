@@ -23,10 +23,11 @@
 - The Codex block in `~/.zshenv` (host setup, once per Mac):
 
   ```sh
-  if [[ -n ${CODEX_THREAD_ID:-} && -z ${CARGO_TARGET_DIR:-} ]]; then
+  if [[ -n ${CODEX_THREAD_ID:-} && ( -z ${CARGO_TARGET_DIR:-} ||
+        ( $CARGO_TARGET_DIR == $DEV_HOST_ROOT/* && $TMPDIR != $DEV_HOST_ROOT/* ) ) ]]; then
     _dh_top=$(git rev-parse --show-toplevel 2>/dev/null)
     [[ -x $_dh_top/scripts/dev-host/session-env.sh ]] &&
-      eval "$("$_dh_top"/scripts/dev-host/session-env.sh sh "$CODEX_THREAD_ID")"
+      eval "$(CARGO_TARGET_DIR= "$_dh_top"/scripts/dev-host/session-env.sh sh "$CODEX_THREAD_ID")"
     unset _dh_top
   fi
   ```
