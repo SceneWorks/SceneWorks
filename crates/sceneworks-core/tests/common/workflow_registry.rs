@@ -197,9 +197,7 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
     // The VIDEO builders (sc-15956), promoted out of `DEFERRED_ADVANCED_BUILDERS`
     // -----------------------------------------------------------------------
     //
-    // All six moved in the SAME change as the video write seams below, because the back-check that
-    // every entry here is named by an embedding seam makes the two halves inseparable — see
-    // `WORKFLOW_WRITE_SEAMS`.
+    // Every video builder here is named by an embedding seam below. See `WORKFLOW_WRITE_SEAMS`.
     AdvancedBuilder {
         source: AdvancedKeySource::VideoStudioBuilder,
         path: "apps/web/src/screens/videoStudio/useVideoSubmission.js",
@@ -213,9 +211,23 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
             "replacementModeLabel",
             "lightning",
             "videoConditioningStrength",
+            "videoWindows",
         ],
         minimum_keys: 20,
         spread_of: &[],
+    },
+    AdvancedBuilder {
+        source: AdvancedKeySource::LongVideoRetryBuilder,
+        path: "apps/web/src/screens/videoStudio/LongVideoReviewPanel.jsx",
+        function: "queueAttempt",
+        shape: AdvancedBuilderShape::SpreadAdvancedLiteral,
+        lane: "POST /api/v1/jobs/:job_id/retry for continuous video, written through \
+               `video_jobs/mod.rs::video_workflow_metadata`",
+        // The persisted job's original builder owns the keys in its advanced map.
+        // VideoStudioBuilder also owns videoWindows, the sole key this retry overrides.
+        anchors: &["videoWindows"],
+        minimum_keys: 1,
+        spread_of: &["job.payload.advanced"],
     },
     AdvancedBuilder {
         source: AdvancedKeySource::TimelineBaseBuilder,
@@ -611,8 +623,8 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/video_jobs/mod.rs",
         function: "video_workflow_metadata",
-        lane: "POST /api/v1/jobs type=video_generate — the funnel every GENERATED clip is encoded \
-               through (`encode_media`), whatever engine, route or studio produced it",
+        lane: "The shared video_generate workflow metadata writer for ordinary and continuous \
+               clips, including resumed and revised continuous renders",
         disposition: SeamDisposition::Embeds(VIDEO_JOB_BUILDERS),
     },
     WorkflowWriteSeam {
@@ -648,7 +660,7 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
 
 /// The builder behind an upscaled clip (sc-15956 review).
 ///
-/// Its own list rather than a seventh entry in [`VIDEO_JOB_BUILDERS`], because it is a different
+/// Its own list rather than an entry in [`VIDEO_JOB_BUILDERS`], because it is a different
 /// job type on a different encoder: `type=video_upscale` through `encode_seedvr2_stream`, not
 /// `type=video_generate` through `encode_media`. The image lane draws the same line —
 /// `buildUpscaleJobBody` feeds `run_image_upscale_job` and nothing else.
@@ -663,14 +675,16 @@ const VIDEO_UPSCALE_BUILDERS: &[WebBuilderRef] = &[WebBuilderRef {
 
 /// Every builder behind a generated clip (sc-15956).
 ///
-/// All six feed ONE seam, because all six post `type=video_generate` and every video-GENERATE job
-/// funnels through `encode_media` — the same property that let sc-12371 measure clip length in one
-/// place. It is not, and never was, the only libx264 site in the worker: `video_upscale` has one of
-/// its own, and [`VIDEO_UPSCALE_BUILDERS`] is the seam behind it.
+/// Ordinary clips and continuous renders share `video_workflow_metadata`. The video upscale lane
+/// uses its own encoder and builder registry ([`VIDEO_UPSCALE_BUILDERS`]).
 const VIDEO_JOB_BUILDERS: &[WebBuilderRef] = &[
     WebBuilderRef {
         path: "apps/web/src/screens/videoStudio/useVideoSubmission.js",
         function: "buildRequest",
+    },
+    WebBuilderRef {
+        path: "apps/web/src/screens/videoStudio/LongVideoReviewPanel.jsx",
+        function: "queueAttempt",
     },
     WebBuilderRef {
         path: "apps/web/src/components/editor/useEditorGeneration.js",
