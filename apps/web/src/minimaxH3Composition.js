@@ -327,9 +327,13 @@ export function minimaxH3AnchorAssetError({ settings, source, compatibleAssets, 
   if (protection?.scene === "replace" && !scene) {
     return "Choose a saved scene take with the same model, tier and resolution.";
   }
+  const savedScene = minimaxH3SavedContinuity(scene);
+  if (protection?.scene === "replace" && savedScene?.version === 1 &&
+      !savedScene.parentAssetId && savedScene.endAnchorAssetId) {
+    return "This legacy scene ends on another take's held anchor. Choose another scene or render a scene reset.";
+  }
   const anchors = protection ? { ...h3ProtectionDefaults(protection.preset, steps), ...protection } : {};
   if ([anchors.front, anchors.trailing].some((anchor) => anchor?.frame === "tail")) {
-    const savedScene = minimaxH3SavedContinuity(scene);
     const hasSceneTail = savedScene?.version === 1
       ? !savedScene.parentAssetId && !savedScene.sceneSourceAssetId && !savedScene.endAnchorAssetId
       : savedScene?.hasSceneTail === true;
