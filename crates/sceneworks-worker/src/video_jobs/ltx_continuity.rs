@@ -89,11 +89,10 @@ impl TakeReader<'_> {
         let size = file.metadata()?.len();
         verify_snapshot(&frozen, project, asset_id, &attachment, size)?;
         let expected = (self.request.width, self.request.height);
-        if asset.get("model").and_then(Value::as_str) != Some("ltx_2_3")
-            || (
-                asset.pointer("/file/width").and_then(Value::as_u64),
-                asset.pointer("/file/height").and_then(Value::as_u64),
-            ) != (Some(u64::from(expected.0)), Some(u64::from(expected.1)))
+        if (
+            asset.pointer("/file/width").and_then(Value::as_u64),
+            asset.pointer("/file/height").and_then(Value::as_u64),
+        ) != (Some(u64::from(expected.0)), Some(u64::from(expected.1)))
             || (frozen.width, frozen.height) != expected
             || attachment.fps != self.request.fps
         {
@@ -495,4 +494,212 @@ fn native_error(error: gen_core::Error) -> WorkerError {
 
 fn invalid_source(reason: &str) -> WorkerError {
     WorkerError::InvalidPayload(format!("The selected LTX-2.3 continuity state {reason}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ltx23_resolves_persisted_motion_scene_and_end_roles_from_project_sidecars() {
+        use gen_core::ltx_continuity::{LtxCarryMetadata, LtxCarrySampling, LtxCarryStageBuffers};
+        use sceneworks_core::contracts::JobType;
+        use sceneworks_core::jobs_store::{CreateJob, JobsStore};
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectStore::new(root.path(), "worker-test");
+        let project = store.create_project("Three linked LTX roles").unwrap();
+        let project_path = Path::new(&project.path);
+        let geometry = LtxCarryGeometry {
+            width: 64,
+            height: 64,
+            frames: 65,
+            fps: 24,
+        };
+        let mut sources = Vec::new();
+        for (ordinal, id) in ["motion", "scene", "end"].into_iter().enumerate() {
+            let metadata = LtxCarryMetadata {
+                geometry,
+                weights: [5; 32],
+                start_frame: 0,
+                tail_frames: 25,
+                head_frames: Some(25),
+                audio_enabled: true,
+                parent: None,
+                end_anchor: None,
+                scene_source: None,
+                sampling: LtxCarrySampling {
+                    seed: ordinal as u64,
+                    stage1_steps: 8,
+                    stage2_steps: 3,
+                    invocation: [3; 32],
+                    scene_strength: 0.0,
+                    solver: "euler".to_owned(),
+                    overlap: None,
+                    end: None,
+                    scene_anchor_row: None,
+                    scene_reset: false,
+                    scene_reference: None,
+                },
+            };
+            let buffers = metadata
+                .value_counts()
+                .unwrap()
+                .map(|counts| LtxCarryStageBuffers {
+                    video_tail: vec![1.0; counts[0]],
+                    video_head: vec![2.0; counts[1]],
+                    audio_tail: vec![3.0; counts[2]],
+                    audio_head: vec![4.0; counts[3]],
+                    scene: vec![5.0; counts[4]].into(),
+                });
+            let state = LtxCarryState::new(metadata, buffers).unwrap();
+            let digest = digest_string(&state);
+            let carry_path = project_path.join(ltx_continuity_file_rel(id).unwrap());
+            std::fs::create_dir_all(carry_path.parent().unwrap()).unwrap();
+            state
+                .write_to(std::fs::File::create(&carry_path).unwrap())
+                .unwrap();
+            let media_path = format!("assets/videos/set/{id}.mp4");
+            let movie = project_path.join(&media_path);
+            std::fs::create_dir_all(movie.parent().unwrap()).unwrap();
+            std::fs::write(movie, b"portable media fixture").unwrap();
+            let fact = json!({
+                "assetId": id, "type": "video", "model": "ltx_2_3", "mode": "text_to_video",
+                "width": 64, "height": 64, "encodedFrameCount": 65, "encodedFps": 24,
+                "hasAudio": true, "mediaPath": media_path, "createdAt": "2026-12-17T00:00:00Z",
+                LTX_CONTINUITY_KEY: {
+                    "version":1, "digest":digest, "sceneOriginAssetId":id, "startFrame":0,
+                    "tailFrames":25, "headFrames":25, "windowFrames":65, "fps":24, "hasAudio":true
+                },
+                "ltxContinuitySettings": {
+                    "captureTailFrames":25, "captureHeadFrames":25, "scene":{"source":"inherit","strength":0}
+                },
+                "ltxInputs": {}
+            });
+            let sidecar = store
+                .persist_generated_asset(&project.id, "fixture-job", "set", &fact)
+                .unwrap();
+            assert_eq!(sidecar.pointer("/recipe/model"), Some(&json!("ltx_2_3")));
+            assert!(sidecar.get("model").is_none());
+            let snapshot = LtxContinuitySource {
+                project_id: project.id.clone(),
+                asset_id: id.to_owned(),
+                digest,
+                width: 64,
+                height: 64,
+                fps: 24,
+                start_frame: 0,
+                tail_frames: 25,
+                window_frames: 65,
+                has_audio: true,
+                state_bytes: std::fs::metadata(carry_path).unwrap().len(),
+                head_frames: Some(25),
+                scene_origin_asset_id: Some(id.to_owned()),
+            };
+            sources.push((state.digest(), snapshot));
+        }
+        let manifest =
+            sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let model = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "ltx_2_3")
+            .unwrap();
+        let payload = json!({
+            "projectId": project.id, "model": "ltx_2_3", "modelManifestEntry": model, "mode": "extend_clip", "prompt": "The movement continues.",
+            "width": 64, "height": 64, "fps": 24, "duration": 65.0 / 24.0,
+            "sourceClipAssetId": "motion",
+            LTX_CONTINUITY_SOURCE_KEY: sources[0].1,
+            LTX_CONTINUITY_SCENE_KEY: sources[1].1,
+            LTX_CONTINUITY_END_KEY: sources[2].1,
+            "advanced": {"ltxContinuity":{
+                "captureTailFrames":25, "captureHeadFrames":25, "overlapFrames":25, "regenerateFrames":8,
+                "audioHoldFrames":12, "scene":{"source":"replace", "assetId":"scene", "strength":0.25},
+                "endAnchor":{"assetId":"end", "frames":17}
+            }}
+        }).as_object().unwrap().clone();
+        let request = VideoRequest::from_payload(&payload);
+        let jobs = JobsStore::new(root.path().join("worker-fixture.sqlite"));
+        jobs.initialize().unwrap();
+        let job = jobs
+            .create_job(CreateJob {
+                job_type: JobType::VideoExtend,
+                project_id: Some(project.id),
+                project_name: None,
+                payload,
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = root.path().to_path_buf();
+        let resolved = PreparedLtxTake::resolve(&settings, &job, &request, project_path, 65)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.parent_digest, Some(sources[0].0));
+        assert_eq!(resolved.scene_selected_digest, Some(sources[1].0));
+        assert_eq!(resolved.end_digest, Some(sources[2].0));
+        assert_eq!(resolved.attachment.scene_origin_asset_id, "scene");
+        assert_eq!(
+            resolved.attachment.scene_source_asset_id.as_deref(),
+            Some("scene")
+        );
+        let join = resolved.attachment.join.unwrap();
+        assert_eq!(
+            (
+                join.start_frame,
+                join.video_join_frame,
+                join.audio_join_frame
+            ),
+            (40, 57, 52)
+        );
+        assert_eq!(join.previous_audio_samples, Some([0, 104_000]));
+        assert_eq!(join.incoming_audio_samples, Some([24_000, 130_000]));
+    }
+
+    #[test]
+    fn ltx23_frozen_source_rejects_same_size_replacement_and_cross_project() {
+        let mut state = LtxContinuityAttachment {
+            version: 1,
+            digest: "a".repeat(64),
+            scene_origin_asset_id: "scene".into(),
+            parent_asset_id: None,
+            start_frame: 0,
+            tail_frames: 25,
+            head_frames: Some(25),
+            window_frames: 65,
+            fps: 24,
+            has_audio: false,
+            scene_source_asset_id: None,
+            end_anchor_asset_id: None,
+            replaces_asset_id: None,
+            join: None,
+        };
+        let fixed = LtxContinuitySource {
+            project_id: "project".into(),
+            asset_id: "asset".into(),
+            digest: state.digest.clone(),
+            width: 384,
+            height: 256,
+            fps: 24,
+            start_frame: 0,
+            tail_frames: 25,
+            window_frames: 65,
+            has_audio: false,
+            state_bytes: 12_000,
+            head_frames: Some(25),
+            scene_origin_asset_id: Some("scene".into()),
+        };
+        assert!(verify_snapshot(&fixed, "project", "asset", &state, 12_000).is_ok());
+        assert!(verify_snapshot(&fixed, "other-project", "asset", &state, 12_000).is_err());
+        state.digest = "b".repeat(64);
+        assert!(verify_snapshot(&fixed, "project", "asset", &state, 12_000).is_err());
+    }
 }

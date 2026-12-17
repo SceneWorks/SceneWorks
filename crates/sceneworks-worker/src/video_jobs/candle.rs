@@ -1865,6 +1865,12 @@ async fn prepare_candle_registry_input(
         request,
         ltx25_options.is_some_and(|options| options.use_diffusion_decoder),
     )?;
+    let native_quant = if engine_id == "ltx_2_3_distilled" && (windows.is_some() || carry.is_some())
+    {
+        super::ltx::candle_ltx23_quant(&model_dir)?
+    } else {
+        wan_quant
+    };
     let input = VideoGenInput {
         sampler: None,
         scheduler: None,
@@ -1875,7 +1881,7 @@ async fn prepare_candle_registry_input(
         // Wan quant-matrix tier marker (sc-10027): `Some(Q4/Q8)` when a packed candle tier subdir was
         // resolved, else `None` (bf16 tier / dense repo / ltx). A no-op on the candle wan load (the
         // packed-detect seam reads the tier's baked-in quant), carried for the LoadSpec + asset record.
-        quant: wan_quant,
+        quant: native_quant,
         adapters,
         conditioning,
         prompt: request.prompt.clone(),
