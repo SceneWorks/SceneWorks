@@ -105,55 +105,58 @@ pub(super) async fn prepare(
     let project_id = project_id.to_owned();
     let project_root = project_path.to_owned();
     let asset_ids = request.source_clip_asset_ids.clone();
-    let mut guides = crate::load_progress::spawn_blocking(move || -> WorkerResult<Vec<PreparedGuide>> {
-    let mut guides = Vec::with_capacity(asset_ids.len());
-    for (index, asset_id) in request.source_clip_asset_ids.iter().enumerate() {
-        let asset = store.get_asset(&project_id, asset_id)?;
-        if !matches!(asset.get("type").and_then(Value::as_str), Some("video" | "render")) {
-            return Err(WorkerError::InvalidPayload(format!(
-                "LTX-2.3 guide {asset_id} is not a project video."
-            )));
-        }
-        let path = clip_media_path_from_asset(&asset, asset_id, &project_root)?;
-        let live = asset
-            .pointer("/file/frameCount")
-            .and_then(Value::as_u64)
-            .map(|value| {
-                u32::try_from(value).map_err(|_| {
-                    WorkerError::InvalidPayload(format!(
-                        "LTX-2.3 guide {asset_id} exceeds the supported frame count."
-                    ))
-                })
-            })
-            .transpose()?;
-        let queued = frozen.as_ref().and_then(|counts| counts[index]);
-        if queued
-            .zip(live)
-            .is_some_and(|(queued, live)| queued != live)
-        {
-            return Err(WorkerError::InvalidPayload(format!(
-                "LTX-2.3 guide {asset_id} changed since it was queued. Queue the job again with the selected guide."
-            )));
-        }
-        let indexed_frames = live.or(queued);
-        if let Some(count) = indexed_frames {
-            validate_placement(count as usize, placement_limit, continuous)?;
-        }
-        let limit = ltx_guide_decode_limit(placement_limit, indexed_frames)
-            .map_err(WorkerError::InvalidPayload)?;
-        guides.push(PreparedGuide {
-            asset_id: asset_id.clone(),
-            path,
-            indexed_frames,
-            limit,
-            placement_limit,
-            source_pixels: 0,
-            continuous: continuous,
-        });
-    }
-
-        Ok(guides)
-    }).await.map_err(|error| crate::task_join_error("read LTX-2.3 guide assets", error))??;
+    let mut guides = crate::load_progress::spawn_blocking(
+        move || -> WorkerResult<Vec<PreparedGuide>> {
+            let mut guides = Vec::with_capacity(asset_ids.len());
+            for (index, asset_id) in asset_ids.iter().enumerate() {
+                let asset = store.get_asset(&project_id, asset_id)?;
+                if !matches!(asset.get("type").and_then(Value::as_str), Some("video" | "render")) {
+                    return Err(WorkerError::InvalidPayload(format!(
+                        "LTX-2.3 guide {asset_id} is not a project video."
+                    )));
+                }
+                let path = clip_media_path_from_asset(&asset, asset_id, &project_root)?;
+                let live = asset
+                    .pointer("/file/frameCount")
+                    .and_then(Value::as_u64)
+                    .map(|value| {
+                        u32::try_from(value).map_err(|_| {
+                            WorkerError::InvalidPayload(format!(
+                                "LTX-2.3 guide {asset_id} exceeds the supported frame count."
+                            ))
+                        })
+                    })
+                    .transpose()?;
+                let queued = frozen.as_ref().and_then(|counts| counts[index]);
+                if queued
+                    .zip(live)
+                    .is_some_and(|(queued, live)| queued != live)
+                {
+                    return Err(WorkerError::InvalidPayload(format!(
+                        "LTX-2.3 guide {asset_id} changed since it was queued. Queue the job again with the selected guide."
+                    )));
+                }
+                let indexed_frames = live.or(queued);
+                if let Some(count) = indexed_frames {
+                    validate_placement(count as usize, placement_limit, continuous)?;
+                }
+                let limit = ltx_guide_decode_limit(placement_limit, indexed_frames)
+                    .map_err(WorkerError::InvalidPayload)?;
+                guides.push(PreparedGuide {
+                    asset_id: asset_id.clone(),
+                    path,
+                    indexed_frames,
+                    limit,
+                    placement_limit,
+                    source_pixels: 0,
+                    continuous,
+                });
+            }
+            Ok(guides)
+        },
+    )
+    .await
+    .map_err(|error| crate::task_join_error("read LTX-2.3 guide assets", error))??;
 
     // A stream-copy probe reads the source codec geometry, without decoding pictures.
     // The decoder later uses this pixel count as a hard cap even if the file is replaced.
