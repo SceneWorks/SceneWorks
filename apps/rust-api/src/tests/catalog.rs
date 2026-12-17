@@ -3141,9 +3141,10 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     // The subject is the catalog's diffusers-snapshot completeness heuristic over a manifest row's
     // unpinned HF repo. A registered id's row comes from the compiled registry (its own pinned
     // downloads), so the fixture row is authored under an unregistered id.
-    // Chroma's model_index.json declares `feature_extractor` and `image_encoder`
+    // A diffusers model_index.json can declare `feature_extractor` and `image_encoder`
     // as `[null, null]` — diffusers' sentinel for optional components the pipeline
-    // doesn't use, which have no files on disk by design. The health check must
+    // doesn't use, which have no files on disk by design (FluxPipeline does; the
+    // fixture was Chroma's until SW-F408 retired that family). The health check must
     // not report them as missing, otherwise a fully-installed model is flagged
     // incomplete on every platform.
     let _env = isolate_hf_cache(); // resolve the HF cache under the tempdir, never a dev's real cache (sc-13835)
@@ -3157,11 +3158,11 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
             {
               "schemaVersion": 1,
               "models": [{
-                "id": "chroma_snapshot_fixture",
-                "name": "Chroma1-Base",
+                "id": "null_optional_snapshot_fixture",
+                "name": "Null Optional Components",
                 "type": "image",
-                "family": "chroma",
-                "downloads": [{ "provider": "huggingface", "repo": "lodestones/Chroma1-Base" }]
+                "family": "flux",
+                "downloads": [{ "provider": "huggingface", "repo": "owner/null-optional-pipeline" }]
               }]
             }
             "#,
@@ -3189,18 +3190,18 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     }
     let cache_dir = temp_dir
         .path()
-        .join("data/cache/huggingface/hub/models--lodestones--Chroma1-Base/snapshots/abc123");
+        .join("data/cache/huggingface/hub/models--owner--null-optional-pipeline/snapshots/abc123");
     std::fs::create_dir_all(&cache_dir).expect("hf cache creates");
     std::fs::write(
         cache_dir.join("model_index.json"),
         r#"{
-          "_class_name": "ChromaPipeline",
+          "_class_name": "FluxPipeline",
           "feature_extractor": [null, null],
           "image_encoder": [null, null],
           "scheduler": ["diffusers", "FlowMatchEulerDiscreteScheduler"],
           "text_encoder": ["transformers", "T5EncoderModel"],
           "tokenizer": ["transformers", "T5Tokenizer"],
-          "transformer": ["diffusers", "ChromaTransformer2DModel"],
+          "transformer": ["diffusers", "FluxTransformer2DModel"],
           "vae": ["diffusers", "AutoencoderKL"]
         }"#,
     )
@@ -3230,7 +3231,7 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     let (status, models) = request(app, "GET", "/api/v1/models", Value::Null).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(models[0]["id"], "chroma_snapshot_fixture");
+    assert_eq!(models[0]["id"], "null_optional_snapshot_fixture");
     assert_eq!(models[0]["installState"], "installed");
     assert_eq!(models[0]["cacheState"], "complete");
     assert_eq!(models[0]["repairAvailable"], false);

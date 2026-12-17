@@ -120,7 +120,10 @@ pub(crate) fn fixed_runtime_model_ids(
         {
             Vec::new()
         }
-        JobType::ImageVqa | JobType::ImageInterleave => vec!["sensenova_u1_8b"],
+        // The shared portable SenseNova default (Infographic V3 since SW-F408 retired U1 8B / V2).
+        JobType::ImageVqa | JobType::ImageInterleave => {
+            vec![sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID]
+        }
         JobType::ImageAiAnalysis => vec![sceneworks_core::image_ai_analysis::MODEL_ID],
         JobType::PersonDetect => vec!["person_detector"],
         JobType::PersonTrack => vec!["person_detector", "sam3_person_segment"],

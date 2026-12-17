@@ -4099,7 +4099,7 @@ async fn interleave_shifts_survive_typed_and_raw_job_ingress() {
     let project_id = project["id"].as_str().expect("project id");
     let payload = json!({
         "projectId": project_id,
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "advanced": {"schedulerShift": 9, "timestepShift": 1.5},
     });
@@ -8400,6 +8400,448 @@ async fn retired_video_history_is_readable_but_cannot_be_replayed() {
     );
 }
 
+/// SW-F408: the catalog IDs retired with Chroma and SenseNova-U1 8B / Infographic V2. The two
+/// SenseNova ones without a suffix are ALSO the engine IDs the retained Infographic V3 entries ride,
+/// so only the requested/catalog identity is refused — never V3 through its engine or family.
+const RETIRED_CHROMA_AND_SENSENOVA_IDS: [&str; 7] = [
+    "chroma1_hd",
+    "chroma1_base",
+    "chroma1_flash",
+    "sensenova_u1_8b",
+    "sensenova_u1_8b_fast",
+    "sensenova_u1_8b_infographic_v2",
+    "sensenova_u1_8b_infographic_v2_fast",
+];
+
+const RETIRED_SENSENOVA_IDS: [&str; 4] = [
+    "sensenova_u1_8b",
+    "sensenova_u1_8b_fast",
+    "sensenova_u1_8b_infographic_v2",
+    "sensenova_u1_8b_infographic_v2_fast",
+];
+
+const SENSENOVA_V3_IDS: [&str; 2] = [
+    "sensenova_u1_8b_infographic_v3",
+    "sensenova_u1_8b_infographic_v3_fast",
+];
+
+fn assert_retired_refusal(label: &str, status: StatusCode, error: &Value) {
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
+    assert_eq!(error["code"], "retired_model", "{label}: {error}");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no longer supported"),
+        "{label}: {error}"
+    );
+}
+
+/// SW-F408 AC2: every retired Chroma / SenseNova-U1 8B / Infographic V2 catalog ID (and the Chroma
+/// engine/adapter aliases) is refused with `retired_model` BEFORE enqueue on the typed image,
+/// interleave and VQA routes and the raw queue, and never remapped (Chroma onto FLUX, SenseNova
+/// onto V3). Infographic V3 and V3 Fast — which ride the `sensenova_u1_8b` / `_fast` ENGINE ids and
+/// share the `sensenova-u1` family and `sensenova_u1` adapter — are admitted on every one of those
+/// routes and keep their requested identity.
+#[tokio::test]
+async fn retired_chroma_and_sensenova_ids_are_refused_before_enqueue_and_v3_still_routes() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"Retired F408").await;
+    let project_id = project["id"].as_str().expect("project id");
+
+    // Typed image route: every retired catalog id plus the Chroma family/engine/adapter aliases.
+    for model in RETIRED_CHROMA_AND_SENSENOVA_IDS.into_iter().chain([
+        "chroma",
+        "mlx_chroma",
+        "candle_chroma",
+    ]) {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"model":model,"mode":"text_to_image","prompt":"a fox","count":1}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed image {model}"), status, &error);
+        assert_eq!(error["context"]["identity"], model, "{error}");
+    }
+    // Typed understanding routes: the retired SenseNova ids on interleave and VQA.
+    for model in RETIRED_SENSENOVA_IDS {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/interleave/jobs",
+            json!({"projectId":project_id,"model":model,"prompt":"a short illustrated guide"}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed interleave {model}"), status, &error);
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/vqa/jobs",
+            json!({"projectId":project_id,"model":model,"sourceAssetId":"asset_1","question":"what is this?"}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed vqa {model}"), status, &error);
+    }
+    // Raw queue route, one per job type a retired id could ride.
+    for (label, body) in [
+        (
+            "raw image chroma",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"chroma1_flash","mode":"text_to_image","prompt":"a fox"}}),
+        ),
+        (
+            "raw image sensenova",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b","mode":"text_to_image","prompt":"a fox"}}),
+        ),
+        (
+            "raw interleave v2",
+            json!({"type":"image_interleave","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b_infographic_v2","prompt":"a guide"}}),
+        ),
+        (
+            "raw vqa fast",
+            json!({"type":"image_vqa","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b_fast","sourceAssetId":"asset_1",
+                              "question":"what is this?"}}),
+        ),
+        (
+            "raw chroma manifest entry",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"my_import","mode":"text_to_image","prompt":"a fox",
+                              "modelManifestEntry":{"id":"my_import","family":"chroma",
+                                                    "adapter":"chroma_diffusers"}}}),
+        ),
+    ] {
+        let (status, error) = request(app.clone(), "POST", "/api/v1/jobs", body).await;
+        assert_retired_refusal(label, status, &error);
+    }
+    assert_eq!(
+        count_jobs(&jobs_db_path),
+        0,
+        "no refused request may leave a jobs row"
+    );
+
+    // Infographic V3 and V3 Fast: admitted on the typed image route, never remapped.
+    for model in SENSENOVA_V3_IDS {
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"model":model,"mode":"text_to_image","prompt":"a fox","count":1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{model}: {job}");
+        assert_eq!(job["payload"]["model"], model, "never remapped: {job}");
+        assert_eq!(job["payload"]["modelManifestEntry"]["id"], model, "{job}");
+        assert_eq!(
+            job["payload"]["modelManifestEntry"]["family"], "sensenova-u1",
+            "V3 keeps the shared SenseNova family: {job}"
+        );
+    }
+    // ...and on the understanding routes, including a raw caller whose carrier names the shared
+    // engine/family/adapter identities — those are V3's own and must never read as retired.
+    let v3 = sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID;
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/interleave/jobs",
+        json!({"projectId":project_id,"model":v3,"prompt":"a short illustrated guide"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["model"], v3);
+    let v3_fast_carrier = json!({"id":"sensenova_u1_8b_infographic_v3_fast",
+                                 "family":"sensenova-u1","adapter":"sensenova_u1",
+                                 "engineModel":"sensenova_u1_8b_fast",
+                                 "providerModel":"sensenova_u1_8b_fast"});
+    // A raw image job clears the retirement gate and reaches the typed-route redirect (not a
+    // retired-model refusal)...
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+               "payload":{"model":"sensenova_u1_8b_infographic_v3_fast","mode":"text_to_image",
+                          "prompt":"a fox","count":1,"modelManifestEntry":v3_fast_carrier}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_ne!(
+        error["code"], "retired_model",
+        "V3 Fast must never be refused through its engine id: {error}"
+    );
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("POST /api/v1/image/jobs"),
+        "{error}"
+    );
+    // ...and a raw interleave job (raw-admissible) carrying the same engine identities queues.
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type":"image_interleave","requestedGpu":"auto","projectId":project_id,
+               "payload":{"projectId":project_id,"model":"sensenova_u1_8b_infographic_v3_fast",
+                          "prompt":"a guide","modelManifestEntry":v3_fast_carrier}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(
+        job["payload"]["model"],
+        "sensenova_u1_8b_infographic_v3_fast"
+    );
+    assert_eq!(count_jobs(&jobs_db_path), 4);
+}
+
+/// SW-F408 AC2/E4: history naming a retired Chroma or SenseNova V1/V2 id stays readable with its
+/// recorded identity, but retry, duplicate and exact replay are refused with `retired_model` and
+/// create no row. Only the caller's explicit choice of a supported model (V3) is admitted — the
+/// server never silently swaps it in.
+#[tokio::test]
+async fn retired_chroma_and_sensenova_history_is_readable_but_cannot_be_replayed() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"F408 history").await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let mut seeded = Vec::new();
+    for (job_type, payload) in [
+        (
+            crate::JobType::ImageGenerate,
+            json!({"projectId":project_id,"model":"chroma1_hd","mode":"text_to_image",
+                   "prompt":"a fox","count":1}),
+        ),
+        (
+            crate::JobType::ImageGenerate,
+            json!({"projectId":project_id,"model":"sensenova_u1_8b_fast","mode":"text_to_image",
+                   "prompt":"a fox","count":1}),
+        ),
+        (
+            crate::JobType::ImageInterleave,
+            json!({"projectId":project_id,"model":"sensenova_u1_8b_infographic_v2",
+                   "prompt":"a short illustrated guide"}),
+        ),
+    ] {
+        let job = state
+            .jobs_store
+            .create_job(crate::CreateJob {
+                job_type,
+                project_id: Some(project_id.clone()),
+                project_name: None,
+                payload: payload.as_object().unwrap().clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 0,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        seeded.push((job.id, payload));
+    }
+    let connection = rusqlite::Connection::open(&jobs_db_path).unwrap();
+    connection
+        .execute("update jobs set status = 'completed'", [])
+        .unwrap();
+    drop(connection);
+
+    for (id, payload) in &seeded {
+        let job_url = format!("/api/v1/jobs/{id}");
+        let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["payload"]["model"], payload["model"], "identity kept");
+        for (operation, body) in [
+            ("retry", json!({"payloadChanges": {}})),
+            ("duplicate", json!({"payloadChanges": {}})),
+            ("exact-replay", json!({})),
+        ] {
+            let (status, error) =
+                request(app.clone(), "POST", &format!("{job_url}/{operation}"), body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {error}");
+            assert_eq!(error["code"], "retired_model", "{operation}: {error}");
+        }
+    }
+    assert_eq!(count_jobs(&jobs_db_path), 3, "refused replays added jobs");
+
+    // Explicitly picking Infographic V3 is the user's choice, and it is admitted.
+    let (interleave_id, _) = &seeded[2];
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{interleave_id}/duplicate"),
+        json!({"payloadChanges": {"model": "sensenova_u1_8b_infographic_v3"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(
+        duplicate["payload"]["model"],
+        "sensenova_u1_8b_infographic_v3"
+    );
+    let (status, original) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{interleave_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        original["payload"]["model"], "sensenova_u1_8b_infographic_v2",
+        "history never rewritten"
+    );
+}
+
+/// SW-F408 AC2: a recipe preset that names a retired model is refused exactly like a directly
+/// requested one — the preset never silently runs on FLUX or Infographic V3 — while a preset naming
+/// Infographic V3 still expands and queues.
+#[tokio::test]
+async fn recipe_presets_naming_retired_chroma_or_sensenova_are_refused() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let preset = |id: &str, model: &str| {
+        json!({"id": id, "name": id, "workflow": "text_to_image", "model": model,
+               "defaults": {}, "prompt": {"prefix": "poster", "suffix": ""}})
+    };
+    std::fs::write(
+        settings
+            .config_dir
+            .join("manifests/user.recipe-presets.jsonc"),
+        json!({"schemaVersion": 1, "presets": [
+            preset("chroma_preset", "chroma1_base"),
+            preset("sensenova_v1_preset", "sensenova_u1_8b"),
+            preset("sensenova_v2_preset", "sensenova_u1_8b_infographic_v2_fast"),
+            preset("sensenova_v3_preset", "sensenova_u1_8b_infographic_v3"),
+        ]})
+        .to_string(),
+    )
+    .expect("user recipe presets write");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"F408 presets").await;
+    let project_id = project["id"].as_str().expect("project id");
+    for preset_id in [
+        "chroma_preset",
+        "sensenova_v1_preset",
+        "sensenova_v2_preset",
+    ] {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"mode":"text_to_image","prompt":"a fox",
+                   "count":1,"recipePresetId":preset_id}),
+        )
+        .await;
+        assert_retired_refusal(preset_id, status, &error);
+    }
+    assert_eq!(count_jobs(&jobs_db_path), 0);
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":project_id,"mode":"text_to_image","prompt":"a fox","count":1,
+               "recipePresetId":"sensenova_v3_preset"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["model"], "sensenova_u1_8b_infographic_v3");
+}
+
+/// SW-F408 AC2: new Chroma LoRA and checkpoint imports are refused by family, catalog id or alias,
+/// while a SenseNova import declaring only the shared `sensenova-u1` family is not.
+#[tokio::test]
+async fn new_chroma_lora_and_checkpoint_imports_are_refused() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    for (route, body) in [
+        (
+            "/api/v1/loras/import",
+            json!({"sourceUrl": "https://example.com/loras/chroma.safetensors",
+                   "name": "Chroma Style", "family": "chroma"}),
+        ),
+        (
+            "/api/v1/loras/import",
+            json!({"repo": "owner/chroma-lora", "name": "Chroma Style",
+                   "files": ["adapter.safetensors"], "family": "chroma1_hd"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "name": "My Chroma", "family": "chroma"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "family": "flux", "modelId": "chroma1_flash"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "family": "flux", "name": "Candle Chroma"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/sensenova-finetune", "family": "sensenova-u1",
+                   "baseModel": "sensenova_u1_8b"}),
+        ),
+    ] {
+        let (status, error) = request(app.clone(), "POST", route, body.clone()).await;
+        assert_retired_refusal(&format!("{route} {body}"), status, &error);
+    }
+    assert_eq!(
+        count_jobs(&jobs_db_path),
+        0,
+        "a refused import queues nothing"
+    );
+}
+
+/// The retired-family identity a persisted user checkpoint carries (its own `family`, `adapter`
+/// and `baseModel`), so one cleanup proof covers every retired family.
+struct RetiredCheckpointFamily {
+    family: &'static str,
+    adapter: &'static str,
+    base_model: &'static str,
+}
+
+const MAGE_CHECKPOINT: RetiredCheckpointFamily = RetiredCheckpointFamily {
+    family: "mage-flow",
+    adapter: "candle_mage_finetuned",
+    base_model: "mage_flow_base",
+};
+
+/// SW-F408: Chroma user checkpoints (any Chroma identity) are retired whole-family, like Mage.
+const CHROMA_CHECKPOINT: RetiredCheckpointFamily = RetiredCheckpointFamily {
+    family: "chroma",
+    adapter: "chroma_diffusers",
+    base_model: "chroma1_hd",
+};
+
 #[tokio::test]
 async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
     for (model_id, alias_name) in [
@@ -8407,11 +8849,29 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
         ("mage_flow_lora", Some("Mage Flow LoRA")),
         ("candle_mage_finetuned", Some("Candle Mage Finetuned")),
     ] {
-        assert_retired_user_checkpoint_cleanup(model_id, alias_name).await;
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name, &MAGE_CHECKPOINT).await;
     }
 }
 
-async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Option<&str>) {
+/// SW-F408 AC2: an installed Chroma checkpoint stays listed as a cleanup-only management row
+/// (removable, never usable or downloadable), a new Chroma import is refused, and the recorded job
+/// stays readable but cannot be replayed — the F384/F407 contract, for the Chroma family.
+#[tokio::test]
+async fn retired_chroma_user_checkpoint_can_only_be_managed_and_deleted() {
+    for (model_id, alias_name) in [
+        ("customer_chroma_checkpoint", None),
+        ("chroma_lora", Some("Chroma LoRA")),
+        ("candle_chroma", Some("Candle Chroma")),
+    ] {
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name, &CHROMA_CHECKPOINT).await;
+    }
+}
+
+async fn assert_retired_user_checkpoint_cleanup(
+    model_id: &str,
+    alias_name: Option<&str>,
+    retired_family: &RetiredCheckpointFamily,
+) {
     let directory = tempfile::tempdir().unwrap();
     let settings = test_settings(&directory);
     let owned_path = settings.data_dir.join("models/imports").join(model_id);
@@ -8422,9 +8882,9 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
         std::fs::write(path.join(".sceneworks-download-complete.json"), b"{}").unwrap();
     }
     let retired = json!({
-        "id": model_id, "name": "Customer Mage Checkpoint",
-        "type": "image", "family": "mage-flow", "adapter": "candle_mage_finetuned",
-        "baseModel": "mage_flow_base", "capabilities": ["text_to_image"],
+        "id": model_id, "name": "Customer Retired Checkpoint",
+        "type": "image", "family": retired_family.family, "adapter": retired_family.adapter,
+        "baseModel": retired_family.base_model, "capabilities": ["text_to_image"],
         "importSourceShape": "transformer_directory", "paths": {"model": owned_path}
     });
     let manifest_dir = settings.config_dir.join("manifests");
@@ -8441,7 +8901,12 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
                "family": "flux", "paths": {"model": retained_path}}),
     ];
     // Stale user overrides of real built-in IDs must never return to the management catalog.
-    user_models.extend(FORMER_SHIPPED_IMAGE_IDS.map(|id| json!({"id": id, "type": "image"})));
+    user_models.extend(
+        FORMER_SHIPPED_IMAGE_IDS
+            .into_iter()
+            .chain(RETIRED_CHROMA_AND_SENSENOVA_IDS)
+            .map(|id| json!({"id": id, "type": "image"})),
+    );
     std::fs::write(
         manifest_dir.join("user.models.jsonc"),
         json!({"schemaVersion": 1, "models": user_models}).to_string(),
@@ -8509,7 +8974,10 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
     ] {
         assert!(cleanup.get(field).is_none(), "{field}: {cleanup}");
     }
-    for former_builtin in FORMER_SHIPPED_IMAGE_IDS {
+    for former_builtin in FORMER_SHIPPED_IMAGE_IDS
+        .into_iter()
+        .chain(RETIRED_CHROMA_AND_SENSENOVA_IDS)
+    {
         assert!(
             !rows.iter().any(|row| row["id"] == former_builtin),
             "{former_builtin}"
@@ -8529,7 +8997,9 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
         .as_array()
         .unwrap()
         .iter()
-        .all(|target| { target["id"] != model_id && target["baseModel"] != "mage_flow_base" }));
+        .all(|target| {
+            target["id"] != model_id && target["baseModel"] != retired_family.base_model
+        }));
     let (status, error) = request(
         app.clone(),
         "POST",
@@ -15504,7 +15974,7 @@ fn vqa_job_validation_requires_question_and_asset() {
         project_name: None,
         source_asset_id: "asset_1".to_owned(),
         question: "What is in this image?".to_owned(),
-        model: "sensenova_u1_8b".to_owned(),
+        model: "sensenova_u1_8b_infographic_v3".to_owned(),
         max_new_tokens: Some(json!(256)),
         max_image_pixels: None,
         requested_gpu: "auto".to_owned(),
@@ -15543,7 +16013,7 @@ fn interleave_job_validation_bounds_prompt_images_and_assets() {
         project_name: None,
         prompt: "A short illustrated guide to brewing tea".to_owned(),
         source_asset_ids: Vec::new(),
-        model: "sensenova_u1_8b".to_owned(),
+        model: "sensenova_u1_8b_infographic_v3".to_owned(),
         max_images: Some(json!(6)),
         width: Some(json!(1024)),
         height: Some(json!(1024)),
@@ -16475,7 +16945,7 @@ async fn image_steps_under_the_models_hard_floor_is_rejected() {
 #[tokio::test]
 async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others() {
     // The refusal half needs a registered image model that is neither SDXL nor img2img-capable; the
-    // compiled z_image_turbo row now advertises img2img, so chroma1_base (which does not) is used.
+    // compiled z_image_turbo row now advertises img2img, so flux_schnell (which does not) is used.
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let config_dir = temp_dir.path().join("config/manifests");
@@ -16502,7 +16972,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
               "ui": { "label": "Img2Img", "img2img": true }
             },
             {
-              "id": "chroma1_base",
+              "id": "flux_schnell",
               "name": "Plain",
               "family": "z-image",
               "type": "image",
@@ -16592,7 +17062,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "/api/v1/image/jobs",
         json!({
             "projectId": project_id,
-            "model": "chroma1_base",
+            "model": "flux_schnell",
             "prompt": "a lighthouse",
             "hiresFix": { "enabled": true }
         }),
@@ -16604,7 +17074,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "a non-img2img model must refuse Hires.fix at enqueue: {body}"
     );
     let detail = body["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("chroma1_base"), "names the model: {detail}");
+    assert!(detail.contains("flux_schnell"), "names the model: {detail}");
     assert!(
         detail.contains("img2img-capable"),
         "names the missing capability: {detail}"
@@ -16618,7 +17088,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "/api/v1/image/jobs",
         json!({
             "projectId": project_id,
-            "model": "chroma1_base",
+            "model": "flux_schnell",
             "prompt": "a lighthouse"
         }),
     )
@@ -18495,13 +18965,15 @@ async fn an_image_request_naming_no_size_renders_the_models_own_declared_resolut
         // BOTH axes discriminate. 2048x2048 + count 1: the blankets rendered this at HALF
         // resolution and FOUR times over, on the text/infographic family where pixels are the
         // entire point — and honoring only the size made the bare call 4x MORE expensive.
-        ("sensenova_u1_8b", 2048, 2048, 1),
-        ("sensenova_u1_8b_fast", 2048, 2048, 1),
+        ("sensenova_u1_8b_infographic_v3", 2048, 2048, 1),
+        ("sensenova_u1_8b_infographic_v3_fast", 2048, 2048, 1),
         // COUNT discriminates, resolution coincides — red if the count reader is dropped, green if
         // only the size reader works.
         ("z_image", 1024, 1024, 1),
-        // RESOLUTION discriminates, count coincides — the mirror image.
-        ("chroma1_flash", 768, 768, 4),
+        // A resolution BELOW the blanket (the other rows only ever raise it). The resolution-only
+        // mirror row was Chroma1 Flash (768x768, count 4); since SW-F408 retired it no shipped
+        // image model declares a non-blanket resolution with the blanket count.
+        ("supra2_img", 256, 256, 1),
         // NEITHER discriminates: a real model whose declarations equal both blankets. Keeps the
         // rows above from passing for a reader that returns some other model's values.
         ("z_image_turbo", 1024, 1024, 4),
@@ -18552,7 +19024,7 @@ async fn an_image_request_naming_no_size_renders_the_models_own_declared_resolut
             "projectId": project_id,
             "mode": "text_to_image",
             "prompt": "a fox",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "width": 512,
             "height": 512
         }),
