@@ -65,6 +65,48 @@ pub(crate) async fn bind_workspace(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LongVideoHistoryQuery {
+    before: Option<String>,
+    limit: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LongVideoHistory {
+    jobs: Vec<JobSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_before: Option<String>,
+}
+
+pub(crate) async fn list_runs(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(query): Query<LongVideoHistoryQuery>,
+) -> Result<Json<LongVideoHistory>, ApiError> {
+    project_call(state.clone(), {
+        let project_id = project_id.clone();
+        move |store| store.get_project(&project_id)
+    })
+    .await?;
+    let (jobs, next_before) = store_call(state, move |store, _| {
+        store.list_long_video_runs(
+            &project_id,
+            query.before.as_deref(),
+            query.limit.unwrap_or(100),
+        )
+    })
+    .await?;
+    Ok(Json(LongVideoHistory {
+        jobs: jobs
+            .into_iter()
+            .map(crate::job_redaction::public_job_snapshot)
+            .collect(),
+        next_before,
+    }))
+}
+
 pub(crate) async fn get_preview(
     State(state): State<AppState>,
     Path((project_id, job_id)): Path<(String, String)>,

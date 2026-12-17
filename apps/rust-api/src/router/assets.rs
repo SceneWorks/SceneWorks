@@ -84,6 +84,10 @@ pub(super) fn routes() -> Router<AppState> {
             patch(update_asset_tags),
         )
         .route(
+            "/api/v1/projects/:project_id/long-video",
+            get(crate::long_video::list_runs),
+        )
+        .route(
             "/api/v1/projects/:project_id/long-video/:job_id/preview",
             get(crate::long_video::get_preview),
         )
