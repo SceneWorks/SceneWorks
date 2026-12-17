@@ -1850,6 +1850,14 @@ pub(crate) fn resolve_clip_media_path(
         .map_err(|error| {
             WorkerError::InvalidPayload(format!("source clip asset {asset_id}: {error}"))
         })?;
+    clip_media_path_from_asset(&asset, asset_id, project_path)
+}
+
+pub(super) fn clip_media_path_from_asset(
+    asset: &Value,
+    asset_id: &str,
+    project_path: &Path,
+) -> WorkerResult<PathBuf> {
     let rel = asset
         .get("file")
         .and_then(|file| file.get("path"))
@@ -1901,6 +1909,33 @@ pub(super) async fn extract_clip_frames(
     count: u32,
 ) -> WorkerResult<Vec<Image>> {
     let clip_path = resolve_clip_media_path(settings, project_id, asset_id, project_path)?;
+    decode_clip_frames(
+        api,
+        settings,
+        job,
+        project_path,
+        asset_id,
+        &clip_path,
+        (width, height),
+        count,
+        None,
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn decode_clip_frames(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    project_path: &Path,
+    asset_id: &str,
+    clip_path: &Path,
+    (width, height): (u32, u32),
+    count: u32,
+    source_pixel_limit: Option<u64>,
+) -> WorkerResult<Vec<Image>> {
     let frames_dir = project_path
         .join("assets")
         .join(".cond_clips")
@@ -1908,31 +1943,35 @@ pub(super) async fn extract_clip_frames(
     tokio::fs::create_dir_all(&frames_dir).await?;
     let pattern = frames_dir.join("frame_%05d.png");
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
-    let result = run_ffmpeg(
-        vec![
-            "ffmpeg".to_owned(),
-            "-nostdin".to_owned(),
-            "-y".to_owned(),
-            "-i".to_owned(),
-            clip_path.display().to_string(),
-            // Contain+pad (letterbox) to the output dims so a clip whose aspect differs from the
-            // requested W×H is not stretched (sc-6229); reuses the `FRAME_PAD_COLOR` recipe. The
-            // engine re-resizes to stage-1 half-res, so this only bounds the extracted footprint.
-            "-vf".to_owned(),
-            format!(
-                "scale={width}:{height}:force_original_aspect_ratio=decrease,\
-                 pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
-            ),
-            // First `count` decoded frames, sequential from the start at native cadence.
-            "-frames:v".to_owned(),
-            count.to_string(),
-            "-start_number".to_owned(),
-            "0".to_owned(),
-            pattern.display().to_string(),
-        ],
-        Some(ctx),
-    )
-    .await;
+    let mut args = vec!["ffmpeg".to_owned(), "-nostdin".to_owned(), "-y".to_owned()];
+    if let Some(pixels) = source_pixel_limit {
+        args.extend([
+            "-threads".into(),
+            "2".into(),
+            "-filter_threads".into(),
+            "2".into(),
+            "-max_pixels".into(),
+            pixels.to_string(),
+        ]);
+    }
+    args.extend(["-i".into(), clip_path.display().to_string()]);
+    if source_pixel_limit.is_some() {
+        args.extend(["-map", "0:V:0", "-fps_mode", "passthrough"].map(str::to_owned));
+    }
+    args.extend([
+        // Contain and pad to the output dimensions while preserving the clip's aspect ratio.
+        "-vf".into(),
+        format!(
+            "scale={width}:{height}:force_original_aspect_ratio=decrease,\
+             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
+        ),
+        "-frames:v".into(),
+        count.to_string(),
+        "-start_number".into(),
+        "0".into(),
+        pattern.display().to_string(),
+    ]);
+    let result = run_ffmpeg(args, Some(ctx)).await;
     // Load the extracted PNGs (sorted by frame index) into `Image`s, off the async runtime.
     let load = async {
         result?;
@@ -1943,16 +1982,38 @@ pub(super) async fn extract_clip_frames(
                 .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
                 .collect();
             paths.sort();
+            if source_pixel_limit.is_some() && paths.len() > count as usize {
+                return Err(WorkerError::InvalidPayload(
+                    "The decoded guide exceeded its reserved frame count.".into(),
+                ));
+            }
             let mut frames = Vec::with_capacity(paths.len());
             for path in paths {
-                let decoded = crate::image_decode::decode_image_any(&path)
-                    .map_err(|error| {
-                        WorkerError::InvalidPayload(format!(
-                            "conditioning frame {}: {error}",
-                            path.display()
-                        ))
-                    })?
-                    .to_rgb8();
+                let decoded = if source_pixel_limit.is_some() {
+                    let mut reader = image::ImageReader::open(&path)?.with_guessed_format()?;
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(width);
+                    limits.max_image_height = Some(height);
+                    limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8);
+                    reader.limits(limits);
+                    reader.decode()
+                } else {
+                    crate::image_decode::decode_image_any(&path)
+                }
+                .map_err(|error| {
+                    WorkerError::InvalidPayload(format!(
+                        "conditioning frame {}: {error}",
+                        path.display()
+                    ))
+                })?
+                .into_rgb8();
+                if source_pixel_limit.is_some()
+                    && (decoded.width(), decoded.height()) != (width, height)
+                {
+                    return Err(WorkerError::InvalidPayload(
+                        "The decoded guide does not match its reserved output dimensions.".into(),
+                    ));
+                }
                 frames.push(Image {
                     width: decoded.width(),
                     height: decoded.height(),
@@ -2241,72 +2302,42 @@ pub(super) async fn resolve_ltx_window_conditioning(
     job: &JobSnapshot,
     request: &VideoRequest,
     project_path: &Path,
-    frames: u32,
-    continuous: bool,
+    physical_frames: u32,
+    total_frames: Option<u32>,
 ) -> WorkerResult<Vec<Conditioning>> {
+    let guides = super::ltx_guides::prepare(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        physical_frames,
+        total_frames,
+    )
+    .await?;
     let mut conditioning = resolve_ltx_conditioning(settings, request, project_path)?;
     let strength = request
         .options()
         .video_conditioning_strength
         .as_ref()
         .map_or(1.0, |value| value.value as f32);
-    for asset_id in &request.source_clip_asset_ids {
-        if !loras_contain_ic_lora(&request.loras) {
-            return Err(WorkerError::InvalidPayload(
-                "A decoded LTX-2.3 guide requires a compatible installed IC-LoRA.".into(),
-            ));
-        }
-        // Read one extra frame so a long guide is refused instead of silently cropped.
-        let decoded = extract_clip_frames(
-            api,
-            settings,
-            job,
-            &request.project_id,
-            project_path,
-            asset_id,
-            request.width,
-            request.height,
-            frames + 1,
-        )
-        .await?;
-        validate_decoded_ltx_guide(decoded.len(), frames, continuous)?;
+    for guide in guides {
+        let frames = guide
+            .decode(
+                api,
+                settings,
+                job,
+                project_path,
+                (request.width, request.height),
+            )
+            .await?;
         conditioning.push(Conditioning::VideoClip {
-            frames: decoded,
+            frames,
             frame_idx: 0,
             strength,
         });
     }
     Ok(conditioning)
-}
-
-#[cfg(native_lane)]
-fn validate_decoded_ltx_guide(
-    actual: usize,
-    physical_frames: u32,
-    continuous: bool,
-) -> WorkerResult<()> {
-    if actual > physical_frames as usize {
-        return Err(WorkerError::InvalidPayload(format!(
-            "The selected LTX-2.3 guide exceeds the {physical_frames}-frame physical window. Trim it or choose another clip."
-        )));
-    }
-    if continuous && gen_core::ltx_continuity::video_rows(actual).is_err() {
-        return Err(WorkerError::InvalidPayload(format!(
-            "The selected LTX-2.3 guide decoded to {actual} frames. Continuous guides need a frame count of 8n + 1, such as 57 or 65. Trim it or choose another clip."
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(all(test, native_lane))]
-#[test]
-fn ltx23_continuous_guide_refuses_64_decoded_frames_and_accepts_65() {
-    let err = validate_decoded_ltx_guide(64, 361, true).unwrap_err();
-    assert!(err.to_string().contains("decoded to 64 frames"));
-    assert!(err.to_string().contains("Trim it or choose another clip"));
-    assert!(validate_decoded_ltx_guide(65, 361, true).is_ok());
-    assert!(validate_decoded_ltx_guide(362, 361, true).is_err());
-    assert!(validate_decoded_ltx_guide(64, 361, false).is_ok());
 }
 
 #[cfg(native_lane)]
@@ -2568,7 +2599,7 @@ async fn prepare_mlx_ltx_input(
                 request,
                 project_path,
                 physical_frames,
-                windows.is_some(),
+                windows.map(|options| options.total_frames),
             )
             .await?,
             None,

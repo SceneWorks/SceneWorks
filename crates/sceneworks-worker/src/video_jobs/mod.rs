@@ -1838,6 +1838,8 @@ mod continuity_output;
 mod h3_continuity;
 #[cfg(native_lane)]
 mod ltx_continuity;
+#[cfg(native_lane)]
+mod ltx_guides;
 pub(crate) mod media;
 pub(crate) mod minimax_h3;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
