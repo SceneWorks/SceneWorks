@@ -408,7 +408,7 @@ export function validateSealedPreflightIndex(observed, expected) {
   return observed;
 }
 
-export async function assemblePreflight(source, destination, revision) {
+async function verifyPreflightBundle(source, revision) {
   const index = await json(path.join(source, "starvector-terminal-preflight.json"));
   if (index.head_sha !== revision || typeof index.workflow_run_id !== "string" || !index.workflow_run_id || !Number.isInteger(index.workflow_run_attempt) || index.workflow_run_attempt < 1 || !Array.isArray(index.inventory_artifacts) || index.inventory_artifacts.length !== 2 || !Array.isArray(index.hook_logs) || index.hook_logs.length !== 4) die("preflight bundle identity/cardinality mismatches dispatch revision");
   const inventories = index.inventory_artifacts.map((entry) => entry?.tier).sort();
@@ -420,7 +420,27 @@ export async function assemblePreflight(source, destination, revision) {
     const file = path.join(source, ...entry.path.split(/[\\/]/)), info = await lstat(file).catch(() => null);
     if (!info?.isFile() || info.isSymbolicLink() || info.size === 0 || sha(await readFile(file)) !== entry.sha256) die(`preflight artifact is missing or drifted: ${entry.path}`);
   }
+  return index;
+}
+
+export async function assemblePreflight(source, destination, revision) {
+  const index = await verifyPreflightBundle(source, revision);
   await copyTree(source, destination); return index;
+}
+
+// The sealed artifact can expire (GitHub artifact retention). A bundle this pin already published
+// was checked file by file against the sealed plan when it was published; re-check the same index
+// and every file hash in place before reusing it instead of the download.
+export async function verifyPublishedPreflight(hostRoot, planPath) {
+  const { plan } = await readPlanAndLock(planPath);
+  const validatorSource = validateInferenceValidatorSource(plan.inference_contract);
+  const expected = plan.inference_preflight;
+  const roots = await assertTerminalPinPhysicalContainment(hostRoot, validatorSource.revision);
+  await assertTerminalPhysicalContainment(roots.hostRoot, roots.preflightRoot);
+  const observed = await json(path.join(roots.preflightRoot, "starvector-terminal-preflight.json")).catch(() => null);
+  if (!observed) die(`the sealed preflight artifact is unavailable and no published preflight bundle exists at ${roots.preflightRoot}`);
+  validateSealedPreflightIndex(observed, expected);
+  return verifyPreflightBundle(roots.preflightRoot, expected.head_sha);
 }
 
 export async function assemblePinnedPreflight(source, hostRoot, planPath) {
@@ -763,6 +783,7 @@ async function main(argv) {
   if (command === "download" && args.length === 3) return downloadExact(args[0], args[1], args[2]);
   if (command === "checkout" && args.length === 3) return installPinnedCheckout(args[0], args[1], args[2]);
   if (command === "preflight" && args.length === 3) return assemblePinnedPreflight(args[0], args[1], args[2]);
+  if (command === "published-preflight" && args.length === 2) return verifyPublishedPreflight(args[0], args[1]);
   if (command === "preflight-transport" && args.length === 4) {
     const accepted = await validatePreflightTransport(args[0], { revision: args[1], workflowRunId: args[2], artifactName: args[3] });
     console.log(accepted.artifact_id);
@@ -773,7 +794,7 @@ async function main(argv) {
   }
   if (command === "weights" && args.length === 6) return assembleWeights({ hostRoot: args[0], serviceAppData: args[1], serviceHfHome: args[2], promptProvider: args[3], promptModel: args[4], promptRevision: args[5] });
   if (command === "metrics" && args.length === 4) return assembleMetrics({ sceneWorksRoot: args[0], metricsRoot: args[1], python: args[2], clipRevision: args[3] });
-  die("usage: download <url> <path> <sha256> | checkout <source> <host-root> <sha> | preflight <source> <host-root> <plan> | preflight-transport <plan> <sha> <run-id> <artifact-name> | preflight-metadata <plan> <artifact-json> <run-json> | weights <host-root> <app-data-source> <hf-source> <provider> <model> <revision> | metrics <sceneworks-root> <metrics-root> <python> <clip-revision>");
+  die("usage: download <url> <path> <sha256> | checkout <source> <host-root> <sha> | preflight <source> <host-root> <plan> | published-preflight <host-root> <plan> | preflight-transport <plan> <sha> <run-id> <artifact-name> | preflight-metadata <plan> <artifact-json> <run-json> | weights <host-root> <app-data-source> <hf-source> <provider> <model> <revision> | metrics <sceneworks-root> <metrics-root> <python> <clip-revision>");
 }
 
 if (isExecutedModule(import.meta.url)) main(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exitCode = 1; });
