@@ -116,6 +116,14 @@ fn rows(frames: u32) -> u32 {
     frames / LTX23_TEMPORAL_STRIDE + 1
 }
 
+/// Linked Bridge uses its left and right source clips as the only decoded clips.
+pub fn validate_ltx_continuity_guides(mode: &str, has_guides: bool) -> Result<(), String> {
+    if mode == "video_bridge" && has_guides {
+        return Err("Linked LTX Bridge uses the left and right clips. Remove the extra guides or choose a different generation mode.".to_owned());
+    }
+    Ok(())
+}
+
 pub fn ltx_continuity_options(
     payload: &JsonObject,
     model: &str,
@@ -148,6 +156,13 @@ pub fn ltx_continuity_options(
                 .to_owned(),
         );
     }
+    validate_ltx_continuity_guides(
+        mode,
+        payload
+            .get("sourceClipAssetIds")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| !ids.is_empty()),
+    )?;
     if advanced.contains_key(crate::h3_continuity::H3_CONTINUITY_KEY)
         || advanced.contains_key(crate::video_windows::VIDEO_WINDOWS_KEY)
     {
@@ -361,5 +376,26 @@ mod tests {
             resolve_ltx_continuity(&json!({"scene":{"source":"reset"}}), true, 65, 24, false)
                 .unwrap();
         assert_eq!(reset.overlap.unwrap().audio_hold_frames, 0);
+    }
+
+    #[test]
+    fn linked_ltx_bridge_refuses_additional_decoded_guides() {
+        let mut payload = json!({
+            "fps":24,
+            "sourceClipAssetId":"left",
+            "bridgeRightClipAssetId":"right",
+            "sourceClipAssetIds":["extra"]
+        });
+        let resolve = |value: &Value, mode: &str| {
+            ltx_continuity_options(value.as_object().unwrap(), "ltx_2_3", mode, Some(65))
+        };
+        assert!(resolve(&payload, "video_bridge").unwrap().is_none());
+        payload["advanced"] = json!({"ltxContinuity":{}});
+        assert!(resolve(&payload, "video_bridge")
+            .unwrap_err()
+            .contains("Remove the extra guides"));
+        assert!(resolve(&payload, "extend_clip").unwrap().is_some());
+        payload["sourceClipAssetIds"] = json!([]);
+        assert!(resolve(&payload, "video_bridge").unwrap().is_some());
     }
 }
