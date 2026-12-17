@@ -1162,40 +1162,17 @@ impl MinimumProvider for VideoMinimumProvider {
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
         let carry_budget = if carry_authored {
-            use sceneworks_options::h3_continuity::{
-                h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
-            };
+            use sceneworks_options::h3_continuity::h3_continuity_options;
             let resolved = (|| {
                 let options = h3_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
                     .ok_or_else(|| "missing MiniMax-H3 continuity options".to_owned())?;
-                let source = ctx
-                    .payload
-                    .get(H3_CONTINUITY_SOURCE_KEY)
-                    .filter(|value| options.overlap.is_some() && !value.is_null())
-                    .map(|value| serde_json::from_value::<H3ContinuitySource>(value.clone()))
-                    .transpose()
-                    .map_err(|error| error.to_string())?;
-                if let (Some(overlap), Some(source)) = (options.overlap, source.as_ref()) {
-                    let project_id = ctx.payload.get("projectId").and_then(Value::as_str);
-                    let asset_id = ctx.payload.get("sourceClipAssetId").and_then(Value::as_str);
-                    if !project_id.zip(asset_id).is_some_and(|(project, asset)| {
-                        source.matches_asset(project.trim(), asset.trim())
-                    }) {
-                        return Err(
-                            "Linked H3 continuity is bound to a different project or source take."
-                                .to_owned(),
-                        );
-                    }
-                    overlap.validate_source(
-                        source.tail_frames,
-                        source.window_frames,
-                        source.has_audio,
-                    )?;
-                }
                 super::h3_continuity::estimate_carry_with_geometry(
-                    width, height, frames, options, source,
+                    width,
+                    height,
+                    frames,
+                    &options,
+                    ctx.payload,
                 )
-                .map_err(|error| error.to_string())
             })();
             match resolved {
                 Ok(allowance) => match domain {

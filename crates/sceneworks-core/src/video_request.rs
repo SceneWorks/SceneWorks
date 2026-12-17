@@ -623,21 +623,39 @@ impl VideoRequest {
         &self,
         render_frames: u32,
     ) -> Result<Option<sceneworks_options::h3_continuity::H3ContinuityOptions>, String> {
-        let Some(bound) = self.options().h3_continuity.as_ref() else {
+        use sceneworks_options::h3_continuity::{resolve_h3_continuity, H3ContinuityContext};
+        let options = self.options();
+        let Some(bound) = options.h3_continuity.as_ref() else {
             return Ok(None);
         };
-        sceneworks_options::h3_continuity::resolve_h3_continuity(
+        let turbo = crate::minimax_h3_turbo::resolve_turbo_recipe(&self.model, &self.loras)?;
+        let steps = options
+            .steps
+            .as_ref()
+            .filter(|bound| turbo.is_none() || matches!(bound.origin, Origin::Authored { .. }))
+            .and_then(|bound| u32::try_from(bound.value).ok())
+            .or_else(|| turbo.map(|recipe| recipe.steps))
+            .unwrap_or(50);
+        let veda = options
+            .h3_veda_settings(&self.model, steps)?
+            .is_some_and(|veda| veda.enabled);
+        resolve_h3_continuity(
             &Value::Object(bound.value.clone()),
-            &self.model,
-            &self.mode,
-            self.fps,
-            self.model_manifest_entry
-                .get("importPlan")
-                .and_then(|plan| plan.get("checkpointId"))
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.trim().is_empty()),
-            self.source_clip_asset_id.is_some(),
-            Some(render_frames),
+            H3ContinuityContext {
+                model: &self.model,
+                mode: &self.mode,
+                fps: self.fps,
+                imported: self
+                    .model_manifest_entry
+                    .get("importPlan")
+                    .and_then(|plan| plan.get("checkpointId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.trim().is_empty()),
+                has_source: self.source_clip_asset_id.is_some(),
+                render_frames: Some(render_frames),
+                steps,
+                veda,
+            },
         )
         .map(Some)
     }
