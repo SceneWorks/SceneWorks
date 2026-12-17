@@ -14,6 +14,7 @@ mod errors;
 mod film_drafts;
 mod film_runs;
 mod h3_continuity;
+mod h3_video_sequence;
 mod indexing;
 mod keypoints;
 mod media;
