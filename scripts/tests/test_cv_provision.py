@@ -305,6 +305,28 @@ class ProvisionContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provider"):
             cv.extract_runtime(archive, self.root / "other", "ort", "cuda", 1000)
 
+    def test_load_progress_ort_runtime_stages_the_pinned_wheel_into_scratch(self):
+        # SW-7130 (E10): the load-progress ORT smoke uses this staged copy, never the app data one.
+        spec = importlib.util.spec_from_file_location("provision_ort_runtime", SCRIPTS / "provision-ort-runtime.py")
+        ort = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ort)
+        wheel = io.BytesIO()
+        with zipfile.ZipFile(wheel, "w") as out:
+            for name in ("onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll"):
+                out.writestr("onnxruntime/capi/" + name, b"metadata-only-not-a-library")
+        payload = wheel.getvalue()
+        pinned = {"name": "onnxruntime.whl", "url": "https://example.invalid/ort.whl", "bytes": len(payload),
+                  "sha256": hashlib.sha256(payload).hexdigest(), "kind": "ort"}
+        manifest = {"runtime": {"cuda": [{**pinned, "name": "cudnn.whl", "kind": "cuda"}, pinned]},
+                    "budgets": {"assetDownloadBytes": 1 << 20, "extractedRuntimeBytes": 1 << 20}}
+        receipt = ort.provision(self.root / "ort", manifest, opener=lambda url, timeout: Response(payload, len(payload)))
+        self.assertEqual(receipt["ortDylib"], str((self.root / "ort/runtime/ort/onnxruntime.dll").resolve()))
+        self.assertFalse((self.root / "ort/downloads/onnxruntime.whl").exists())
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            ort.provision(self.root / "bad", manifest, opener=lambda url, timeout: Response(payload[:-1] + b"x", len(payload)))
+        with self.assertRaisesRegex(ValueError, "outside the checkout"):
+            ort.provision(cv.ROOT / "ort-staging", manifest)
+
     def test_missing_or_failed_oracle_receipt_is_rejected(self):
         manifest = cv.load_manifest()
         (self.root / "oracle.json").write_text(json.dumps({"status": "failed"}))

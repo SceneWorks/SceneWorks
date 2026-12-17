@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, ortRuntimePath, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
 import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub, validateLtxCatalogReceipt } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
@@ -120,6 +120,19 @@ test('ORT session construction is a separate CPU case, never part of any GPU cas
   assert.equal(ortSmokeRequired('ort_cpu','win32'),true);
   for(const selected of [...NATIVE_CASES,'cuda_all']) assert.equal(ortSmokeRequired(selected,'win32'),false);
   for(const selected of CASES) assert.equal(ortSmokeRequired(selected,'darwin'),false);
+});
+
+test('ORT smoke uses only the CI-staged runtime, never the SceneWorks app data',async()=>{
+  const appData={APPDATA:'C:\\Users\\runner\\AppData\\Roaming',LOCALAPPDATA:'C:\\Users\\runner\\AppData\\Local'}; // dev-host: allow-path test fixture
+  const staged='C:\\actions\\_temp\\load-progress-ort-1-1\\runtime\\ort\\onnxruntime.dll'; // dev-host: allow-path test fixture
+  assert.equal(ortRuntimePath({...appData,ORT_DYLIB_PATH:staged}),staged);
+  assert.throws(()=>ortRuntimePath(appData),/ORT_DYLIB_PATH/);
+  for(const bad of ['onnxruntime.dll','C:\\ort\\other.dll']) assert.throws(()=>ortRuntimePath({...appData,ORT_DYLIB_PATH:bad}),/ORT_DYLIB_PATH/); // dev-host: allow-path test fixture
+  for(const root of [appData.APPDATA,appData.LOCALAPPDATA]) assert.throws(()=>ortRuntimePath({...appData,ORT_DYLIB_PATH:`${root}\\SceneWorks\\gpu-runtime\\onnxruntime\\onnxruntime.dll`}),/app data/);
+  const controller=await readFile(new URL('./load-progress-acceptance.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(controller,/APPDATA,'SceneWorks'/);
+  const workflow=await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
+  assert.match(workflow,/scripts\/provision-ort-runtime\.py --output \$output/);
 });
 
 test('ORT receipt binds actual session result to bounded byte ranges and refusal coverage',()=>{

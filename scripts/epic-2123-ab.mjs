@@ -1482,6 +1482,7 @@ function hfHubDir(opts = OPTS) {
   if (opts.hfHome) return path.join(opts.hfHome, "hub");
   if (process.env.HF_HUB_CACHE) return process.env.HF_HUB_CACHE;
   if (process.env.HF_HOME) return path.join(process.env.HF_HOME, "hub");
+  if (process.platform === "win32") return "E:\\huggingface\\hub"; // dev-host: allow-path Windows models drive
   return "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
 }
 

@@ -62,6 +62,16 @@ export function nativeTestEnvironment(env) {
 }
 export const ORT_FILTER = 'model_io::tests::external_initializer_session_creation_acceptance';
 export function ortSmokeRequired(selectedCase, platform) { return selectedCase === 'ort_cpu' && platform === 'win32'; }
+// SW-7130 (E10): the ORT smoke never uses the installed app's runtime in the user's app data. The
+// workflow stages the pinned wheel into run-owned scratch (scripts/provision-ort-runtime.py).
+export function ortRuntimePath(env) {
+  const runtime=env.ORT_DYLIB_PATH;
+  assert(runtime && path.win32.isAbsolute(runtime) && path.win32.basename(runtime).toLowerCase()==='onnxruntime.dll','ORT_DYLIB_PATH must name the CI-provisioned onnxruntime.dll (scripts/provision-ort-runtime.py); no runtime is downloaded here');
+  const resolved=path.win32.resolve(runtime).toLowerCase();
+  for (const root of [env.APPDATA,env.LOCALAPPDATA].filter(Boolean).map(value=>path.win32.join(value,'SceneWorks').toLowerCase()))
+    assert(resolved!==root && !resolved.startsWith(root+'\\'),'ORT_DYLIB_PATH must not point into the SceneWorks app data');
+  return runtime;
+}
 export function ignoredTestRegistration(stdout, filter) {
   const tests=stdout.split(/\r?\n/).map(line=>line.trim()).filter(line=>line.endsWith(': test'));
   assert.deepEqual(tests,[`${filter}: test`],`exact ignored test is not registered: ${filter}`);
@@ -560,8 +570,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     };
     const ortRequired=ortSmokeRequired(env.LOAD_PROGRESS_CASE,process.platform);
     if (ortRequired && !buildOnly) {
-      const runtime=env.ORT_DYLIB_PATH ?? (env.APPDATA ? path.join(env.APPDATA,'SceneWorks','gpu-runtime','onnxruntime','onnxruntime.dll') : null);
-      assert(runtime && path.isAbsolute(runtime),'existing ORT_DYLIB_PATH or provisioned app runtime required; no runtime is downloaded');
+      const runtime=ortRuntimePath(env);
       const metadata=await stat(runtime); assert(metadata.isFile(),'existing ONNX Runtime DLL required');
       childEnv.ORT_DYLIB_PATH=runtime;
       childEnv.PATH=path.dirname(runtime)+path.delimiter+(childEnv.PATH??'');
