@@ -23,7 +23,7 @@ pub(super) struct PreparedGuide {
     limit: u32,
     placement_limit: u32,
     source_pixels: u64,
-    continuous: bool,
+    require_frame_grid: bool,
 }
 
 impl PreparedGuide {
@@ -56,7 +56,7 @@ impl PreparedGuide {
                 self.asset_id,
             )));
         }
-        validate_placement(images.len(), self.placement_limit, self.continuous)?;
+        validate_placement(images.len(), self.placement_limit, self.require_frame_grid)?;
         Ok(images)
     }
 }
@@ -101,7 +101,9 @@ pub(super) async fn prepare(
         ));
     }
 
-    let continuous = total_frames.is_some();
+    // Native continuous plans require the temporal lattice on both backends.
+    // The Candle linked provider also requires it, while MLX pads its guide internally.
+    let require_frame_grid = total_frames.is_some() || cfg!(not(target_os = "macos"));
     let project_id = project_id.to_owned();
     let project_root = project_path.to_owned();
     let asset_ids = request.source_clip_asset_ids.clone();
@@ -138,7 +140,7 @@ pub(super) async fn prepare(
                 }
                 let indexed_frames = live.or(queued);
                 if let Some(count) = indexed_frames {
-                    validate_placement(count as usize, placement_limit, continuous)?;
+                    validate_placement(count as usize, placement_limit, require_frame_grid)?;
                 }
                 let limit = ltx_guide_decode_limit(placement_limit, indexed_frames)
                     .map_err(WorkerError::InvalidPayload)?;
@@ -149,7 +151,7 @@ pub(super) async fn prepare(
                     limit,
                     placement_limit,
                     source_pixels: 0,
-                    continuous,
+                    require_frame_grid,
                 });
             }
             Ok(guides)
@@ -297,16 +299,20 @@ async fn read_source_pixels(
         })
 }
 
-fn validate_placement(actual: usize, placement_limit: u32, continuous: bool) -> WorkerResult<()> {
+fn validate_placement(
+    actual: usize,
+    placement_limit: u32,
+    require_frame_grid: bool,
+) -> WorkerResult<()> {
     if actual == 0 || actual > placement_limit as usize {
         return Err(WorkerError::InvalidPayload(format!(
             "The selected LTX-2.3 guide must fit within {placement_limit} frames. Trim it or choose another clip."
         )));
     }
-    if continuous && gen_core::ltx_continuity::video_rows(actual).is_err() {
+    if require_frame_grid && gen_core::ltx_continuity::video_rows(actual).is_err() {
         let trimmed = (actual - 1) / 8 * 8 + 1;
         return Err(WorkerError::InvalidPayload(format!(
-            "The LTX-2.3 guide has {actual} frames. Continuous guides need 8n + 1 frames. Trim this clip to {trimmed} frames or choose another clip."
+            "The LTX-2.3 guide has {actual} frames. This render requires guide clips with 8n + 1 frames. Trim this clip to {trimmed} frames or choose another clip."
         )));
     }
     Ok(())
@@ -327,7 +333,7 @@ mod tests {
                     limit: 1026,
                     placement_limit: 1025,
                     source_pixels: 1280 * 704,
-                    continuous: true,
+                    require_frame_grid: true,
                 })
                 .collect::<Vec<_>>()
         };
