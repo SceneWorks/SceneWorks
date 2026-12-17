@@ -3,7 +3,8 @@
 //! on is one validation admits, and a strict-control shape the worker refuses after enqueue is
 //! refused before it, with the same typed reason, whatever the model.
 use sceneworks_options::nag::{
-    nag_blocking_conditioning, requested_nag_for_kind, NagPolicyError, NAG_BLOCKING_CONDITIONING,
+    authored_cfg_scale, cfg_scale_by_precedence, nag_blocking_conditioning, requested_nag_for_kind,
+    NagPolicyError, CFG_SCALE_ALIAS_PRECEDENCE, NAG_BLOCKING_CONDITIONING,
 };
 use serde_json::{json, Map, Value};
 
@@ -125,5 +126,111 @@ fn the_shape_rule_composes_with_the_declared_capability() {
                 "{name}"
             );
         }
+    }
+}
+
+/// A Qwen-Edit-shaped entry: the `qwen-image` family on its reference-edit routes, CFG on by default
+/// (4) and off at 1, as the edit providers declare it.
+fn cfg_on_edit_entry(family: &str) -> Map<String, Value> {
+    json!({"family":family,"capabilities":["edit_image","character_image"],
+        "nag":{"defaultGuidance":4,"cfgOffGuidance":1,"workspace":{"hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":4,"maxTextTokens":8,"maxEditTextTokens":8,"activationElementBytes":4,"imagePatchEdge":16}}})
+        .as_object()
+        .unwrap()
+        .clone()
+}
+
+fn request(mode: &str, guidance: Value) -> (Map<String, Value>, Map<String, Value>) {
+    let payload = json!({"mode":mode,"sourceAssetId":"src"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut advanced = guidance.as_object().unwrap().clone();
+    advanced.insert("nag".into(), json!({"negativePrompt":"watermark"}));
+    (payload, advanced)
+}
+
+/// SW-7523 review: the Qwen-Edit lanes read `trueCfgScale` / `imageGuidanceScale` as guidance
+/// fallbacks, so an alias-only CFG-off request is the NAG route the lane runs and enqueue admits it;
+/// an alias-only CFG-on request is refused as CFG on, exactly as the lane would. Enqueue and the
+/// lanes share ONE precedence (`cfg_scale_by_precedence`): `guidanceScale` wins over both aliases.
+#[test]
+fn alias_only_cfg_scale_decides_nag_on_routes_that_read_the_aliases() {
+    let entry = cfg_on_edit_entry("qwen-image");
+    for mode in ["edit_image", "character_image"] {
+        for (guidance, admitted) in [
+            (json!({"trueCfgScale":1}), true),
+            (json!({"imageGuidanceScale":1}), true),
+            (json!({"imageGuidanceScale":"1.0"}), true),
+            (json!({"trueCfgScale":1,"imageGuidanceScale":6}), true),
+            (json!({"guidanceScale":1,"trueCfgScale":6}), true),
+            (json!({"trueCfgScale":4}), false),
+            (json!({"imageGuidanceScale":6}), false),
+            (json!({"guidanceScale":4,"trueCfgScale":1}), false),
+            (json!({"trueCfgScale":6,"imageGuidanceScale":1}), false),
+            // No carrier: the declared default (CFG on) decides.
+            (json!({}), false),
+        ] {
+            let (payload, advanced) = request(mode, guidance.clone());
+            let verdict = requested_nag_for_kind("image", "edit", &payload, &advanced, &entry);
+            if admitted {
+                assert!(
+                    verdict.as_ref().is_ok_and(Option::is_some),
+                    "{mode} {guidance}: {verdict:?}"
+                );
+            } else {
+                let refusal = verdict.expect_err(&format!("{mode} {guidance}"));
+                assert_eq!(refusal.field, "advanced.nag", "{mode} {guidance}");
+                assert!(
+                    refusal.detail.contains("CFG off"),
+                    "{mode} {guidance}: {}",
+                    refusal.detail
+                );
+            }
+            // The enqueue scale is the shared precedence over the authored carriers.
+            let shared = cfg_scale_by_precedence(|key| {
+                advanced.get(key).and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+            });
+            assert_eq!(
+                authored_cfg_scale(&payload, &advanced, &entry),
+                shared.map(|v| v as f32),
+                "{mode} {guidance}"
+            );
+        }
+    }
+    assert_eq!(
+        CFG_SCALE_ALIAS_PRECEDENCE,
+        ["guidanceScale", "trueCfgScale", "imageGuidanceScale"]
+    );
+}
+
+/// Off the alias-reading routes the aliases are not the CFG scale NAG turns off (SenseNova's image
+/// CFG, the Qwen-Image text-to-image `true_cfg`), so an alias-only request still runs at the
+/// declared default and is refused as CFG on; `guidanceScale` alone decides there.
+#[test]
+fn aliases_are_not_read_where_the_route_does_not_honour_them() {
+    for (family, mode) in [
+        ("sensenova-u1", "edit_image"),
+        ("sensenova-u1", "character_image"),
+        ("qwen-image", "text_to_image"),
+    ] {
+        let entry = cfg_on_edit_entry(family);
+        let (payload, advanced) = request(mode, json!({"trueCfgScale":1,"imageGuidanceScale":1}));
+        assert_eq!(authored_cfg_scale(&payload, &advanced, &entry), None);
+        let refusal = requested_nag_for_kind("image", "m", &payload, &advanced, &entry)
+            .expect_err(&format!("{family} {mode}"));
+        assert!(
+            refusal.detail.contains("CFG off"),
+            "{family} {mode}: {}",
+            refusal.detail
+        );
+        let (payload, advanced) = request(mode, json!({"guidanceScale":1,"trueCfgScale":6}));
+        assert!(
+            requested_nag_for_kind("image", "m", &payload, &advanced, &entry)
+                .is_ok_and(|nag| nag.is_some()),
+            "{family} {mode}"
+        );
     }
 }

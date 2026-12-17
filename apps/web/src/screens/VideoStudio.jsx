@@ -92,7 +92,8 @@ import { pickClosestResolution } from "../resolutionMatch.js";
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
-import { declaresNagVariantField, nagCapabilityForModel, nagDefaults, nagGuidanceOff, nagVariantBlock, nagVariantSelection, nagVariantUnavailableReason, resolveNag } from "../nagControls.js";
+import { nagCapabilityForModel, nagDefaults, nagGuidanceOff, resolveNag } from "../nagControls.js";
+import { declaresNagVariantField, nagVariantBlock, nagVariantSelection, nagVariantUnavailableReason } from "../nagVariants.js";
 import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 

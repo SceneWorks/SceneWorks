@@ -5,19 +5,21 @@ import { describe, expect, it } from "vitest";
 import { imageStrictControlAdvanced } from "./imageJobAdvanced.js";
 import {
   CHECKPOINT_VARIANT_FIELDS,
-  declaresNagVariantField,
   NAG_BLOCKING_CONDITIONING,
   nagBlockingConditioning,
   nagCapabilityForModel,
   nagDefaults,
   nagFromRecipe,
   nagGuidanceOff,
-  nagVariantBlock,
   nagVariantForModel,
-  nagVariantSelection,
-  nagVariantUnavailableReason,
   resolveNag,
 } from "./nagControls.js";
+import {
+  declaresNagVariantField,
+  nagVariantBlock,
+  nagVariantSelection,
+  nagVariantUnavailableReason,
+} from "./nagVariants.js";
 
 const cfg = { defaultGuidance: 4, cfgOffGuidance: 1 };
 const embedded = { defaultGuidance: 1, cfgOffGuidance: 1, guidance: "embedded" };

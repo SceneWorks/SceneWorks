@@ -441,6 +441,71 @@ fn number(value: &Value) -> Option<f32> {
         .map(|v| v as f32)
 }
 
+/// The authored CFG-scale carriers in the precedence a reference-edit route that honours the legacy
+/// aliases reads them (SW-7523 review): `guidanceScale`, else `trueCfgScale`, else
+/// `imageGuidanceScale`. Enqueue validation ([`requested_nag`]) and the executing lanes (the Candle
+/// and MLX Qwen-Edit workers) both resolve through [`cfg_scale_by_precedence`], so the CFG scale NAG
+/// is validated against is the one the lane runs.
+pub const CFG_SCALE_ALIAS_PRECEDENCE: [&str; 3] =
+    ["guidanceScale", "trueCfgScale", "imageGuidanceScale"];
+
+/// The routes whose executed CFG scale falls back from `guidanceScale` to the legacy aliases: a
+/// reference-edit request (`edit_image` / `character_image`) on a model the registry declares in the
+/// `qwen-image` family. That is the same declaration that makes `trueCfgScale` and
+/// `imageGuidanceScale` apply to the model (`advanced.rs`), and those requests run the Qwen-Edit lane,
+/// which reads the aliases as its guidance. Everywhere else the aliases mean something other than the
+/// CFG scale NAG turns off (SenseNova's image-conditioning CFG, FLUX.2's embedded guidance, the
+/// Qwen-Image text-to-image `true_cfg`), so only `guidanceScale` is read. Evaluated over the entry's
+/// declared facts and the request mode; no model id decides it.
+pub const CFG_SCALE_ALIAS_ROUTE: crate::Predicate = crate::Predicate::All(&[
+    crate::Predicate::Family("qwen-image"),
+    crate::Predicate::Any(&[
+        crate::Predicate::Operation("edit_image"),
+        crate::Predicate::Operation("character_image"),
+    ]),
+]);
+
+/// The first authored CFG scale in [`CFG_SCALE_ALIAS_PRECEDENCE`], read through `lookup` (which
+/// returns `None` for an absent carrier). The ONE precedence the enqueue gate and the alias-honouring
+/// lanes share.
+pub fn cfg_scale_by_precedence(lookup: impl Fn(&'static str) -> Option<f64>) -> Option<f64> {
+    CFG_SCALE_ALIAS_PRECEDENCE.into_iter().find_map(lookup)
+}
+
+/// The authored CFG scale the request's route executes, as enqueue validation reads it:
+/// [`cfg_scale_by_precedence`] on a [`CFG_SCALE_ALIAS_ROUTE`] request, else `guidanceScale` alone.
+/// `None` leaves the declared default to decide.
+pub fn authored_cfg_scale(
+    payload: &JsonObject,
+    advanced: &JsonObject,
+    entry: &JsonObject,
+) -> Option<f32> {
+    let read = |key: &'static str| {
+        advanced
+            .get(key)
+            .filter(|value| !value.is_null())
+            .and_then(number)
+            .map(f64::from)
+    };
+    let model = Value::Object(entry.clone());
+    let route = crate::OptionContext {
+        operation: payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("text_to_image"),
+        model: &model,
+        features: &Value::Null,
+        target: &Value::Null,
+    };
+    let scale = if CFG_SCALE_ALIAS_ROUTE.matches(&route) {
+        cfg_scale_by_precedence(read)
+    } else {
+        read("guidanceScale")
+    };
+    scale.map(|value| value as f32)
+}
+
 /// The same role marker selects the existing worker acceleration route.
 pub fn lora_declares_accelerator_role(value: &Value) -> bool {
     value
@@ -460,11 +525,10 @@ pub fn lora_declares_accelerator_role(value: &Value) -> bool {
 /// poses renders each pose as an identity-plus-skeleton reference edit on the NAG-forwarding edit
 /// lane. No declared capability distinguishes that skeleton-reference edit from a ControlNet pose
 /// lane (the route's declared conditioning names no pose input), so admitting it would need a
-/// model-id special case, and the worker's shared NAG pricing packs reference rows only for
-/// `edit_image`, so it would not price the identity and skeleton references each pose render
-/// carries. The refusal is therefore
-/// intentional and recorded as such in `tests/fixtures/nag_route_cases.json`; lifting it needs a
-/// declared pose-edit capability exported by the engine, not a change here.
+/// model-id special case, and the worker's shared NAG pricing counts only the reference images the
+/// request carries, not the synthesized skeleton reference each pose render adds. The refusal is
+/// therefore intentional and recorded as such in `tests/fixtures/nag_route_cases.json`; lifting it
+/// needs a declared pose-edit capability exported by the engine, not a change here.
 pub const NAG_BLOCKING_CONDITIONING: [&str; 4] =
     ["poses", "controlMode", "controlImage", "controlWeights"];
 
@@ -611,7 +675,8 @@ pub fn requested_nag(
             ));
         }
     }
-    let guidance = advanced.get("guidanceScale").and_then(number);
+    // The CFG scale the route executes, with the lane's own alias precedence (SW-7523 review).
+    let guidance = authored_cfg_scale(payload, advanced, entry);
     let phases: Vec<_> = advanced
         .get("phases")
         .and_then(Value::as_array)

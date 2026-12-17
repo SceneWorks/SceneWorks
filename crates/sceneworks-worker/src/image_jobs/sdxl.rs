@@ -163,6 +163,16 @@ fn sdxl_advanced_spec(
     )
 }
 
+/// One finished SDXL advanced image: its pixels, the provider's execution identity, and its NAG
+/// execution receipt (SW-7523; `None` when NAG did not run).
+struct SdxlAdvancedImage {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    execution: gen_core::generator::ExecutionIdentity,
+    nag: Option<gen_core::NagExecutionReport>,
+}
+
 /// Generate one SDXL image conditioned on `conditioning` (Reference[/Mask]). SDXL is true-CFG
 /// (negative prompt + guidance honoured). The img2img strength / IP scale ride the Reference
 /// `strength` field, so no separate `req.strength` is needed.
@@ -181,13 +191,7 @@ fn sdxl_advanced_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(
-    u32,
-    u32,
-    Vec<u8>,
-    gen_core::generator::ExecutionIdentity,
-    Option<gen_core::NagExecutionReport>,
-)> {
+) -> WorkerResult<SdxlAdvancedImage> {
     // `sampling_controls.features.nag` is the config the lane resolved against the model's
     // declared capability (SW-7523), never the raw wire block.
     let request = GenerationRequest {
@@ -213,13 +217,13 @@ fn sdxl_advanced_generate_one(
             let image = images
                 .pop()
                 .ok_or_else(|| WorkerError::Engine("sdxl advanced produced no image".to_owned()))?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
+            Ok(SdxlAdvancedImage {
+                width: image.width,
+                height: image.height,
+                pixels: image.pixels,
+                execution: completed.execution,
                 nag,
-            ))
+            })
         }
         _ => Err(WorkerError::Engine(
             "sdxl advanced returned non-image output".to_owned(),
@@ -528,7 +532,13 @@ pub(super) async fn generate_sdxl_advanced_stream(
                 tx.clone(),
                 seeds,
                 move |index, seed, preview, on_progress| {
-                    let (out_w, out_h, pixels, execution, nag) = sdxl_advanced_generate_one(
+                    let SdxlAdvancedImage {
+                        width: out_w,
+                        height: out_h,
+                        pixels,
+                        execution,
+                        nag,
+                    } = sdxl_advanced_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,

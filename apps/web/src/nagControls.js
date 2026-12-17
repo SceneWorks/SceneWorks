@@ -47,37 +47,9 @@ export function nagVariantForModel(model, selectedVariants) {
   return { field: variants.field, value, facts };
 }
 
-// Whether the model declares `field` as the checkpoint-variant option that selects its NAG facts
-// (`model.nagVariants.field`). A studio sends such an option whenever the model declares it, so the
-// variant the server validates NAG against is always the one the request names.
-export function declaresNagVariantField(model, field) {
-  return CHECKPOINT_VARIANT_FIELDS.includes(field) && model?.nagVariants?.field === field;
-}
-
-// The `selectedVariants` for `nagVariantForModel`, read from the checkpoint-variant options the
-// outgoing request actually carries (`advanced`): `{ [model.nagVariants.field]: value }`, with null
-// when the request omits the option (the server then applies the declared default), or `{}` for a
-// model without variants. Deriving it from the request keeps the studio's NAG offer and the
-// request it submits on the same variant; no model id or family decides it.
-export function nagVariantSelection(model, advanced) {
-  // Read each selecting option by name (one per CHECKPOINT_VARIANT_FIELDS entry) so the OptionSpec
-  // source-coverage scan sees exactly these options.
-  const carried = { transformerVariant: advanced?.transformerVariant };
-  const field = model?.nagVariants?.field;
-  if (!CHECKPOINT_VARIANT_FIELDS.includes(field)) return {};
-  return { [field]: carried[field] ?? null };
-}
-
-// The selected checkpoint variant when it declares no NAG on any route (the server then refuses an
-// active config naming the variant), else null.
-export function nagVariantBlock(model, selectedVariants) {
-  const variant = nagVariantForModel(model, selectedVariants);
-  if (!variant) return null;
-  const facts = variant.facts;
-  const declares = Boolean(facts) && (declaredCapability(facts.nag) != null
-    || (isObject(facts.nagModes) && Object.keys(facts.nagModes).length > 0));
-  return declares ? null : variant;
-}
+// The studio-side checkpoint-variant selection (which option a request carries, whether the selected
+// variant declares NAG, the note naming it) is only Video Studio's and lives in `nagVariants.js`, so
+// the Image Studio route, which shares this module, does not carry it.
 
 // The declared capability, or null when the selected model's provider declares none. A video model
 // declares NAG per mode (`model.nagModes[mode]`, the capability the server validates against); a
@@ -93,11 +65,6 @@ export function nagCapabilityForModel(model, mode, selectedVariants) {
   const capability = isObject(modes) && mode != null ? modes[mode] : source?.nag;
   return declaredCapability(capability);
 }
-
-// Why the selected checkpoint variant cannot run NAG, for the NAG control's note.
-export const nagVariantUnavailableReason = (variant) =>
-  variant ? `NAG is not available with the selected checkpoint variant (${variant.value}).` : null;
-
 
 // The strict-control carriers, in the order the refusal names them (sceneworks-options
 // `nag::NAG_BLOCKING_CONDITIONING`). The control carriers send an image request to a dedicated
@@ -164,7 +131,7 @@ export function nagFromRecipe(recorded) {
 // `block` is the wire object to send (active NAG only), `preset` what a preset records (active or a
 // valid inactive config), `error` the blocking reason. `blockedBy` names the strict-control carrier
 // (`nagBlockingConditioning`) when that is why the route is unsupported; `blockedVariant` the
-// selected checkpoint variant (`nagVariantBlock`) when it declares no NAG.
+// selected checkpoint variant (`nagVariants.js` `nagVariantBlock`) when it declares no NAG.
 export function resolveNag({ options, capability, supported, blockedBy = null, blockedVariant = null, cfgOff, pagActive }) {
   const inactive = { block: null, preset: null, error: null };
   if (!options?.enabled) return inactive;

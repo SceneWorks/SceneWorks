@@ -1135,21 +1135,45 @@ pub(crate) fn request_nag_workspace_bytes(
     let Some(capability) = declared_request_nag_capability(request) else {
         return u64::MAX;
     };
-    let references = if request.mode == "edit_image" {
-        request
-            .reference_asset_ids
-            .len()
-            .max(usize::from(
-                request.source_asset_id.is_some() || request.reference_asset_id.is_some(),
-            ))
-            .max(1) as u64
-    } else {
-        0
-    };
+    let references = request_reference_image_count(request);
     match declared_nag_workspace_bytes(capability, config, width, height, batch, references) {
         Ok(bytes) => bytes.unwrap_or(0),
         Err(_) => u64::MAX,
     }
+}
+
+/// The reference images `request` carries, which a conditioned image lane forwards to the engine
+/// beside the target (SW-7523 review): the ordered `referenceAssetIds` as authored (a lane sends
+/// every entry it is given), plus the singular `referenceAssetId` and the `sourceAssetId` when they
+/// name an image not already in that list.
+///
+/// The count reads the request, never its mode: a no-pose `character_image` carrying identity
+/// references packs the same reference rows as the equivalent `edit_image`, and pricing it as zero
+/// under-reserved every NAG request outside Image Edit. Each lane forwards a subset of this set (the
+/// Qwen-Edit lane forwards exactly one of the three carriers), so it bounds the forwarded rows from
+/// above. The mask is not a reference image and is not counted.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_reference_image_count(
+    request: &sceneworks_core::image_request::ImageRequest,
+) -> u64 {
+    fn nonblank(id: &str) -> Option<&str> {
+        Some(id.trim()).filter(|id| !id.is_empty())
+    }
+    let mut ids: Vec<&str> = request
+        .reference_asset_ids
+        .iter()
+        .filter_map(|id| nonblank(id))
+        .collect();
+    let singular = [
+        request.reference_asset_id.as_deref(),
+        request.source_asset_id.as_deref(),
+    ];
+    for id in singular.into_iter().flatten().filter_map(nonblank) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids.len() as u64
 }
 
 /// The selected model's DECLARED NAG capability (SW-7523): the registry entry's `nag`, projected
@@ -3463,6 +3487,7 @@ mod corpus_replay_tests {
             high
         );
         request.mode = "edit_image".into();
+        request.source_asset_id = Some("source".into());
         let edit = request_nag_workspace_bytes(&request, 256, 256, 1);
         assert!(edit > base);
         request.reference_asset_ids = vec!["one".into(), "two".into()];
@@ -3474,6 +3499,71 @@ mod corpus_replay_tests {
         let obj = bypass.as_object().unwrap();
         let bypass = sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap();
         assert_eq!(request_nag_workspace_bytes(&bypass, 512, 512, 4), 0);
+    }
+
+    /// SW-7523 review: the NAG reservation prices the reference images a request CARRIES, whatever
+    /// its mode. A no-pose `character_image` with identity references packs the same reference rows
+    /// (and the same reference-bearing negative prefix) as the equivalent `edit_image`, so the two
+    /// reserve the same bytes; it used to price zero references outside `edit_image`.
+    #[test]
+    fn nag_reservation_counts_carried_references_in_every_mode() {
+        let request = |body: serde_json::Value| {
+            let mut payload = serde_json::json!({"model":"fixture","prompt":"p",
+                "advanced":{"nag":{"negativePrompt":"negative"}},
+                "modelManifestEntry":{"id":"fixture","nag":{"defaultGuidance":1,"cfgOffGuidance":1,"workspace":{
+                    "hiddenSize":16,"intermediateSize":32,"textEmbeddingWidth":8,"maxTextTokens":100,
+                    "maxEditTextTokens":200,"activationElementBytes":4,"imagePatchEdge":16}}}});
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            let obj = payload.as_object().unwrap();
+            sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap()
+        };
+        let reserve = |body| request_nag_workspace_bytes(&request(body), 512, 512, 1);
+        let text = reserve(serde_json::json!({"mode":"text_to_image"}));
+        assert!(text > 0 && text < u64::MAX);
+
+        // One reference: an edit's source, a character's singular identity, a one-entry list.
+        let edit = reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"face"}));
+        assert!(edit > text, "a carried reference adds its rows");
+        for body in [
+            serde_json::json!({"mode":"character_image","referenceAssetId":"face"}),
+            serde_json::json!({"mode":"character_image","referenceAssetIds":["face"]}),
+            serde_json::json!({"mode":"edit_image","referenceAssetIds":["face"]}),
+        ] {
+            assert_eq!(reserve(body.clone()), edit, "{body}");
+        }
+
+        // Several identity references reserve exactly what the same edit reference set does.
+        let edit_many =
+            reserve(serde_json::json!({"mode":"edit_image","referenceAssetIds":["a","b","c"]}));
+        assert!(edit_many > edit);
+        assert_eq!(
+            reserve(
+                serde_json::json!({"mode":"character_image","referenceAssetIds":["a","b","c"]})
+            ),
+            edit_many
+        );
+        // The Image Editor names its working image twice (leading the list and as the source):
+        // one image, one set of rows. A distinct source adds its own.
+        assert_eq!(
+            reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"a",
+                "referenceAssetIds":["a","b","c"]})),
+            edit_many
+        );
+        assert!(
+            reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"d",
+                "referenceAssetIds":["a","b","c"]}))
+                > edit_many
+        );
+        // The count is the request's, never its mode's: a reference-free request prices none.
+        assert_eq!(reserve(serde_json::json!({"mode":"character_image"})), text);
+        assert_eq!(
+            request_reference_image_count(&request(serde_json::json!({"mode":"character_image",
+                "referenceAssetIds":["a","b"],"referenceAssetId":"c","maskAssetId":"m"}))),
+            3
+        );
     }
 
     /// SW-7523: the pre-load image reservation (`request_hires_pag_workspace_bytes`, the figure the

@@ -707,12 +707,10 @@ pub(super) fn qwen_edit_available(request: &ImageRequest, settings: &Settings) -
         && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
 }
 
-/// Advanced guidance overrides the prompt-strength default; legacy aliases remain supported.
+/// Advanced guidance overrides the prompt-strength default; legacy aliases remain supported, in the
+/// precedence enqueue validation reads for this route (`nag::CFG_SCALE_ALIAS_ROUTE`, SW-7523).
 pub(super) fn resolve_qwen_edit_guidance(request: &ImageRequest, model: &ResolvedModel) -> f32 {
-    request
-        .authored_advanced_f64("guidanceScale")
-        .or_else(|| request.authored_advanced_f64("trueCfgScale"))
-        .or_else(|| request.authored_advanced_f64("imageGuidanceScale"))
+    sceneworks_core::options::nag::cfg_scale_by_precedence(|key| request.authored_advanced_f64(key))
         .map(|value| value as f32)
         .unwrap_or(model.default_guidance())
 }
