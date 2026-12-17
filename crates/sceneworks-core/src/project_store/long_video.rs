@@ -283,48 +283,57 @@ pub(crate) fn validate_long_video_progress(
     else {
         return Err("Continuous video has no authored window settings.".to_owned());
     };
-    match report_status {
-        Some("paused") => {
-            let expects_pause =
-                options.pause_after_window.is_some() || options.pause_after_blend_step.is_some();
-            let expected_preview = if options.preview_on_pause {
-                options.pause_after_window.map(u64::from)
-            } else {
-                None
-            };
-            if status != &JobStatus::Interrupted
-                || job.cancel_requested
-                || !expects_pause
-                || number("previewWindow") != expected_preview
-                || number("windowCount") != Some(u64::from(options.window_count()))
-            {
-                return Err(
-                    "Continuous video review does not match the authorized pause.".to_owned(),
-                );
-            }
-        }
-        _ => {}
-    }
-    if completed
-        && (report_status != Some("complete")
-            || options.pause_after_window.is_some()
-            || options.pause_after_blend_step.is_some()
+    if report_status == Some("paused") {
+        let expects_pause =
+            options.pause_after_window.is_some() || options.pause_after_blend_step.is_some();
+        let expected_preview = if options.preview_on_pause {
+            options.pause_after_window.map(u64::from)
+        } else {
+            None
+        };
+        if status != &JobStatus::Interrupted
+            || job.cancel_requested
+            || !expects_pause
+            || number("previewWindow") != expected_preview
             || number("windowCount") != Some(u64::from(options.window_count()))
-            || number("frameCount") != Some(u64::from(options.total_frames))
-            || number("audioSampleCount") != Some(options.output_audio_sample_frames())
-            || !writes.and_then(Value::as_array).is_some_and(|writes| {
-                writes.len() == 1
-                    && writes[0].get("type").and_then(Value::as_str) == Some("video")
-                    && writes[0]
-                        .get(crate::attempt_staging::STAGED_MEDIA_PATH_KEY)
-                        .and_then(Value::as_str)
-                        .is_some()
-            }))
+        {
+            return Err("Continuous video review does not match the authorized pause.".to_owned());
+        }
+        return Ok(());
+    }
+
+    let invalid_movie =
+        || "Continuous video needs one staged movie with the exact authorized duration.".to_owned();
+    let Some([movie]) = writes.and_then(Value::as_array).map(Vec::as_slice) else {
+        return Err(invalid_movie());
+    };
+    let set_id = result
+        .and_then(|result| result.get("generationSetId"))
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid_movie)?;
+    super::media::generated_movie_path(movie, set_id).map_err(|_| invalid_movie())?;
+    let frames = Some(u64::from(options.total_frames));
+    if report_status != Some("complete")
+        || options.pause_after_window.is_some()
+        || options.pause_after_blend_step.is_some()
+        || number("windowCount") != Some(u64::from(options.window_count()))
+        || number("frameCount") != frames
+        || number("audioSampleCount") != Some(options.output_audio_sample_frames())
+        || movie.get("encodedFrameCount").and_then(Value::as_u64) != frames
+        || movie.get("type").and_then(Value::as_str) != Some("video")
+        || !movie
+            .get("assetId")
+            .and_then(Value::as_str)
+            .is_some_and(is_safe_id)
+        || !movie
+            .get("byteSize")
+            .and_then(Value::as_u64)
+            .is_some_and(|size| size > 0)
+        || !movie
+            .get(crate::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .is_some_and(Value::is_string)
     {
-        return Err(
-            "Continuous video needs one staged movie with the exact authorized duration."
-                .to_owned(),
-        );
+        return Err(invalid_movie());
     }
     Ok(())
 }
