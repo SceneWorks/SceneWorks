@@ -4045,6 +4045,32 @@ fn reference_audio_job_snapshot(id: &str) -> JobSnapshot {
     .expect("the reference-audio job snapshot deserializes")
 }
 
+#[tokio::test]
+async fn continuous_video_refuses_missing_or_foreign_job_projects_before_media_access() {
+    let settings = crate::test_env::offline_settings();
+    let api = ApiClient::new(&settings);
+    for project_id in [None, Some("authorized-project".to_owned())] {
+        let mut job = reference_audio_job_snapshot("job-foreign-window-video");
+        job.project_id = project_id;
+        job.payload = json!({
+            "projectId": "other-project",
+            "model": "minimax_h3",
+            "mode": "text_to_video",
+            "prompt": "A window opens.",
+            "longVideoRunId": "0123456789abcdef0123456789abcdef",
+            "advanced": { "videoWindows": { "totalFrames": 482 } }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let result = run_video_generate_job(&api, &settings, &job, &Default::default()).await;
+        assert!(
+            matches!(result, Err(WorkerError::InvalidPayload(ref detail)) if detail.contains("authorized job project")),
+            "{result:?}"
+        );
+    }
+}
+
 /// A [`VideoRequest`] carrying only a project id — the shape every video job that predates
 /// sc-17160 has.
 fn noop_request(project_id: &str) -> VideoRequest {

@@ -9,8 +9,9 @@ use gen_core::video_windows::VideoWindowChunk;
 use gen_core::{CancelFlag, Image};
 
 use super::linked_h3_export::{mux_h3_picture_args, verify_h3_packet_timeline, H3MovieTiming};
-use super::{run_ffmpeg, FfmpegContext};
+use super::{run_ffmpeg, run_ffmpeg_with_stderr, FfmpegContext};
 use crate::{WorkerError, WorkerResult};
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 const FPS: u32 = H3_CONTINUITY_FPS;
 const RATE: u32 = gen_core_h3::h3_audio_config::AUDIO_SAMPLE_RATE;
@@ -49,6 +50,7 @@ impl WindowMovie {
         &mut self,
         chunk: VideoWindowChunk<'_>,
         cancel: &CancelFlag,
+        mut on_progress: impl FnMut() -> WorkerResult<()>,
     ) -> WorkerResult<(Vec<String>, PathBuf)> {
         let end = chunk
             .frame_start
@@ -69,7 +71,7 @@ impl WindowMovie {
         let name = format!("window-{}.mp4", self.segments);
         let path = self.root.join(&name);
         let raw = self.root.join("window.rgb");
-        write_picture(&raw, chunk.frames, self.canvas, cancel)?;
+        write_picture(&raw, chunk.frames, self.canvas, cancel, &mut on_progress)?;
         for samples in chunk.audio.chunks(8192) {
             check_local_cancel(cancel)?;
             for sample in samples {
@@ -78,6 +80,7 @@ impl WindowMovie {
                 }
                 self.pcm.write_all(&sample.to_le_bytes())?;
             }
+            on_progress()?;
         }
         writeln!(self.concat, "file {name}")?;
         self.end_frame = end;
@@ -134,11 +137,43 @@ impl WindowMovie {
     }
 }
 
+/// Surface work from the picture encoder to the render watchdog only when FFmpeg
+/// advances its frame counter. Its independent heartbeat still owns process cancellation.
+pub(crate) async fn encode_window_segment(
+    args: Vec<String>,
+    context: Option<FfmpegContext<'_>>,
+    mut on_progress: impl FnMut() + Send + 'static,
+) -> WorkerResult<()> {
+    run_ffmpeg_with_stderr(args, context, |stderr| async move {
+        let mut lines = BufReader::new(stderr).lines();
+        let mut last_frame = 0;
+        let mut errors = Vec::new();
+        while let Some(line) = lines.next_line().await? {
+            if let Some(frame) = line
+                .strip_prefix("frame=")
+                .and_then(|value| value.trim().parse::<u64>().ok())
+            {
+                if frame > last_frame {
+                    last_frame = frame;
+                    on_progress();
+                }
+            } else if !line.contains('=') && errors.len() + line.len() < 8192 {
+                errors.extend(line.as_bytes());
+                errors.push(b'\n');
+            }
+        }
+        Ok(errors)
+    })
+    .await
+    .map(|_| ())
+}
+
 fn write_picture(
     path: &Path,
     frames: &[Image],
     (width, height): (u32, u32),
     cancel: &CancelFlag,
+    on_progress: &mut impl FnMut() -> WorkerResult<()>,
 ) -> WorkerResult<()> {
     let mut rgb = BufWriter::new(File::create(path)?);
     let expected = u64::from(width) * u64::from(height) * 3;
@@ -148,6 +183,7 @@ fn write_picture(
             return Err(invalid_chunk());
         }
         rgb.write_all(&frame.pixels)?;
+        on_progress()?;
     }
     rgb.flush()?;
     Ok(())
@@ -159,6 +195,9 @@ fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec
         "-v".into(),
         "error".into(),
         "-y".into(),
+        "-nostats".into(),
+        "-progress".into(),
+        "pipe:2".into(),
         "-f".into(),
         "rawvideo".into(),
         "-pixel_format".into(),
@@ -289,9 +328,17 @@ mod tests {
                         channels: CHANNELS,
                     },
                     &CancelFlag::new(),
+                    || Ok(()),
                 )
                 .unwrap();
-            run_ffmpeg(args, None).await.unwrap();
+            let notices = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let progressed = notices.clone();
+            encode_window_segment(args, None, move || {
+                progressed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            })
+            .await
+            .unwrap();
+            assert!(notices.load(std::sync::atomic::Ordering::Relaxed) > 0);
             std::fs::remove_file(raw).unwrap();
             start += n as u64;
         }
@@ -348,11 +395,13 @@ mod tests {
             sample_rate: RATE,
             channels: CHANNELS,
         };
-        assert!(movie.append_picture_and_sound(chunk(0), &cancel).is_err());
+        assert!(movie
+            .append_picture_and_sound(chunk(0), &cancel, || Ok(()))
+            .is_err());
         assert_eq!(movie.timing().unwrap(), (0, 0));
         cancel.cancel();
         assert!(matches!(
-            movie.append_picture_and_sound(chunk(sample_at(1).unwrap()), &cancel),
+            movie.append_picture_and_sound(chunk(sample_at(1).unwrap()), &cancel, || Ok(())),
             Err(WorkerError::Canceled(_))
         ));
         assert_eq!(movie.timing().unwrap(), (0, 0));

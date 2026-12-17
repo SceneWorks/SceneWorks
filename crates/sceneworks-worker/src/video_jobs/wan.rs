@@ -4102,12 +4102,7 @@ pub(super) async fn generate_video_with_windows_using(
                             window_plan,
                             &host_probe_runtime,
                             &mut on_progress,
-                            &mut || {
-                                tx.blocking_send(
-                                    crate::generation_lane::consumer::StreamEvent::Activity,
-                                )
-                                .is_ok()
-                            },
+                            (&tx, stall_policy.basis != "operator_override"),
                         )?;
                         output.memory_decision =
                             context
