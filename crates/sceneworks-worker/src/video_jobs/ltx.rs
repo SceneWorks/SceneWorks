@@ -2242,6 +2242,27 @@ pub(super) fn ltx_audio_mode(request: &VideoRequest) -> Option<String> {
         .then(|| "no_audio".to_owned())
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx23_quant(model_dir: &Path) -> WorkerResult<Option<gen_core::Quant>> {
+    let config = model_dir.join("quantize_config.json");
+    let bytes = match std::fs::read(config) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    match serde_json::from_slice::<Value>(&bytes)
+        .map_err(WorkerError::Json)?
+        .pointer("/quantization/bits")
+        .and_then(Value::as_u64)
+    {
+        Some(4) => Ok(Some(gen_core::Quant::Q4)),
+        Some(8) => Ok(Some(gen_core::Quant::Q8)),
+        _ => Err(WorkerError::InvalidPayload(
+            "The selected LTX-2.3 tier does not declare a supported quantization width.".into(),
+        )),
+    }
+}
+
 #[cfg(native_lane)]
 pub(super) fn record_ltx23_tier(input: &VideoGenInput, raw: &mut Value) -> WorkerResult<()> {
     #[cfg(target_os = "macos")]
@@ -2261,21 +2282,11 @@ pub(super) fn record_ltx23_tier(input: &VideoGenInput, raw: &mut Value) -> Worke
         }
     };
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let bits = {
-        let config = input.model_dir.join("quantize_config.json");
-        match std::fs::read(config) {
-            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-                .map_err(WorkerError::Json)?
-                .pointer("/quantization/bits")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| {
-                    WorkerError::InvalidPayload(
-                        "The LTX-2.3 tier omits its quantization width.".into(),
-                    )
-                })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 16,
-            Err(error) => return Err(error.into()),
-        }
+    let bits = match candle_ltx23_quant(&input.model_dir)? {
+        Some(gen_core::Quant::Q4) => 4,
+        Some(gen_core::Quant::Q8) => 8,
+        None => 16,
+        _ => unreachable!("candle_ltx23_quant checks supported tiers"),
     };
     raw["ltx23Tier"] = json!(match bits {
         4 => "q4",

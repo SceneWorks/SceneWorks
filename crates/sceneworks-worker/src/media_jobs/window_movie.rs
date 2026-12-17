@@ -440,6 +440,59 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn ltx23_streamed_movie_keeps_long_picture_and_optional_native_sound() {
+        if !tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .is_ok_and(|result| result.status.success())
+        {
+            return;
+        }
+        for audible in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let clock = WindowMovieClock::Ltx {
+                fps: 24,
+                audio: audible,
+            };
+            let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 0, clock).unwrap();
+            let mut start = 0;
+            for (window, count) in [336, 336, 355].into_iter().enumerate() {
+                let end = start + count;
+                let start_sample = clock.sample_at(start).unwrap();
+                let len = clock.sample_at(end).unwrap() - start_sample;
+                let frames = picture(count as usize, [220 - window as u8 * 50, 15, 130]);
+                let audio = vec![0.1; len as usize * 2];
+                let (args, raw) = movie
+                    .append_picture_and_sound(
+                        VideoWindowChunk {
+                            window,
+                            frame_start: start,
+                            frames: &frames,
+                            sample_start: start_sample,
+                            audio: &audio,
+                            sample_rate: clock.sample_rate().unwrap_or(0),
+                            channels: if audible { 2 } else { 0 },
+                        },
+                        &CancelFlag::new(),
+                        || Ok(()),
+                    )
+                    .unwrap();
+                encode_window_segment(args, None, || {}).await.unwrap();
+                std::fs::remove_file(raw).unwrap();
+                start = end;
+            }
+            assert_eq!(
+                movie
+                    .finish(&root.path().join("ltx23.mp4"), None, None)
+                    .await
+                    .unwrap(),
+                (1027, if audible { 2_054_000 } else { 0 })
+            );
+        }
+    }
+
     #[test]
     fn continuous_movie_refuses_local_clock_reset_and_canceled_writes() {
         let root = tempfile::tempdir().unwrap();

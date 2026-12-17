@@ -169,3 +169,54 @@ impl WindowPlan {
 fn no_windows() -> WorkerError {
     WorkerError::Engine("Continuous video planned zero windows.".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gen_core::video_windows::VideoWindowBlend;
+
+    #[test]
+    fn ltx23_native_windows_plan_beyond_single_clip_with_two_stages_and_exact_sound() {
+        let job = VideoWindowRequest {
+            total_frames: 1027,
+            window_frames: 361,
+            overlap_frames: 25,
+            handoff_step: 2,
+            blend: VideoWindowBlend::Linear,
+            blend_strength: 1.0,
+            seed: u64::MAX,
+            windows: Vec::new(),
+            workspace: Default::default(),
+            checkpoint_byte_limit: None,
+            pause_after_window: None,
+            pause_after_blend_step: None,
+            require_resume_after_blend_step: None,
+            preview_on_pause: false,
+        };
+        let mut request = GenerationRequest {
+            prompt: "A cart moves through the village.".into(),
+            width: 384,
+            height: 256,
+            fps: Some(24),
+            frames: Some(361),
+            count: 1,
+            seed: Some(job.seed),
+            steps: Some(gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS),
+            ..Default::default()
+        };
+        let (plan, allowance) = WindowPlan::new(WindowFamily::Ltx, &request, &job).unwrap();
+        assert_eq!(plan.window_count, 3);
+        assert_eq!(plan.late_steps, 7);
+        assert_eq!(plan.largest_window, 361);
+        assert_eq!(plan.output_span(2, true), Some(672..1027));
+        assert_eq!(plan.output_span(2, false).unwrap().end, 1027);
+        assert_eq!(plan.clock.sample_at(plan.total_frames).unwrap(), 2_054_000);
+        assert!(allowance.device_bytes > 0);
+        assert!(allowance.checkpoint_bytes > allowance.device_bytes);
+
+        request.video_mode = Some("no_audio".into());
+        let (muted, _) = WindowPlan::new(WindowFamily::Ltx, &request, &job).unwrap();
+        assert_eq!(muted.clock.sample_rate(), None);
+        assert_eq!(muted.clock.sample_at(muted.total_frames).unwrap(), 0);
+    }
+}
