@@ -238,6 +238,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.videoConditioningStrength", L_SETTINGS],
   ["advanced.bridgeRightVideoConditioningStrength", L_SETTINGS],
   // SW-6060: the MiniMax-H3 continuation guide.
+  ["advanced.noAudio", L_SETTINGS],
   ["advanced.motionAnchorFrames", L_SETTINGS],
   ["advanced.trimOverlap", L_SETTINGS],
   ["refMods[].artifactSha256", L_REF_MODS],
