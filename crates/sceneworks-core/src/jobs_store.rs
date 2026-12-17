@@ -5622,7 +5622,7 @@ impl JobsStore {
 
     /// Read-only authorization for checking the staged carry before accepting the terminal CAS.
     /// Progress acceptance rechecks all credentials after the file read, including cancellation.
-    pub fn h3_carry_preflight_project(
+    pub fn carry_preflight_project(
         &self,
         job_id: &str,
         worker_id: &str,
@@ -5659,6 +5659,12 @@ impl JobsStore {
             return Ok(None);
         }
         crate::project_store::validate_h3_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
             &current,
             &JobStatus::Completed,
             Some(result),
@@ -6598,6 +6604,12 @@ impl JobsStore {
             }
         }
         crate::project_store::validate_h3_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
             &current,
             &update.status,
             update.result.as_ref(),

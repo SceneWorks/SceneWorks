@@ -1062,6 +1062,13 @@ pub(crate) async fn exact_replay_job(
             Some(&replay_source.payload),
         )
         .await?;
+        crate::ltx_sources::bind_ltx_continuity_sources(
+            &state,
+            replay_source.project_id.as_deref(),
+            &mut replay_payload,
+            Some(&replay_source.payload),
+        )
+        .await?;
     }
     crate::h3_sequences::revalidate_linked_export(&state, &replay_source, &JsonObject::new())
         .await?;
@@ -2234,6 +2241,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
         crate::long_video::bind_workspace(state, &job_type, project_id.as_deref(), &mut merged)
             .await?;
         crate::generation::bind_h3_continuity_source(
+            state,
+            project_id.as_deref(),
+            &mut merged,
+            Some(&persisted),
+        )
+        .await?;
+        crate::ltx_sources::bind_ltx_continuity_sources(
             state,
             project_id.as_deref(),
             &mut merged,
@@ -4086,7 +4100,7 @@ async fn preflight_reported_carry(
         let capability = capability.map(str::to_owned);
         let result = result.clone();
         move |store, _| {
-            store.h3_carry_preflight_project(
+            store.carry_preflight_project(
                 &job_id,
                 &worker,
                 &attempt,
@@ -4834,6 +4848,7 @@ pub(crate) async fn persist_reported_assets(
         model_provenance.as_ref(),
     );
     crate::h3_sources::stamp_h3_input_history(&job.payload, &mut asset_writes);
+    crate::ltx_sources::stamp_ltx_input_history(&job.payload, &mut asset_writes);
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
     // Read tags from the durable job, so completion/recovery never depends on an open UI.
     if let Some(tags) = job

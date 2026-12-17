@@ -77,7 +77,10 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         map.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
-        for key in crate::h3_sources::INPUT_KEYS {
+        for key in crate::h3_sources::INPUT_KEYS
+            .into_iter()
+            .chain(crate::ltx_sources::INPUT_KEYS)
+        {
             map.remove(key);
         }
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
@@ -113,6 +116,10 @@ pub(super) fn redact_private_binding_markers(value: &mut Value) {
             fields.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
             fields.remove("__portableAuxPaths");
             fields.remove(sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY);
+            fields.remove(sceneworks_core::project_store::LTX_CONTINUITY_INPUTS_KEY);
+            for key in crate::ltx_sources::INPUT_KEYS {
+                fields.remove(key);
+            }
             for child in fields.values_mut() {
                 redact_private_binding_markers(child);
             }

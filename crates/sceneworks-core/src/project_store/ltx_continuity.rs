@@ -167,3 +167,198 @@ fn unavailable() -> ProjectStoreError {
         "Linked LTX-2.3 take is unavailable in this project. Restore the source take, save a new linked take, or use ordinary Extend.".to_owned(),
     )
 }
+
+/// Compare the exact native trim report with the committed edit and its immutable motion source.
+fn ltx_join(
+    source: &crate::options::ltx_continuity::LtxContinuitySource,
+    target: &LtxContinuityAttachment,
+    overlap_frames: u32,
+    regenerate_frames: u32,
+    audio_hold_frames: u32,
+) -> Option<H3ContinuityJoin> {
+    use crate::h3_sequence::LTX_SEQUENCE_AUDIO_HZ;
+    use gen_core::ltx_continuity::pcm_boundary;
+
+    let advance = source.window_frames.checked_sub(overlap_frames)?;
+    let start = source.start_frame.checked_add(u64::from(advance))?;
+    let hold = overlap_frames.checked_sub(regenerate_frames)?;
+    let video_join_frame = start.checked_add(u64::from(hold))?;
+    let audio_join_frame = start.checked_add(u64::from(audio_hold_frames))?;
+    let end = start.checked_add(target.window_frames as u64)?;
+    let sample = |frame| pcm_boundary(frame, target.fps, LTX_SEQUENCE_AUDIO_HZ).ok();
+    let audio_cut = sample(audio_join_frame)?;
+    let previous_samples = audio_cut.checked_sub(sample(source.start_frame)?)?;
+    let incoming_start = audio_cut.checked_sub(sample(start)?)?;
+    let incoming_end = sample(end)?.checked_sub(sample(start)?)?;
+    Some(H3ContinuityJoin {
+        start_frame: start,
+        video_join_frame,
+        audio_join_frame,
+        drop_previous_frames: regenerate_frames as usize,
+        drop_incoming_frames: hold as usize,
+        net_added_frames: target.window_frames.checked_sub(overlap_frames as usize)?,
+        previous_audio_samples: Some([
+            0,
+            if source.has_audio {
+                previous_samples
+            } else {
+                0
+            },
+        ]),
+        previous_silence_samples: (!source.has_audio && previous_samples > 0)
+            .then_some(previous_samples),
+        incoming_audio_samples: target.has_audio.then_some([incoming_start, incoming_end]),
+    })
+}
+
+/// Accept only the attachment that the authorized LTX-2.3 request could have produced.
+pub(crate) fn validate_ltx_continuity_result(
+    job: &crate::contracts::JobSnapshot,
+    status: &crate::contracts::JobStatus,
+    result: Option<&crate::contracts::JsonObject>,
+) -> Result<(), String> {
+    use crate::contracts::JobStatus;
+    use crate::options::ltx_continuity::{
+        ltx_continuity_authored, ltx_continuity_options, LtxContinuitySource,
+        LtxSceneSourceOptions, LTX_CONTINUITY_END_KEY, LTX_CONTINUITY_SCENE_KEY,
+        LTX_CONTINUITY_SOURCE_KEY,
+    };
+    use crate::video_request::VideoRequest;
+
+    let writes = result
+        .and_then(|result| result.get("assetWrites"))
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if status != &JobStatus::Completed || !ltx_continuity_authored(&job.payload) {
+        if writes.iter().any(|fact| {
+            [LTX_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_SETTINGS_KEY]
+                .into_iter()
+                .any(|key| fact.get(key).is_some())
+        }) {
+            return Err(
+                "Linked LTX-2.3 state requires a completed render that requested capture."
+                    .to_owned(),
+            );
+        }
+        return Ok(());
+    }
+    if crate::request_validation::kind_for_job(&job.job_type) != Some("video") {
+        return Err("Linked LTX-2.3 state requires a video job.".to_owned());
+    }
+    let invalid =
+        || "The linked LTX-2.3 movie does not match its authorized inputs or timeline.".to_owned();
+    let [fact] = writes else {
+        return Err(invalid());
+    };
+    let asset_id = fact
+        .get("assetId")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let set_id = result
+        .and_then(|result| result.get("generationSetId"))
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    super::media::generated_movie_path(fact, set_id).map_err(|error| error.to_string())?;
+    let attachment = LtxContinuityAttachment::parse(
+        fact.get(LTX_CONTINUITY_ATTACHMENT_KEY)
+            .ok_or_else(&invalid)?,
+        asset_id,
+    )
+    .map_err(|error| error.to_string())?;
+    let request = VideoRequest::from_payload(&job.payload);
+    let frames = request.frame_count();
+    let options =
+        ltx_continuity_options(&job.payload, &request.model, &request.mode, Some(frames))?
+            .ok_or_else(&invalid)?;
+    let frozen = |key: &str| -> Result<Option<LtxContinuitySource>, String> {
+        job.payload
+            .get(key)
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                let source: LtxContinuitySource =
+                    serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+                if job.project_id.as_deref() != Some(source.project_id.as_str())
+                    || (source.width, source.height, source.fps)
+                        != (request.width, request.height, options.fps)
+                {
+                    return Err(invalid());
+                }
+                Ok(source)
+            })
+            .transpose()
+    };
+    let parent = frozen(LTX_CONTINUITY_SOURCE_KEY)?;
+    let scene = frozen(LTX_CONTINUITY_SCENE_KEY)?;
+    let end = frozen(LTX_CONTINUITY_END_KEY)?;
+    let identify =
+        |source: Option<&LtxContinuitySource>| source.map(|source| source.asset_id.clone());
+    let compare_id = |source: Option<&LtxContinuitySource>, expected: Option<&str>| {
+        source.map(|source| source.asset_id.as_str()) == expected
+    };
+    if !compare_id(
+        parent.as_ref(),
+        options.overlap.and(request.source_clip_asset_id.as_deref()),
+    ) || !compare_id(scene.as_ref(), options.scene.asset_id.as_deref())
+        || !compare_id(
+            end.as_ref(),
+            options
+                .end_anchor
+                .as_ref()
+                .map(|anchor| anchor.asset_id.as_str()),
+        )
+    {
+        return Err(invalid());
+    }
+    let join = match (options.overlap, parent.as_ref()) {
+        (None, None) => None,
+        (Some(overlap), Some(source)) => Some(
+            ltx_join(
+                source,
+                &attachment,
+                overlap.overlap_frames,
+                overlap.regenerate_frames,
+                overlap.audio_hold_frames,
+            )
+            .ok_or_else(&invalid)?,
+        ),
+        _ => return Err(invalid()),
+    };
+    let scene_owner = match options.scene.source {
+        LtxSceneSourceOptions::Inherit => parent.as_ref(),
+        LtxSceneSourceOptions::Replace => scene.as_ref(),
+        LtxSceneSourceOptions::Reset => None,
+    };
+    let scene_origin = if let Some(source) = scene_owner {
+        source
+            .scene_origin_asset_id
+            .as_deref()
+            .ok_or_else(&invalid)?
+    } else {
+        asset_id
+    };
+    let settings = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+    let numeric = |key| fact.get(key).and_then(Value::as_u64);
+    if fact.get("type").and_then(Value::as_str) != Some("video")
+        || fact.get("model").and_then(Value::as_str) != Some(request.model.as_str())
+        || numeric("width") != Some(u64::from(request.width))
+        || numeric("height") != Some(u64::from(request.height))
+        || numeric("encodedFrameCount") != Some(u64::from(frames))
+        || fact.get("encodedFps").and_then(Value::as_f64) != Some(f64::from(options.fps))
+        || fact.get("hasAudio").and_then(Value::as_bool) != Some(options.audio_enabled)
+        || fact.get(LTX_CONTINUITY_SETTINGS_KEY) != Some(&settings)
+        || attachment.window_frames != frames as usize
+        || attachment.fps != options.fps
+        || attachment.has_audio != options.audio_enabled
+        || attachment.tail_frames != options.capture_tail_frames as usize
+        || attachment.head_frames != options.capture_head_frames.map(|frames| frames as usize)
+        || attachment.join != join
+        || attachment.scene_origin_asset_id != scene_origin
+        || attachment.parent_asset_id != identify(parent.as_ref())
+        || attachment.scene_source_asset_id != identify(scene.as_ref())
+        || attachment.end_anchor_asset_id != identify(end.as_ref())
+        || attachment.replaces_asset_id != options.replaces_asset_id
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
