@@ -2712,6 +2712,11 @@ mod huggingface_receipt_tests {
         let sibling = install.join("ordinary-style.safetensors");
         std::fs::create_dir_all(&install).unwrap();
         std::fs::create_dir_all(&catalog_dir).unwrap();
+        let (_, model_manifest) = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
+            .iter()
+            .find(|(name, _)| *name == "builtin.models.jsonc")
+            .unwrap();
+        std::fs::write(catalog_dir.join("builtin.models.jsonc"), model_manifest).unwrap();
         write_test_safetensors_with_keys(&guide, &["blocks.0.attn.to_q.lora_A.weight".to_owned()]);
         write_test_safetensors_with_keys(
             &sibling,
