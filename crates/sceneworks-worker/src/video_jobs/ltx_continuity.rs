@@ -565,7 +565,8 @@ mod tests {
             std::fs::create_dir_all(movie.parent().unwrap()).unwrap();
             std::fs::write(movie, b"portable media fixture").unwrap();
             let fact = json!({
-                "assetId": id, "type": "video", "model": "ltx_2_3", "mode": "text_to_video",
+                "assetId": id, "displayName": id, "type": "video", "mimeType": "video/mp4",
+                "model": "ltx_2_3", "mode": "text_to_video",
                 "width": 64, "height": 64, "encodedFrameCount": 65, "encodedFps": 24,
                 "hasAudio": true, "mediaPath": media_path, "createdAt": "2026-12-17T00:00:00Z",
                 LTX_CONTINUITY_KEY: {
