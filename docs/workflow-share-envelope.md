@@ -841,6 +841,7 @@ If the lint says a *builder* is unaccounted for, decide whether its lane embeds.
 | `apps/web/src/screens/DocumentStudio.jsx` | `buildInterleaveAdvanced` | The interleaved-document lane. |
 | `apps/web/src/imageJobs.js` | `buildUpscaleJobBody` | The standalone upscale job. Registered as emitting **no** `advanced` map, so the day it grows a knob the lint demands a classification. |
 | `apps/web/src/screens/videoStudio/useVideoSubmission.js` | `buildRequest` | The Video Studio's ~20-knob builder. |
+| `apps/web/src/screens/videoStudio/LongVideoReviewPanel.jsx` | `queueAttempt` | Retries a saved continuous video job with its persisted advanced settings and updates the project-local `videoWindows` settings. |
 | `apps/web/src/components/editor/useEditorGeneration.js` | `buildBasePayload` | The timeline editor's shared video payload. |
 | `apps/web/src/screens/EditorScreen.jsx` | `extendSelectedClip` | Timeline extend. |
 | `apps/web/src/screens/EditorScreen.jsx` | `replaceSelectedItem` | Timeline replace. |
