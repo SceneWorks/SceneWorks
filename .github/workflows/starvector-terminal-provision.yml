@@ -109,10 +109,22 @@ jobs:
           artifact_id="$(node scripts/starvector-terminal-provision.mjs preflight-transport release/starvector-terminal-campaign-v1.json "$STARVECTOR_INFERENCE_REVISION" "$STARVECTOR_PREFLIGHT_RUN_ID" "$STARVECTOR_PREFLIGHT_ARTIFACT_NAME")"
           metadata_root="$RUNNER_TEMP/starvector-preflight-metadata"
           mkdir -p "$metadata_root"
-          gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json"
-          gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID" > "$metadata_root/run.json"
-          node scripts/starvector-terminal-provision.mjs preflight-metadata release/starvector-terminal-campaign-v1.json "$metadata_root/artifact.json" "$metadata_root/run.json"
+          # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
+          # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
+          reuse=false
+          live="$(gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifact_id and .expired == false)] | length")"
+          if [ "$live" = 1 ]; then
+            gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json"
+            gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID" > "$metadata_root/run.json"
+            node scripts/starvector-terminal-provision.mjs preflight-metadata release/starvector-terminal-campaign-v1.json "$metadata_root/artifact.json" "$metadata_root/run.json"
+          else
+            echo "::notice::sealed preflight artifact $artifact_id is unavailable; re-verifying the bundle already published for this pin"
+            node scripts/starvector-terminal-provision.mjs published-preflight "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+            reuse=true
+          fi
           {
+            printf 'reuse-published=%s\n' "$reuse"
             printf 'artifact-id=%s\n' "$artifact_id"
             printf 'run-id=%s\n' "$STARVECTOR_PREFLIGHT_RUN_ID"
             printf 'revision=%s\n' "$STARVECTOR_INFERENCE_REVISION"
@@ -126,6 +138,7 @@ jobs:
           token: ${{ secrets.INFERENCE_READ_TOKEN }}
           path: inference-source
       - name: Download the complete inference preflight artifact
+        if: ${{ steps.preflight-transport.outputs.reuse-published != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           repository: SceneWorks/inference
@@ -135,9 +148,13 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/starvector-preflight
       - name: Publish exact inference and preflight inputs
+        env:
+          STARVECTOR_REUSE_PUBLISHED_PREFLIGHT: ${{ steps.preflight-transport.outputs.reuse-published }}
         run: |
           node scripts/starvector-terminal-provision.mjs checkout "$GITHUB_WORKSPACE/inference-source" "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_INFERENCE_REVISION"
-          node scripts/starvector-terminal-provision.mjs preflight "$RUNNER_TEMP/starvector-preflight" "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+          if [ "$STARVECTOR_REUSE_PUBLISHED_PREFLIGHT" != true ]; then
+            node scripts/starvector-terminal-provision.mjs preflight "$RUNNER_TEMP/starvector-preflight" "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+          fi
       - name: Assemble durable model and product-service closure
         run: |
           node scripts/starvector-terminal-provision.mjs weights "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_APP_DATA_SOURCE" "$STARVECTOR_HF_HOME_SOURCE" "$STARVECTOR_PROMPT_PROVIDER" "$STARVECTOR_PROMPT_MODEL" "$STARVECTOR_PROMPT_REVISION"
@@ -231,17 +248,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'sealed inference preflight transport validation failed' }
           $metadataRoot = Join-Path $env:RUNNER_TEMP 'starvector-preflight-metadata'
           New-Item -ItemType Directory -Path $metadataRoot -Force | Out-Null
-          $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
-          if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight artifact metadata' }
-          $runJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID"
-          if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight run metadata' }
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          $artifactPath = Join-Path $metadataRoot 'artifact.json'
-          $runPath = Join-Path $metadataRoot 'run.json'
-          [IO.File]::WriteAllText($artifactPath, ($artifactJson -join [Environment]::NewLine), $utf8NoBom)
-          [IO.File]::WriteAllText($runPath, ($runJson -join [Environment]::NewLine), $utf8NoBom)
-          node scripts\starvector-terminal-provision.mjs preflight-metadata release\starvector-terminal-campaign-v1.json "$artifactPath" "$runPath"
-          if ($LASTEXITCODE -ne 0) { throw 'live inference preflight metadata validation failed' }
+          # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
+          # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
+          $reuse = 'false'
+          $live = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifactId and .expired == false)] | length"
+          if ($LASTEXITCODE -ne 0) { throw 'failed to list the sealed inference preflight run artifacts' }
+          if ("$live".Trim() -eq '1') {
+            $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
+            if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight artifact metadata' }
+            $runJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID"
+            if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight run metadata' }
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            $artifactPath = Join-Path $metadataRoot 'artifact.json'
+            $runPath = Join-Path $metadataRoot 'run.json'
+            [IO.File]::WriteAllText($artifactPath, ($artifactJson -join [Environment]::NewLine), $utf8NoBom)
+            [IO.File]::WriteAllText($runPath, ($runJson -join [Environment]::NewLine), $utf8NoBom)
+            node scripts\starvector-terminal-provision.mjs preflight-metadata release\starvector-terminal-campaign-v1.json "$artifactPath" "$runPath"
+            if ($LASTEXITCODE -ne 0) { throw 'live inference preflight metadata validation failed' }
+          } else {
+            Write-Output "::notice::sealed preflight artifact $artifactId is unavailable; re-verifying the bundle already published for this pin"
+            node scripts\starvector-terminal-provision.mjs published-preflight "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+            if ($LASTEXITCODE -ne 0) { throw 'published inference preflight re-verification failed' }
+            $reuse = 'true'
+          }
+          "reuse-published=$reuse" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "artifact-id=$artifactId" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "run-id=$env:STARVECTOR_PREFLIGHT_RUN_ID" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "revision=$env:STARVECTOR_INFERENCE_REVISION" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -254,6 +285,7 @@ jobs:
           token: ${{ secrets.INFERENCE_READ_TOKEN }}
           path: inference-source
       - name: Download the complete inference preflight artifact
+        if: ${{ steps.preflight-transport.outputs.reuse-published != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           repository: SceneWorks/inference
@@ -264,10 +296,17 @@ jobs:
           path: ${{ runner.temp }}\starvector-preflight
       - name: Publish exact inference, preflight, and model closure
         shell: powershell
+        env:
+          STARVECTOR_REUSE_PUBLISHED_PREFLIGHT: ${{ steps.preflight-transport.outputs.reuse-published }}
         run: |
           node scripts/starvector-terminal-provision.mjs checkout "$env:GITHUB_WORKSPACE\inference-source" "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_INFERENCE_REVISION"
-          node scripts/starvector-terminal-provision.mjs preflight "$env:RUNNER_TEMP\starvector-preflight" "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+          if ($LASTEXITCODE -ne 0) { throw 'inference checkout publish failed' }
+          if ($env:STARVECTOR_REUSE_PUBLISHED_PREFLIGHT -ne 'true') {
+            node scripts/starvector-terminal-provision.mjs preflight "$env:RUNNER_TEMP\starvector-preflight" "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+            if ($LASTEXITCODE -ne 0) { throw 'inference preflight publish failed' }
+          }
           node scripts/starvector-terminal-provision.mjs weights "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_APP_DATA_SOURCE" "$env:STARVECTOR_HF_HOME_SOURCE" "$env:STARVECTOR_PROMPT_PROVIDER" "$env:STARVECTOR_PROMPT_MODEL" "$env:STARVECTOR_PROMPT_REVISION"
+          if ($LASTEXITCODE -ne 0) { throw 'model closure publish failed' }
       - name: Provision exact portable CPython 3.12.10 x64 and terminal metrics
         shell: powershell
         timeout-minutes: 70

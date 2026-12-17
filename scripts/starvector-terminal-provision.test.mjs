@@ -13,7 +13,7 @@ import { fileSha256 } from "./lib/file-sha256.mjs";
 import { terminalPinPaths } from "./lib/starvector-terminal-pin-paths.mjs";
 import { terminalTreeEntry, terminalTreeSha256 } from "./lib/terminal-tree-identity.mjs";
 import { removeStarVectorMacMetricsTree, selectStarVectorMacPython, validateStarVectorMacVenv } from "./select-starvector-macos-python.mjs";
-import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, withPinnedCheckoutLock, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex } from "./starvector-terminal-provision.mjs";
+import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, withPinnedCheckoutLock, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex, verifyPublishedPreflight } from "./starvector-terminal-provision.mjs";
 import { validateTerminalServiceClosure } from "./starvector-terminal-readiness.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -139,7 +139,8 @@ test("provision workflow is dispatch-only and never runs a model, service, campa
   assert.equal((workflow.match(/starvector-terminal-pin-paths\.mjs/g) ?? []).length, 2);
   assert.equal((workflow.match(/preflight-transport release[\\/]starvector-terminal-campaign-v1\.json/g) ?? []).length, 2);
   assert.equal((workflow.match(/preflight-metadata release[\\/]starvector-terminal-campaign-v1\.json/g) ?? []).length, 2);
-  assert.equal((workflow.match(/gh api "repos\//g) ?? []).length, 4);
+  // Per job: list the run's artifacts (live check), then artifact and run metadata.
+  assert.equal((workflow.match(/gh api "repos\//g) ?? []).length, 6);
   assert.equal((workflow.match(/artifact-ids: \$\{\{ steps\.preflight-transport\.outputs\.artifact-id \}\}/g) ?? []).length, 2);
   assert.doesNotMatch(workflow, /STARVECTOR_TERMINAL_ROOT[\\/]inference|STARVECTOR_TERMINAL_ROOT[\\/]inference-preflight|STARVECTOR_TERMINAL_ROOT[\\/]corpora/);
   assert.match(workflow, /node scripts\/lib\/starvector-terminal-host-roots\.mjs terminal >> "\$GITHUB_ENV"/);
@@ -832,6 +833,35 @@ test("preflight assembly requires and copies exactly two inventories plus four h
   await assert.rejects(() => assemblePreflight(source, path.join(root, "duplicate"), revision), /identities are incomplete/);
   const provenance = structuredClone(index); provenance.workflow_run_attempt = 0; await writeFile(path.join(source, "starvector-terminal-preflight.json"), JSON.stringify(provenance));
   await assert.rejects(() => assemblePreflight(source, path.join(root, "provenance"), revision), /identity\/cardinality/);
+});
+
+test("published preflight reuse re-verifies the sealed index and every file in place", async () => {
+  const planPath = "release/starvector-terminal-campaign-v1.json";
+  const expected = terminalPlan.inference_preflight;
+  const revision = (terminalPlan.inference_contract.validator_source ?? terminalPlan.inference_contract).revision;
+  const hostRoot = await mkdtemp(path.join(tmpdir(), "starvector-provision-published-"));
+  const preflightRoot = path.join(hostRoot, "pins", revision, "inference-preflight");
+  await assert.rejects(() => verifyPublishedPreflight(hostRoot, planPath), /no published preflight bundle/);
+  await mkdir(preflightRoot, { recursive: true });
+  const sealed = { workflow_run_id: expected.workflow_run_id, workflow_run_attempt: expected.workflow_run_attempt, head_sha: expected.head_sha, inventory_artifacts: expected.inventory_artifacts, hook_logs: expected.hook_logs };
+  for (const entry of [...expected.inventory_artifacts, ...expected.hook_logs]) {
+    const file = path.join(preflightRoot, ...entry.path.split(/[\\/]/));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "bytes that do not match the sealed digest");
+  }
+  await writeFile(path.join(preflightRoot, "starvector-terminal-preflight.json"), JSON.stringify(sealed));
+  await assert.rejects(() => verifyPublishedPreflight(hostRoot, planPath), /missing or drifted/);
+  await writeFile(path.join(preflightRoot, "starvector-terminal-preflight.json"), JSON.stringify({ ...sealed, workflow_run_id: "1" }));
+  await assert.rejects(() => verifyPublishedPreflight(hostRoot, planPath), /sealed terminal plan provenance/);
+});
+
+test("both provision jobs reuse the published preflight only when the sealed artifact is not live", async () => {
+  const workflow = await readFile(".github/workflows/starvector-terminal-provision.yml", "utf8");
+  assert.equal(workflow.match(/starvector-terminal-provision\.mjs published-preflight /g)?.length, 2);
+  assert.equal(workflow.match(/actions\/runs\/\$\{?(?:env:)?STARVECTOR_PREFLIGHT_RUN_ID\}?\/artifacts\?per_page=100" --jq "\[\.artifacts\[\] \| select\(\.id == \$(?:artifact_id|artifactId) and \.expired == false\)\] \| length"/g)?.length, 2);
+  const downloads = workflow.split("      - name: Download the complete inference preflight artifact\n").slice(1);
+  assert.equal(downloads.length, 2);
+  for (const step of downloads) assert.match(step, /^ {8}if: \$\{\{ steps\.preflight-transport\.outputs\.reuse-published != 'true' \}\}\n/);
 });
 
 test("weights assembly inventories fixed model roots and copies only source-produced service state", async () => {
