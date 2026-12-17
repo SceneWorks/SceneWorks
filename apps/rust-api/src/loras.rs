@@ -2704,6 +2704,7 @@ mod huggingface_receipt_tests {
     async fn ltx23_ic_lora_submission_freezes_only_catalog_selected_bytes() {
         use crate::tests::support::{test_settings, write_test_safetensors_with_keys};
 
+        let _env = isolate_hf_cache();
         let temp = tempfile::tempdir().unwrap();
         let settings = test_settings(&temp);
         let catalog_dir = settings.config_dir.join("manifests");
@@ -2712,11 +2713,17 @@ mod huggingface_receipt_tests {
         let sibling = install.join("ordinary-style.safetensors");
         std::fs::create_dir_all(&install).unwrap();
         std::fs::create_dir_all(&catalog_dir).unwrap();
-        let (_, model_manifest) = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-            .iter()
-            .find(|(name, _)| *name == "builtin.models.jsonc")
-            .unwrap();
-        std::fs::write(catalog_dir.join("builtin.models.jsonc"), model_manifest).unwrap();
+        std::fs::write(
+            catalog_dir.join("builtin.models.jsonc"),
+            serde_json::to_vec(&json!({
+                "schemaVersion":1, "models":[{
+                    "id":"ltx_2_3", "name":"LTX-2.3", "type":"video", "family":"ltx-video",
+                    "loraCompatibility":{"families":["ltx-video"],"generation":"2.3"}
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         write_test_safetensors_with_keys(&guide, &["blocks.0.attn.to_q.lora_A.weight".to_owned()]);
         write_test_safetensors_with_keys(
             &sibling,
@@ -2747,31 +2754,35 @@ mod huggingface_receipt_tests {
         .as_object()
         .unwrap()
         .clone();
-        validate_job_lora_compatibility(&state, None, &mut payload, false)
-            .await
-            .unwrap();
-        let forwarded = &payload["loras"][0];
-        assert_eq!(forwarded["installedPath"], json!(guide));
-        assert_eq!(forwarded["files"], json!(["guide.safetensors"]));
-        assert_eq!(forwarded["ltx23IcLoraAttested"], good_digest);
-        assert_eq!(forwarded["weight"], 0.5);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            validate_job_lora_compatibility(&state, None, &mut payload, false)
+                .await
+                .unwrap();
+            let forwarded = &payload["loras"][0];
+            assert_eq!(forwarded["installedPath"], json!(guide));
+            assert_eq!(forwarded["files"], json!(["guide.safetensors"]));
+            assert_eq!(forwarded["ltx23IcLoraAttested"], good_digest);
+            assert_eq!(forwarded["weight"], 0.5);
 
-        // The catalog directory still contains an installed sibling, and the retry carries the
-        // old SHA. Neither gives the other file the installed guide's identity.
-        std::fs::remove_file(&guide).unwrap();
-        let mut missing = payload.clone();
-        let error = validate_job_lora_compatibility(&state, None, &mut missing, false)
-            .await
-            .unwrap_err();
-        assert!(
-            error.detail.contains("exact installed safetensors"),
-            "{error:?}"
-        );
-        std::fs::copy(&sibling, &guide).unwrap();
-        let error = validate_job_lora_compatibility(&state, None, &mut payload, false)
-            .await
-            .unwrap_err();
-        assert!(error.detail.contains("changed"), "{error:?}");
+            // The catalog directory still contains an installed sibling, and the retry carries the
+            // old SHA. Neither gives the other file the installed guide's identity.
+            std::fs::remove_file(&guide).unwrap();
+            let mut missing = payload.clone();
+            let error = validate_job_lora_compatibility(&state, None, &mut missing, false)
+                .await
+                .unwrap_err();
+            assert!(
+                error.detail.contains("exact installed safetensors"),
+                "{error:?}"
+            );
+            std::fs::copy(&sibling, &guide).unwrap();
+            let error = validate_job_lora_compatibility(&state, None, &mut payload, false)
+                .await
+                .unwrap_err();
+            assert!(error.detail.contains("changed"), "{error:?}");
+        })
+        .await
+        .expect("local LTX-2.3 catalog validation finished");
     }
 
     #[test]
