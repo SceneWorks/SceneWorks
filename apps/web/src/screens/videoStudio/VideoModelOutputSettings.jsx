@@ -29,6 +29,8 @@ export function VideoModelOutputSettings({
   resolution,
   resolutionOptions,
   resolutionLocked = false,
+  continuousVideoSettings = null,
+  continuousVideoEnabled = false,
   setDuration,
   setAutoDuration,
   duration,
@@ -130,7 +132,13 @@ export function VideoModelOutputSettings({
       },
     },
     {
+      key: "continuous-video",
+      visible: Boolean(continuousVideoSettings),
+      render: () => continuousVideoSettings,
+    },
+    {
       id: "video.duration",
+      visible: !continuousVideoEnabled,
       skipPredicate: true,
       binding: {
         renderer: "select",

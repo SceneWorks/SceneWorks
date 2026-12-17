@@ -743,6 +743,40 @@ fn linked_h3_continuity_stays_in_the_project() {
     }
 }
 
+#[test]
+fn continuous_video_window_directions_stay_in_the_project() {
+    let share = build_video_workflow_share_from(
+        &facts(),
+        &payload(json!({
+            "model": "minimax_h3",
+            "mode": "text_to_video",
+            "prompt": "global direction that travels",
+            "longVideoRunId": "private_workspace",
+            "advanced": {
+                "steps": 4,
+                "videoWindows": {
+                    "totalFrames": 482,
+                    "pauseAfterWindow": 1,
+                    "windows": [{"window": 1, "prompt": "private_window_direction"}],
+                },
+            },
+        })),
+    );
+    assert_eq!(share.advanced["steps"], json!(4));
+    let metadata = ffmetadata_document(&share).expect("portable workflow metadata");
+    assert!(metadata.contains("global direction that travels"));
+    for private in [
+        "videoWindows",
+        "private_workspace",
+        "private_window_direction",
+    ] {
+        assert!(
+            !metadata.contains(private),
+            "{private} escaped into portable metadata"
+        );
+    }
+}
+
 /// The gated video builder runs the recording ceiling, and it is the SAME ceiling as the image
 /// lane's — a bound on what gets persisted, not on what the container could hold.
 #[test]

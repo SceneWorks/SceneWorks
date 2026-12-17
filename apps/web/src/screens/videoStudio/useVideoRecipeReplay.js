@@ -31,6 +31,7 @@ export function useVideoRecipeReplay({
   setSeed,
   setResolution,
   setDuration,
+  setVideoWindowsDraft,
   setFps,
   setQuality,
   setSelectedLoraIds,
@@ -104,6 +105,8 @@ export function useVideoRecipeReplay({
     setReplayReferenceResize(recipeReferenceResize(recipe));
     const settings = recipe.normalizedSettings ?? {};
     const rawSettings = recipe.rawAdapterSettings ?? {};
+    const videoWindows = settings.videoWindows ?? rawSettings.videoWindows;
+    setVideoWindowsDraft?.(videoWindows && typeof videoWindows === "object" && !Array.isArray(videoWindows) ? videoWindows : null);
     const { loraIds, loraWeights: recipeWeights } = recipeLoraSelection(recipe);
     // Fold a mode the tabs no longer expose back to text_to_video, so a replay never lands on a
     // missing tab (the image lane's normalizeImageMode does the same).
@@ -149,7 +152,7 @@ export function useVideoRecipeReplay({
       setResolution(resolutionFromRecipe);
     }
     const durationValue = finiteRecipeNumber(settings.duration);
-    if (durationValue) {
+    if (durationValue && !videoWindows) {
       setDuration(durationValue);
     }
     const fpsValue = finiteRecipeNumber(settings.fps);

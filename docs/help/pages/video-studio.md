@@ -10,6 +10,7 @@ appliesTo:
   - advanced:Video/dialog=guide#prompt-guide
   - advanced:Video/panel=refine#refine
   - advanced:Video/results=linked#linked-takes
+  - advanced:Video/results=continuous#continuous-video
   - advanced:Video/results=upscale#upscale-video
   - advanced:Video/tab=model#model--output
   - advanced:Video/tab=loras#character--loras
@@ -446,6 +447,26 @@ recipe with the same parent. Original takes and their descendants stay available
 The path preview shows the picture trims, retained audio and final duration. Set **Audio
 feather** to blend sound at joins, then choose **Export this path**. When the job finishes,
 use **Download sequence** to save the assembled movie.
+
+### Continuous video
+
+Enable **Continuous video** under **Model & output** on a catalog MiniMax-H3 generation
+model. Set the exact number of frames for the output. Studio shows its duration at 24 fps,
+the audio sample count and the number of native windows. Use **Window length** and **Window
+overlap** to plan how much each window renders and shares with the next one.
+
+The main prompt directs the entire video. Under **Window direction**, choose a window number
+to give it its own prompt or seed. **Handoff and blending** sets when windows start sharing
+predictions, how much their predictions blend and whether to preserve the opening scene
+at the handoff. An empty master seed uses the main seed or 1. Windows with empty seeds
+derive their seeds from that master seed.
+
+Use **Render through** to finish the video, review a selected window, or pause after a
+blended step. A window review shows the local result before blending. The **Continuous video**
+results tab shows progress and saved attempts. To change a window, select it, edit its prompt
+or seed, then choose **Review selected window** or **Resume final render**. Compatible checkpoints
+remain available after cancellation or restart. Input changes can require rebuilding dependent
+windows and blended steps. Finished movies stay in Assets when you render a new take.
 
 ### Upscale video
 

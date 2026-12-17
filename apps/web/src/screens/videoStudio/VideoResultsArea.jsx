@@ -5,6 +5,7 @@ import { videoStudioHelp } from "./videoStudio.help.js";
 const VIEWS = [
   ["batch", "Latest batch"],
   ["linked", "Linked takes"],
+  ["continuous", "Continuous video"],
   ["upscale", "Upscale video"],
 ];
 
@@ -14,13 +15,14 @@ const VIEWS = [
 // clip, independent of the compose form, so it lives with the results rather than the settings.
 // Only the open view is mounted, the same contract the Advanced disclosure had for the upscaler.
 export function VideoResultsArea({
-  batch, linked = null, upscale, summary = null, selectedView = null, onSelectView = null,
+  batch, linked = null, continuous = null, upscale, summary = null, selectedView = null, onSelectView = null,
 }) {
   const [localView, setLocalView] = useState("batch");
   const requestedView = selectedView ?? localView;
-  const view = requestedView === "linked" && !linked ? "batch" : requestedView;
+  const panels = { batch, linked, continuous, upscale };
+  const view = panels[requestedView] ? requestedView : "batch";
   const setView = onSelectView ?? setLocalView;
-  const views = linked ? VIEWS : VIEWS.filter(([id]) => id !== "linked");
+  const views = VIEWS.filter(([id]) => id !== "linked" && id !== "continuous" || Boolean(panels[id]));
   // Latest batch uses help for the current settings tab or generation mode.
   useHelpSubView(videoStudioHelp, { results: view === "batch" ? null : view });
   const baseId = useId();
@@ -51,7 +53,7 @@ export function VideoResultsArea({
         id={`${baseId}-${view}`}
         role="tabpanel"
       >
-        {view === "batch" ? batch : view === "linked" ? linked : upscale}
+        {panels[view]}
       </div>
     </section>
   );

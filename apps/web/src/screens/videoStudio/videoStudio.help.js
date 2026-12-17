@@ -9,7 +9,7 @@ export const videoStudioHelp = {
   facets: {
     dialog: ["guide"],
     panel: ["refine"],
-    results: ["linked", "upscale"],
+    results: ["linked", "continuous", "upscale"],
     tab: ["model", "loras", "refmods", "style", "sampling"],
     comparison: ["side_by_side", "ab"],
     mode: [
