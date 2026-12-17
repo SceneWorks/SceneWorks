@@ -319,6 +319,9 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
 
     let steps = sdxl_ipadapter_steps(request);
     let guidance = sdxl_ipadapter_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load; `admit_sdxl_bespoke_memory` charges its workspace once.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let ip_scale = super::sampling::resolved_f32_clamped(
         request,
         "ipAdapterScale",
@@ -502,6 +505,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
                         return Ok(None);
                     }
                     let req = IpAdapterSdxlRequest {
+                        nag: nag.clone(),
                         prompt,
                         negative: negative_prompt.clone(),
                         width,
@@ -552,6 +556,10 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Image build +

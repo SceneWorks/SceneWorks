@@ -333,6 +333,8 @@ struct PulidRequests {
     scheduler: Option<String>,
     scheduler_shift: Option<f32>,
     pag: Option<gen_core::PagConfig>,
+    /// NAG resolved against the model's declared capability (SW-7523); `None` when off.
+    nag: Option<gen_core::NagConfig>,
     /// PiD opt-in (sc-8044): in lockstep with the `with_pid` load.
     use_pid: bool,
 }
@@ -346,6 +348,7 @@ impl PulidRequests {
         cancel: &gen_core::CancelFlag,
     ) -> PulidFluxRequest {
         PulidFluxRequest {
+            nag: self.nag.clone(),
             prompt,
             width: self.width,
             height: self.height,
@@ -465,6 +468,9 @@ pub(super) async fn generate_candle_pulid_stream(
 
     let steps = pulid_candle_steps(request);
     let guidance = pulid_candle_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load; the admission below charges its workspace once.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let id_weight = pulid_candle_id_weight(request);
     // Curated unified-sampler selection (epic 7114, sc-7432): the candle `PulidFlux` provider was made
     // sampler-pluggable in #130 (the `scheduler` axis re-strides FLUX's native schedule over the dev
@@ -575,7 +581,10 @@ pub(super) async fn generate_candle_pulid_stream(
         &settings.data_dir.join("cache").join("pulid-flux"),
     );
     let pag_workspace_bytes =
-        crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref());
+        crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref())
+            .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+                request, width, height, 1,
+            ));
     let exact_replay_pin = request.exact_replay_memory_pin();
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
@@ -664,6 +673,7 @@ pub(super) async fn generate_candle_pulid_stream(
         scheduler,
         scheduler_shift,
         pag,
+        nag,
         use_pid,
     };
     let planning_work = work.clone();
@@ -821,6 +831,10 @@ pub(super) async fn generate_candle_pulid_stream(
                         &mut facts,
                         completed.generation.pag.as_ref(),
                     );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
+                    );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). The Image
                     // build + pixel clone is paid ONLY when a scorer exists; a non-frontal / no-face result
@@ -911,6 +925,7 @@ mod tests {
             scheduler: None,
             scheduler_shift: None,
             pag: None,
+            nag: None,
             use_pid: false,
         };
         let reference = Image {

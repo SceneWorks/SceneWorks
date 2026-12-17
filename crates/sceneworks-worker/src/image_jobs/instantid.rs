@@ -1906,6 +1906,7 @@ pub(super) async fn generate_instantid_stream(
                     // req.width` for the canonical landmark/skeleton — the sc-2009 kps-aspect rule);
                     // single identity keeps the requested W×H (the engine letterboxes the reference).
                     let req = InstantIdRequest {
+                        nag: None,
                         prompt,
                         negative: negative_prompt.clone(),
                         width,
@@ -2036,6 +2037,7 @@ pub(super) async fn generate_instantid_stream(
                     // reference identity on the cropped face with the gender-neutral restore prompt.
                     if let Some(embedding) = &restore_embedding {
                         let restore_req = InstantIdRequest {
+                            nag: None,
                             prompt: FACE_RESTORE_PROMPT.to_owned(),
                             negative: negative_prompt.clone(),
                             width: INSTANTID_FACE_RESTORE_SIDE,

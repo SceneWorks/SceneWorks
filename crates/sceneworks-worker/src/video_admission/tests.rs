@@ -916,6 +916,7 @@ fn inputs<'a>(
         overlay_bytes: 0,
         manifest_entry: None,
         exact_replay_pinned: false,
+        nag_workspace_bytes: 0,
     }
 }
 
@@ -5504,6 +5505,7 @@ fn native_quant_request<'a>(conditioning: &'a [gen_core::Conditioning]) -> Nativ
         shape: gen_core_h3::veda::workspace::Request {
             refmods: None,
             checkpoint: None,
+            nag_negative_prompt: None,
             veda: None,
             // The real selector must replace this placeholder with each admitted geometry.
             width: 32,
@@ -6940,6 +6942,38 @@ fn mma4_d4_post_load_admits_optimized_composition_at_minimum_plus_one_and_keeps_
     assert!(
         refused.refusal.is_some(),
         "below minimum where today's ladder refuses must keep refusing"
+    );
+}
+
+/// SW-7523: packaged video anchors are NAG-off measurements, so the resolved minimum the ladder
+/// grades charges the provider-priced NAG workspace exactly once when NAG is active, and nothing
+/// when it is not.
+#[test]
+fn video_minimum_charges_the_active_nag_workspace_once() {
+    let mut req = inputs(177, None, 18 * GIB);
+    req.model_id = "ltx_2_5";
+    req.route = "ltx_2_5";
+    req.tier = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    req.mode = "image_to_video";
+    req.reference_count = 1;
+    req.reference_shape = "image";
+    let nag_off = resolve_video_request_minimum(&req)
+        .expect("LTX I2V resolves a minimum")
+        .minimum_bytes;
+    let nag_bytes = 3 * GIB + 12_345;
+    req.nag_workspace_bytes = nag_bytes;
+    let nag_on = resolve_video_request_minimum(&req)
+        .expect("LTX I2V resolves a minimum with NAG")
+        .minimum_bytes;
+    assert_eq!(nag_on, nag_off + nag_bytes);
+    req.nag_workspace_bytes = 0;
+    assert_eq!(
+        resolve_video_request_minimum(&req).unwrap().minimum_bytes,
+        nag_off
     );
 }
 

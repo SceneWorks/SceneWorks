@@ -97,6 +97,8 @@ video_option_fields! {
     lossy_attention: sceneworks_options::lossy_attention::LossyAttentionWire => structured("lossyAttention"),
     // SW-7444: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
     step_cache: sceneworks_options::step_cache::StepCacheWire => structured("stepCache"),
+    // SW-7523: Normalized Attention Guidance, the same `advanced.nag` wire object as images.
+    nag: sceneworks_options::nag::NagWireConfig => structured("nag"),
     lightning: bool => boolean("lightning"),
     video_cfg_guidance_scale: f64 => number("videoCfgGuidanceScale"),
     video_stg_guidance_scale: f64 => number("videoStgGuidanceScale"),
@@ -208,6 +210,34 @@ impl VideoOptions {
             self.veda.as_ref().map(|bound| &bound.value),
             effective_steps,
         )
+    }
+
+    /// The bound `advanced.nag` as the engine config (SW-7523), `Ok(None)` when absent or inactive
+    /// (`phi = 0` or `alpha = 0`, the exact bypass), and the policy's range refusal otherwise.
+    /// Whether the route runs it is the declared capability's decision, not this accessor's.
+    pub fn active_nag(&self) -> Result<Option<gen_core::NagConfig>, String> {
+        let Some(bound) = self.nag.as_ref() else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|refusal| format!("{}: {}", refusal.field, refusal.detail))?;
+        Ok(cfg.is_active().then_some(cfg))
+    }
+
+    /// The bound value of a checkpoint-variant selecting option
+    /// ([`sceneworks_options::nag::CHECKPOINT_VARIANT_FIELDS`]), `None` when the request selects
+    /// none or `field` names no such option. The typed counterpart of
+    /// [`sceneworks_options::nag::authored_checkpoint_variant`] for execution hosts.
+    pub fn checkpoint_variant(&self, field: &str) -> Option<String> {
+        match field {
+            "transformerVariant" => self
+                .transformer_variant
+                .as_ref()
+                .map(|bound| bound.value.trim().to_owned()),
+            _ => None,
+        }
     }
 
     /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
@@ -466,6 +496,54 @@ impl VideoRequest {
         self.options
             .as_ref()
             .expect("video execution requires resolved advanced options")
+    }
+
+    /// The NAG capability the catalog declares for this request's mode (`nagModes[mode]`, SW-7523):
+    /// what enqueue validated against, scoped to the checkpoint variant `advanced` selects when the
+    /// entry declares `nagVariants`. `Ok(None)` when the mode (or the selected variant) offers no NAG.
+    pub fn declared_nag_capability(&self) -> Result<Option<gen_core::NagCapability>, String> {
+        sceneworks_options::nag::capability_for_mode_and_variant(
+            &self.model_manifest_entry,
+            &self.mode,
+            |field| {
+                self.options
+                    .as_ref()
+                    .and_then(|options| options.checkpoint_variant(field))
+            },
+        )
+        .map_err(|refusal| format!("{}: {}", self.model, refusal.detail))
+    }
+
+    /// Resolve `advanced.nag` against the selected engine's declared NAG capability and the
+    /// classifier-free guidance actually sent to it, through the shared policy
+    /// ([`gen_core::resolve_nag`]): `Ok(None)` when no config is authored or it is inactive
+    /// (`phi = 0` or `alpha = 0`), the config when NAG runs, and the typed refusal otherwise (no
+    /// capability: `Unsupported`; CFG on: "NAG requires CFG off ..."). Video routes have no PAG.
+    pub fn resolved_nag_with_capability(
+        &self,
+        capability: Option<&gen_core::NagCapability>,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let Some(cfg) = self
+            .options()
+            .active_nag()
+            .map_err(|detail| format!("{}: {detail}", self.model))?
+        else {
+            return Ok(None);
+        };
+        gen_core::resolve_nag(capability, Some(&cfg), guidance, &[], false)
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        Ok(Some(cfg))
+    }
+
+    /// [`Self::resolved_nag_with_capability`] against the catalog's per-mode capability
+    /// ([`Self::declared_nag_capability`]), for a caller without the engine descriptor at hand.
+    pub fn resolved_nag(
+        &self,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let capability = self.declared_nag_capability()?;
+        self.resolved_nag_with_capability(capability.as_ref(), guidance)
     }
 
     /// Explicit quantization bits (or the verified portable binding's frozen tier), before
@@ -1782,6 +1860,54 @@ mod tests {
         assert_eq!(
             request.options().steps.as_ref().map(|bound| bound.value),
             Some(8)
+        );
+    }
+
+    /// SW-7523: video requests carry `advanced.nag` like images and resolve it against the
+    /// capability of their own mode (the catalog's `nagModes`, or the engine's descriptor).
+    #[test]
+    fn resolved_video_binds_and_resolves_nag_per_mode() {
+        let entry = crate::registry::builtin_model_spec("wan_2_2")
+            .expect("shipped wan_2_2")
+            .project(None);
+        let request = |mode: &str, advanced: Value| {
+            let effective = payload(json!({
+                "model": "wan_2_2", "mode": mode, "prompt": "a tree",
+                "modelManifestEntry": entry, "advanced": advanced,
+            }));
+            VideoRequest::from_resolved(&effective, &effective).unwrap()
+        };
+        let nag = json!({"negativePrompt": "flicker", "phi": 3, "tau": 2, "alpha": 0.5});
+        let req = request("text_to_video", json!({"nag": nag, "guidanceScale": 1}));
+        let bound = &req.options().nag.as_ref().expect("bound nag").value;
+        assert_eq!(bound.negative_prompt, "flicker");
+        assert_eq!(
+            req.declared_nag_capability()
+                .unwrap()
+                .unwrap()
+                .cfg_off_guidance,
+            1.0
+        );
+        let cfg = req
+            .resolved_nag(Some(1.0))
+            .unwrap()
+            .expect("NAG runs at CFG off");
+        assert_eq!((cfg.phi, cfg.tau, cfg.alpha), (3.0, 2.0, 0.5));
+        // CFG on (the route default 5) is refused by the shared policy.
+        assert!(req.resolved_nag(None).unwrap_err().contains("CFG off"));
+        // An engine without NAG refuses an active config with the typed reason.
+        assert!(req
+            .resolved_nag_with_capability(None, Some(1.0))
+            .unwrap_err()
+            .contains("unsupported"));
+        // No config, or an inactive one, is NAG off.
+        assert_eq!(
+            request("text_to_video", json!({})).resolved_nag(None),
+            Ok(None)
+        );
+        assert_eq!(
+            request("text_to_video", json!({"nag": {"phi": 0}})).resolved_nag(None),
+            Ok(None)
         );
     }
 

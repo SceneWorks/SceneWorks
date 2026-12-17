@@ -42,6 +42,20 @@ FLUX.2 [dev] renders longer, cleaner text than klein. Wrap exact strings in doub
 
 `a vintage tea-tin labeled "Earl Grey No. 3"`
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, extra fingers, watermark`.
+
+- FLUX.2 [dev]'s Guidance is a distilled embedding, not CFG, so NAG works at any Guidance value. The
+  NAG negative prompt is the only negative prompt this model has.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Defaults
 
 - Resolution: 1024×1024 (also 768×768, 1280×720, 720×1280)

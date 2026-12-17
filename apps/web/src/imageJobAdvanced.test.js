@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildImageJobAdvanced } from "./imageJobAdvanced.js";
+import { buildImageJobAdvanced, imageStrictControlAdvanced } from "./imageJobAdvanced.js";
 
 // sc-8854 (F-052): the `advanced` payload is the app's highest-drift surface — every
 // conditional spread encodes an omit-when-default rule that keeps saved recipes
@@ -512,5 +512,34 @@ describe("buildImageJobAdvanced — SW-6942 lowResStart", () => {
     expect(buildImageJobAdvanced(offState({ lowResStart: block })).lowResStart).toEqual(block);
     expect(buildImageJobAdvanced(offState({ lowResStart: null }))).not.toHaveProperty("lowResStart");
     expect(buildImageJobAdvanced(offState())).not.toHaveProperty("lowResStart");
+  });
+});
+
+// SW-7523: Image Studio's NAG gate reads `imageStrictControlAdvanced`; the builder emits exactly
+// those strict-control carriers, so the gate never disagrees with the request the server validates.
+describe("buildImageJobAdvanced - SW-7523 strict-control carriers", () => {
+  it("emits exactly the carriers imageStrictControlAdvanced reports, in the builder's key order", () => {
+    const pose = [{ id: "pose_1" }];
+    for (const state of [
+      {},
+      { posePayload: pose, faceRestore: true },
+      { controlActive: true, activeControlMode: "pose" },
+      { controlActive: true, activeControlMode: "canny", controlPassthroughId: "map" },
+      { controlActive: true, activeControlMode: "pose", controlOverlayId: "overlay" },
+      { controlOverlayId: "overlay" },
+    ]) {
+      const carriers = imageStrictControlAdvanced(offState(state));
+      const advanced = buildImageJobAdvanced(offState(state));
+      for (const key of ["poses", "controlMode", "controlImage", "controlWeights"]) {
+        expect(advanced[key]).toEqual(carriers[key]);
+        expect(Object.hasOwn(advanced, key)).toBe(Object.hasOwn(carriers, key));
+      }
+    }
+    const keys = Object.keys(buildImageJobAdvanced(offState({
+      posePayload: pose, controlActive: true, activeControlMode: "canny",
+      controlPassthroughId: "map", controlOverlayId: "overlay",
+    })));
+    const order = ["poses", "faceRestore", "controlMode", "controlImage", "controlScale", "controlWeights"];
+    expect(keys.filter((key) => order.includes(key))).toEqual(order);
   });
 });

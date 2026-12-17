@@ -119,6 +119,13 @@ Shifts the timesteps of the model's flow-matching noise schedule. Leave it blank
 - **Models:** all 44 Image Studio models.
 - **Setting key:** `advanced.schedulerShift`
 
+### Normalized Attention Guidance
+
+Steers the image away from things you do not want while guidance is off, using its own **NAG negative prompt** (for example `blurry text, distorted logo`). Set **Guidance** to its off value, keep Perturbed-Attention Guidance off, and leave the ordinary **Negative prompt** empty. **Phi**, **Tau** and **Alpha** start at 4.0, 2.5 and 0.25; setting Phi or Alpha to 0 turns the effect off.
+
+- **Models:** 41 of 44, all except InstantID (RealVisXL), PuLID-FLUX (FLUX.1 [dev]), Z-Image.
+- **Setting key:** `advanced.nag`
+
 ### Steps
 
 How many denoising steps the model takes. More steps can add detail but take longer; leave it blank for the model's default, shown as the placeholder. Fast distilled models (Turbo, Lightning) are trained for a small step count, and going above it can make results worse. A model that supports only one step count hides this field.
@@ -152,7 +159,7 @@ Optional TeaCache / First-Block Cache acceleration for supported multi-step diff
 
 ### Low-res start
 
-Runs the first part of the render on a smaller canvas, then enlarges it, adds fresh noise and finishes at full size. **Low-res steps (K)** sets how many steps run small (by default half the steps), and **Low-res scale** sets how small, from 0.25 to 0.9 (default 0.5). The **Resolved grid** line shows both sizes. It is available in Text mode and turns off when multi-phase denoise, structure control or poses are in use. Krea 2 Turbo and imported Krea 2 checkpoints also have it, on Windows and Linux only, so the model list here leaves them out. There it also turns off with a reference image or chained passes, and can run small for at most half the steps. The same seed gives a different picture with it on.
+Runs the first part of the render on a smaller canvas, then enlarges it, adds fresh noise and finishes at full size. **Low-res steps (K)** sets how many steps run small (by default half the steps), and **Low-res scale** sets how small, from 0.25 to 0.9 (default 0.5). The **Resolved grid** line shows both sizes. It is available in Text mode and turns off when multi-phase denoise, structure control or poses are in use. Krea 2 Turbo and imported Krea 2 checkpoints also have it, on Windows and Linux only, so the model list here leaves them out. There it also turns off with a reference image or chained passes. The same seed gives a different picture with it on.
 
 - **Models:** 25 of 44, all except FLUX 3 Image Klein, FLUX 3 Image Klein Base, Ideogram 4, Ideogram 4 Turbo, Ideogram 4.6 Dev, InstantID (RealVisXL), Iris 3B, Krea 2 Raw, Krea 2 Turbo, MiniMax-H3-Image, MOSS-Image Base, MOSS-Image SFT, PuLID-FLUX (FLUX.1 [dev]), Qwen Image Edit (2511), Qwen Image Edit (2511) Lightning, SANA-Sprint 1.6B, SenseNova-U1 8B Infographic V3, SenseNova-U1 8B Infographic V3 Fast, Supra2-IMG.
 - **Setting key:** `advanced.lowResStart`
@@ -206,13 +213,6 @@ How MiniMax-H3-Image steps from noise to image. The default, **LCM (stochastic r
 
 - **Models:** 1 of 44: MiniMax-H3-Image.
 - **Setting key:** `advanced.h3ImageSampler`
-
-### Normalized Attention Guidance
-
-Steers the image away from things you do not want while guidance is off, using its own **NAG negative prompt** (for example `blurry text, distorted logo`). Set **Guidance** to its off value, keep Perturbed-Attention Guidance off, and leave the ordinary **Negative prompt** empty. **Phi**, **Tau** and **Alpha** start at 4.0, 2.5 and 0.25; setting Phi or Alpha to 0 turns the effect off.
-
-- **Models:** 4 of 44: Krea 2 Raw, Krea 2 Turbo, Z-Image-Edit, Z-Image-Turbo.
-- **Setting key:** `advanced.nag`
 
 ### Perturbed-Attention Guidance
 

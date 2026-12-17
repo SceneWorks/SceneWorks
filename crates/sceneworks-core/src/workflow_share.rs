@@ -5511,6 +5511,38 @@ mod tests {
         }
     }
 
+    /// SW-7523: a video recipe's NAG settings travel through a share and back like an image's.
+    #[test]
+    fn video_nag_settings_round_trip_through_a_workflow_share() {
+        let mut asset = serde_json::to_value(asset_fixture()).expect("asset serializes");
+        asset["type"] = json!("video");
+        asset["file"]["path"] = json!("assets/videos/2026-07-29_wan_2_2_mist_0001.mp4");
+        asset["file"]["mimeType"] = json!("video/mp4");
+        asset["file"]["duration"] = json!(5.0);
+        asset["file"]["fps"] = json!(24);
+        asset["recipe"]["mode"] = json!("text_to_video");
+        asset["recipe"]["model"] = json!("wan_2_2");
+        let asset: Asset = serde_json::from_value(asset).expect("video asset parses");
+        let mut payload = payload_fixture();
+        for key in ["count", "seeds"] {
+            payload.remove(key);
+        }
+        payload.insert("mode".to_owned(), json!("text_to_video"));
+        payload.insert("model".to_owned(), json!("wan_2_2"));
+        payload.remove("negativePrompt");
+        let nag = json!({ "negativePrompt": "flicker", "phi": 3.0, "tau": 2.0, "alpha": 0.5 });
+        payload.insert(
+            "advanced".to_owned(),
+            json!({ "guidanceScale": 1.0, "nag": nag }),
+        );
+        let built = build_workflow_share(&asset, &payload);
+        assert_eq!(built.advanced.get("nag"), Some(&nag));
+        assert_eq!(built.advanced.get("guidanceScale"), Some(&json!(1.0)));
+        let parsed = parse_workflow_share(&serde_json::to_value(&built).expect("serializes"))
+            .expect("parses");
+        assert_eq!(parsed.advanced.get("nag"), Some(&nag));
+    }
+
     #[test]
     fn pag_and_pag_execution_report_round_trip_and_drop_malformed_shapes() {
         let mut payload = payload_fixture();

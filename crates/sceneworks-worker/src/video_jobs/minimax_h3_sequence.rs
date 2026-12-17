@@ -124,6 +124,8 @@ pub(super) fn minimax_h3_packed_rows(
         // The packed layout is the same on both checkpoints (they share one geometry), so the row
         // bound does not depend on which one SceneWorks states (SW-6060).
         checkpoint: None,
+        // The stall request carries no NAG; the bound stays the NAG-off layout it priced before.
+        nag_negative_prompt: None,
     })
     .ok()
     .map(|(packed, _)| packed)

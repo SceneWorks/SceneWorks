@@ -868,6 +868,19 @@ pub struct SubmitVideoJobArgs {
         description = "LoRA adapters to apply: [{\"id\": <from list_loras>, \"weight\": 0.0-2.0}]. An adapter whose list_loras entry carries role=\"accelerator\" and a sampling block is a step-distill accelerator: attaching it also switches the render to that adapter's trained schedule (its sampling.steps and sampling.schedulerShift), which is how a MiniMax-H3 job renders in 4-8 steps instead of 50. Attach at most one accelerator per job — two asking for different schedules are refused."
     )]
     pub loras: Option<Vec<Value>>,
+    /// SW-7523. Classifier-free guidance, carried in `advanced.guidanceScale`. NAG needs the
+    /// model's CFG-off value here when the mode's default guidance is on.
+    #[schemars(
+        description = "Classifier-free guidance scale (advanced.guidanceScale). Omit for the model's default. NAG requires CFG off: send the mode's nagModes.<mode>.cfgOffGuidance from list_models when its defaultGuidance differs."
+    )]
+    pub guidance_scale: Option<f64>,
+    /// SW-7523. Normalized Attention Guidance, carried verbatim in `advanced.nag` (the same wire
+    /// object the image tool takes); validated at enqueue against the model's declared per-mode
+    /// capability.
+    #[schemars(
+        description = "Normalized Attention Guidance {negativePrompt, phi, tau, alpha} (advanced.nag) for a video model whose list_models entry lists the requested mode under nagModes (for an entry with nagVariants, under nagVariants.variants[nagVariants.default].nagModes: this tool sets no checkpoint-variant option, so its jobs always run the default variant); other modes and models refuse it. Runs with CFG off (see guidanceScale); the NAG negative prompt is separate from negativePrompt, which must be empty while NAG is active. phi 0 or alpha 0 turns NAG off."
+    )]
+    pub nag: Option<Value>,
     #[schemars(
         description = "Character to condition on (character id; required for person_replace)."
     )]
@@ -1256,7 +1269,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "List the generation model catalog. Returns compact entries: id (use as the model for a job), name, family, type (image/video), capabilities, installState, defaults (resolution/steps/guidanceScale/count), the supported resolutions/durations/fps menus, the sampler menu (samplers) and image sampling-control declarations (a nag capability with cfgOffGuidance for NAG-capable models; imageControls: supportsSchedulerShift / supportsCfgInterval / captionOverflowPolicies / negativePromptRequiresGuidance / maxPromptBatchImages; MOSS Base/SFT accepts mossImage with acceleration default off; only SFT offers acceleration; see generate_image schema), minSteps, the reference-media caps (maxReferenceAssets / maxSourceClipAssets / maxReferenceAudioAssets / maxCombinedReferenceAssets), promptGuide, any licence-required attribution string, and for a trained model its trainedCheckpoint {task, engineModel, baseModel} (task \"generation\" → use the id as generate_image's model; \"depth\" / \"restoration\" → estimate_depth's / restore_image's irisModel). An fps menu is EXHAUSTIVE — an off-menu fps is refused, never rounded. A durations menu lists the model's exactly renderable clip lengths: a duration outside the model's hard min/max bounds is refused, but an in-range off-menu value is silently snapped onto the model's frame lattice (MiniMax-H3 rounds UP to the next 17n+5 rung) — send a menu value to get exactly the length you asked for."
+        description = "List the generation model catalog. Returns compact entries: id (use as the model for a job), name, family, type (image/video), capabilities, installState, defaults (resolution/steps/guidanceScale/count), the supported resolutions/durations/fps menus, the sampler menu (samplers) and image sampling-control declarations (a nag capability with cfgOffGuidance for NAG-capable models, plus nagModes keyed by video mode on a video model, NAG being refused in a mode it does not list; imageControls: supportsSchedulerShift / supportsCfgInterval / captionOverflowPolicies / negativePromptRequiresGuidance / maxPromptBatchImages; MOSS Base/SFT accepts mossImage with acceleration default off; only SFT offers acceleration; see generate_image schema), minSteps, the reference-media caps (maxReferenceAssets / maxSourceClipAssets / maxReferenceAudioAssets / maxCombinedReferenceAssets), promptGuide, any licence-required attribution string, and for a trained model its trainedCheckpoint {task, engineModel, baseModel} (task \"generation\" → use the id as generate_image's model; \"depth\" / \"restoration\" → estimate_depth's / restore_image's irisModel). An fps menu is EXHAUSTIVE — an off-menu fps is refused, never rounded. A durations menu lists the model's exactly renderable clip lengths: a duration outside the model's hard min/max bounds is refused, but an in-range off-menu value is silently snapped onto the model's frame lattice (MiniMax-H3 rounds UP to the next 17n+5 rung) — send a menu value to get exactly the length you asked for."
     )]
     async fn list_models(&self) -> Result<CallToolResult, ErrorData> {
         let models = self
@@ -3068,6 +3081,16 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
     if let Some(trim) = args.trim_overlap {
         advanced.insert("trimOverlap".to_owned(), json!(trim));
     }
+    // SW-7523: CFG and NAG ride in the `advanced` keys the API validates and the worker binds.
+    if let Some(guidance) = args.guidance_scale {
+        advanced.insert("guidanceScale".to_owned(), json!(guidance));
+    }
+    if let Some(nag) = args.nag.as_ref().filter(|value| !value.is_null()) {
+        advanced.insert(
+            sceneworks_core::options::nag::NAG_KEY.to_owned(),
+            nag.clone(),
+        );
+    }
     if !advanced.is_empty() {
         body.insert("advanced".to_owned(), Value::Object(advanced));
     }
@@ -3434,8 +3457,18 @@ pub(crate) fn compact_models(models: &Value) -> Value {
             ],
             &mut out,
         );
-        if let Some(nag) = model.get("nag").filter(|value| value.is_object()) {
-            out.insert("nag".to_owned(), nag.clone());
+        // NAG capability (SW-F405): `nag` on every NAG-capable model, plus a video model's
+        // per-mode `nagModes` (the capability its requests are validated against, by mode) and,
+        // for a model whose checkpoint variants differ, `nagVariants` (the facts of each variant
+        // the `advanced` option named by `nagVariants.field` selects).
+        for key in [
+            sceneworks_core::options::nag::NAG_KEY,
+            sceneworks_core::options::nag::NAG_MODES_KEY,
+            sceneworks_core::options::nag::NAG_VARIANTS_KEY,
+        ] {
+            if let Some(value) = model.get(key).filter(|value| value.is_object()) {
+                out.insert(key.to_owned(), value.clone());
+            }
         }
         // The menus and floors a caller needs to build a request the enqueue gate ACCEPTS.
         // Resolutions were the only one carried before sc-17161, and that was survivable while
@@ -4346,6 +4379,20 @@ mod tests {
         assert_eq!(models[0]["nag"], capability);
         assert!(models[1].get("nag").is_none());
         assert!(models[2].get("nag").is_none());
+        // A video model also publishes the per-mode capability its requests validate against.
+        let modes = json!({"text_to_video": {"cfgOffGuidance":1,"defaultGuidance":1}});
+        let video = compact_models(&json!([
+            {"id":"ltx_2_5","type":"video","nag":{"cfgOffGuidance":1,"defaultGuidance":1},
+             "nagModes":modes}
+        ]));
+        assert_eq!(video[0]["nagModes"], modes);
+        // A model whose checkpoint variants differ also publishes the per-variant facts.
+        let variants = json!({"field":"transformerVariant","default":"distilled",
+            "variants":{"dev":{},"distilled":{"nagModes":modes}}});
+        let video = compact_models(&json!([
+            {"id":"ltx_2_5","type":"video","nagModes":modes,"nagVariants":variants}
+        ]));
+        assert_eq!(video[0]["nagVariants"], variants);
     }
 
     #[test]
@@ -4359,6 +4406,24 @@ mod tests {
         assert!(description.contains("MOSS-Image is prompt-major"));
         assert!(description.contains("prompts[k / count] using integer division"));
         assert!(description.contains("Both use seed + k"));
+    }
+
+    /// SW-7523: the video tool has no checkpoint-variant argument, so its NAG description must
+    /// name the default variant's facts rather than a variant option an agent cannot set.
+    #[test]
+    fn video_nag_schema_names_the_default_checkpoint_variant() {
+        let schema = serde_json::to_value(schemars::schema_for!(SubmitVideoJobArgs)).unwrap();
+        let properties = schema["properties"].as_object().expect("properties");
+        assert!(
+            !properties.keys().any(|key| key.contains("ariant")),
+            "a checkpoint-variant argument now exists; describe how it selects nagVariants"
+        );
+        let description = properties["nag"]["description"]
+            .as_str()
+            .expect("published nag description");
+        assert!(description.contains("nagVariants.default"));
+        assert!(description.contains("always run the default variant"));
+        assert!(!description.contains("nagVariants.field"));
     }
 
     #[test]
@@ -4813,6 +4878,26 @@ mod tests {
             video_job_body(&args).expect("body builds"),
             json!({ "projectId": "p1", "mode": "text_to_video", "prompt": "a storm" })
         );
+    }
+
+    /// SW-7523: video NAG and its CFG-off guidance ride in the `advanced` keys enqueue validates.
+    #[test]
+    fn video_job_body_threads_nag_and_guidance_into_advanced() {
+        let nag = json!({"negativePrompt":"flicker","phi":4,"tau":2.5,"alpha":0.25});
+        let args = video_args_from(json!({
+            "projectId": "p1", "prompt": "a storm", "model": "wan_2_2",
+            "guidanceScale": 1.0, "nag": nag, "steps": 20
+        }));
+        let body = video_job_body(&args).expect("body builds");
+        assert_eq!(
+            body["advanced"],
+            json!({"steps": 20, "guidanceScale": 1.0, "nag": nag})
+        );
+        let args = video_args_from(json!({ "projectId": "p1", "prompt": "a storm", "nag": null }));
+        assert!(video_job_body(&args)
+            .expect("body builds")
+            .get("advanced")
+            .is_none());
     }
 
     #[test]

@@ -2645,6 +2645,77 @@ async fn staged_moss_latents_stage_npy_and_companion_promote_and_clean_on_abort(
     assert!(project_path.join(&companion_rel).is_file());
 }
 
+/// SW-7523 review: MOSS declares NAG on both backends, so the stream forwards it instead of
+/// refusing it. The config resolves against the provider's declared capability at the guidance the
+/// stream runs (CFG off admitted, CFG on refused before any load), and its workspace is priced per
+/// guided image, with an edit's reference rows on top.
+#[test]
+fn moss_stream_resolves_nag_from_the_declared_capability_and_prices_it_per_image() {
+    use super::{moss_nag_workspace_bytes, moss_resolved_nag};
+    let variant = MossImageVariant::Sft;
+    let mut payload = preload_payload_for_pure_test(variant, "off");
+    payload["advanced"]["nag"] = json!({"negativePrompt":"blurry","phi":4,"tau":2.5,"alpha":0.25});
+    let request = resolved_request(&payload);
+    let native =
+        sceneworks_core::moss_image::native_request(&payload, &request.model_manifest_entry)
+            .unwrap()
+            .unwrap();
+    let resolved = MossImageResolved::resolve(variant, &native).unwrap();
+    let nag = moss_resolved_nag(&request, &resolved, Default::default())
+        .unwrap()
+        .expect("NAG runs at CFG off");
+    assert_eq!(nag.negative_prompt, "blurry");
+
+    assert_eq!(
+        moss_nag_workspace_bytes(variant, &native, 1, None).unwrap(),
+        0,
+        "no active NAG on the native request prices nothing"
+    );
+    let mut guided = native.clone();
+    guided.features.nag = Some(nag);
+    let one = moss_nag_workspace_bytes(variant, &guided, 1, None).unwrap();
+    assert!(one > 0 && one < u64::MAX);
+    assert_eq!(
+        moss_nag_workspace_bytes(variant, &guided, 2, None).unwrap(),
+        one * 2
+    );
+    let reference = Image {
+        width: 256,
+        height: 256,
+        pixels: vec![0; 256 * 256 * 3],
+    };
+    let options = sceneworks_core::moss_image::EditOptions::default();
+    let edit = moss_nag_workspace_bytes(
+        variant,
+        &guided,
+        1,
+        Some(gen_core::moss_image_edit::MossImageEditInputs {
+            references: std::slice::from_ref(&reference),
+            reference_max_edge: options.reference_max_edge,
+            use_kv_cache: options.use_kv_cache,
+            advanced: Default::default(),
+        }),
+    )
+    .unwrap();
+    assert!(
+        edit > one,
+        "an edit's guided attention also reads its reference rows"
+    );
+
+    let mut cfg_on = payload.clone();
+    cfg_on["advanced"]["guidanceScale"] = json!(4.0);
+    let cfg_on_request = resolved_request(&cfg_on);
+    let cfg_on_native =
+        sceneworks_core::moss_image::native_request(&cfg_on, &request.model_manifest_entry)
+            .unwrap()
+            .unwrap();
+    let cfg_on_resolved = MossImageResolved::resolve(variant, &cfg_on_native).unwrap();
+    assert!(
+        moss_resolved_nag(&cfg_on_request, &cfg_on_resolved, Default::default()).is_err(),
+        "NAG with CFG on is a typed refusal before any load"
+    );
+}
+
 #[cfg(test)]
 #[path = "moss_dispatch_tests.rs"]
 mod dispatch_transaction_tests;

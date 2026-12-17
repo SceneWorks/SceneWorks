@@ -55,6 +55,20 @@ Avoid: `add a wizard hat to the cat`
 
 The 4-step distillation means the cache-on -kv variant produces results in ~13 s on M5 Max, ~2.4× faster than the base 9B at the same prompt and reference.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, extra fingers, watermark`.
+
+- Klein runs at Guidance **1** (CFG off) by default. Keep it there: NAG needs CFG off and takes the
+  place of the negative prompt.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Defaults
 
 - Resolution: 1024×1024 (also 768×768, 1280×720, 720×1280)

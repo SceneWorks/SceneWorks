@@ -347,6 +347,7 @@ impl Flux1StrictControl {
         preview: &gen_core::PreviewSink,
     ) -> Flux1ControlRequest {
         Flux1ControlRequest {
+            nag: None,
             prompt: self.prompt.clone(),
             width: self.width,
             height: self.height,

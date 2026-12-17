@@ -208,9 +208,9 @@ pub fn validate_request(
         Some(Value::Object(advanced)) => advanced,
         Some(_) => return Err(named("advanced must be an object".to_owned())),
     };
-    // The dedicated Supra2 provider has no NAG capability. Use the shared wire policy so
-    // numerically disabled requests keep their ordinary behavior on this entry point too.
-    crate::nag::requested_nag(model, payload, advanced, &empty)
+    // NAG is admitted from the entry's declared capability (`entry.nag`, projected from the
+    // Supra2 provider's export) through the shared wire policy, like every other model.
+    crate::nag::requested_nag(model, payload, advanced, entry)
         .map_err(|refusal| format!("advanced.nag request refused: {refusal}"))?;
     if let Some(key) = UNSUPPORTED_ADVANCED
         .iter()

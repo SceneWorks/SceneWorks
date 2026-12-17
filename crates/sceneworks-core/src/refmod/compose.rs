@@ -595,6 +595,7 @@ pub fn native_condition_tokens(
             reference_image_resize_mode: canvas.reference_image_resize_mode,
             refmods: None,
             checkpoint: None,
+            nag_negative_prompt: None,
         })
         .map_err(|error| error.to_string())?;
     Ok(grids

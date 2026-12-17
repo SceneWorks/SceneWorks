@@ -69,6 +69,20 @@ Editing is V3's headline strength. Say what to preserve first, then what to chan
 - Open-ended edit instructions ("make it better"); name what to preserve and what to change.
 - Generic quality tags like `masterpiece` or `best quality`; describe concrete content and structure instead.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, misaligned columns, watermark`.
+
+- Set **Guidance** to **1** (CFG off); the Fast variant already runs there. The NAG negative prompt
+  is the only negative prompt these models have.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Example Prompts
 
 `Create a vertical educational infographic titled "RAIN GARDENS AT WORK". Use a clean flat vector style with a blue and green palette on a white background. Top section: a city street with rain falling. Middle section: a cutaway soil diagram with arrows labeled "runoff", "plant roots", and "filtered water". Bottom section: three benefit cards reading "Less flooding", "Cleaner rivers", and "More habitat". Large readable sans-serif text, crisp small labels, clear margins, no overlapping elements.`

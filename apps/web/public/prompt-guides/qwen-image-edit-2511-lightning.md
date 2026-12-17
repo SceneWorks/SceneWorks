@@ -34,6 +34,19 @@ See the **[Qwen Image Edit (2511) Prompt Guide](qwen-image-edit-2511.md)** for f
 - **First run downloads ~1 GB** for the Lightning LoRA from `lightx2v/Qwen-Image-Edit-2511-Lightning`; subsequent runs hit the cache.
 - **User LoRAs still work**: character/style LoRAs you've trained or imported apply normally on top of the fused base.
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`lowres, deformed face, extra fingers`.
+
+- Lightning runs at Guidance **1** (CFG off), which is what NAG needs. Keep it there.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Sources
 
 - [Qwen-Image-Edit-2511 model card](https://huggingface.co/Qwen/Qwen-Image-Edit-2511)
