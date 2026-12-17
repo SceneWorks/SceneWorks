@@ -95,6 +95,11 @@ fn authorize_input(
             "Linked H3 inputs require the same model and frame size. Match those settings or choose another take.".to_owned(),
         ));
     }
+    if role == H3_CONTINUITY_SCENE_KEY && attached.legacy_end_held_scene() {
+        return Err(ProjectStoreError::BadRequest(
+            "This legacy scene ends on another take's held anchor. Choose a different scene take or render a scene reset to save a clean tail.".to_owned(),
+        ));
+    }
     let has_scene_tail = attached.scene_tail_available();
     let snapshot = H3ContinuitySource {
         project_id: project_id.to_owned(),

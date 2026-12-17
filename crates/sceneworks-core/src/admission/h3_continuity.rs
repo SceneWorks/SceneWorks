@@ -161,7 +161,7 @@ fn estimate_carry(
     let capture = geometry.max_capture_payload_counts(
         options.capture_tail_frames as usize,
         options.capture_head_frames.map(|frames| frames as usize),
-        options.may_store_scene_tail(),
+        true, // Fresh captures establish a scene; linked captures can inherit it.
     )?;
     let video_row = (geometry.video_rows_per_latent * geometry.video_features) as u64;
     let audio_row = (geometry.audio_channels * geometry.audio_features) as u64;

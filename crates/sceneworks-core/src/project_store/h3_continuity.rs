@@ -101,6 +101,12 @@ impl H3ContinuityAttachment {
         }
     }
 
+    /// A v1 end-held initial window has never saved a clean scene tail. Using it as a
+    /// replacement scene would promote the held end plane into the native v2 lineage.
+    pub fn legacy_end_held_scene(&self) -> bool {
+        self.version == 1 && self.parent_asset_id.is_none() && self.end_anchor_asset_id.is_some()
+    }
+
     pub(crate) fn parse(value: &Value, asset_id: &str) -> ProjectStoreResult<Self> {
         let invalid =
             || ProjectStoreError::BadRequest("Invalid linked H3 state metadata".to_owned());
