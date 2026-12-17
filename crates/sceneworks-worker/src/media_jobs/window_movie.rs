@@ -1,0 +1,360 @@
+//! Bounded, attempt-owned picture segments and one sample-contiguous soundtrack.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use gen_core::h3_continuity::{clock_boundary, H3_CONTINUITY_FPS};
+use gen_core::video_windows::VideoWindowChunk;
+use gen_core::{CancelFlag, Image};
+
+use super::linked_h3_export::{mux_h3_picture_args, verify_h3_packet_timeline, H3MovieTiming};
+use super::{run_ffmpeg, FfmpegContext};
+use crate::{WorkerError, WorkerResult};
+
+const FPS: u32 = H3_CONTINUITY_FPS;
+const RATE: u32 = gen_core_h3::h3_audio_config::AUDIO_SAMPLE_RATE;
+const CHANNELS: u16 = gen_core_h3::h3_audio_config::AUDIO_OUTPUT_CHANNELS;
+const MAXRATE: u64 = 24_000_000;
+const VBV_BUFFER: u64 = 12_000_000;
+const CANCEL: &str = "Continuous video canceled while writing media.";
+
+pub(crate) struct WindowMovie {
+    concat: BufWriter<File>,
+    pcm: BufWriter<File>,
+    root: PathBuf,
+    canvas: (u32, u32),
+    origin: u64,
+    end_frame: u64,
+    end_sample: u64,
+    segments: usize,
+}
+
+impl WindowMovie {
+    pub(crate) fn new(root: PathBuf, canvas: (u32, u32), origin: u64) -> WorkerResult<Self> {
+        std::fs::create_dir_all(&root)?;
+        Ok(Self {
+            concat: BufWriter::new(File::create(root.join("picture.ffconcat"))?),
+            pcm: BufWriter::with_capacity(64 * 1024, File::create(root.join("sound.f32"))?),
+            root,
+            canvas,
+            origin,
+            end_frame: origin,
+            end_sample: sample_at(origin)?,
+            segments: 0,
+        })
+    }
+
+    pub(crate) fn append_picture_and_sound(
+        &mut self,
+        chunk: VideoWindowChunk<'_>,
+        cancel: &CancelFlag,
+    ) -> WorkerResult<(Vec<String>, PathBuf)> {
+        let end = chunk
+            .frame_start
+            .checked_add(chunk.frames.len() as u64)
+            .ok_or_else(invalid_chunk)?;
+        let sample_end = sample_at(end)?;
+        let audio_values = (sample_end - sample_at(chunk.frame_start)?) * u64::from(CHANNELS);
+        if chunk.frame_start != self.end_frame
+            || chunk.sample_start != self.end_sample
+            || chunk.channels != CHANNELS
+            || chunk.sample_rate != RATE
+            || chunk.frames.is_empty()
+            || chunk.audio.len() as u64 != audio_values
+        {
+            return Err(invalid_chunk());
+        }
+
+        let name = format!("window-{}.mp4", self.segments);
+        let path = self.root.join(&name);
+        let raw = self.root.join("window.rgb");
+        write_picture(&raw, chunk.frames, self.canvas, cancel)?;
+        for samples in chunk.audio.chunks(8192) {
+            check_local_cancel(cancel)?;
+            for sample in samples {
+                if !sample.is_finite() {
+                    return Err(invalid_chunk());
+                }
+                self.pcm.write_all(&sample.to_le_bytes())?;
+            }
+        }
+        writeln!(self.concat, "file {name}")?;
+        self.end_frame = end;
+        self.end_sample = sample_end;
+        self.segments += 1;
+        Ok((segment_args(&raw, &path, self.canvas), raw))
+    }
+
+    pub(crate) async fn finish(
+        mut self,
+        output: &Path,
+        metadata: Option<&Path>,
+        context: Option<FfmpegContext<'_>>,
+    ) -> WorkerResult<(u64, u64)> {
+        let frames = self.end_frame - self.origin;
+        let samples = self.end_sample - sample_at(self.origin)?;
+        if frames == 0 {
+            return Err(invalid_chunk());
+        }
+        self.concat.flush()?;
+        self.pcm.flush()?;
+        run_ffmpeg(
+            mux_h3_picture_args(
+                &self.root.join("picture.ffconcat"),
+                Some(&self.root.join("sound.f32")),
+                output,
+                FPS,
+                RATE,
+                true,
+                metadata,
+            ),
+            context,
+        )
+        .await?;
+        verify_h3_packet_timeline(
+            output,
+            H3MovieTiming {
+                fps: FPS,
+                sample_rate: RATE,
+                frames,
+                samples: Some(samples),
+            },
+            context,
+        )
+        .await?;
+        Ok((frames, samples))
+    }
+
+    pub(crate) fn timing(&self) -> WorkerResult<(u64, u64)> {
+        Ok((
+            self.end_frame - self.origin,
+            self.end_sample - sample_at(self.origin)?,
+        ))
+    }
+}
+
+fn write_picture(
+    path: &Path,
+    frames: &[Image],
+    (width, height): (u32, u32),
+    cancel: &CancelFlag,
+) -> WorkerResult<()> {
+    let mut rgb = BufWriter::new(File::create(path)?);
+    let expected = u64::from(width) * u64::from(height) * 3;
+    for frame in frames {
+        check_local_cancel(cancel)?;
+        if (frame.width, frame.height) != (width, height) || frame.pixels.len() as u64 != expected {
+            return Err(invalid_chunk());
+        }
+        rgb.write_all(&frame.pixels)?;
+    }
+    rgb.flush()?;
+    Ok(())
+}
+
+fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec<String> {
+    [
+        "ffmpeg".into(),
+        "-v".into(),
+        "error".into(),
+        "-y".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "-pixel_format".into(),
+        "rgb24".into(),
+        "-video_size".into(),
+        format!("{width}x{height}"),
+        "-framerate".into(),
+        FPS.to_string(),
+        "-i".into(),
+        input.display().to_string(),
+        "-an".into(),
+        "-enc_time_base".into(),
+        format!("1:{FPS}"),
+        "-c:v".into(),
+        "libx264".into(),
+        "-threads".into(),
+        "2".into(),
+        "-preset".into(),
+        "fast".into(),
+        "-crf".into(),
+        "18".into(),
+        "-maxrate".into(),
+        MAXRATE.to_string(),
+        "-bufsize".into(),
+        VBV_BUFFER.to_string(),
+        "-bf".into(),
+        "0".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-video_track_timescale".into(),
+        FPS.to_string(),
+        output.display().to_string(),
+    ]
+    .to_vec()
+}
+
+pub(crate) fn disk_reserve(
+    (width, height): (u32, u32),
+    largest_window: u64,
+    total_frames: u64,
+    windows: u64,
+    preview: bool,
+) -> WorkerResult<u64> {
+    let rgb = u128::from(width) * u128::from(height) * 3 * u128::from(largest_window);
+    let frames = total_frames + if preview { largest_window } else { 0 };
+    let segments = windows + u64::from(preview);
+    let pcm = u128::from(sample_at(frames)? + 1) * u128::from(CHANNELS) * 4;
+    let picture = u128::from(MAXRATE) * u128::from(frames) / u128::from(FPS) / 8
+        + u128::from(VBV_BUFFER / 8 + 128 * 1024) * u128::from(segments);
+    // Keep the compressed segments while the fast-start mux writes the winning file.
+    // Reserve a second complete picture, plus an AAC payload bounded by the PCM size.
+    u64::try_from(rgb + 2 * (pcm + picture) + 16 * 1024 * 1024).map_err(|_| {
+        WorkerError::InvalidPayload("Continuous video media reserve overflows.".into())
+    })
+}
+
+fn sample_at(frame: u64) -> WorkerResult<u64> {
+    clock_boundary(frame, RATE)
+        .map_err(|error| crate::classify_engine_error("Continuous video audio clock", error))
+}
+
+pub(crate) fn check_local_cancel(cancel: &CancelFlag) -> WorkerResult<()> {
+    if cancel.is_cancelled() {
+        return Err(WorkerError::Canceled(CANCEL.into()));
+    }
+    Ok(())
+}
+
+fn invalid_chunk() -> WorkerError {
+    WorkerError::Engine("Native video windows returned an invalid picture or sample span.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk_audio(start: u64, frames: usize, amplitude: f32) -> Vec<f32> {
+        (sample_at(start).unwrap()..sample_at(start + frames as u64).unwrap())
+            .flat_map(|sample| {
+                let phase = (sample % 80) as f32 * std::f32::consts::TAU / 80.0;
+                [phase.sin() * amplitude, phase.cos() * amplitude]
+            })
+            .collect()
+    }
+
+    fn picture(frames: usize, color: [u8; 3]) -> Vec<Image> {
+        let frame = Image {
+            width: 16,
+            height: 16,
+            pixels: color.repeat(16 * 16),
+        };
+        vec![frame; frames]
+    }
+
+    #[tokio::test]
+    async fn continuous_movie_keeps_packet_clock_and_media_across_fractional_joins() {
+        if !tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .is_ok_and(|result| result.status.success())
+        {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 0).unwrap();
+        // Joins at frame phases 1 and 2 must round PCM from the absolute frame clock.
+        // The last window contains a single retained frame after native border cropping.
+        let lengths = [124, 124, 1];
+        let mut start = 0;
+        for (index, n) in lengths.into_iter().enumerate() {
+            let color = match index {
+                0 => [230, 20, 20],
+                1 => [20, 230, 20],
+                _ => [20, 20, 230],
+            };
+            let frames = picture(n, color);
+            let audio = chunk_audio(start, n, (index + 1) as f32 * 0.1);
+            let (args, raw) = movie
+                .append_picture_and_sound(
+                    VideoWindowChunk {
+                        window: index,
+                        frame_start: start,
+                        frames: &frames,
+                        sample_start: sample_at(start).unwrap(),
+                        audio: &audio,
+                        sample_rate: RATE,
+                        channels: CHANNELS,
+                    },
+                    &CancelFlag::new(),
+                )
+                .unwrap();
+            run_ffmpeg(args, None).await.unwrap();
+            std::fs::remove_file(raw).unwrap();
+            start += n as u64;
+        }
+        let output = root.path().join("movie.mp4");
+        assert_eq!(
+            movie.finish(&output, None, None).await.unwrap(),
+            (249, 332_000)
+        );
+        let raw = root.path().join("markers.rgb");
+        run_ffmpeg(
+            [
+                "ffmpeg".into(),
+                "-v".into(),
+                "error".into(),
+                "-y".into(),
+                "-i".into(),
+                output.display().to_string(),
+                "-vf".into(),
+                "select=eq(n\\,123)+eq(n\\,124)+eq(n\\,248)".into(),
+                "-fps_mode".into(),
+                "passthrough".into(),
+                "-f".into(),
+                "rawvideo".into(),
+                "-pix_fmt".into(),
+                "rgb24".into(),
+                raw.display().to_string(),
+            ]
+            .to_vec(),
+            None,
+        )
+        .await
+        .unwrap();
+        let markers = std::fs::read(raw).unwrap();
+        assert_eq!(markers.len(), 3 * 16 * 16 * 3);
+        for index in 0..3 {
+            let pixel = &markers[index * 16 * 16 * 3..][..3];
+            assert!(pixel[index] > 180, "expected channel {index} in {pixel:?}");
+        }
+    }
+
+    #[test]
+    fn continuous_movie_refuses_local_clock_reset_and_canceled_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 1).unwrap();
+        let frames = picture(1, [220, 0, 0]);
+        let audio = chunk_audio(1, 1, 0.1);
+        let cancel = CancelFlag::new();
+        let chunk = |sample_start| VideoWindowChunk {
+            window: 0,
+            frame_start: 1,
+            frames: &frames,
+            sample_start,
+            audio: &audio,
+            sample_rate: RATE,
+            channels: CHANNELS,
+        };
+        assert!(movie.append_picture_and_sound(chunk(0), &cancel).is_err());
+        assert_eq!(movie.timing().unwrap(), (0, 0));
+        cancel.cancel();
+        assert!(matches!(
+            movie.append_picture_and_sound(chunk(sample_at(1).unwrap()), &cancel),
+            Err(WorkerError::Canceled(_))
+        ));
+        assert_eq!(movie.timing().unwrap(), (0, 0));
+    }
+}

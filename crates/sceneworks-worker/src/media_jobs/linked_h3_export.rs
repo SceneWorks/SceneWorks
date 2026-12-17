@@ -352,43 +352,78 @@ fn mux_args(
     output: &Path,
     plan: &H3SequencePlan,
 ) -> Vec<String> {
-    let mut args = vec![
-        "ffmpeg".into(),
-        "-v".into(),
-        "error".into(),
-        "-y".into(),
-        "-i".into(),
-        picture.display().to_string(),
-    ];
+    mux_h3_picture_args(
+        picture,
+        audio,
+        output,
+        plan.fps,
+        plan.audio_sample_rate,
+        false,
+        None,
+    )
+}
+
+pub(crate) fn mux_h3_picture_args(
+    picture: &Path,
+    audio: Option<&Path>,
+    output: &Path,
+    fps: u32,
+    sample_rate: u32,
+    concat: bool,
+    metadata: Option<&Path>,
+) -> Vec<String> {
+    let mut args = ["ffmpeg", "-v", "error", "-y"].map(str::to_owned).to_vec();
+    if concat {
+        args.extend(["-f", "concat", "-safe", "1"].map(str::to_owned));
+    }
+    args.extend(["-i".into(), picture.display().to_string()]);
     if let Some(audio) = audio {
         args.extend([
             "-f".into(),
             "f32le".into(),
             "-ar".into(),
-            plan.audio_sample_rate.to_string(),
+            sample_rate.to_string(),
             "-ac".into(),
             "2".into(),
             "-i".into(),
             audio.display().to_string(),
         ]);
     }
+    if let Some(metadata) = metadata {
+        args.extend([
+            "-f".into(),
+            "ffmetadata".into(),
+            "-i".into(),
+            metadata.display().to_string(),
+        ]);
+    }
     args.extend([
         "-map".into(),
         "0:v:0".into(),
         "-map_metadata".into(),
-        "-1".into(),
+        match (metadata.is_some(), audio.is_some()) {
+            (true, true) => "2",
+            (true, false) => "1",
+            (false, _) => "-1",
+        }
+        .into(),
         "-map_chapters".into(),
         "-1".into(),
         "-c:v".into(),
         "copy".into(),
         "-video_track_timescale".into(),
-        plan.fps.to_string(),
+        fps.to_string(),
         // A movie tick divides both the 24 fps picture and the 32 kHz soundtrack exactly.
         "-movie_timescale".into(),
         crate::video_jobs::media::LINKED_H3_MOVIE_TIMESCALE.into(),
         "-movflags".into(),
         "+faststart".into(),
     ]);
+    if concat {
+        // The input segments use one tick per frame and contain no B-frames. Rebuild
+        // packet timestamps from their ordinal to eliminate concat demuxer rounding.
+        args.extend(["-bsf:v", "setts=pts=N:dts=N:duration=1"].map(str::to_owned));
+    }
     if audio.is_some() {
         args.extend(["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"].map(str::to_owned));
     }
@@ -606,6 +641,31 @@ async fn verify_packet_timeline(
     plan: &H3SequencePlan,
     context: Option<FfmpegContext<'_>>,
 ) -> WorkerResult<()> {
+    verify_h3_packet_timeline(
+        path,
+        H3MovieTiming {
+            fps: plan.fps,
+            sample_rate: plan.audio_sample_rate,
+            frames: plan.frame_count,
+            samples: plan.has_audio.then_some(plan.audio_sample_count),
+        },
+        context,
+    )
+    .await
+}
+
+pub(crate) struct H3MovieTiming {
+    pub fps: u32,
+    pub sample_rate: u32,
+    pub frames: u64,
+    pub samples: Option<u64>,
+}
+
+pub(crate) async fn verify_h3_packet_timeline(
+    path: &Path,
+    expected: H3MovieTiming,
+    context: Option<FfmpegContext<'_>>,
+) -> WorkerResult<()> {
     let packets = run_ffmpeg_with_stderr(
         vec![
             "ffmpeg".into(),
@@ -629,19 +689,19 @@ async fn verify_packet_timeline(
     .await?;
     let [video, audio] = packets.tracks;
     if video.invalid
-        || video.scale != Some(plan.fps)
+        || video.scale != Some(expected.fps)
         || video.first != Some(0)
-        || video.end != Some(plan.frame_count as i64)
-        || video.count != plan.frame_count
-        || (plan.has_audio
+        || video.end != Some(expected.frames as i64)
+        || video.count != expected.frames
+        || (expected.samples.is_some()
             && (audio.invalid
-                || audio.scale != Some(plan.audio_sample_rate)
+                || audio.scale != Some(expected.sample_rate)
                 || audio.first.is_none_or(|pts| pts > 0)
-                || audio.end != Some(plan.audio_sample_count as i64)))
-        || (!plan.has_audio && audio.count != 0)
+                || audio.end != Some(expected.samples.unwrap_or_default() as i64)))
+        || (!expected.samples.is_some() && audio.count != 0)
     {
         return Err(invalid(
-            "The finished linked sequence does not match its planned frame and sample timeline.",
+            "The finished H3 movie does not match its planned frame and sample timeline.",
         ));
     }
     Ok(())
