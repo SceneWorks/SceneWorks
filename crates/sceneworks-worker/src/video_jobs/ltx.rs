@@ -1909,33 +1909,6 @@ pub(super) async fn extract_clip_frames(
     count: u32,
 ) -> WorkerResult<Vec<Image>> {
     let clip_path = resolve_clip_media_path(settings, project_id, asset_id, project_path)?;
-    decode_clip_frames(
-        api,
-        settings,
-        job,
-        project_path,
-        asset_id,
-        &clip_path,
-        (width, height),
-        count,
-        None,
-    )
-    .await
-}
-
-#[cfg(native_lane)]
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn decode_clip_frames(
-    api: &ApiClient,
-    settings: &Settings,
-    job: &JobSnapshot,
-    project_path: &Path,
-    asset_id: &str,
-    clip_path: &Path,
-    (width, height): (u32, u32),
-    count: u32,
-    source_pixel_limit: Option<u64>,
-) -> WorkerResult<Vec<Image>> {
     let frames_dir = project_path
         .join("assets")
         .join(".cond_clips")
@@ -1943,35 +1916,28 @@ pub(super) async fn decode_clip_frames(
     tokio::fs::create_dir_all(&frames_dir).await?;
     let pattern = frames_dir.join("frame_%05d.png");
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
-    let mut args = vec!["ffmpeg".to_owned(), "-nostdin".to_owned(), "-y".to_owned()];
-    if let Some(pixels) = source_pixel_limit {
-        args.extend([
-            "-threads".into(),
-            "2".into(),
-            "-filter_threads".into(),
-            "2".into(),
-            "-max_pixels".into(),
-            pixels.to_string(),
-        ]);
-    }
-    args.extend(["-i".into(), clip_path.display().to_string()]);
-    if source_pixel_limit.is_some() {
-        args.extend(["-map", "0:V:0", "-fps_mode", "passthrough"].map(str::to_owned));
-    }
-    args.extend([
-        // Contain and pad to the output dimensions while preserving the clip's aspect ratio.
-        "-vf".into(),
-        format!(
-            "scale={width}:{height}:force_original_aspect_ratio=decrease,\
-             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
-        ),
-        "-frames:v".into(),
-        count.to_string(),
-        "-start_number".into(),
-        "0".into(),
-        pattern.display().to_string(),
-    ]);
-    let result = run_ffmpeg(args, Some(ctx)).await;
+    let result = run_ffmpeg(
+        vec![
+            "ffmpeg".to_owned(),
+            "-nostdin".to_owned(),
+            "-y".to_owned(),
+            "-i".to_owned(),
+            clip_path.display().to_string(),
+            // Contain+pad (letterbox) to the output dims so a clip whose aspect differs from the
+            // requested W×H is not stretched (sc-6229); reuses the `FRAME_PAD_COLOR` recipe. The
+            // engine re-resizes to stage-1 half-res, so this only bounds the extracted footprint.
+            "-vf".to_owned(),
+            clip_rgb_filter(width, height),
+            // First `count` decoded frames, sequential from the start at native cadence.
+            "-frames:v".to_owned(),
+            count.to_string(),
+            "-start_number".to_owned(),
+            "0".to_owned(),
+            pattern.display().to_string(),
+        ],
+        Some(ctx),
+    )
+    .await;
     // Load the extracted PNGs (sorted by frame index) into `Image`s, off the async runtime.
     let load = async {
         result?;
@@ -1982,38 +1948,16 @@ pub(super) async fn decode_clip_frames(
                 .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
                 .collect();
             paths.sort();
-            if source_pixel_limit.is_some() && paths.len() > count as usize {
-                return Err(WorkerError::InvalidPayload(
-                    "The decoded guide exceeded its reserved frame count.".into(),
-                ));
-            }
             let mut frames = Vec::with_capacity(paths.len());
             for path in paths {
-                let decoded = if source_pixel_limit.is_some() {
-                    let mut reader = image::ImageReader::open(&path)?.with_guessed_format()?;
-                    let mut limits = image::Limits::default();
-                    limits.max_image_width = Some(width);
-                    limits.max_image_height = Some(height);
-                    limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8);
-                    reader.limits(limits);
-                    reader.decode()
-                } else {
-                    crate::image_decode::decode_image_any(&path)
-                }
-                .map_err(|error| {
-                    WorkerError::InvalidPayload(format!(
-                        "conditioning frame {}: {error}",
-                        path.display()
-                    ))
-                })?
-                .into_rgb8();
-                if source_pixel_limit.is_some()
-                    && (decoded.width(), decoded.height()) != (width, height)
-                {
-                    return Err(WorkerError::InvalidPayload(
-                        "The decoded guide does not match its reserved output dimensions.".into(),
-                    ));
-                }
+                let decoded = crate::image_decode::decode_image_any(&path)
+                    .map_err(|error| {
+                        WorkerError::InvalidPayload(format!(
+                            "conditioning frame {}: {error}",
+                            path.display()
+                        ))
+                    })?
+                    .to_rgb8();
                 frames.push(Image {
                     width: decoded.width(),
                     height: decoded.height(),
@@ -2035,6 +1979,14 @@ pub(super) async fn decode_clip_frames(
         )));
     }
     Ok(frames)
+}
+
+#[cfg(native_lane)]
+pub(super) fn clip_rgb_filter(width: u32, height: u32) -> String {
+    format!(
+        "scale={width}:{height}:force_original_aspect_ratio=decrease,\
+         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
+    )
 }
 
 /// Resolve extend_clip / video_bridge into the in-context [`Conditioning::VideoClip`] set (sc-3522).
@@ -2323,13 +2275,7 @@ pub(super) async fn resolve_ltx_window_conditioning(
         .map_or(1.0, |value| value.value as f32);
     for guide in guides {
         let frames = guide
-            .decode(
-                api,
-                settings,
-                job,
-                project_path,
-                (request.width, request.height),
-            )
+            .decode(api, settings, job, (request.width, request.height))
             .await?;
         conditioning.push(Conditioning::VideoClip {
             frames,
