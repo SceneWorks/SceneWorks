@@ -1243,6 +1243,63 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(await renderRequest(context, generateContinuous())).toMatchObject({
         sourceClipAssetIds: [guide.id], advanced: { videoWindows: { totalFrames: 1027 } },
       });
+
+      await act(async () => setInput(field("Total duration (frames)").querySelector("input"), "64"));
+      expect(generateContinuous().disabled).toBe(true);
+      expect(container.textContent).toContain("Motion guide has 65 frames. Trim it to 57 frames");
+    });
+
+    it.each([
+      { platform: "linux", linked: true, blocked: true },
+      { platform: "linux", linked: false, blocked: true },
+      { platform: "macos", linked: true, blocked: false },
+      { platform: "macos", linked: false, blocked: false },
+      { platform: "observe", linked: true, blocked: false },
+    ])("validates a known off-grid continuity guide on $platform (linked=$linked)", async ({ platform, linked, blocked }) => {
+      const adapter = { ...installedAdapter("carry-guide-lora", "Carry guide LoRA"), conditioningRole: "ic_lora" };
+      const loras = [{ id: adapter.id, weight: 1 }];
+      const parent = take("Guide motion parent", true, loras);
+      const guide = take("Carry guide clip");
+      const guideWithFrames = (frameCount) => ({ ...guide, file: { ...guide.file, frameCount } });
+      const context = baseContext({
+        videoModels: [model], assets: [parent, guideWithFrames(64)], loras: [adapter],
+        macCapabilities: { platform, macGatingActive: platform === "macos", candleGatingActive: platform === "linux" },
+        studioLaunch: {
+          id: "carry-guide-grid", view: "Video",
+          recipe: { model: model.id, mode: linked ? "extend_clip" : "text_to_video", prompt: "Frame the guide", loras,
+            normalizedSettings: {
+              sourceClipAssetId: linked ? parent.id : null, sourceClipAssetIds: [guide.id], duration: 6, ltxContinuity: {},
+            } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(blocked);
+      if (blocked) {
+        expect(container.textContent).toContain("Carry guide clip has 64 frames. Trim it to 57 frames or choose a guide with 65 frames for LTX-2.3 continuity on Candle.");
+        await render({ ...context, assets: [parent, guideWithFrames(undefined)] }, { openTab: false });
+        expect(generate().disabled).toBe(false);
+        await render({ ...context, assets: [parent, guideWithFrames(65)] }, { openTab: false });
+      }
+      expect(await renderRequest(context)).toMatchObject({
+        sourceClipAssetIds: [guide.id], advanced: { ltxContinuity: expect.any(Object) },
+      });
+    });
+
+    it("keeps an ordinary Candle Extend available for a decoded source with 64 frames", async () => {
+      const guide = take("Legacy source");
+      const context = baseContext({
+        videoModels: [model], assets: [{ ...guide, file: { ...guide.file, frameCount: 64 } }],
+        macCapabilities: { platform: "linux", macGatingActive: false, candleGatingActive: true },
+        studioLaunch: {
+          id: "legacy-guide-grid", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Continue driving",
+            normalizedSettings: { sourceClipAssetId: guide.id, duration: 6 } },
+        },
+      });
+      await render(context, { openTab: false });
+      const request = await renderRequest(context);
+      expect(request.sourceClipAssetId).toBe(guide.id);
+      expect(request.advanced).not.toHaveProperty("ltxContinuity");
     });
 
     it("replays and regenerates a branch with saved scene and end inputs, then resets appearance independently", async () => {
