@@ -1424,18 +1424,6 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .applies(Predicate::Modality("video"))
     .ui("Height", "number"),
-    // apps/rust-api/src/dto.rs:1189
-    OptionSpec::new(
-        "video.quality",
-        "video",
-        "quality",
-        Shape::Text,
-        DefaultRule::Literal("\"balanced\""),
-        IntentClass::WhatToMake,
-        "VideoRequest.quality",
-    )
-    .applies(Predicate::Modality("video"))
-    .ui("Quality", "text"),
     // apps/rust-api/src/dto.rs:1191
     OptionSpec::new(
         "video.seed",

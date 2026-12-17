@@ -1303,13 +1303,7 @@ mod tests {
                 "ltx_2_5_distilled",
                 "text_to_video",
             ),
-            (
-                "mlx",
-                mlx,
-                "krea_realtime_14b",
-                "krea_realtime_14b",
-                "image_to_video",
-            ),
+            ("mlx", mlx, "scail2_14b", "scail2_14b", "animate_character"),
             (
                 "candle",
                 candle,

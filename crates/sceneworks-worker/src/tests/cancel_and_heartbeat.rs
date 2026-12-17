@@ -980,15 +980,6 @@ mod stub_fallback_gate {
     }
 
     #[test]
-    fn video_svd_without_source_asset_is_an_invalid_payload_error() {
-        let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = video_request(&object(json!({ "model": "svd" })));
-        let error = ensure_video_engine_weights(&request, &settings)
-            .expect_err("svd without a source image flagged");
-        assert!(error.to_string().contains("source image"), "{error}");
-    }
-
-    #[test]
     fn video_non_engine_model_keeps_the_stub_path() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
         let request = video_request(&object(json!({ "model": "stub-model" })));

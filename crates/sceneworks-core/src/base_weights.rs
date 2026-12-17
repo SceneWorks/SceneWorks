@@ -842,7 +842,7 @@ pub fn import_supported(verdict: &BaseWeightVerdict) -> Result<(), String> {
     if let Some(detail) = verdict
         .family
         .as_deref()
-        .and_then(crate::model_family::retired_image_detail)
+        .and_then(crate::model_family::retired_model_detail)
     {
         return Err(detail);
     }

@@ -1730,7 +1730,7 @@ impl JobsStore {
             &transaction,
             &format_unix_seconds(now_unix_seconds()),
             queued.into_iter().filter_map(|job| {
-                crate::request_validation::reject_retired_image_job(&job.job_type, &job.payload)
+                crate::request_validation::reject_retired_model_job(&job.job_type, &job.payload)
                     .err()
                     .map(|error| (job.id, "This model is no longer supported.", error.detail))
             }),
@@ -5711,7 +5711,7 @@ impl JobsStore {
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let source = self.get_job_on_connection(&transaction, source_job_id)?;
-        crate::request_validation::reject_retired_image_job(&source.job_type, &source.payload)
+        crate::request_validation::reject_retired_model_job(&source.job_type, &source.payload)
             .map_err(JobsStoreError::RetiredModel)?;
         if source.status != JobStatus::Completed
             || self.progress_side_effects_pending_on_connection(&transaction, source_job_id)?
@@ -7333,7 +7333,7 @@ fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
         // Only publish recorded support, never the private receipt/source route.
         // The POST uses the same validator, then checks live worker/source facts.
         let encoded: Option<String> = row.get("execution_receipt_json")?;
-        let support = crate::request_validation::reject_retired_image_job(&job_type, &payload)
+        let support = crate::request_validation::reject_retired_model_job(&job_type, &payload)
             .map_err(|refusal| {
                 crate::execution_receipt::ReplayUnavailable::new(refusal.code, &refusal.field)
             })
@@ -8912,8 +8912,7 @@ fn worker_supports_claim_routing_facts(worker: &WorkerSnapshot, job: &ClaimRouti
             return false;
         }
         // Video (sc-3036 + the epic-3040 cutover): the mlx worker claims MLX-eligible
-        // `video_generate` jobs (Wan/LTX text_to_video / image_to_video + SVD
-        // image_to_video) plus the advanced job types now ported to the Rust engine —
+        // `video_generate` jobs (Wan/LTX text_to_video / image_to_video) plus the advanced job types now ported to the Rust engine —
         // `first_last_frame` (LTX + Wan TI2V-5B, sc-3520), `extend_clip` / `video_bridge`
         // (LTX IC-LoRA, sc-3522), and `person_replace` → native Wan-VACE (sc-3521). The
         // per-(model, mode) gate in `video_job_is_mlx_eligible` keeps each mode to its
@@ -8946,8 +8945,8 @@ fn worker_supports_claim_routing_facts(worker: &WorkerSnapshot, job: &ClaimRouti
             return false;
         }
         // Image upscale (sc-3489): the mlx worker runs Real-ESRGAN (the default engine) via
-        // `ort`/CoreML and SeedVR2 via in-process `mlx-gen-seedvr2` (sc-4815). `aura-sr` has no
-        // Rust path, so the mlx worker refuses it and it remains queued.
+        // `ort`/CoreML and SeedVR2 via in-process `mlx-gen-seedvr2` (sc-4815). Any other
+        // engine has no Rust path, so the mlx worker refuses it and it remains queued.
         if matches!(job.job_type, JobType::ImageUpscale) && !job.mlx_eligible {
             return false;
         }
@@ -9046,8 +9045,8 @@ fn worker_supports_claim_routing_facts(worker: &WorkerSnapshot, job: &ClaimRouti
         }
         // Image upscale (sc-5928 SeedVR2 + sc-5499 Real-ESRGAN, epic 4811 / epic 5482): the candle
         // worker serves Real-ESRGAN (`ort`/CUDA, sc-5499) AND SeedVR2 (`candle-gen-seedvr2`, the
-        // Windows/CUDA sibling of mlx-gen-seedvr2). Only `aura-sr` has no candle path, so it is
-        // refused and remains queued.
+        // Windows/CUDA sibling of mlx-gen-seedvr2). Any other engine has no candle path, so
+        // it is refused and remains queued.
         if matches!(job.job_type, JobType::ImageUpscale) && !job.candle_eligible {
             return false;
         }
@@ -9060,8 +9059,7 @@ fn worker_supports_claim_routing_facts(worker: &WorkerSnapshot, job: &ClaimRouti
     // SeedVR2 upscaling runs on the native MLX worker (Mac) or the candle worker (Windows/Linux).
     // Any generic GPU/CPU descriptor (neither `mlx` nor candle) must refuse a
     // SeedVR2 `image_upscale` job so it stays queued for the mlx/candle worker instead of being
-    // claimed and failing with "no generator registered". This is the inverse of the AuraSR gate
-    // (unsupported by native lanes → mlx/candle refuse it). `video_upscale` is candle/mlx-only by
+    // claimed and failing with "no generator registered". `video_upscale` is candle/mlx-only by
     // capability, so it needs no extra generic-worker guard here.
     if !worker.gpu_id.eq_ignore_ascii_case("mlx")
         && !worker_is_candle(worker)

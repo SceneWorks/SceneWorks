@@ -730,8 +730,6 @@ mod tests {
             "minimax_h3",
             "moss_image_sft",
             "supra2_img",
-            "svd",
-            "krea_realtime_14b",
             "scail2_14b",
         ] {
             let err = requested_step_cache(unsupported, &active, &entry).unwrap_err();

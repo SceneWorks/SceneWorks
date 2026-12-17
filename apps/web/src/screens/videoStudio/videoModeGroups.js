@@ -1,6 +1,6 @@
-// Video Studio mode groups (studio layout simplification). The twelve video modes are grouped
+// Video Studio mode groups (studio layout simplification). The eight video modes are grouped
 // into three families so the picker reads as one segmented switch plus a short row of underline
-// tabs instead of one wrapping row of twelve. Grouping is presentation only: every mode keeps its
+// tabs instead of one wrapping row of eight. Grouping is presentation only: every mode keeps its
 // own id, label, availability and gating rules (see `modeTabBlocked` in VideoStudio.jsx).
 export const VIDEO_MODE_GROUPS = [
   {
@@ -11,14 +11,7 @@ export const VIDEO_MODE_GROUPS = [
   {
     id: "video",
     label: "From video",
-    modes: [
-      "extend_clip",
-      "video_bridge",
-      "video_to_video",
-      "reference_video_to_video",
-      "multi_video_to_video",
-      "ads2v",
-    ],
+    modes: ["extend_clip", "video_bridge"],
   },
   {
     id: "people",

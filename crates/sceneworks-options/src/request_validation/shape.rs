@@ -238,8 +238,8 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         return Err(ApiError::bad_request("projectId is required"));
     }
     validate_model_id(&payload.model)?;
-    // Whether text is required depends on authoritative model facts (SVD has no text axis).
-    // The model-aware owner checks that after this raw carrier/length gate.
+    // Whether text is required is the model-aware owner's check, after this raw carrier/length
+    // gate.
     if payload.prompt.chars().count() > MAX_PROMPT_CHARS {
         return Err(ApiError::new(
             "prompt",
@@ -252,6 +252,13 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
             "loras must contain at most {} entries",
             crate::MAX_JOB_LORAS
         )));
+    }
+    if let Some(detail) = crate::video_request::retired_video_mode_detail(&payload.mode) {
+        let mut refusal = ApiError::new("mode", detail);
+        refusal.code = "retired_model";
+        refusal.context =
+            Box::new(serde_json::json!({ "identity": payload.mode, "field": "mode" }));
+        return Err(refusal);
     }
     if !VIDEO_JOB_MODES.contains(&payload.mode.as_str()) {
         return Err(ApiError::bad_request("Unsupported video mode"));
@@ -385,16 +392,11 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         "replace_person" if payload.character_id.is_none() => Err(ApiError::bad_request(
             "Replace Person requires a Character.",
         )),
-        // Bernini editing / reference-driven video modes (sc-4703): each requires its
-        // source media so the worker never falls through to an unconditioned t2v render.
-        "video_to_video" if payload.source_clip_asset_id.is_none() => Err(ApiError::bad_request(
-            "Video to Video requires a source clip.",
-        )),
         // `reference_to_video` requires at least one VISUAL reference — an image or a video clip.
         // Audio references are admitted alongside them and never instead of them.
         //
         // Two corrections in one line. sc-17159 widened this from `reference_asset_ids.is_empty()`
-        // because Bernini, the only r2v model at the time, takes images alone, so "at least one
+        // because Bernini (retired, SW-7541), the only r2v model at the time, took images alone, so "at least one
         // reference image" and "at least one reference" were the same sentence — true for the
         // clips MiniMax-H3 Ref2VA added, and WRONG for the audio it added at the same time.
         //
@@ -415,10 +417,8 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         //
         // The rule itself is `crate::video_request::classify_reference_set`, which the
         // MCP tool and the worker call too — one predicate, three layers, so they cannot drift back
-        // into disagreement. Only the WORDING is this layer's. It does NOT loosen Bernini: its own
-        // conditioning assembly (`resolve_bernini_conditioning`, both lanes) still refuses an r2v
-        // with no `referenceAssetIds`, naming bernini — the model-specific half of the requirement
-        // belongs with the model, exactly like `limits.maxReferenceAssets`.
+        // into disagreement. Only the WORDING is this layer's; any model-specific half of the
+        // requirement belongs with the model, exactly like `limits.maxReferenceAssets`.
         // SW-6060: the MiniMax-H3 reference entry also renders text-only (and zero-strength
         // RefMod-only) requests on its own checkpoint — what a zero-strength comparison needs — so
         // an EMPTY set is admitted there. Its audio-only refusal stays, and the full composition
@@ -450,28 +450,6 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
                  references condition the soundtrack and cannot be the only reference.",
             ))
         }
-        "reference_video_to_video" if payload.source_clip_asset_id.is_none() => Err(
-            ApiError::bad_request("Reference + Video requires a source clip."),
-        ),
-        "reference_video_to_video" if payload.reference_asset_ids.is_empty() => Err(
-            ApiError::bad_request("Reference + Video requires at least one reference image."),
-        ),
-        // Bernini multi-source-video modes (sc-5425): mv2v blends multiple source clips;
-        // ads2v edits a source clip using a reference video + reference images. Each
-        // requires its full media set so the worker never falls through to an
-        // unconditioned render.
-        "multi_video_to_video" if payload.source_clip_asset_ids.len() < 2 => Err(
-            ApiError::bad_request("Multi-Clip → Video requires at least two source clips."),
-        ),
-        "ads2v" if payload.source_clip_asset_id.is_none() => Err(ApiError::bad_request(
-            "Source + Reference Video requires a source clip.",
-        )),
-        "ads2v" if payload.reference_clip_asset_id.is_none() => Err(ApiError::bad_request(
-            "Source + Reference Video requires a reference video.",
-        )),
-        "ads2v" if payload.reference_asset_ids.is_empty() => Err(ApiError::bad_request(
-            "Source + Reference Video requires at least one reference image.",
-        )),
         // SCAIL-2 standalone character animation (sc-5449): the same required-media contract the
         // worker's `resolve_scail2_conditioning` enforces — the character is `referenceAssetIds[0]`
         // (preferred) or the i2v `sourceAssetId`, and the motion comes from `sourceClipAssetId`.

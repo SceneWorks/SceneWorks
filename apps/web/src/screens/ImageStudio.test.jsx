@@ -3790,7 +3790,7 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
 // ----------------------------------------------------------------------------------------------
 // sc-15299 — the manifest `image` sub-block gates the Guidance / Negative prompt axes.
 //
-// The image-lane sibling of the `video` block sc-8445 shipped for Krea Realtime, with the SAME
+// The image-lane sibling of the `video` block sc-8445 shipped for (the since-retired) Krea Realtime, with the SAME
 // absent-means-TRUE polarity. Both directions are pinned here: a declaring model loses the
 // controls and stops sending the values, an undeclared model keeps everything, and the two keys
 // are independent (an embedded-guidance engine keeps Guidance while losing Negative prompt).

@@ -556,7 +556,7 @@ it("H3 Simple last-only requests keep the last carrier and other families omit i
   const common={prompt:"A cyclist rides",mode:"image_to_video",resolution:"768x768",duration:5.1667,sourceAssetId:null,lastFrameAssetId:"last"};
   expect(buildSimpleVideoRequest({...common,model:"minimax_h3",selectedModel:{id:"minimax_h3",supportsLastOnlyImageToVideo:true}}).lastFrameAssetId).toBe("last");
   expect(buildSimpleVideoRequest({...common,model:"minimax_h3_ref"}).lastFrameAssetId).toBeNull();
-  expect(buildSimpleVideoRequest({...common,model:"bernini"}).lastFrameAssetId).toBeNull();
+  expect(buildSimpleVideoRequest({...common,model:"wan_2_2"}).lastFrameAssetId).toBeNull();
 });
 
 it("uses the selected catalog capability and fails closed when it is absent or stale", () => {

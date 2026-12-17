@@ -929,7 +929,7 @@ async fn run_image_generate_job_unexplained(
     }
 
     // macOS: the generic MLX stream plus the bespoke edit lanes (Qwen edit, FLUX.2 edit, SenseNova
-    // edit, SDXL img2img/inpaint), the imported single-file SDXL lane and the Bernini still lane
+    // edit, SDXL img2img/inpaint), and the imported single-file SDXL lane
     // resolve `advanced.nag` against the declared capability themselves, forward it to the provider
     // and record its receipt, like their Candle twins.
     #[cfg(target_os = "macos")]
@@ -947,7 +947,6 @@ async fn run_image_generate_job_unexplained(
                 | routing::ImageRoute::KreaMultiPhase
                 | routing::ImageRoute::KreaTurboOnRaw
                 | routing::ImageRoute::SdxlImported
-                | routing::ImageRoute::Bernini
         )
     );
     // SW-7523: the lane decides whether it forwards NAG; the provider's declared capability then
@@ -2608,8 +2607,8 @@ fn attach_render_reports_to_share(
 /// The inline upscale is a sub-step of the generate job, not a job of its own, so there is no second
 /// payload to build from — but the base generation's envelope alone would describe an image that was
 /// never written. The overlay is what makes the difference honest, and it is the *applied* record
-/// rather than the requested one: `write_upscaled_asset`'s caller normalizes the engine id (anything
-/// unknown, including the dropped `aura-sr`, becomes `real-esrgan`) and validates the factor as 2 or 4,
+/// rather than the requested one: `write_upscaled_asset`'s caller normalizes the engine id (a
+/// retired engine is refused; anything else unknown becomes `real-esrgan`) and validates the factor as 2 or 4,
 /// and it is that pass the file came out of. It is the same `Value` the fact's
 /// `rawAdapterSettings.upscale` records, so a shared image and its sidecar cannot disagree.
 ///
@@ -2712,7 +2711,7 @@ pub(crate) fn detail_workflow_share(
 /// local id.
 ///
 /// The pass is the APPLIED one: `engine_id` has already been canonicalized and validated by the
-/// caller (`real-esrgan` / `seedvr2`; the dropped `aura-sr` is rejected outright) and `factor` has
+/// caller (`real-esrgan` / `seedvr2`; a retired engine is rejected outright) and `factor` has
 /// already been through `resolve_image_upscale_factor`, so what lands here cannot name an engine that
 /// does not exist or a factor nobody offers. `softness` is SeedVR2's knob and is `None` for
 /// Real-ESRGAN, which ignores it — recording `softness: 0.0` on an engine that has no such control
@@ -3478,17 +3477,41 @@ pub(crate) fn write_image_asset_staged(
 }
 
 /// Normalise the UI's upscale engine id to the canonical worker id. SeedVR2 and Kandinsky ImageSR
-/// stay themselves (never silently falling back to Real-ESRGAN); everything else (`real-esrgan` /
-/// `realesrgan` / the dropped `aura-sr` / unknown) maps to Real-ESRGAN.
+/// stay themselves (never silently falling back to Real-ESRGAN); a retired engine (AuraSR, SW-7541)
+/// gets the shared retired-model refusal and is never substituted; everything else (`real-esrgan` /
+/// `realesrgan` / unknown) maps to Real-ESRGAN. The static job gate
+/// (`utility_dispatch::validate_static_job_options`) refuses a retired inline engine before the
+/// base images render, so the refusal here is defense in depth.
 #[cfg(any(native_lane, test))]
-fn normalize_upscale_engine(engine: &str) -> &'static str {
+fn normalize_upscale_engine(engine: &str) -> WorkerResult<&'static str> {
     if sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
-        return sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_ENGINE;
+        return Ok(sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_ENGINE);
     }
-    match engine.trim().to_ascii_lowercase().as_str() {
+    let engine = engine.trim().to_ascii_lowercase();
+    sceneworks_core::request_validation::reject_retired_model_identity("upscale.engine", &engine)
+        .map_err(WorkerError::Validation)?;
+    Ok(match engine.as_str() {
         "seedvr2" => "seedvr2",
         _ => "real-esrgan",
+    })
+}
+
+/// SW-7541: the inline upscale normalizer refuses a retired engine rather than swapping it for
+/// Real-ESRGAN, and still canonicalizes the retained ones.
+#[cfg(test)]
+#[test]
+fn normalize_upscale_engine_refuses_retired_engines_without_substitution() {
+    for engine in ["aura-sr", " AURA-SR ", "aura_sr_v2"] {
+        match normalize_upscale_engine(engine) {
+            Err(WorkerError::Validation(refusal)) => assert_eq!(refusal.code, "retired_model"),
+            other => panic!("{engine:?} must be refused as retired, got {other:?}"),
+        }
     }
+    assert_eq!(normalize_upscale_engine("seedvr2").unwrap(), "seedvr2");
+    assert_eq!(
+        normalize_upscale_engine("real-esrgan").unwrap(),
+        "real-esrgan"
+    );
 }
 
 /// Inline upscale post-pass (sc-8091): upscale every base image the generation produced and append a
@@ -3541,7 +3564,7 @@ async fn apply_inline_upscale(
         .validate()
         .map_err(WorkerError::InvalidPayload)?;
     let factor = request.upscale.factor;
-    let engine_id = normalize_upscale_engine(&request.upscale.engine);
+    let engine_id = normalize_upscale_engine(&request.upscale.engine)?;
     let softness = request.upscale.softness();
     // The generate payload carries the *generation* model's manifest, not an upscaler one; pass Null
     // so the weight resolvers fall back to the default HF repos (download-on-first-use).
@@ -4590,26 +4613,19 @@ mod krea_turbo_raw;
 #[cfg(native_lane)]
 mod checkpoint_plan;
 #[cfg(target_os = "macos")]
+mod kolors;
+#[cfg(target_os = "macos")]
 mod krea_control;
 #[cfg(native_lane)]
 mod krea_imported;
 #[cfg(native_lane)]
 mod krea_multiphase;
+#[cfg(target_os = "macos")]
+mod sdxl;
 #[cfg(native_lane)]
 mod sdxl_imported;
 #[cfg(target_os = "macos")]
 mod sensenova;
-// Bernini still-image (t2i/i2i) routing. Included on macOS (the MLX `generate_bernini_image_stream`)
-// AND the candle lane (sc-10996: `generate_candle_bernini_image_stream` + the shared task/raw-settings/
-// generate-one helpers); each item inside is cfg-gated to its backend, so the neither build pulls in
-// nothing. (Unlike the other macOS-only routing files above, whose candle siblings live in dedicated
-// `*_candle.rs` files, Bernini keeps both lanes in one file to share the neutral still-image helpers.)
-#[cfg(native_lane)]
-mod bernini;
-#[cfg(target_os = "macos")]
-mod kolors;
-#[cfg(target_os = "macos")]
-mod sdxl;
 // InstantID native routing — macOS (MLX) + the Windows/CUDA candle lane (sc-5491). The two engines'
 // `InstantId` APIs differ only at the load boundary (with_face dir-vs-Weights, quantize, largest_face
 // signature), cfg-split inside; the per-item generate/restore loop is backend-neutral over `gen_core`.
@@ -4682,8 +4698,8 @@ use conditioning_gate::{admit_conditioning_overlay, admit_conditioning_paths};
 mod base_admission;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use base_admission::{
-    admit_candle_base, admit_candle_base_floor_with_resident_overlay, has_candle_tier_peak_row,
-    prepare_cached_candle_base_floor, safetensors_tensor_bytes_with_prefixes, CandleBaseEvidence,
+    admit_candle_base, has_candle_tier_peak_row, prepare_cached_candle_base_floor,
+    safetensors_tensor_bytes_with_prefixes, CandleBaseEvidence,
 };
 // Shared candle strict-control driver (sc-8304, epic 8236): the `CandleStrictControl` trait + the one
 // `run_candle_strict_control` driver the candle trio (qwen/zimage/flux2 control below) route through —
@@ -4831,14 +4847,6 @@ pub(crate) use artifact_resolution::{
 pub(crate) use artifact_resolution::{
     resolved_mlx_artifact_provenance, resolved_mlx_artifact_tier,
     resolved_mlx_artifact_tier_for_model,
-};
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[allow(unused_imports)]
-// Retain the existing crate-visible interface on every original cfg lane.
-pub(crate) use bernini::{
-    bernini_adapter_resident_bytes, resolve_candle_bernini_model_dir,
-    resolve_candle_bernini_tier_dir_and_quant,
 };
 
 #[cfg(native_lane)]

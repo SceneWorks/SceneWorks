@@ -233,22 +233,18 @@ describe("useEditorGeneration catalog axes (sc-15441)", () => {
     expect(latest.buildBasePayload().advanced.steps).toBe(30);
   });
 
-  // SW-7506: only the SVD adapter reads `quality`, so the rail offers the segment for SVD alone,
-  // and no engine reads the camera-move preset, so a Motion value saved by an older build stays
-  // out of the payload, the settings snapshot and saved presets.
-  it("offers Quality for SVD only and keeps a stale Motion off every path", async () => {
-    const SVD = { id: "svd", adapter: "svd_video" };
+  // SW-7506: no engine reads the camera-move preset, so a Motion value saved by an older build
+  // stays out of the payload, the settings snapshot and saved presets. The Quality segment went
+  // with SVD, the only adapter that read `quality` (SW-7541).
+  it("offers no Quality segment and keeps a stale Motion off every path", async () => {
     mocks.loadStudioSettings.mockReturnValue({ model: GUIDED.id, motion: "pan left" });
-    render([GUIDED, SVD]);
+    render([GUIDED]);
 
-    expect(latest.showQualitySegment).toBe(false);
+    expect(latest).not.toHaveProperty("showQualitySegment");
     expect(latest).not.toHaveProperty("motion");
     expect(latest.buildBasePayload().advanced).not.toHaveProperty("motion");
     expect(mocks.writeStudioSettings.mock.calls.at(-1)[2]).not.toHaveProperty("motion");
     await act(async () => latest.savePreset("No motion"));
     expect(context.createPreset.mock.calls[0][0].defaults).not.toHaveProperty("motion");
-
-    act(() => latest.setModel(SVD.id));
-    expect(latest.showQualitySegment).toBe(true);
   });
 });

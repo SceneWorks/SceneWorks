@@ -9385,7 +9385,7 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         .expect("the executable audit must classify the exact source-bound candidate inventory");
     // Resident-only means "this cell has no ladder to fall back to", so this population SHRINKS
     // monotonically as ladders are declared and made reachable: the pin advance brought the
-    // Bernini, Lens/Lens-Turbo, SANA and SD3.5 rung-4 ladders (sc-18609, sc-18605, sc-18607,
+    // Lens/Lens-Turbo, SANA and SD3.5 rung-4 ladders (sc-18609, sc-18605, sc-18607,
     // sc-18606), and the SC-18460 contract chain declares more still. A RISE is the alarming
     // direction and the only thing this recorded result exists to catch. Asserting the exact
     // count instead froze the corpus: every re-capture and every newly declared ladder made a
@@ -13025,24 +13025,6 @@ fn engine_supports_sequential_is_derived_from_the_registered_capability() {
                  pinned inference revision"
         );
     }
-    // Bernini's provider is registered and physically stages every request, but it has no
-    // Resident-warm mode and does not consume `OffloadPolicy`. Its descriptor must therefore
-    // expose unconditional staging without falsely advertising the selectable Sequential control.
-    let bernini = crate::inference_runtime::media()
-        .generators()
-        .find(|registration| (registration.descriptor)().id == "bernini")
-        .expect("Bernini provider must be registered in the MLX runtime");
-    let bernini_capabilities = (bernini.descriptor)().capabilities;
-    assert!(!bernini_capabilities.supports_sequential_offload);
-    assert!(bernini_capabilities.unconditionally_engages_staged_residency);
-    // The DESCRIPTOR still does not advertise the selectable Sequential control — that is the
-    // assertion directly above, and it is what keeps the knob off Bernini. `engine_supports_
-    // sequential` is a different question: it feeds `decide_residency_with_headroom`, i.e. how
-    // much memory to CHARGE. sc-19721 widened it to the disjunction because reading only
-    // `supports_sequential_offload` made Bernini charge the SUM of planner + UMT5-XXL + both
-    // experts — a co-residency `generate_impl` never creates. Unconditional staging is
-    // sequential for accounting purposes even though it is not offerable as a control.
-    assert!(engine_supports_sequential("bernini"));
     // A REGISTERED engine that does NOT advertise the bit stays false: sensenova's encoder is fused
     // into a unified MoT (`footprint` te=0) — no separable text encoder to drop, so residency buys
     // nothing and Sequential would be a no-op that OOMs. This proves the query reads the descriptor
@@ -13079,9 +13061,8 @@ fn engine_supports_sequential_is_derived_from_the_registered_capability() {
     // as a set so the disjunction cannot quietly widen. Every one of these declares
     // `unconditionally_engages_staged_residency: true` and `supports_sequential_offload: false`
     // at the pinned revision: they stage physically on every generation and expose no selectable
-    // control to honour. Bernini is here because inference moved it between the two bits, which
-    // is what made the disjunction necessary.
-    for id in ["bernini", "krea_realtime_14b", "ltx_2_3", "scail2_14b"] {
+    // control to honour.
+    for id in ["ltx_2_3", "scail2_14b"] {
         let capabilities = crate::inference_runtime::media()
             .generators()
             .find(|reg| (reg.descriptor)().id == id)
@@ -13163,9 +13144,6 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "anima_base",
         "anima_aesthetic",
         "anima_turbo",
-        "bernini",
-        "bernini_renderer",
-        "krea_realtime_14b",
         "ltx_2_3",
         "scail2_14b",
         "wan2_2_i2v_14b",

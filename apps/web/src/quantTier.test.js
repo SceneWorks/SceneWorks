@@ -346,7 +346,7 @@ describe("shouldShowTierPicker", () => {
 
 describe("quantTier — video model reuse (sc-12165)", () => {
   const videoModel = (installed) => ({
-    id: "bernini",
+    id: "tiered_video",
     type: "video",
     hasVariantMatrix: true,
     variants: ["q4", "q8", "bf16"].map((variant) => ({

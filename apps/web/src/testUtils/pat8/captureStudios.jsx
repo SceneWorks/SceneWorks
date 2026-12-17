@@ -7,7 +7,7 @@ import { change, click, controls, mount, submissionButton } from "../catalogBase
 export const PAT8_STUDIOS_BASE_COMMIT = "45e1691a1f42f21f757e4a9f42085cdeb0c48d41";
 
 export const VIDEO_AUDIO_TRAINING_SURFACES = [
-  // Video Studio: Wan Lightning, MiniMax H3 (Turbo + Veda), LTX-2.3, LTX-2.5, SVD, extend_clip, macOS tier
+  // Video Studio: Wan Lightning, MiniMax H3 (Turbo + Veda), LTX-2.3, LTX-2.5, extend_clip, macOS tier
   {
     id: "video:wan_2_2_t2v_14b:linux:t2v",
     platform: "linux",
@@ -38,14 +38,6 @@ export const VIDEO_AUDIO_TRAINING_SURFACES = [
     studio: "video",
     model: "ltx_2_5",
     mode: "text_to_video",
-    tabs: ["Model & output", "Sampling"],
-  },
-  {
-    id: "video:svd:linux:i2v",
-    platform: "linux",
-    studio: "video",
-    model: "svd",
-    mode: "image_to_video",
     tabs: ["Model & output", "Sampling"],
   },
   {

@@ -54,7 +54,7 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `import_ref_mod_curve` | read | SW-6062: parses an upstream graph preset (`POST /api/v1/video/ref-mods/curves/import`): either `data` (a base64 PNG whose `graph` text chunk holds the curve, or a legacy JSON preset) or `legacyName` (`flat`, `fade_in`, `fade_out`, `bump`, `dip`). Returns `{curve, source, presetJson}` — the envelope to use as a `frameCurve` or `stepCurve` |
 | `export_ref_mod_curve` | read | SW-6062: writes an envelope as an upstream graph preset (`POST /api/v1/video/ref-mods/curves/export`): `curve` (`{direction, shape, value}`), `format` `json` or `png`, optional `name`. Returns the file as an embedded resource plus `{fileName, mimeType, bytes}` |
 | `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1). `minimax_h3_image` also takes `refModIds` and `refModComposition` (SW-7367, see [RefMods](#refmods)) |
-| `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` / `animate_character` — every mode the API admits, sc-19576) and returns the job id immediately |
+| `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `animate_character` — every mode the API admits, sc-19576; the retired `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` modes are refused before enqueue, SW-7541) and returns the job id immediately |
 | `estimate_depth` | non-blocking | Submits an Iris-3B depth job for an image asset (`resolutionMode` `capped` (default, `maxSide` 1024) or `native`, sc-25682; `irisModel` = an installed trained depth model) and returns the job id; the result is a depth asset — raw float32 `.npy` plus a PNG preview |
 | `restore_image` | non-blocking | Submits an Iris-3B restoration (`image_upscale` on the `iris` engine) for an image asset — `scale` (default 4, any positive factor), `inputSizing` `budgeted` (default) / `original`, `colorFix`, `irisModel` = an installed trained restoration model — and returns the job id; the result is a new linked asset recording the actual processing and output size |
 | `get_job_status` | read | Status/stage/progress/eta for any job id (video and image) |
@@ -468,10 +468,12 @@ Expected failure modes: no/wrong token → `401` with
 
    Every mode the API admits is reachable (sc-19576): besides `generate` /
    `reference` / `extend` / `bridge` / `person_replace`, the tool takes
-   `video_to_video`, `reference_video_to_video`, `multi_video_to_video`,
-   `ads2v` (which needs the `referenceClipAssetId` reference-video slot) and
    `animate_character`. Each model serves only some of them — check
-   `capabilities` in `list_models` first.
+   `capabilities` in `list_models` first. The `video_to_video`,
+   `reference_video_to_video`, `multi_video_to_video` and `ads2v` modes served
+   only the retired Bernini and Krea Realtime models (SW-7541); they, and any
+   retired model id, are refused with the `retired_model` error before a job is
+   queued.
 
    ⚠️ **The `durations` and `fps` menus from `list_models` are exhaustive, and an
    off-menu value is refused rather than rounded to the nearest one.** MiniMax-H3

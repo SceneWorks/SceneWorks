@@ -1201,8 +1201,8 @@ pub(crate) fn declared_nag_workspace_bytes(
         ..Default::default()
     };
     // Every caller is an image lane, which renders a single still. A route whose capability also
-    // declares video rows (the Bernini still product rides its video engine route, and its lane
-    // sends the engine `frames: Some(1)`) is priced at that one frame; the shared pricing refuses an
+    // declares video rows (an image product riding a video engine route, whose lane sends the engine
+    // `frames: Some(1)`) is priced at that one frame; the shared pricing refuses an
     // unset clip length on a video-declaring route rather than guessing it.
     let frames = capability.video.is_some().then_some(1);
     let mut request = gen_core::GenerationRequest {
@@ -3527,7 +3527,7 @@ mod corpus_replay_tests {
             declared_nag_workspace_bytes(capability, config.clone(), 512, 512, 1, 0).unwrap(),
             Some(expected)
         );
-        // SW-7523 review: an image product riding a video engine route (Bernini stills) declares
+        // SW-7523 review: an image product riding a video engine route declares
         // video rows; its still lane renders one frame, so it prices one frame instead of being
         // refused for an unset clip length (which would fail every NAG still closed).
         let video = capability.with_video_rows(gen_core::NagVideoRows {

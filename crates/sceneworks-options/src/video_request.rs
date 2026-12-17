@@ -10,14 +10,8 @@ pub const VIDEO_JOB_MODES: &[&str] = &[
     "extend_clip",
     "video_bridge",
     "replace_person",
-    // Bernini editing / reference-driven video modes (sc-4703).
-    "video_to_video",
+    // Multi-modal reference video (MiniMax-H3 Ref2VA, sc-17160).
     "reference_to_video",
-    "reference_video_to_video",
-    // Bernini multi-source-video modes (sc-5425): mv2v (multiple source clips)
-    // and ads2v (source video + reference video + reference images).
-    "multi_video_to_video",
-    "ads2v",
     // SCAIL-2 standalone character animation (sc-5448 / sc-5449, epic 5439): reference
     // character image + driving video → animated clip. It was wired end-to-end — catalog
     // `capabilities`, `VIDEO_UI_MODES`, `video_mode_is_mlx_eligible`, the candle claim gate,
@@ -26,6 +20,34 @@ pub const VIDEO_JOB_MODES: &[&str] = &[
     // unreachable from the moment it shipped (GH #2074).
     "animate_character",
 ];
+/// Video modes whose only serving models were retired (SW-7541): `video_to_video` was Bernini and
+/// Krea Realtime, and the other three were Bernini alone. They are not in [`VIDEO_JOB_MODES`]; a
+/// request in one is refused with the retired-model error rather than "Unsupported video mode",
+/// and no retained model is substituted. Recorded jobs that name them stay viewable.
+pub const RETIRED_VIDEO_MODES: &[&str] = &[
+    "video_to_video",
+    "reference_video_to_video",
+    "multi_video_to_video",
+    "ads2v",
+];
+
+/// The retired mode, normalized, when `mode` names one of [`RETIRED_VIDEO_MODES`].
+pub fn retired_video_mode(mode: &str) -> Option<&'static str> {
+    let normalized = mode.trim().to_ascii_lowercase().replace('-', "_");
+    RETIRED_VIDEO_MODES
+        .iter()
+        .copied()
+        .find(|retired| *retired == normalized)
+}
+
+/// The user-facing refusal for a request in a retired video mode.
+pub fn retired_video_mode_detail(mode: &str) -> Option<String> {
+    retired_video_mode(mode)?;
+    Some(format!(
+        "Video mode '{mode}' is no longer supported: the models that served it were retired. Choose a supported mode and model from the catalog."
+    ))
+}
+
 pub const MAX_SCAIL2_REFERENCE_CHARACTERS: usize = 6;
 pub const MINIMAX_H3_MIN_DURATION: f32 =
     MINIMAX_H3_LEGAL_FRAME_COUNTS[0] as f32 / MINIMAX_H3_FPS as f32;
@@ -283,10 +305,9 @@ pub fn default_resolution(model_manifest_entry: &JsonObject) -> Option<(u32, u32
 /// 5-second* mochi request at 60 fps is 301 frames, double the shipped default's 151, and
 /// `301 % 6 == 1` clears the engine's own check.
 ///
-/// The gate is **uniform**, deliberately. svd's fps is pacing-only (its manifest says duration only
-/// sets playback pacing), so an off-menu fps there does not multiply into length and is a weaker
-/// harm than mochi's. Keying the gate on "does fps drive frame count" would hardcode family
-/// knowledge into the gate — the exact anti-pattern epic 12334 exists to remove. The manifest is
+/// The gate is **uniform**, deliberately. A model whose fps were pacing-only (as the retired SVD's
+/// was) would suffer a weaker harm than mochi's from an off-menu fps. Keying the gate on "does fps
+/// drive frame count" would hardcode family knowledge into the gate — the exact anti-pattern epic 12334 exists to remove. The manifest is
 /// the seam: a model that renders at more rates declares them, and one that renders at any rate
 /// omits the key.
 ///

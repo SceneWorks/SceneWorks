@@ -46,9 +46,16 @@ const MINIMAX = {
   supportsLastOnlyImageToVideo: true,
   usable: true,
 };
-const SVD = {
-  ...manifestModels.find((model) => model.id === "svd"),
-  ...servedCatalogFacts("svd"),
+// A promptless (image-conditioned) video model. SVD was the shipped one until it was retired
+// (SW-7541); `promptless` is a catalog flag, so the rule is exercised on a served Wan entry that
+// declares it.
+const PROMPTLESS = {
+  ...manifestModels.find((model) => model.id === "wan_2_2"),
+  ...servedCatalogFacts("wan_2_2"),
+  id: "image_conditioned_video",
+  name: "Image-conditioned video",
+  capabilities: ["image_to_video"],
+  promptless: true,
   installState: "installed",
   usable: true,
 };
@@ -145,20 +152,20 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     expect(context.createVideoJob.mock.calls.at(-1)[0].lastFrameAssetId).toBe("last");expect(context.createVideoJob.mock.calls.at(-1)[0].sourceAssetId).toBeNull();
   });
 
-  it("submits image-only SVD with an empty prompt", async () => {
+  it("submits an image-only promptless model with an empty prompt", async () => {
     window.localStorage.setItem("sceneworks-simple-studio", JSON.stringify({ "project-1": { video: {
-      mode: "image_to_video", model: "svd", prompt: "", resolution: "1024x576", duration: 4,
-      sourceAssetId: "source-image",
+      mode: "image_to_video", model: PROMPTLESS.id, prompt: "", resolution: PROMPTLESS.defaults.resolution,
+      duration: PROMPTLESS.defaults.duration, sourceAssetId: "source-image",
     } } }));
-    const context = { ...baseContext(), videoModels: [SVD], models: [SVD], assets: [
-      { id: "source-image", type: "image", projectId: "project-1", displayName: "Source image", file: { path: "source.png", width: 1024, height: 576 } },
+    const context = { ...baseContext(), videoModels: [PROMPTLESS], models: [PROMPTLESS], assets: [
+      { id: "source-image", type: "image", projectId: "project-1", displayName: "Source image", file: { path: "source.png", width: 1280, height: 704 } },
     ] };
     await openVideo(context);
     const generate = container.querySelector(".su-generate");
     expect(generate.disabled).toBe(false);
     await click(generate);
     expect(context.createVideoJob).toHaveBeenCalledWith(expect.objectContaining({
-      model: "svd", mode: "image_to_video", prompt: "", sourceAssetId: "source-image",
+      model: PROMPTLESS.id, mode: "image_to_video", prompt: "", sourceAssetId: "source-image",
     }));
   });
 

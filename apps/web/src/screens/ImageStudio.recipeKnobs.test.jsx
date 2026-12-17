@@ -1164,7 +1164,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("mlxQuantize");
   });
 
-  it.each(["boogu_image", "lens_turbo", "mage_flow_edit"])(
+  // SW-F384 retired Boogu, Lens and Mage-Flow; SW-7541 retired Bernini (Image). A recipe naming any
+  // of them keeps that identity — never a silent remap to another family.
+  it.each(["boogu_image", "lens_turbo", "mage_flow_edit", "bernini_image"])(
     "keeps an unavailable recipe model %s blocked until an explicit replacement is selected",
     async (retiredModel) => {
       const createImageJob = vi.fn(async () => ({ id: "replacement-job" }));

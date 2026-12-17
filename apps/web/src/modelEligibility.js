@@ -199,9 +199,6 @@ export function upscaleEngineBlocked(caps, engine) {
   if (engine === "seedvr2") {
     return caps?.features?.imageUpscaleSeedvr2?.supported !== true;
   }
-  if (engine === "aura-sr") {
-    return caps?.features?.imageUpscaleAuraSr?.supported !== true;
-  }
   // Iris restoration (sc-25683): platform-intrinsic like SeedVR2 (native MLX on Mac, Candle on
   // Windows/Linux). Whether the task is INSTALLED is a separate gate (upscaleEngines.js).
   if (engine === "iris") {
@@ -261,11 +258,7 @@ export const VIDEO_MODES = [
   "extend_clip",
   "video_bridge",
   "replace_person",
-  "video_to_video",
   "reference_to_video",
-  "reference_video_to_video",
-  "multi_video_to_video",
-  "ads2v",
   "animate_character",
 ];
 

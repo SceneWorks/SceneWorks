@@ -1071,8 +1071,7 @@ pub(super) fn minimax_h3_validate_reference_clip(
 ///
 /// **Defense-in-depth behind the parser, not a reachable payload refusal.** `VideoRequest`'s
 /// `string_list` already trims every entry and DROPS the blank ones, so an HTTP payload cannot
-/// carry a blank id this far — `parses_mv2v_and_ads2v_multi_source_fields` in
-/// `sceneworks-core::video_request` pins that. It is kept because this arm is also reachable from
+/// carry a blank id this far — `sceneworks-core::video_request`'s list parser pins that. It is kept because this arm is also reachable from
 /// producers that never touch that parser (a job row replayed from an older schema, a hand-built
 /// `VideoRequest`), where an empty id would otherwise resolve to the project directory itself
 /// rather than to a clip. Split out of [`resolve_minimax_h3_clip_conditioning`] so the refusal is
@@ -1934,7 +1933,7 @@ pub(super) async fn generate_minimax_h3(
 }
 
 /// [`generate_minimax_h3`] with the engine loader supplied by the caller (the
-/// `generate_mochi_using` / `generate_krea_realtime_using` seam, sc-12318).
+/// `generate_mochi_using` seam, sc-12318).
 ///
 /// With the loader threaded in, a test drives this whole arm against a stub `Generator` and asserts
 /// on the `GenerationRequest` that actually reached the engine — the conditioning, the coerced

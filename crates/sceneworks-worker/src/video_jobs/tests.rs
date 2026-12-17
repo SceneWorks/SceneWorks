@@ -3,19 +3,15 @@ use super::candle::*;
 use super::seedvr2::*;
 use super::*;
 #[cfg(target_os = "macos")]
-use super::{bernini::*, krea_realtime::*, ltx::*, mochi::*, scail2::*, svd::*, vace::*, wan::*};
+use super::{ltx::*, mochi::*, scail2::*, vace::*, wan::*};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::{bernini::*, ltx::*, mochi::*, scail2::*, svd::*, wan::*};
+use super::{ltx::*, mochi::*, scail2::*, wan::*};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use gen_core::AdapterKind;
 
 #[cfg(native_lane)]
-fn video_admission_overlay(
-    input: &VideoGenInput,
-    mode: &str,
-    contract: Option<&gen_core::MemoryProviderContract>,
-) -> WorkerResult<Option<String>> {
-    video_admission_overlay_for_carrier(input, &input.conditioning, mode, contract)
+fn video_admission_overlay(input: &VideoGenInput, mode: &str) -> WorkerResult<Option<String>> {
+    video_admission_overlay_for_carrier(input, &input.conditioning, mode)
 }
 
 #[cfg(native_lane)]
@@ -63,11 +59,7 @@ fn admit_video_fixture(
             width: geometry.width,
             height: geometry.height,
             frames: geometry.frames,
-            decode_chunk_size: request
-                .extensions
-                .svd
-                .as_ref()
-                .and_then(|ext| ext.decode_chunk_size),
+            decode_chunk_size: None,
             fps: input.fps,
             runtime: Some(VideoRuntimeMemoryState {
                 budget: gen_core::MemoryBudget {
@@ -129,66 +121,6 @@ fn resident_video_fixture(engine_id: &str) -> VideoLifecycleGenerator {
     );
     generator.contract = Some(contract);
     generator
-}
-
-/// An unsealed SVD request still carries the actual reference canvas, denoise clip and
-/// temporal decode chunk through the pre-load reservation. No weights or cache are involved.
-#[cfg(native_lane)]
-#[test]
-fn svd_reservation_preserves_geometry_and_the_unpriced_encoder_refusal() {
-    let mut input = VideoGenInput {
-        engine_id: "svd_xt",
-        model_dir: PathBuf::from("svd-metadata-fixture"),
-        width: 1024,
-        height: 576,
-        frames: 25,
-        decode_chunk_size: Some(8),
-        fps: 7,
-        steps: Some(2),
-        conditioning: vec![Conditioning::Reference {
-            image: gen_core::Image {
-                width: 3,
-                height: 2,
-                pixels: vec![17; 18],
-            },
-            strength: None,
-        }],
-        ..Default::default()
-    };
-    let spec = video_load_spec(&input);
-    let request = take_video_request(&mut input, &CancelFlag::new());
-    let reservation = prepare_video_reservation(&spec, &input, &request, "svd", "image_to_video")
-        .expect("SVD geometry is metadata only")
-        .expect("registered SVD plan");
-    let plan = &reservation.plan;
-    let geometry = plan.geometry();
-    assert_eq!(
-        (
-            geometry.width,
-            geometry.height,
-            geometry.frames,
-            geometry.reference_count
-        ),
-        (1024, 576, 25, 1)
-    );
-    let reference = &plan.layout().references[0];
-    assert_eq!((reference.width, reference.height), (3, 2));
-    let candidate = reservation.geometries()[0];
-    assert_eq!((candidate.frames, candidate.decode_pass_frames), (25, 8));
-
-    let generator = resident_video_fixture(input.engine_id);
-    let outcome = admit_video_fixture(
-        &generator,
-        &reservation,
-        &request,
-        &input,
-        "svd",
-        "image_to_video",
-        true,
-    );
-    assert!(outcome.refusal.unwrap().contains("encodes conditioning"));
-    assert!(outcome.context.is_none());
-    assert_eq!(generator.record.lock().unwrap().begin_calls, 0);
 }
 
 /// SW-7523: a video render records the provider's NAG execution report under the same
@@ -1251,40 +1183,32 @@ fn video_admission_preflights_packaged_evidence_before_live_memory_probe() {
 #[test]
 fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
     let mut input = VideoGenInput::default();
-    assert_eq!(video_admission_overlay(&input, "", None).unwrap(), None);
+    assert_eq!(video_admission_overlay(&input, "").unwrap(), None);
 
     input.video_mode = Some("no_audio".to_owned());
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("provider_video_mode:no_audio"),
         "the provider-only no-audio carrier must not inherit the null-overlay T2V curve"
     );
 
     input.enhance_prompt = true;
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:standard+provider_video_mode:no_audio"),
         "standard prompt enhancement and provider mode remain exact identity axes"
     );
 
     input.use_uncensored_enhancer = true;
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored+provider_video_mode:no_audio"),
         "uncensored enhancement must not borrow standard prompt-enhancement evidence"
     );
 
     input.video_mode = None;
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored"),
         "removing the request-only mode must not erase the loaded enhancer axis"
     );
@@ -1299,9 +1223,7 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
         strength: Some(1.0),
     }];
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored+reference:image:768x512:strength:3f800000"),
         "the fitted LTX image and exact strength bits must reach the evidence identity"
     );
@@ -1315,9 +1237,7 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
         strength: Some(1.0),
     });
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored"),
         "a multi-reference request must not mint the single-reference receipt"
     );
@@ -1343,7 +1263,7 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
         },
     ];
     assert_eq!(
-        video_admission_overlay(&input, "", None).unwrap().as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some(
             "enhancer:uncensored+keyframe:first:image:768x512:frame:0:strength:3f800000+keyframe:last:image:768x512:frame:-1:strength:3f800000"
         ),
@@ -1352,9 +1272,7 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
 
     input.conditioning.swap(0, 1);
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored"),
         "reordered keyframes must not mint the ordered first/last receipt"
     );
@@ -1372,7 +1290,7 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
         strength: 1.0,
     }];
     assert_eq!(
-        video_admission_overlay(&input, "", None).unwrap().as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored+clip:append:frames:153:image:768x512:frame:0:strength:3f800000"),
         "the one IC-LoRA clip's source-frame count, image shape, appended-token anchor, and strength must be sealed"
     );
@@ -1404,28 +1322,26 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
         },
     ];
     assert_eq!(
-        video_admission_overlay(&input, "", None).unwrap().as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored+clip:append:frames:153:image:768x512:frame:0:strength:3f800000+clip:append:frames:153:image:768x512:frame:-1:strength:3f800000"),
         "the bridge must preserve both ordered endpoint clips, source-frame domains, latent anchors, and strengths"
     );
 
     input.conditioning.swap(0, 1);
     assert_eq!(
-        video_admission_overlay(&input, "", None)
-            .unwrap()
-            .as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored"),
         "reordered bridge clips must not mint the ordered endpoint receipt"
     );
     assert_eq!(
-        video_admission_reference_count("ltx_2_3", "video_bridge", &input.conditioning),
+        video_admission_reference_count("ltx_2_3", &input.conditioning),
         0,
         "IC-LoRA clip endpoints are temporal carriers, never image-reference count evidence"
     );
     assert_eq!(
         video_admission_reference_shape("ltx_2_3", "video_bridge", &input.conditioning),
         "none",
-        "bridge must retain its temporal receipt identity after cumulative Bernini integration"
+        "bridge must retain its temporal receipt identity"
     );
 
     input.conditioning = vec![
@@ -1462,13 +1378,13 @@ fn video_admission_overlay_keys_the_resolved_provider_video_mode() {
     input.width = 704;
     input.height = 512;
     assert_eq!(
-        video_admission_overlay(&input, "", None).unwrap().as_deref(),
+        video_admission_overlay(&input, "").unwrap().as_deref(),
         Some("enhancer:uncensored+replace_person:control:frames:1:shapes:0:768x512@768x512:frame:0:mode:FaceOnly:strength:3f400000:references:ordered_grid:2x1:count:2:shapes:0:256x512,1:512x256:composite:704x512"),
         "LTX replacement must seal the ordered control/reference carrier rather than borrowing I2V evidence"
     );
 }
 
-/// sc-20799. Outside Bernini and LTX every video carrier was keyed shape-`"other"` plus
+/// sc-20799. Outside LTX every video carrier was keyed shape-`"other"` plus
 /// `conditioning.len()`, and adapters were keyed `adapters:{N}`. Two physically different payloads
 /// therefore shared one admission identity and could borrow each other's admitted peak. These are
 /// the sealed replacements, asserted as SHAPE — distinct payloads differ, equal payloads are
@@ -1496,7 +1412,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
             conditioning,
             ..Default::default()
         };
-        video_admission_overlay(&input, mode, None)
+        video_admission_overlay(&input, mode)
     };
 
     // --- Wan-VACE replace_person: reference CARDINALITY was erased by `"other"`. ---
@@ -1640,43 +1556,10 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
         conditioning: scail2(1),
         ..Default::default()
     };
-    assert!(
-        video_admission_overlay(&with_adapter, "animate_character", None)
-            .unwrap()
-            .unwrap()
-            .starts_with("adapter+")
-    );
-
-    // --- Krea Realtime v2v: the clip length and strength are the working set. ---
-    let clip = |frames: usize, strength: f32| {
-        vec![Conditioning::VideoClip {
-            frames: vec![image(64, 64, 5); frames],
-            frame_idx: 0,
-            strength,
-        }]
-    };
-    let short = overlay_for("krea_realtime_14b", "video_to_video", clip(8, 1.0))
+    assert!(video_admission_overlay(&with_adapter, "animate_character")
         .unwrap()
-        .expect("sealed Krea v2v carrier");
-    assert!(short.starts_with(crate::video_admission::KREA_V2V_RECEIPT_DOMAIN));
-    assert_ne!(
-        short,
-        overlay_for("krea_realtime_14b", "video_to_video", clip(64, 1.0))
-            .unwrap()
-            .unwrap(),
-        "an 8-frame init is not a 64-frame init"
-    );
-    assert_ne!(
-        short,
-        overlay_for("krea_realtime_14b", "video_to_video", clip(8, 0.4))
-            .unwrap()
-            .unwrap(),
-        "the v2v strength is its own axis"
-    );
-    assert!(overlay_for("krea_realtime_14b", "video_to_video", vec![])
-        .unwrap_err()
-        .to_string()
-        .contains("exactly one VideoClip"));
+        .unwrap()
+        .starts_with("adapter+"));
 
     // --- Adapters: cardinality -> exact ordered content receipt. ---
     let with_adapters = |paths: &[&str]| VideoGenInput {
@@ -1696,10 +1579,10 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
         },
         ..Default::default()
     };
-    let a = video_admission_overlay(&with_adapters(&["a.safetensors"]), "text_to_video", None)
+    let a = video_admission_overlay(&with_adapters(&["a.safetensors"]), "text_to_video")
         .unwrap()
         .expect("adapter overlay");
-    let b = video_admission_overlay(&with_adapters(&["b.safetensors"]), "text_to_video", None)
+    let b = video_admission_overlay(&with_adapters(&["b.safetensors"]), "text_to_video")
         .unwrap()
         .expect("adapter overlay");
     assert!(
@@ -1714,8 +1597,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
         a,
         video_admission_overlay(
             &with_adapters(&["a.safetensors", "b.safetensors"]),
-            "text_to_video",
-            None
+            "text_to_video"
         )
         .unwrap()
         .unwrap()
@@ -1727,69 +1609,11 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
             images: vec![image(32, 32, 4); count],
         }]
     };
+    assert_eq!(video_admission_reference_count("wan_2_2", &multi(1)), 1);
     assert_eq!(
-        video_admission_reference_count("wan_2_2", "reference_to_video", &multi(1)),
-        1
-    );
-    assert_eq!(
-        video_admission_reference_count("wan_2_2", "reference_to_video", &multi(8)),
+        video_admission_reference_count("wan_2_2", &multi(8)),
         8,
         "a MultiReference of eight is eight reference images, not one entry"
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_adapter_overlay_records_exact_artifact_identity() {
-    let root = tempfile::tempdir().unwrap();
-    let adapter_path = root.path().join("style.safetensors");
-    std::fs::write(&adapter_path, b"weights-free-adapter").unwrap();
-    let input = VideoGenInput {
-        engine_id: "bernini",
-        adapters: PreparedVideoAdapters {
-            specs: vec![AdapterSpec::new(
-                adapter_path.clone(),
-                0.75,
-                gen_core::AdapterKind::Lora,
-            )],
-            pins: BTreeMap::new(),
-        },
-        ..Default::default()
-    };
-
-    const RECEIPT: &str = "adapters:[artifact=safetensors;path_hex=2f746d702f7374796c652e7361666574656e736f7273;digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;kind=Lora;scale_bits=3f400000;pass_scale_bits=none;expert=None;verified_bytes=20;stable=true]";
-    let mut contract = gen_core::MemoryProviderContract::compatibility_default(
-        "bernini",
-        gen_core::MemoryBackendRealization::CandleCuda {
-            device_residency: true,
-            host_backed_weights: false,
-            host_to_device_block_materialization: false,
-            block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
-        },
-    );
-    contract.formula = gen_core::MemoryFormulaKind::ComponentPhaseEnvelope {
-        phases: vec![gen_core::MemoryPhase::Denoise],
-        variables: vec![gen_core::MemoryFormulaVariable::OverlayBytes],
-        resident_components: vec![gen_core::MemoryResidentComponent {
-            id: RECEIPT.to_owned(),
-            kind: gen_core::MemoryComponentKind::AdapterStack,
-            resident_bytes: 20,
-            bounded_by: None,
-            residency: gen_core::MemoryComponentResidency::WholeRender,
-        }],
-    };
-
-    assert_eq!(
-        video_admission_overlay(&input, "", Some(&contract))
-            .unwrap()
-            .as_deref(),
-        Some(crate::video_admission::bernini_adapter_receipt_axis(RECEIPT).as_str()),
-        "the worker must bind the opaque request axis to the provider's load-exact receipt"
-    );
-    assert_eq!(
-        video_admission_overlay(&input, "", None).unwrap().as_deref(),
-        Some("bernini-adapter-unverified"),
-        "missing provider receipt must fail closed, never trigger a second filesystem reconstruction"
     );
 }
 
@@ -1813,10 +1637,7 @@ fn reference_video_admission_classifies_ordered_native_references() {
             video_admission_reference_shape(model, "reference_to_video", &conditioning),
             "multi_image"
         );
-        assert_eq!(
-            video_admission_reference_count(model, "reference_to_video", &conditioning),
-            3
-        );
+        assert_eq!(video_admission_reference_count(model, &conditioning), 3);
     }
     conditioning.push(Conditioning::ReferenceVideo {
         frames: vec![image()],
@@ -1995,260 +1816,6 @@ fn h3_admission_reference_identity_is_the_engine_count_for_every_refmod_composit
     );
 }
 
-#[cfg(native_lane)]
-#[test]
-fn bernini_v2v_admission_records_one_video_clip_not_a_generic_reference() {
-    let clip = Conditioning::VideoClip {
-        frames: vec![Image {
-            width: 2,
-            height: 2,
-            pixels: vec![0; 12],
-        }],
-        frame_idx: 0,
-        strength: 1.0,
-    };
-    assert_eq!(
-        video_admission_reference_shape("bernini", "video_to_video", &[clip]),
-        "video"
-    );
-    assert_eq!(
-        video_admission_reference_shape("bernini", "video_to_video", &[]),
-        "none"
-    );
-    // sc-20799: a carrier admission cannot name exactly resolves to "none", the emitters' own
-    // spelling for an absent reference surface. The old literal "other" was never produced by any
-    // evidence record, so it matched nothing while still pooling every unnamed carrier into one key.
-    assert_eq!(
-        video_admission_reference_shape(
-            "bernini",
-            "video_to_video",
-            &[Conditioning::Reference {
-                image: Image {
-                    width: 2,
-                    height: 2,
-                    pixels: vec![0; 12],
-                },
-                strength: Some(1.0),
-            }],
-        ),
-        "none"
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_r2v_admission_flattens_the_single_multi_reference_carrier() {
-    let images = vec![
-        Image {
-            width: 640,
-            height: 360,
-            pixels: vec![11; 640 * 360 * 3],
-        },
-        Image {
-            width: 360,
-            height: 640,
-            pixels: vec![29; 360 * 640 * 3],
-        },
-    ];
-    let conditioning = vec![Conditioning::MultiReference { images }];
-    assert_eq!(
-        video_admission_reference_shape("bernini", "reference_to_video", &conditioning),
-        "multi_image"
-    );
-    assert_eq!(
-        video_admission_reference_count("bernini", "reference_to_video", &conditioning),
-        2
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_rv2v_admission_preserves_the_clip_image_partition() {
-    let image = Image {
-        width: 2,
-        height: 2,
-        pixels: vec![1; 12],
-    };
-    let clip = Conditioning::VideoClip {
-        frames: vec![Image {
-            width: 2,
-            height: 2,
-            pixels: vec![2; 12],
-        }],
-        frame_idx: 0,
-        strength: 1.0,
-    };
-    let one_clip_one_image = vec![
-        clip,
-        Conditioning::MultiReference {
-            images: vec![image.clone()],
-        },
-    ];
-    assert_eq!(
-        video_admission_reference_shape("bernini", "reference_video_to_video", &one_clip_one_image),
-        "video+multi_image"
-    );
-    assert_eq!(
-        video_admission_reference_count("bernini", "reference_video_to_video", &one_clip_one_image),
-        2
-    );
-
-    let two_images = vec![Conditioning::MultiReference {
-        images: vec![image.clone(), image],
-    }];
-    assert_eq!(
-        video_admission_reference_shape("bernini", "reference_to_video", &two_images),
-        "multi_image"
-    );
-    assert_eq!(
-        video_admission_reference_count("bernini", "reference_to_video", &two_images),
-        2
-    );
-    assert_eq!(
-        video_admission_reference_shape("bernini", "reference_video_to_video", &two_images),
-        "none",
-        "zero clips plus two images must not borrow the clip-plus-image surface"
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_mv2v_admission_has_a_typed_ordered_multiclip_carrier() {
-    let clip = |pixel| Conditioning::VideoClip {
-        frames: vec![Image {
-            width: 2,
-            height: 2,
-            pixels: vec![pixel; 12],
-        }],
-        frame_idx: 0,
-        strength: 1.0,
-    };
-    let clips = vec![clip(1), clip(2)];
-    assert_eq!(
-        video_admission_reference_shape("bernini", "multi_video_to_video", &clips),
-        "multi_video"
-    );
-    assert_eq!(
-        video_admission_reference_count("bernini", "multi_video_to_video", &clips),
-        2
-    );
-    assert_eq!(
-        video_admission_reference_shape("bernini", "multi_video_to_video", &[clip(1)]),
-        "none"
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_ads2v_admission_keeps_two_clip_roles_and_flattened_images() {
-    let clip = |pixel| Conditioning::VideoClip {
-        frames: vec![Image {
-            width: 2,
-            height: 2,
-            pixels: vec![pixel; 12],
-        }],
-        frame_idx: 0,
-        strength: 1.0,
-    };
-    let conditioning = vec![
-        clip(1),
-        clip(2),
-        Conditioning::MultiReference {
-            images: vec![
-                Image {
-                    width: 2,
-                    height: 2,
-                    pixels: vec![3; 12],
-                },
-                Image {
-                    width: 2,
-                    height: 2,
-                    pixels: vec![4; 12],
-                },
-            ],
-        },
-    ];
-    assert_eq!(
-        video_admission_reference_shape("bernini", "ads2v", &conditioning),
-        "ads2v"
-    );
-    assert_eq!(
-        video_admission_reference_count("bernini", "ads2v", &conditioning),
-        4
-    );
-    let mut crossed = conditioning.clone();
-    crossed.swap(1, 2);
-    assert_eq!(
-        video_admission_reference_shape("bernini", "ads2v", &crossed),
-        "none"
-    );
-}
-
-#[cfg(native_lane)]
-#[test]
-fn bernini_r2v_rejects_missing_excess_and_duplicate_asset_ids_before_loading() {
-    for reference_asset_ids in [
-        Vec::<&str>::new(),
-        vec!["a", "b", "c", "d", "e", "f", "g", "h", "i"],
-        vec!["same", "same"],
-    ] {
-        let request = request(serde_json::json!({
-            "projectId": "p",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "ordered subjects",
-            "referenceAssetIds": reference_asset_ids,
-        }));
-        assert!(validate_r2v_reference_ids(&request).is_err());
-    }
-
-    let exact = request(serde_json::json!({
-        "projectId": "p",
-        "model": "bernini",
-        "mode": "reference_to_video",
-        "prompt": "ordered subjects",
-        "referenceAssetIds": ["a", "b", "c", "d", "e", "f", "g", "h"],
-    }));
-    validate_r2v_reference_ids(&exact).expect("one ordered wrapper may contain eight distinct ids");
-}
-
-/// SW-7506: Bernini's **Steps** and **Guidance** reach the engine request both Bernini lanes build,
-/// where the engine's `bernini_plan` reads them as its step count and text guidance. Left blank,
-/// the request carries neither, so the engine's own defaults apply. No provider runs.
-#[cfg(native_lane)]
-#[test]
-fn bernini_engine_request_carries_steps_and_guidance() {
-    let engine_request = |advanced: Value| {
-        let request = request(json!({
-            "projectId": "p",
-            "model": "bernini",
-            "mode": "text_to_video",
-            "prompt": "a lighthouse at dusk",
-            "width": 848,
-            "height": 480,
-            "duration": 5,
-            "fps": 16,
-            "advanced": advanced,
-        }));
-        let mut input = bernini_video_input(
-            &request,
-            "bernini",
-            PathBuf::from("bernini-fixture"),
-            None,
-            Vec::new(),
-        );
-        take_video_request(&mut input, &CancelFlag::new())
-    };
-
-    let set = engine_request(json!({ "steps": 18, "guidanceScale": 6.5 }));
-    assert_eq!(set.steps, Some(18));
-    assert_eq!(set.guidance, Some(6.5));
-
-    let blank = engine_request(json!({}));
-    assert_eq!(blank.steps, None);
-    assert_eq!(blank.guidance, None);
-}
-
 /// The shared video funnel resolves NO closure currency (sc-22738): a packaged curve, anchor or
 /// bound matches a request on its identity alone, so the funnel must not read the provider
 /// closure ledger at all — the lookup this test used to pin (keyed on the active lane and the
@@ -2295,19 +1862,9 @@ fn video_jobs_remains_split_into_real_engine_modules() {
             "pub(super) async fn generate_candle_video(",
         ),
         (
-            "bernini",
-            include_str!("bernini.rs"),
-            "pub(super) async fn generate_bernini(",
-        ),
-        (
             "scail2",
             include_str!("scail2.rs"),
             "pub(super) async fn generate_scail2(",
-        ),
-        (
-            "krea_realtime",
-            include_str!("krea_realtime.rs"),
-            "pub(super) async fn generate_krea_realtime(",
         ),
         (
             "ltx",
@@ -2325,11 +1882,6 @@ fn video_jobs_remains_split_into_real_engine_modules() {
             "pub(super) async fn generate_minimax_h3(",
         ),
         (
-            "svd",
-            include_str!("svd.rs"),
-            "pub(super) async fn generate_svd(",
-        ),
-        (
             "vace",
             include_str!("vace.rs"),
             "pub(super) async fn generate_wan_vace(",
@@ -2344,13 +1896,10 @@ fn video_jobs_remains_split_into_real_engine_modules() {
         "seedvr2",
         "wan",
         "candle",
-        "bernini",
         "scail2",
-        "krea_realtime",
         "ltx",
         "mochi",
         "minimax_h3",
-        "svd",
         "vace",
     ] {
         assert!(
@@ -2994,7 +2543,6 @@ fn sibling_video_modules_construct_private_types_through_owner_seams() {
 #[test]
 fn backend_neutral_video_policy_has_no_candle_twins() {
     const CANDLE: &str = include_str!("candle.rs");
-    const BERNINI: &str = include_str!("bernini.rs");
 
     for stale_twin in [
         "fn candle_wan_lightning_on(",
@@ -3009,31 +2557,14 @@ fn backend_neutral_video_policy_has_no_candle_twins() {
             "backend-neutral policy regressed to candle twin {stale_twin}"
         );
     }
-    for stale_twin in [
-        "fn candle_bernini_engine_id(",
-        "fn candle_bernini_engine_video_mode(",
-        "fn candle_bernini_raw_settings(",
-    ] {
-        assert!(
-            !BERNINI.contains(stale_twin),
-            "backend-neutral Bernini policy regressed to candle twin {stale_twin}"
-        );
-    }
 }
 
 #[test]
 fn candle_video_families_keep_explicit_cross_module_boundaries() {
     const PARENT: &str = include_str!("mod.rs");
-    const BERNINI: &str = include_str!("bernini.rs");
     const CANDLE: &str = include_str!("candle.rs");
     const TESTS: &str = include_str!("tests.rs");
     const VACE: &str = include_str!("vace.rs");
-    let bernini_imports = BERNINI
-        .split_once(
-            "// ---------------------------------------------------------------------------",
-        )
-        .map(|(imports, _)| imports)
-        .expect("bernini.rs keeps its imports before the family implementation banner");
     let candle_imports = CANDLE
         .split_once(
             "// ---------------------------------------------------------------------------",
@@ -3045,16 +2576,12 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
         .map(|(imports, _)| imports)
         .expect("video_jobs tests keep cfg imports before the first test");
 
-    for dependency in ["mochi::{", "svd::{", "vace::{", "wan::{"] {
+    for dependency in ["mochi::{", "vace::{", "wan::{"] {
         assert!(
             candle_imports.contains(dependency),
             "candle.rs import region lost its explicit {dependency} family dependency"
         );
     }
-    assert!(
-        bernini_imports.contains("use super::ltx::extract_clip_frames;"),
-        "Bernini's Candle import region must retain the shared LTX clip extractor"
-    );
     for symbol in [
         "load_clip_anchor_frames",
         "ClipFramePosition",
@@ -3083,17 +2610,14 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
         "Candle-shared VACE imports must not pull in macOS-only generation symbols"
     );
     assert!(
-        test_imports
-            .contains("use super::{bernini::*, ltx::*, mochi::*, scail2::*, svd::*, wan::*};")
-            && !test_imports
-                .contains("use super::{bernini::*, ltx::*, mochi::*, svd::*, vace::*, wan::*};"),
+        test_imports.contains("use super::{ltx::*, mochi::*, scail2::*, wan::*};")
+            && !test_imports.contains("use super::{ltx::*, mochi::*, vace::*, wan::*};"),
         "Candle tests must import the shared LTX/SCAIL helpers without the unused VACE family glob"
     );
     for dispatch in [
         "generate_candle_video",
         "generate_candle_scail2",
         "generate_candle_wan_vace",
-        "generate_candle_bernini",
     ] {
         assert!(
             PARENT.contains(dispatch),
@@ -3821,7 +3345,7 @@ fn video_preflight_refuses_reference_media_past_what_the_model_declares() {
     // An already-shipped model declares none of the four keys, so it keeps 8 / 8 / 0 — and a
     // single audio reference is refused rather than silently dropped.
     let legacy_audio = request(json!({
-        "projectId": "p", "model": "bernini", "mode": "reference_to_video", "prompt": "p",
+        "projectId": "p", "model": "legacy_probe", "mode": "reference_to_video", "prompt": "p",
         "referenceAssetIds": ["ref-1"],
         "referenceAudioAssetIds": ["voice-1"],
         "modelManifestEntry": { "limits": {} }
@@ -3829,7 +3353,10 @@ fn video_preflight_refuses_reference_media_past_what_the_model_declares() {
     let Err(WorkerError::InvalidPayload(message)) = video_preflight(&legacy_audio) else {
         panic!("a model declaring no audio-reference capability must refuse one");
     };
-    assert!(message.contains("bernini"), "names the model: {message}");
+    assert!(
+        message.contains("legacy_probe"),
+        "names the model: {message}"
+    );
     assert!(
         message.contains("takes no audio references"),
         "says the model takes none: {message}"
@@ -3838,14 +3365,14 @@ fn video_preflight_refuses_reference_media_past_what_the_model_declares() {
     // The same model still admits its historical 8 images + 8 clips: the cap change moved nothing
     // for it, which is the regression this half exists to hold.
     let legacy_at_cap = request(json!({
-        "projectId": "p", "model": "bernini", "mode": "reference_to_video", "prompt": "p",
+        "projectId": "p", "model": "legacy_probe", "mode": "reference_to_video", "prompt": "p",
         "referenceAssetIds": ["a", "b", "c", "d", "e", "f", "g", "h"],
         "sourceClipAssetIds": ["1", "2", "3", "4", "5", "6", "7", "8"],
         "modelManifestEntry": { "limits": {} }
     }));
     assert!(
         video_preflight(&legacy_at_cap).is_ok(),
-        "8 images + 8 clips is exactly what bernini accepted before this story"
+        "8 images + 8 clips is exactly what an undeclared model accepted before this story"
     );
 
     // A model that DECLARES the Ref2VA surface: 9 + 2 + 1 = 12 admits, 9 + 3 + 3 = 15 does not.
@@ -4369,7 +3896,7 @@ fn reference_audio_job_snapshot(id: &str) -> JobSnapshot {
 /// sc-17160 has.
 fn noop_request(project_id: &str) -> VideoRequest {
     request(json!({
-        "projectId": project_id, "model": "bernini", "mode": "text_to_video", "prompt": "p"
+        "projectId": project_id, "model": "wan_2_2", "mode": "text_to_video", "prompt": "p"
     }))
 }
 
@@ -5010,14 +4537,7 @@ fn mochi_tier_quant_reads_the_tier_manifest() {
 #[test]
 fn mochi_engine_id_is_the_model_id_and_matches_nothing_else() {
     assert_eq!(mochi_engine_id("mochi_1"), Some("mochi_1"));
-    for other in [
-        "wan_2_2",
-        "ltx_2_3",
-        "svd",
-        "scail2_14b",
-        "bernini",
-        "mochi",
-    ] {
+    for other in ["wan_2_2", "ltx_2_3", "scail2_14b", "mochi"] {
         assert!(mochi_engine_id(other).is_none(), "{other} is not mochi_1");
     }
 }
@@ -5065,7 +4585,6 @@ fn frames_are_the_mochi_lattice_not_wans() {
     assert_eq!(video_frame_count("ltx_2_3_eros", 150), ltx_frame_count(150));
     assert_eq!(video_frame_count("wan_2_2", 150), wan_frame_count(150));
     assert_eq!(video_frame_count("scail2_14b", 150), wan_frame_count(150));
-    assert_eq!(video_frame_count("bernini", 150), wan_frame_count(150));
 
     // The shipped default: 5 s x 30 fps = 150 raw frames.
     assert_eq!(
@@ -5118,8 +4637,8 @@ fn frames_are_the_mochi_lattice_not_wans() {
 /// This is the structural half of the fix, and the reason the class is dead rather than merely
 /// patched. Every builder used to compute its own `frameCount` from the REQUEST, independently
 /// of the arm that had just told the engine how many frames to render — two answers to one
-/// question. They diverged: the arms driving a Wan engine under a non-Wan model id (`bernini`,
-/// `scail2_14b`, `external_base_*`) rendered `wan_frame_count(raw)` = 149 while their builder
+/// question. They diverged: the arms driving a Wan engine under a non-Wan model id
+/// (`scail2_14b`, `external_base_*`) rendered `wan_frame_count(raw)` = 149 while their builder
 /// recorded the unsnapped 150, and nothing failed loudly.
 ///
 /// Making the two computations agree would only fix today's models. Deleting the second
@@ -5140,9 +4659,7 @@ fn no_raw_settings_builder_records_its_own_frame_count() {
         ("wan", wan_raw_settings(&req("wan_2_2"), "wan2_2_ti2v_5b")),
         ("ltx", ltx_raw_settings(&req("ltx_2_3"))),
         ("mochi", mochi_raw_settings(&req("mochi_1"), None)),
-        ("bernini", bernini_raw_settings(&req("bernini"))),
         ("scail2", scail2_raw_settings(&req("scail2_14b"), false)),
-        ("svd", svd_raw_settings(&req("svd"))),
         (
             "wan_vace",
             wan_vace_raw_settings(&req("wan_2_2"), "wan_vace"),
@@ -5160,36 +4677,32 @@ fn no_raw_settings_builder_records_its_own_frame_count() {
                  off the encoded clip; a builder that recomputes it is the sc-12371 bug returning"
         );
         // The builders still carry their own knobs — this is not vacuously passing on an empty
-        // object, and SVD keeps `numFrames` (its engine burst KNOB, a different thing).
+        // object.
         assert!(
             !map.is_empty(),
             "{name}_raw_settings records nothing at all"
         );
     }
-    // SVD's `numFrames` is a dispatched knob, not a clip length — it must survive.
-    let svd = svd_raw_settings(&req("svd"));
-    assert_eq!(svd["numFrames"], json!(25));
 }
 
 /// sc-12371: the stamped `frameCount` is the ENCODED CLIP's length, not any prediction of it.
 ///
 /// DISCRIMINATING BY CONSTRUCTION: every probe stamps a count that differs from what the request
 /// would have predicted, so a `record_frame_count` that reached back to `request.frame_count()`
-/// (or to any lattice at all) is RED. `bernini` at 6 s x 25 fps predicts 149 from the ladder and
+/// (or to any lattice at all) is RED. `scail2_14b` at 6 s x 25 fps predicts 149 from the ladder and
 /// 150 from the old raw arm — the stamp records neither, because it records the clip.
 ///
 /// This is the property the "make both sides agree" fix could NOT buy: the engine is free to
-/// return a count that is nobody's prediction (SVD's fixed burst clamps to its own `numFrames`;
-/// a `validate()` re-snap or a truncated decode would too). The asset follows the file.
+/// return a count that is nobody's prediction (a `validate()` re-snap or a truncated decode). The asset follows the file.
 #[test]
 #[cfg(target_os = "macos")]
 fn record_frame_count_records_the_encoded_clip_not_the_request() {
-    let bernini = request(json!({
-        "projectId": "p", "model": "bernini", "mode": "text_to_video",
+    let scail2 = request(json!({
+        "projectId": "p", "model": "scail2_14b", "mode": "animate_character",
         "duration": 6.0, "fps": 25
     }));
-    assert_eq!(bernini.raw_frame_count(), 150);
-    assert_eq!(bernini.frame_count(), 149, "the ladder predicts 149 here");
+    assert_eq!(scail2.raw_frame_count(), 150);
+    assert_eq!(scail2.frame_count(), 149, "the ladder predicts 149 here");
 
     // A clip whose length matches NEITHER prediction — the shape sc-12318's stub probe produces
     // (asked for 151, returned 1). The record must follow the frames that exist.
@@ -5198,29 +4711,29 @@ fn record_frame_count_records_the_encoded_clip_not_the_request() {
         fps: 25,
         has_audio: false,
     };
-    let stamped = odd.record_frame_count(bernini_raw_settings(&bernini));
+    let stamped = odd.record_frame_count(scail2_raw_settings(&scail2, false));
     assert_eq!(
         stamped["frameCount"],
         json!(7),
         "the asset records the clip that was encoded, not what the request predicted"
     );
-    assert_ne!(stamped["frameCount"], json!(bernini.frame_count()));
-    assert_ne!(stamped["frameCount"], json!(bernini.raw_frame_count()));
+    assert_ne!(stamped["frameCount"], json!(scail2.frame_count()));
+    assert_ne!(stamped["frameCount"], json!(scail2.raw_frame_count()));
     // The builder's own knobs survive the stamp.
-    assert_eq!(stamped["model"], json!("bernini"));
+    assert_eq!(stamped["model"], json!("scail2_14b"));
     assert_eq!(stamped["realModelInference"], json!(true));
 
-    // The real pairing: `generate_bernini` hands the engine `wan_frame_count(raw)` and the
+    // The real pairing: `generate_scail2` hands the engine `wan_frame_count(raw)` and the
     // engine returns that many frames, so the asset records 149 — never the raw 150 the old
     // builder wrote.
-    let rendered = wan_frame_count(bernini.raw_frame_count()) as usize;
+    let rendered = wan_frame_count(scail2.raw_frame_count()) as usize;
     assert_eq!(rendered, 149);
     let clip = EncodedClip {
         frames: rendered,
         fps: 25,
         has_audio: false,
     };
-    let stamped = clip.record_frame_count(bernini_raw_settings(&bernini));
+    let stamped = clip.record_frame_count(scail2_raw_settings(&scail2, false));
     assert_eq!(stamped["frameCount"], json!(149));
 
     // An already-stamped record is corrected, not duplicated (the stamp is the ONE writer).
@@ -5250,12 +4763,11 @@ fn encoded_clip_measures_the_file_not_the_request() {
         height: 2,
         pixels: vec![0; 12],
     };
-    // What a bernini 6 s x 25 fps job actually produces: the Wan stride's 149 frames.
+    // What a Wan-stride 6 s x 25 fps job actually produces: 149 frames.
     let decoded = DecodedVideo {
         frames: (0..149).map(|_| frame(())).collect(),
         fps: 25,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -5281,7 +4793,6 @@ fn encoded_clip_measures_the_file_not_the_request() {
         frames: vec![frame(()), frame(())],
         fps: 0,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -5310,7 +4821,6 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         frames: vec![frame(), frame()],
         fps: 24,
         audio,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -5349,7 +4859,7 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
 
 /// The candle-lane half of [`no_raw_settings_builder_records_its_own_frame_count`] (sc-12371).
 /// Same invariant, different `#[cfg]`: these builders were the other half of the live bug —
-/// `candle_bernini` / `candle_scail2`(`_replace`) and `candle_wan_comfyui` (under an
+/// `candle_scail2`(`_replace`) and `candle_wan_comfyui` (under an
 /// `external_base_*` id) all drive Wan engines whose ids `is_wan_model` does not match.
 #[test]
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -5373,7 +4883,6 @@ fn no_candle_raw_settings_builder_records_its_own_frame_count() {
             "candle_scail2",
             scail2_raw_settings(&req("scail2_14b"), false),
         ),
-        ("candle_bernini", bernini_raw_settings(&req("bernini"))),
         (
             "wan_vace",
             wan_vace_raw_settings(&req("wan_2_2"), "wan_vace"),
@@ -5401,7 +4910,7 @@ fn no_candle_raw_settings_builder_records_its_own_frame_count() {
         fps: 25,
         has_audio: false,
     }
-    .record_frame_count(bernini_raw_settings(&req("bernini")));
+    .record_frame_count(scail2_raw_settings(&req("scail2_14b"), false));
     assert_eq!(stamped["frameCount"], json!(7));
 }
 
@@ -5738,14 +5247,13 @@ fn every_candle_video_model_maps_to_a_gated_or_recorded_exempt_engine() {
 
     // The EXEMPT engines (sc-12344's recorded reason: their on-disk bytes are not their loaded set,
     // so a byte-derived floor would wall-reject working cards — see `vram_gate::wan_weight_components`).
-    for model in ["ltx_2_3", "svd"] {
-        let engine_id = candle_video_engine_id(model).expect("a candle video engine");
-        assert_eq!(
-            crate::vram_gate::wan_weight_bytes(engine_id, root),
-            0,
-            "{model} → {engine_id} is exempt by decision; gating it on a dir sum would over-count"
-        );
-    }
+    let model = "ltx_2_3";
+    let engine_id = candle_video_engine_id(model).expect("a candle video engine");
+    assert_eq!(
+        crate::vram_gate::wan_weight_bytes(engine_id, root),
+        0,
+        "{model} → {engine_id} is exempt by decision; gating it on a dir sum would over-count"
+    );
     assert_eq!(
         candle_video_engine_id("ltx_2_3_eros"),
         None,
@@ -7382,1672 +6890,6 @@ fn mochi_routes_to_the_mochi_engine_and_never_degrades_to_a_fake_video() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Krea Realtime 14B (epic 8431 / sc-8443 S10) — routing + VideoRequest→GenerationRequest mapping.
-// ---------------------------------------------------------------------------
-
-/// A temp dir holding just a `config.json`, so `local_mlx_dir` accepts it as a resolvable Krea
-/// Realtime snapshot (the loader is stubbed in the mapping test, so the contents are never read).
-///
-/// Returns the guard rather than a bare path: the `temp_dir()/krea_{tag}_{pid}` this replaces was
-/// never removed on ANY path — not even a passing one — and keyed uniqueness on the process, so a
-/// run landing on a recycled PID resolved against an unrelated earlier run's snapshot (sc-17707).
-/// Callers must hold the guard for as long as the resolver reads the directory.
-#[cfg(target_os = "macos")]
-fn krea_fake_model_dir(tag: &str) -> tempfile::TempDir {
-    let dir_guard = tempfile::Builder::new()
-        .prefix(&format!("krea_{tag}_"))
-        .tempdir()
-        .expect("temp dir");
-    let dir = dir_guard.path();
-    // A FLAT locally-converted snapshot: `config.json` is what `local_mlx_dir` counts, and
-    // `dit.safetensors` (+ the stock Wan companions) is what makes it actually loadable — the
-    // `krea_realtime_dir_has_transformer` probe the resolver runs, mirroring the engine's own
-    // `t2v::open_transformer_weights`. A `config.json`-only dir would resolve as a model dir and then
-    // die inside the loader, so the fixture must carry weights (sc-15258).
-    for file in [
-        "config.json",
-        "dit.safetensors",
-        "t5_encoder.safetensors",
-        "tokenizer.json",
-        "vae.safetensors",
-    ] {
-        std::fs::write(dir.join(file), "{}").unwrap();
-    }
-    dir_guard
-}
-
-/// A `JobSnapshot` for a Krea Realtime video job.
-#[cfg(target_os = "macos")]
-fn krea_job_snapshot() -> JobSnapshot {
-    serde_json::from_value(json!({
-        "id": "job-krea-1",
-        "type": "video_generate",
-        "status": "running",
-        "projectId": null,
-        "projectName": null,
-        "payload": { "model": "krea_realtime_14b" },
-        "result": {},
-        "requestedGpu": "auto",
-        "assignedGpu": null,
-        "workerId": "test-worker",
-        "progress": 0.0,
-        "stage": "queued",
-        "message": "queued",
-        "error": null,
-        "etaSeconds": null,
-        "elapsedSeconds": null,
-        "attempts": 1,
-        "sourceJobId": null,
-        "duplicateOfJobId": null,
-        "cancelRequested": false,
-        "createdAt": "2026-07-26T00:00:00Z",
-        "updatedAt": "2026-07-26T00:00:00Z",
-        "startedAt": null,
-        "completedAt": null,
-        "canceledAt": null,
-        "lastHeartbeatAt": null
-    }))
-    .expect("the krea job snapshot deserializes")
-}
-
-/// The SceneWorks id maps to the engine id 1:1 and matches nothing else — so appending the krea arm to
-/// the route ladder can't shadow (or be shadowed by) any pre-existing engine.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_engine_id_maps_only_krea() {
-    assert_eq!(
-        krea_realtime_engine_id("krea_realtime_14b"),
-        Some("krea_realtime_14b")
-    );
-    for other in [
-        "wan_2_2",
-        "wan_2_2_t2v_14b",
-        "scail2_14b",
-        "bernini",
-        "mochi_1",
-        "svd",
-        "ltx_2_3",
-        "krea_2_turbo", // the unrelated IMAGE crate — must NOT collide with the video engine
-    ] {
-        assert_eq!(
-            krea_realtime_engine_id(other),
-            None,
-            "{other} must not resolve to the Krea Realtime engine"
-        );
-    }
-}
-
-/// The invariant this story exists to wire, tested on the pure shape helper without a GPU or assets:
-/// a reference still → i2v `Reference` with `strength` DROPPED (`None`); a source clip → v2v
-/// `VideoClip` with `strength` HONORED; a clip WINS over a still (v2v precedence, matching the engine's
-/// `run`); no media → t2v (empty). Discriminating: the `VideoClip` strength must equal the value passed
-/// (not a hardcoded default), and the `Reference` strength must be `None` — a future edit that started
-/// honoring i2v strength would turn this red.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_conditioning_i2v_drops_strength_v2v_honors_it() {
-    let still = || gen_core::Image {
-        width: 2,
-        height: 2,
-        pixels: vec![0u8; 12],
-    };
-    let clip = || {
-        vec![gen_core::Image {
-            width: 2,
-            height: 2,
-            pixels: vec![0u8; 12],
-        }]
-    };
-
-    // i2v: a still, strength argument is a no-op → Reference { strength: None }.
-    let i2v = krea_realtime_conditioning(Some(still()), None, 0.9);
-    assert_eq!(i2v.len(), 1);
-    match &i2v[0] {
-        Conditioning::Reference { strength, .. } => assert_eq!(
-            *strength, None,
-            "i2v strength is a NO-OP — the reference must carry no strength"
-        ),
-        other => panic!("i2v must be a Reference, got {other:?}"),
-    }
-
-    // v2v: a clip → VideoClip whose strength equals the honored value (0.35, not a default).
-    let v2v = krea_realtime_conditioning(None, Some(clip()), 0.35);
-    assert_eq!(v2v.len(), 1);
-    match &v2v[0] {
-        Conditioning::VideoClip {
-            frames, strength, ..
-        } => {
-            assert_eq!(frames.len(), 1);
-            assert_eq!(*strength, 0.35, "v2v must HONOR the resolved strength");
-        }
-        other => panic!("v2v must be a VideoClip, got {other:?}"),
-    }
-
-    // A clip and a still together → v2v wins (the engine prefers VideoClip).
-    let both = krea_realtime_conditioning(Some(still()), Some(clip()), 0.5);
-    assert_eq!(both.len(), 1);
-    assert!(
-        matches!(both[0], Conditioning::VideoClip { .. }),
-        "a clip must take precedence over a still (v2v)"
-    );
-
-    // No media → t2v (no conditioning).
-    assert!(krea_realtime_conditioning(None, None, 1.0).is_empty());
-}
-
-/// A Krea Realtime job with resolvable weights routes to `VideoRoute::KreaRealtime` — and, critically,
-/// one whose weights DON'T resolve must NOT silently become `VideoRoute::Stub` output: the Stub arm's
-/// fail-loud gate (`ensure_video_engine_weights`) must error. Also pins that adding the krea arm does
-/// not pull any other model onto it.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_routes_to_the_krea_engine_and_never_degrades_to_a_fake_video() {
-    let model_dir_guard = krea_fake_model_dir("route");
-    let model_dir = model_dir_guard.path();
-    // Never created and never cleaned before: a bare `temp_dir()/krea_route_data_{pid}` path
-    // handed straight to `Settings` (sc-17707).
-    let data_dir_guard = tempfile::Builder::new()
-        .prefix("krea_route_data_")
-        .tempdir()
-        .expect("temp dir");
-    let settings = Settings {
-        data_dir: data_dir_guard.path().to_path_buf(),
-        ..crate::test_env::offline_settings()
-    };
-    let req = request(json!({
-        "projectId": "p", "model": "krea_realtime_14b", "mode": "text_to_video", "prompt": "p"
-    }));
-    temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        model_dir.to_str().unwrap(),
-        || {
-            assert_eq!(
-                resolve_video_route(&req, &settings),
-                VideoRoute::KreaRealtime("krea_realtime_14b")
-            );
-            // A non-krea model never lands on the krea route (even though krea weights ARE available):
-            // routing is keyed on the model id, not merely availability.
-            for other in ["wan_2_2", "scail2_14b", "bernini", "mochi_1"] {
-                let r = request(json!({
-                    "projectId": "p", "model": other, "mode": "text_to_video", "prompt": "p"
-                }));
-                assert!(
-                    !matches!(
-                        resolve_video_route(&r, &settings),
-                        VideoRoute::KreaRealtime(_)
-                    ),
-                    "{other} must not route to KreaRealtime"
-                );
-            }
-        },
-    );
-
-    // Weights absent ⇒ the route falls to Stub, BUT the Stub arm's fail-loud gate must refuse
-    // rather than hand back a procedural fake video. Isolate every HF cache variable so a developer's
-    // real downloaded Krea tier cannot turn this absence fixture into an available route.
-    let empty_guard = tempfile::Builder::new()
-        .prefix("krea_empty_")
-        .tempdir()
-        .expect("temp dir");
-    let empty = empty_guard.path();
-    let bare = Settings {
-        data_dir: empty.to_path_buf(),
-        ..crate::test_env::offline_settings()
-    };
-    temp_env_vars(
-        &[
-            ("SCENEWORKS_MLX_KREA_REALTIME_DIR", ""),
-            ("HF_HUB_CACHE", empty.to_str().unwrap()),
-            ("HUGGINGFACE_HUB_CACHE", ""),
-            ("HF_HOME", ""),
-        ],
-        || {
-            assert_eq!(resolve_video_route(&req, &bare), VideoRoute::Stub);
-            let err = ensure_video_engine_weights(&req, &bare)
-                .expect_err("an unprovisioned krea MUST fail loudly, never render a fake video");
-            let WorkerError::InvalidPayload(message) = err else {
-                panic!("expected an actionable InvalidPayload");
-            };
-            assert!(
-                message.starts_with("krea_realtime: no MLX weights found.")
-                    && message.contains("Download the turnkey SceneWorks/krea-realtime-14b-mlx")
-                    && message.contains("Model Manager")
-                    && message.contains("$SCENEWORKS_MLX_KREA_REALTIME_DIR")
-                    && message.contains(
-                        &empty.join("models/mlx/krea_realtime").display().to_string()
-                    ),
-                "the error must name the model family, published snapshot and installation routes: {message}"
-            );
-        },
-    );
-}
-
-/// The caller-side mapping pin: drives `generate_krea_realtime_using` end to end (through the
-/// `generate_video` heartbeat funnel) against a stub generator and asserts on the `GenerationRequest`
-/// that REACHED the engine — prompt, `steps` (from advanced), seed, fps, and the Wan-lattice frame
-/// count — for a t2v job (no conditioning). CFG off: no negative prompt reaches the engine. This is
-/// what proves the VideoRequest→GenerationRequest scalar mapping AND that the generate path
-/// structurally runs through the funnel (a clip comes back).
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_using_hands_the_engine_the_mapped_t2v_request() {
-    let model_dir_guard = krea_fake_model_dir("map");
-    let model_dir = model_dir_guard.path();
-    let settings = Settings {
-        data_dir: model_dir.join("unused-data-dir"),
-        ..offline_settings()
-    };
-    let req = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "aurora over a fjord",
-        "seed": 4242,
-        "fps": 16,
-        "duration": 2.0,
-        "advanced": { "steps": 6 }
-    }));
-    // raw = round(2.0 * 16) = 32; the Wan 1-mod-4 stride floors 32 → 29 (the DiT + z16 VAE ARE stock Wan).
-    assert_eq!(wan_frame_count(req.raw_frame_count()), 29);
-
-    let job = krea_job_snapshot();
-    let probe = ArmProbe::default();
-    let loader = probe.loader();
-    let decoded = temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        model_dir.to_str().unwrap(),
-        || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &req,
-                    // project_path — never touched by a t2v request (no media loaded).
-                    model_dir,
-                    "krea_realtime_14b",
-                    "mlx",
-                    loader,
-                ))
-        },
-    )
-    .expect("krea t2v generation runs through the funnel against the probe");
-
-    // The clip came back through the funnel — the generate path structurally ran the heartbeat loop.
-    let (decoded, raw_settings) = decoded;
-    assert!(!decoded.frames.is_empty());
-    // The fixture is a flat snapshot with no explicit `mlxQuantize`, so the dense-video Q4 default
-    // is what loads — and the arm now stamps it on the `rawSettings` it returns rather than handing
-    // back a bare tier string. Reading the field through `as_str` targets the stamp itself, which is
-    // what the caller actually records on the asset.
-    assert_eq!(
-        raw_settings.get("kreaRealtimeTier").and_then(Value::as_str),
-        Some("q4"),
-    );
-
-    let seen = probe.request.lock().unwrap();
-    let gen = seen.as_ref().expect("the arm reached the engine");
-    assert_eq!(gen.prompt, "aurora over a fjord");
-    assert_eq!(gen.steps, Some(6), "advanced steps map to the engine steps");
-    assert_eq!(gen.seed, Some(4242), "the explicit seed maps through");
-    assert_eq!(gen.fps, Some(16));
-    assert_eq!(gen.frames, Some(29), "frame count uses the Wan lattice");
-    assert_eq!(
-        gen.negative_prompt, None,
-        "CFG off — no negative prompt reaches the engine"
-    );
-    assert!(
-        gen.conditioning.is_empty(),
-        "a t2v request carries no conditioning"
-    );
-
-    drop(seen);
-}
-
-// ---------------------------------------------------------------------------
-// Krea Realtime Wan-family LoRA passthrough (sc-15017, S15).
-// ---------------------------------------------------------------------------
-
-/// 🔴 The story: a user-selected Wan-family LoRA must actually REACH the engine on
-/// `LoadSpec::adapters`. Before this the krea arm hard-coded an empty `adapters` (the S15 seam), so
-/// a selected LoRA was silently ignored and the base DiT rendered.
-///
-/// Discriminating on purpose: the asserted scale is the request's **0.35**, not `lora_scale`'s 0.8
-/// default, and the second file is tagged `Lokr` from its own metadata — so an arm that dropped the
-/// specs, or one that synthesized a default spec, fails.
-///
-/// Mutation check (verified RED): restore `..VideoGenInput::default()`'s empty `adapters` in
-/// `generate_krea_realtime_using`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_passes_selected_loras_to_the_engine_load_spec() {
-    let root_guard = krea_fake_model_dir("lora");
-    let root = root_guard.path();
-    let style = root.join("origami_style.safetensors");
-    let character = root.join("hero.safetensors");
-    write_lora_fixture(&style, None);
-    write_lora_fixture(&character, Some("lokr"));
-    // sc-5723: LoRA paths are confined to the app data dir, so point `data_dir` at the fixture root.
-    let settings = Settings {
-        data_dir: root.to_path_buf(),
-        ..offline_settings()
-    };
-    let req = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "a red fox trotting through snowy pines",
-        "duration": 2.0,
-        "fps": 24,
-        "loras": [
-            { "path": style.to_string_lossy(), "weight": 0.35 },
-            { "path": character.to_string_lossy(), "weight": 0.9 },
-        ],
-    }));
-
-    let probe = ArmProbe::default();
-    let loader = probe.loader();
-    let job = krea_job_snapshot();
-    temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &req,
-                    root,
-                    "krea_realtime_14b",
-                    "mlx",
-                    loader,
-                ))
-                .expect("krea generation with LoRAs runs through the funnel");
-        },
-    );
-
-    let seen = probe.spec.lock().unwrap();
-    let spec = seen.as_ref().expect("the arm loaded an engine");
-    assert_eq!(
-        spec.adapters.len(),
-        2,
-        "both selected LoRAs must reach the engine's LoadSpec"
-    );
-    assert_eq!(spec.adapters[0].path, style);
-    assert!(
-        (spec.adapters[0].scale - 0.35).abs() < 1e-6,
-        "the request's own weight must ride through, not the 0.8 default: {}",
-        spec.adapters[0].scale
-    );
-    assert_eq!(spec.adapters[0].kind, AdapterKind::Lora);
-    assert_eq!(spec.adapters[1].kind, AdapterKind::Lokr);
-    assert!(
-        spec.adapters
-            .iter()
-            .all(|adapter| adapter.moe_expert.is_none()),
-        "Krea Realtime is a single dense transformer — no MoE expert tagging"
-    );
-
-    drop(seen);
-}
-
-/// The per-job LoRA cap is enforced on the krea arm too, and it is enforced BEFORE the tier fetch —
-/// so an over-cap job fails immediately instead of after pulling a multi-GB tier. The probe proves
-/// the second half: nothing was loaded.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_rejects_more_loras_than_the_cap_before_loading_anything() {
-    let root_guard = krea_fake_model_dir("loracap");
-    let root = root_guard.path();
-    let style = root.join("style.safetensors");
-    write_lora_fixture(&style, None);
-    let settings = Settings {
-        data_dir: root.to_path_buf(),
-        ..offline_settings()
-    };
-    let many: Vec<Value> = (0..MAX_JOB_LORAS + 1)
-        .map(|_| json!({ "path": style.to_string_lossy() }))
-        .collect();
-    let over = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-        "duration": 2.0,
-        "fps": 24,
-        "loras": many,
-    }));
-    // The same request one LoRA lighter resolves — so the rejection is the CAP, not the fixture.
-    let under = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-        "loras": (0..MAX_JOB_LORAS)
-            .map(|_| json!({ "path": style.to_string_lossy() }))
-            .collect::<Vec<Value>>(),
-    }));
-    assert_eq!(
-        resolve_krea_realtime_adapters(&settings, &under)
-            .expect("at the cap resolves")
-            .len(),
-        MAX_JOB_LORAS
-    );
-
-    let probe = ArmProbe::default();
-    let loader = probe.loader();
-    let job = krea_job_snapshot();
-    let result = temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &over,
-                    root,
-                    "krea_realtime_14b",
-                    "mlx",
-                    loader,
-                ))
-        },
-    );
-    assert!(matches!(result, Err(WorkerError::InvalidPayload(_))));
-    assert!(
-        probe.spec.lock().unwrap().is_none(),
-        "an over-cap job must be refused before any engine load"
-    );
-}
-
-/// Coverage comes only from the engine's actual report. A fully-applied lightx2v-shaped file must not
-/// inherit the old header prediction, while a genuinely out-of-surface target produces an accurate
-/// 1-of-2 stamp.
-///
-/// Mutation checks (verified RED): substitute stale header-derived counts; sever the
-/// `Generator::adapter_apply_reports` read in the decoded-video funnel.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_coverage_uses_engine_reports_not_header_predictions() {
-    #[derive(Clone)]
-    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for LogWriter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogWriter {
-        type Writer = Self;
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
-    let reports = vec![
-        gen_core::AdapterApplyReport {
-            adapter_path: PathBuf::from("/models/lightx2v_step_distill.safetensors"),
-            applied: 647,
-            skipped: Vec::new(),
-        },
-        gen_core::AdapterApplyReport {
-            adapter_path: PathBuf::from("/models/i2v_foreign_target.safetensors"),
-            applied: 1,
-            skipped: vec!["blocks.0.cross_attn.norm_k_img".to_owned()],
-        },
-    ];
-    let clean_coverage = krea_realtime_lora_coverage(&reports[..1]);
-    assert!(
-        clean_coverage.partial.is_empty(),
-        "all 647 real lightx2v diff-patch targets landed, so no partial stamp is truthful"
-    );
-    let coverage = krea_realtime_lora_coverage(&reports);
-    assert_eq!(
-        coverage.partial,
-        vec![("i2v_foreign_target.safetensors".to_owned(), 1, 2)],
-        "only the engine-reported skip is partial, with applied+skipped as the exact target total"
-    );
-    let req = request(json!({ "projectId": "p", "model": "krea_realtime_14b" }));
-    let raw = krea_realtime_raw_settings(&req, "q4", &coverage);
-    let stamped = raw
-        .get("kreaRealtimeLoraPartial")
-        .and_then(Value::as_array)
-        .expect("the partial application is stamped on the asset");
-    assert_eq!(stamped.len(), 1);
-    assert_eq!(
-        stamped[0].get("file").and_then(Value::as_str),
-        Some("i2v_foreign_target.safetensors")
-    );
-    assert_eq!(
-        stamped[0].get("unappliedKeys").and_then(Value::as_u64),
-        Some(1)
-    );
-    assert_eq!(stamped[0].get("totalKeys").and_then(Value::as_u64), Some(2));
-
-    // Concurrent subscriber-less tests can first-hit this warn's callsite and cache
-    // `Interest::never`, silently emptying this capture (see test_env).
-    crate::test_env::install_tracing_interest_floor();
-    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(LogWriter(std::sync::Arc::clone(&captured)))
-        .finish();
-    tracing::subscriber::with_default(subscriber, || coverage.warn());
-    let log = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
-    assert!(
-        log.contains("\"event\":\"krea_realtime_lora_partially_applied\"")
-            && log.contains("\"unapplied_keys\":1")
-            && log.contains("\"total_keys\":2")
-            && log.contains("i2v_foreign_target.safetensors"),
-        "the warn event carries the same accurate engine counts as the stamp: {log}"
-    );
-}
-
-/// The Krea arm must carry the provider report through the shared generation funnel before building
-/// raw settings. This is the non-circular plumbing witness: the injected generator owns the report;
-/// neither the request nor any adapter header contains these counts.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_arm_stamps_the_report_returned_by_the_loaded_generator() {
-    let root_guard = krea_fake_model_dir("reported_coverage");
-    let root = root_guard.path();
-    let settings = Settings {
-        data_dir: root.to_path_buf(),
-        ..offline_settings()
-    };
-    let req = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-    }));
-    let probe = ArmProbe::default();
-    *probe.adapter_reports.lock().unwrap() = vec![gen_core::AdapterApplyReport {
-        adapter_path: PathBuf::from("/engine/resolved/out_of_surface.safetensors"),
-        applied: 1,
-        skipped: vec!["blocks.0.cross_attn.norm_k_img".to_owned()],
-    }];
-    let result = temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &krea_job_snapshot(),
-                    &req,
-                    root,
-                    "krea_realtime_14b",
-                    "mlx",
-                    probe.loader(),
-                ))
-        },
-    )
-    .expect("probe generation succeeds");
-    let stamp = result
-        .1
-        .get("kreaRealtimeLoraPartial")
-        .and_then(Value::as_array)
-        .expect("the provider report reaches rawSettings");
-    assert_eq!(
-        stamp,
-        &[json!({
-            "file": "out_of_surface.safetensors",
-            "unappliedKeys": 1,
-            "totalKeys": 2,
-        })]
-    );
-}
-
-/// 🔴 The hard-error class a real user hits: an I2V-family Wan LoRA targets `cross_attn.k_img` /
-/// `v_img`, which a T2V backbone does not have at any surface width. The engine is right to refuse —
-/// but the raw text is an engine-internal module list behind a generic "video load failed". The
-/// annotation must name the LoRA, say WHY, and say what to do, while keeping the engine detail.
-///
-/// Discriminating: the generic (non-I2V) arm produces a DIFFERENT hint, a non-adapter `Msg` is
-/// returned byte-identical, and the typed `Canceled` — which the funnel matches on to report a clean
-/// user cancellation — must never be laundered into a `Msg`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_lora_load_errors_are_rewritten_into_actionable_guidance() {
-    let loras = vec!["Squish_I2V.safetensors".to_owned()];
-    let i2v = gen_core::Error::Msg(
-        "krea_realtime_14b adapters: 80 adapter target(s) matched no module (surfaced, not \
-         silently dropped): [\"blocks.0.cross_attn.k_img\", \"blocks.0.cross_attn.v_img\"]"
-            .to_owned(),
-    );
-    let annotated = annotate_krea_realtime_lora_error(i2v, &loras).to_string();
-    assert!(
-        annotated.contains("Squish_I2V.safetensors"),
-        "the message must name the LoRA the user picked: {annotated}"
-    );
-    assert!(
-        annotated.contains("image-to-video") && annotated.contains("cross_attn.k_img"),
-        "the I2V class must be diagnosed, not left as a module dump: {annotated}"
-    );
-    assert!(
-        annotated.contains("blocks.0.cross_attn.v_img"),
-        "the engine detail is kept, not swallowed: {annotated}"
-    );
-
-    // A non-I2V adapter failure gets the generic Wan-family hint — so the I2V wording above is a
-    // real branch, not text that always renders.
-    let other = gen_core::Error::Msg(
-        "krea_realtime_14b adapters: no target modules matched across 1 adapter file(s)".to_owned(),
-    );
-    let generic = annotate_krea_realtime_lora_error(other, &loras).to_string();
-    assert!(
-        !generic.contains("image-to-video"),
-        "a non-I2V failure must not claim an I2V cause: {generic}"
-    );
-    assert!(
-        generic.contains("Wan-family") && generic.contains("Squish_I2V.safetensors"),
-        "the generic branch still names the LoRA and the family that works: {generic}"
-    );
-
-    // Not an adapter failure → untouched.
-    let unrelated = gen_core::Error::Msg("missing dit.safetensors".to_owned());
-    assert_eq!(
-        annotate_krea_realtime_lora_error(unrelated, &loras).to_string(),
-        "missing dit.safetensors"
-    );
-    // No LoRA selected → untouched even if the text mentions adapters.
-    let no_loras = gen_core::Error::Msg("krea_realtime_14b adapters: something".to_owned());
-    assert_eq!(
-        annotate_krea_realtime_lora_error(no_loras, &[]).to_string(),
-        "krea_realtime_14b adapters: something"
-    );
-    // 🔴 The typed cancellation must survive: the funnel matches on it to report a clean cancel.
-    assert!(matches!(
-        annotate_krea_realtime_lora_error(gen_core::Error::Canceled, &loras),
-        gen_core::Error::Canceled
-    ));
-}
-
-// ---------------------------------------------------------------------------
-// Krea Realtime quant matrix (sc-15258, S20): per-tier resolution + the one-decision quant.
-// ---------------------------------------------------------------------------
-
-/// A Krea Realtime `VideoRequest` carrying `advanced` — the tier selector's only input.
-#[cfg(target_os = "macos")]
-fn krea_tier_request(advanced: Value) -> VideoRequest {
-    request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-        "advanced": advanced,
-    }))
-}
-
-/// The directory a `LoadSpec`'s weights point at. `WeightsSource` has no `PartialEq`, so the model
-/// dir that reached the engine is compared through this rather than `assert_eq!` on the enum.
-#[cfg(target_os = "macos")]
-fn spec_weights_dir(spec: &LoadSpec) -> PathBuf {
-    match &spec.weights {
-        WeightsSource::Dir(dir) => dir.clone(),
-        WeightsSource::File(file) => panic!("a video load is a Dir source, got the file {file:?}"),
-    }
-}
-
-/// Write a COMPLETE Krea Realtime tier subdir under `root` — every file in that tier's own
-/// `KREA_REALTIME_TIER_FILES` row, including the `bf16/` tier's NESTED seven-shard `transformer/`.
-#[cfg(target_os = "macos")]
-fn write_complete_krea_tier(root: &Path, tier: &str) {
-    let files = krea_realtime_tier_files(tier).expect("a published krea tier");
-    for file in files {
-        let path = root.join(tier).join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // Placeholder bytes are enough for the files this fixture only needs to EXIST, but the
-        // pinned inference revision PARSES the tier's `config.json` to resolve the provider-owned
-        // numeric tier instead of merely checking for it, so that row carries the real
-        // quantization block. Every other `.json` row still only needs to exist — but `b"x"` is
-        // not JSON, so it gets an empty object: still a placeholder, just a readable one.
-        let contents: &[u8] = if file == &"config.json" {
-            match tier {
-                "q4" => br#"{"quantization":{"bits":4,"group_size":64}}"#,
-                "q8" => br#"{"quantization":{"bits":8,"group_size":64}}"#,
-                "bf16" => b"{}",
-                _ => unreachable!("the tier file table only exposes published tiers"),
-            }
-        } else if path.extension().is_some_and(|ext| ext == "json") {
-            b"{}"
-        } else {
-            b"x"
-        };
-        std::fs::write(path, contents).unwrap();
-    }
-}
-
-/// The worker's hard-coded tier table IS the shipped manifest — same repo, same pinned revision, same
-/// exact file paths per tier. The worker resolves a tier by checking those files on disk while the
-/// Model Manager downloads whatever `builtin.models.jsonc` declares, so any drift between the two
-/// silently produces a tier that installs but never resolves (or resolves while torn).
-///
-/// This is what closes the loop the sc-8444 layout test opened: that one pins the manifest against the
-/// PUBLISHED repo; this one pins the WORKER against the manifest.
-///
-/// Mutation checks (each verified RED): rename any `bf16/transformer/dit-…` shard in
-/// `KREA_REALTIME_BF16_TIER_FILES`; drop `config.json` from the packed row; change one hex digit of
-/// `KREA_REALTIME_REVISION`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_worker_tier_table_matches_the_shipped_manifest() {
-    use sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS;
-    use sceneworks_core::jsonc::strip_jsonc_comments;
-
-    let raw = BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, contents)| *contents)
-        .expect("builtin.models.jsonc present");
-    let manifest: Value =
-        serde_json::from_str(&strip_jsonc_comments(raw)).expect("builtin models parses as JSON");
-    let model = manifest["models"]
-        .as_array()
-        .expect("models array")
-        .iter()
-        .find(|model| model["id"].as_str() == Some("krea_realtime_14b"))
-        .expect("krea_realtime_14b present in the builtin catalog");
-
-    let downloads = model["downloads"]
-        .as_array()
-        .expect("krea_realtime_14b declares downloads");
-    let mut seen: Vec<&str> = Vec::new();
-    for entry in downloads {
-        let variant = entry["variant"]
-            .as_str()
-            .expect("every krea download is a tier variant");
-        seen.push(variant);
-        assert_eq!(
-            entry["repo"].as_str(),
-            Some(KREA_REALTIME_REPO),
-            "{variant}: the worker fetches from KREA_REALTIME_REPO, so the manifest must install from it"
-        );
-        assert_eq!(
-            entry["revision"].as_str(),
-            Some(KREA_REALTIME_REVISION),
-            "{variant}: a worker pin that differs from the manifest's would materialize a SECOND \
-             snapshot dir beside the installed one"
-        );
-        let declared: Vec<String> = entry["files"]
-            .as_array()
-            .expect("explicit file paths")
-            .iter()
-            .map(|file| file.as_str().expect("a file path").to_owned())
-            .collect();
-        let expected: Vec<String> = krea_realtime_tier_files(variant)
-            .unwrap_or_else(|| panic!("{variant} is declared in the manifest but not in the worker's KREA_REALTIME_TIER_FILES"))
-            .iter()
-            .map(|file| format!("{variant}/{file}"))
-            .collect();
-        let (mut declared, mut expected) = (declared, expected);
-        declared.sort();
-        expected.sort();
-        assert_eq!(
-            declared, expected,
-            "{variant}: the worker's completeness predicate must check exactly the files the \
-             manifest installs"
-        );
-    }
-    seen.sort();
-    let mut tiers: Vec<&str> = KREA_REALTIME_TIER_FILES
-        .iter()
-        .map(|(tier, _)| *tier)
-        .collect();
-    tiers.sort();
-    assert_eq!(
-        seen, tiers,
-        "the worker must know every published tier and no others"
-    );
-
-    // The bf16 row is the structurally different one — assert its shape directly so a future edit
-    // that "simplifies" it to the flat packed row cannot pass by accident.
-    let bf16 = krea_realtime_tier_files("bf16").expect("bf16 is published");
-    assert_eq!(
-        bf16.iter()
-            .filter(|file| file.starts_with("transformer/"))
-            .count(),
-        7,
-        "the bf16 DiT is a 7-shard transformer/ directory, not a flat dit.safetensors"
-    );
-    assert!(
-        !bf16.contains(&"dit.safetensors"),
-        "the bf16 tier has no flat DiT"
-    );
-    assert!(
-        krea_realtime_tier_files("q4")
-            .expect("q4 is published")
-            .contains(&"dit.safetensors"),
-        "the packed tiers DO ship a flat single-file DiT"
-    );
-    assert_eq!(
-        krea_realtime_tier_files("q6"),
-        None,
-        "an unpublished tier must have NO file list — an empty one would read COMPLETE from an \
-         empty directory"
-    );
-}
-
-/// The tier search order comes from the SAME `resolve_mlx_dense_quant` decision that would pick a
-/// load-time quant, and — the sc-15258 trap — `bf16` is in EVERY order rather than only the explicit
-/// one. The Krea rehost has no flat root to fall back on (unlike SCAIL-2), so dropping `bf16` from the
-/// default order is exactly how a deliberately-installed bf16 tier becomes unreachable and gets
-/// silently re-quantized to the Q4 default.
-///
-/// Mutation checks (each verified RED): drop `"bf16"` from the default arm; flip the default arm to
-/// `bf16`-first; make the `Some(Q8)` arm fall back to `q8` only.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_tier_order_tracks_the_quant_and_never_drops_bf16() {
-    let default = krea_tier_request(json!({}));
-    let q4 = krea_tier_request(json!({ "mlxQuantize": 4 }));
-    let q8 = krea_tier_request(json!({ "mlxQuantize": 8 }));
-    let bf16 = krea_tier_request(json!({ "mlxQuantize": 0 }));
-
-    // The dense-video Q4 default (sc-10750) reaching the VIDEO lane: no explicit pick ⇒ q4-first.
-    assert_eq!(krea_realtime_tier_order(&default), &["q4", "q8", "bf16"]);
-    assert_eq!(krea_realtime_tier_order(&q4), &["q4", "q8", "bf16"]);
-    assert_eq!(krea_realtime_tier_order(&q8), &["q8", "q4", "bf16"]);
-    assert_eq!(krea_realtime_tier_order(&bf16), &["bf16", "q8", "q4"]);
-
-    // One decision: the order's head is the tier the shared resolver would have quantized to.
-    for (req, head) in [(&default, "q4"), (&q4, "q4"), (&q8, "q8"), (&bf16, "bf16")] {
-        assert_eq!(krea_realtime_tier_order(req)[0], head);
-    }
-    assert_eq!(resolve_mlx_dense_quant(&default), Some(Quant::Q4));
-    assert_eq!(resolve_mlx_dense_quant(&q8), Some(Quant::Q8));
-    assert_eq!(resolve_mlx_dense_quant(&bf16), None);
-
-    // EVERY order can still reach EVERY published tier — the no-silent-switch precondition.
-    for req in [&default, &q4, &q8, &bf16] {
-        let order = krea_realtime_tier_order(req);
-        for (tier, _) in KREA_REALTIME_TIER_FILES {
-            assert!(
-                order.contains(tier),
-                "{tier} must be reachable from every tier order — the Krea rehost has no flat root \
-                 fallback, so an omitted tier is an unloadable install"
-            );
-        }
-    }
-}
-
-/// Each tier resolves to its OWN subdir — including the bf16 tier, whose DiT lives one level deeper in
-/// a seven-shard `transformer/` dir — and a torn tier is skipped rather than half-loaded.
-///
-/// Mutation checks (each verified RED): resolve `root` instead of `root.join(tier)`; make
-/// `krea_realtime_tier_is_complete` return `true` for an unknown tier; drop the per-tier file lookup so
-/// bf16 is checked against the packed row (a bf16 dir would then read INCOMPLETE).
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_tier_subdir_resolves_each_tier_including_the_sharded_bf16() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("sw_krea_tier_")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    let default = krea_tier_request(json!({}));
-    let q8_req = krea_tier_request(json!({ "mlxQuantize": 8 }));
-    let bf16_req = krea_tier_request(json!({ "mlxQuantize": 0 }));
-
-    // A bare root (the published repo before any tier is installed) resolves nothing.
-    assert_eq!(krea_realtime_tier_subdir(root, &default), None);
-
-    // q4 only: every request falls back to it (there is nothing else on disk).
-    write_complete_krea_tier(root, "q4");
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &default),
-        Some(("q4", root.join("q4")))
-    );
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &q8_req),
-        Some(("q4", root.join("q4")))
-    );
-
-    // A torn q8 (config.json only) is skipped — not resolved and then failed inside the loader.
-    std::fs::create_dir_all(root.join("q8")).unwrap();
-    std::fs::write(root.join("q8").join("config.json"), b"x").unwrap();
-    assert!(!krea_realtime_tier_is_complete(root, "q8"));
-    assert_eq!(
-        krea_realtime_missing_tier_files(root, "q8"),
-        vec![
-            "q8/dit.safetensors",
-            "q8/t5_encoder.safetensors",
-            "q8/tokenizer.json",
-            "q8/vae.safetensors",
-        ],
-        "the loud-failure path must NAME what a torn tier is missing"
-    );
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &q8_req),
-        Some(("q4", root.join("q4")))
-    );
-
-    // Completed q8 wins for an explicit q8 pick; a default job still resolves q4-first.
-    write_complete_krea_tier(root, "q8");
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &q8_req),
-        Some(("q8", root.join("q8")))
-    );
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &default),
-        Some(("q4", root.join("q4")))
-    );
-
-    // bf16: the nested transformer/ layout resolves to the TIER dir (what the engine's
-    // `open_transformer_weights` probes), and the shards really are one level below it.
-    write_complete_krea_tier(root, "bf16");
-    let (name, resolved) = krea_realtime_tier_subdir(root, &bf16_req).expect("bf16 resolves");
-    assert_eq!(
-        name, "bf16",
-        "the resolved tier names ITSELF — the asset records this"
-    );
-    assert_eq!(resolved, root.join("bf16"));
-    assert!(
-        resolved
-            .join("transformer/dit-00004-of-00007.safetensors")
-            .is_file(),
-        "the resolved dir must be the tier dir the sharded DiT hangs off"
-    );
-    assert!(
-        !resolved.join("dit.safetensors").exists(),
-        "the bf16 tier deliberately has no flat DiT — resolving the tier dir is what makes it loadable"
-    );
-    // Still q4-first for a default job even with all three installed: the tier order prefers the
-    // lean tier, it does not merely take whatever exists.
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &default),
-        Some(("q4", root.join("q4")))
-    );
-
-    // Losing ONE of the seven bf16 shards makes the tier incomplete — the sc-13513 "installed but
-    // unloadable" class — so an explicit bf16 pick falls through to q8 instead.
-    std::fs::remove_file(root.join("bf16/transformer/dit-00004-of-00007.safetensors")).unwrap();
-    assert!(!krea_realtime_tier_is_complete(root, "bf16"));
-    assert_eq!(
-        krea_realtime_missing_tier_files(root, "bf16"),
-        vec!["bf16/transformer/dit-00004-of-00007.safetensors"],
-        "a torn bf16 must name the exact missing shard, not just report incomplete"
-    );
-    assert_eq!(
-        krea_realtime_tier_subdir(root, &bf16_req),
-        Some(("q8", root.join("q8")))
-    );
-
-    // An unpublished tier is never complete, even as a real (empty) directory.
-    std::fs::create_dir_all(root.join("q6")).unwrap();
-    assert!(!krea_realtime_tier_is_complete(root, "q6"));
-    assert!(
-        !krea_realtime_missing_tier_files(root, "q6").is_empty(),
-        "an unpublished tier must report ITSELF missing — an empty vec would read COMPLETE"
-    );
-}
-
-/// 🔴 The story's trap, end to end: a user who deliberately installed ONLY the **bf16** tier must get
-/// bf16 **dense**, never the Q4 default applied to it in memory. The tier dir and the load-time quant
-/// come out of ONE decision, so a resolved tier always loads exactly as it sits on disk
-/// (`quantize: None`) — `mlxQuantize` picks WHICH tier, never a requant.
-///
-/// Discriminating rather than "asserts None everywhere": the same default request against a q4 install
-/// resolves the q4 dir, and a FLAT snapshot in the same test does get `Some(Q4)` — so a resolver that
-/// simply always returned `None`, or always returned the root, fails here.
-///
-/// Mutation checks (each verified RED): return `resolve_mlx_dense_quant(request)` alongside a resolved
-/// tier; drop `"bf16"` from the default tier order (⇒ the bf16-only install falls to the root branch).
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_bf16_install_is_served_dense_not_downgraded_to_q4() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("sw_krea_bf16_")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    // `local_mlx_dir` counts an override dir only when it holds a `config.json`; the tier matrix's
-    // own config.json files live inside the tier dirs, so the fixture carries a root marker.
-    std::fs::write(root.join("config.json"), "{}").unwrap();
-    write_complete_krea_tier(root, "bf16");
-    let settings = Settings {
-        data_dir: root.join("unused-data-dir"),
-        ..offline_settings()
-    };
-    let default = krea_tier_request(json!({}));
-
-    temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            let load = resolve_krea_realtime_tier_dir_and_quant(&settings, &default)
-                .expect("a bf16-only install is loadable");
-            assert_eq!(
-                load.dir,
-                root.join("bf16"),
-                "the ONLY installed tier must be the one resolved, even under the Q4 default"
-            );
-            assert_eq!(
-                load.quant, None,
-                "a deliberately-installed bf16 tier must load DENSE — quantizing it to Q4 in memory \
-                 is the silent creative-tier switch this story exists to prevent"
-            );
-            assert_eq!(
-                load.tier, "bf16",
-                "the asset must record the tier that LOADED — a default job's `advanced` says \
-                 nothing about bf16, so only this stamp tells the user what actually ran"
-            );
-            // An explicit bf16 pick agrees, and the route is live (not Stub).
-            let explicit = krea_tier_request(json!({ "mlxQuantize": 0 }));
-            let explicit_load =
-                resolve_krea_realtime_tier_dir_and_quant(&settings, &explicit).unwrap();
-            assert_eq!(explicit_load.dir, root.join("bf16"));
-            assert_eq!(explicit_load.quant, None);
-            assert_eq!(explicit_load.tier, "bf16");
-            assert!(krea_realtime_available(&default, &settings));
-
-            // Now install q4 too: the SAME default request moves to q4 — proving the bf16 answer
-            // above was the tier order resolving, not a constant.
-            write_complete_krea_tier(root, "q4");
-            let load = resolve_krea_realtime_tier_dir_and_quant(&settings, &default).unwrap();
-            assert_eq!(load.dir, root.join("q4"));
-            assert_eq!(
-                load.quant, None,
-                "a packed tier is never asked to re-quantize"
-            );
-            assert_eq!(load.tier, "q4");
-
-            // 🔴 The provenance case this stamp exists for: an explicit `mlxQuantize: 8` with only
-            // q4/bf16 on disk FALLS BACK — so the asset's own `advanced` would claim 8 while the
-            // clip rendered at q4. The stamp must contradict the request, not echo it.
-            let asked_q8 = krea_tier_request(json!({ "mlxQuantize": 8 }));
-            let fell_back = resolve_krea_realtime_tier_dir_and_quant(&settings, &asked_q8).unwrap();
-            assert_eq!(fell_back.tier, "q4", "q8 was asked for; q4 is what loaded");
-            let raw = krea_realtime_raw_settings(
-                &asked_q8,
-                fell_back.tier,
-                &KreaRealtimeLoraCoverage::default(),
-            );
-            assert!(
-                raw.get("kreaRealtimeLoraPartial").is_none(),
-                "no LoRA was dropped, so the partial-application key must be ABSENT — the sidecar \
-                 of an ordinary render is unchanged by sc-15017"
-            );
-            assert_eq!(
-                raw.get("kreaRealtimeTier").and_then(Value::as_str),
-                Some("q4"),
-                "the sidecar must name the tier that ran, not the one requested"
-            );
-            assert_eq!(
-                raw.get("mlxQuantize").and_then(Value::as_i64),
-                Some(8),
-                "the request's own knob is still recorded verbatim — the tier stamp is what \
-                 disambiguates it, so both must be present and DIFFERENT here"
-            );
-        },
-    );
-}
-
-/// A FLAT snapshot (a local convert / env override with the DiT at its root — the only layout that has
-/// no tier to speak for it) keeps the load-time quant path, and its default is **Q4**: sc-10750's
-/// dense-video convention, which reaches the video lane through `resolve_mlx_dense_quant` here.
-///
-/// This is the assertion that discriminates against the shipped behaviour before this story: the arm
-/// hard-coded `quant: None`, so a default job loaded a ~28 GB dense DiT. The end-to-end leg drives the
-/// real generate path and reads the `LoadSpec` that reached the engine, not just the resolver.
-///
-/// Mutation checks (each verified RED): restore `quant: None` in `generate_krea_realtime_using`; make
-/// the flat branch return `None` instead of `resolve_mlx_dense_quant(request)`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_flat_snapshot_takes_the_q4_dense_video_default() {
-    let flat_guard = krea_fake_model_dir("flatquant");
-    let flat = flat_guard.path();
-    let settings = Settings {
-        data_dir: flat.join("unused-data-dir"),
-        ..offline_settings()
-    };
-
-    let probe = ArmProbe::default();
-    let loader = probe.loader();
-    let job = krea_job_snapshot();
-    let req = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-        "duration": 2.0,
-        "fps": 24
-    }));
-
-    let loaded_tier = temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        flat.to_str().unwrap(),
-        || {
-            // The resolver's own answers, across the whole `mlxQuantize` axis.
-            for (advanced, expected) in [
-                (json!({}), Some(Quant::Q4)),
-                (json!({ "mlxQuantize": 4 }), Some(Quant::Q4)),
-                (json!({ "mlxQuantize": 8 }), Some(Quant::Q8)),
-                (json!({ "mlxQuantize": 0 }), None),
-            ] {
-                let load = resolve_krea_realtime_tier_dir_and_quant(
-                    &settings,
-                    &krea_tier_request(advanced.clone()),
-                )
-                .expect("a flat snapshot is loadable");
-                assert_eq!(load.dir, flat, "a flat snapshot loads from its own root");
-                assert_eq!(
-                    load.quant, expected,
-                    "flat snapshot with advanced {advanced}: the load-time quant must follow \
-                     mlxQuantize, defaulting to Q4"
-                );
-                // A flat snapshot has no tier dir to name itself, so the stamp comes from the
-                // quant that will pack it — the `mochiTier` mapping.
-                assert_eq!(
-                    load.tier,
-                    match expected {
-                        Some(Quant::Q4) => "q4",
-                        Some(Quant::Q8) => "q8",
-                        _ => "bf16",
-                    },
-                    "flat snapshot with advanced {advanced}: the recorded tier must be the \
-                     precision the DiT actually runs at"
-                );
-            }
-
-            // …and what actually reaches the engine for a DEFAULT job.
-            let (_, raw_settings) = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &req,
-                    flat,
-                    "krea_realtime_14b",
-                    "mlx",
-                    loader,
-                ))
-                .expect("krea t2v generation runs through the funnel against the probe");
-            raw_settings
-                .get("kreaRealtimeTier")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        },
-    );
-    assert_eq!(
-        loaded_tier.as_deref(),
-        Some("q4"),
-        "the arm must stamp the tier it loaded on the asset it returns"
-    );
-
-    let seen = probe.spec.lock().unwrap();
-    let spec = seen.as_ref().expect("the arm loaded an engine");
-    assert_eq!(
-        spec.quantize,
-        Some(Quant::Q4),
-        "a default krea job must reach the engine at Q4 — the shipped arm hard-coded `quant: None`, \
-         so a default job loaded the dense ~28 GB DiT"
-    );
-    assert_eq!(spec_weights_dir(spec), flat);
-
-    drop(seen);
-}
-
-/// A resolved TIER reaches the engine as the tier DIR with `quantize: None` — the loadability half of
-/// the release gate. Before this story the arm handed the engine the snapshot ROOT, where
-/// `t2v::open_transformer_weights` finds neither `dit.safetensors` nor `transformer/`, so nothing Krea
-/// shipped could load at all.
-///
-/// Mutation check (verified RED): hand `resolve_krea_realtime_model_dir(settings)?` to `VideoGenInput`
-/// instead of the tier-resolved dir.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_hands_the_engine_the_installed_tier_dir_not_the_snapshot_root() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("sw_krea_arm_")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    std::fs::write(root.join("config.json"), "{}").unwrap();
-    write_complete_krea_tier(root, "q4");
-    let settings = Settings {
-        data_dir: root.join("unused-data-dir"),
-        ..offline_settings()
-    };
-    let probe = ArmProbe::default();
-    let loader = probe.loader();
-    let job = krea_job_snapshot();
-    let req = request(json!({
-        "projectId": "p",
-        "model": "krea_realtime_14b",
-        "mode": "text_to_video",
-        "prompt": "p",
-        "duration": 2.0,
-        "fps": 24
-    }));
-
-    temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_krea_realtime_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &req,
-                    root,
-                    "krea_realtime_14b",
-                    "mlx",
-                    loader,
-                ))
-                .expect("krea t2v generation runs through the funnel against the probe");
-        },
-    );
-
-    let seen = probe.spec.lock().unwrap();
-    let spec = seen.as_ref().expect("the arm loaded an engine");
-    assert_eq!(
-        spec_weights_dir(spec),
-        root.join("q4"),
-        "the engine must be handed the installed TIER dir — every published Krea file lives under a \
-         q4/ / q8/ / bf16/ prefix, so the snapshot root holds no weights at all"
-    );
-    assert_eq!(
-        spec.quantize, None,
-        "a pre-packed tier loads exactly as it sits on disk"
-    );
-
-    drop(seen);
-}
-
-/// A tier-matrix root with NO complete tier fails loudly and actionably — it must never fall back to
-/// handing the engine the root, which holds no weights and would surface as an opaque loader error.
-/// The route degrades to `Stub`, whose fail-loud gate then reports it.
-///
-/// Mutation check (verified RED): add a `_ => Ok((root, resolve_mlx_dense_quant(request)))` fallback
-/// to `resolve_krea_realtime_tier_dir_and_quant`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_torn_install_fails_loudly_instead_of_resolving_the_root() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("sw_krea_torn_")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    // The published repo root: a card + tier dirs, no weights of its own. `config.json` is the
-    // `local_mlx_dir` marker so the ROOT resolves — the point is that resolving the root is not
-    // enough, which is exactly the bug this story fixes.
-    std::fs::write(root.join("config.json"), "{}").unwrap();
-    std::fs::write(root.join("README.md"), "# card").unwrap();
-    // A torn q4: everything but the DiT.
-    std::fs::create_dir_all(root.join("q4")).unwrap();
-    for file in ["config.json", "t5_encoder.safetensors", "tokenizer.json"] {
-        std::fs::write(root.join("q4").join(file), b"x").unwrap();
-    }
-    let settings = Settings {
-        data_dir: root.join("unused-data-dir"),
-        ..offline_settings()
-    };
-    let req = krea_tier_request(json!({}));
-
-    temp_env_var(
-        "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-        root.to_str().unwrap(),
-        || {
-            // The root itself DOES resolve — so a test that only checked `resolve_..._model_dir`
-            // would be green here. That is the false green this story was filed against.
-            assert!(resolve_krea_realtime_model_dir(&settings).is_ok());
-
-            let err = resolve_krea_realtime_tier_dir_and_quant(&settings, &req)
-                .expect_err("a torn install must not resolve");
-            let WorkerError::InvalidPayload(message) = err else {
-                panic!("expected an actionable InvalidPayload");
-            };
-            assert!(
-                message.contains("krea_realtime_14b")
-                    && message.contains("q4")
-                    && message.contains("bf16")
-                    && message.contains("Model Manager"),
-                "the error must name the model, the tiers, and what to do: {message}"
-            );
-            assert!(!krea_realtime_available(&req, &settings));
-            assert_eq!(resolve_video_route(&req, &settings), VideoRoute::Stub);
-            assert!(ensure_video_engine_weights(&req, &settings).is_err());
-
-            // Completing the tier flips every one of those.
-            write_complete_krea_tier(root, "q4");
-            let load = resolve_krea_realtime_tier_dir_and_quant(&settings, &req).unwrap();
-            assert_eq!(load.dir, root.join("q4"));
-            assert_eq!(load.quant, None);
-            assert_eq!(load.tier, "q4");
-            assert!(krea_realtime_available(&req, &settings));
-        },
-    );
-}
-
-/// The tier matrix installed the way users actually get it — the pinned HF snapshot under the data
-/// dir, with no env override in play. Pins that `resolve_krea_realtime_model_dir`'s HF branch feeds the
-/// tier descent (the production path), not just the override branch the other tests exercise.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_resolves_the_tier_from_a_downloaded_hf_snapshot() {
-    let hub_guard = tempfile::Builder::new()
-        .prefix("sw_krea_hub_")
-        .tempdir()
-        .expect("temp dir");
-    let hub = hub_guard.path();
-    let repo_dir = hub.join(format!(
-        "models--{}",
-        sceneworks_core::hf_home::safe_repo_dir_name(KREA_REALTIME_REPO)
-            .expect("the krea repo slug")
-    ));
-    let snapshot = repo_dir.join("snapshots").join(KREA_REALTIME_REVISION);
-    std::fs::create_dir_all(&snapshot).unwrap();
-    std::fs::write(snapshot.join("README.md"), "# card").unwrap();
-    write_complete_krea_tier(&snapshot, "q8");
-    std::fs::create_dir_all(repo_dir.join("refs")).unwrap();
-    std::fs::write(repo_dir.join("refs").join("main"), KREA_REALTIME_REVISION).unwrap();
-
-    let settings = Settings {
-        data_dir: hub.join("data"),
-        ..offline_settings()
-    };
-    // The HF cache dir is its own axis: a pinned `data_dir` alone does NOT make it hermetic.
-    temp_env_vars(
-        &[
-            ("SCENEWORKS_MLX_KREA_REALTIME_DIR", ""),
-            ("HF_HUB_CACHE", hub.to_str().unwrap()),
-            ("HUGGINGFACE_HUB_CACHE", ""),
-            ("HF_HOME", ""),
-        ],
-        || {
-            // Only q8 is installed, so even a DEFAULT (q4-first) job resolves it — and dense-loads
-            // nothing: it is served as the packed tier it is.
-            let load =
-                resolve_krea_realtime_tier_dir_and_quant(&settings, &krea_tier_request(json!({})))
-                    .expect("the downloaded q8 tier resolves");
-            assert_eq!(load.dir, snapshot.join("q8"));
-            assert_eq!(load.quant, None);
-            assert_eq!(load.tier, "q8");
-            // The ROOT resolves too — which is precisely why resolving it was never enough.
-            assert_eq!(
-                resolve_krea_realtime_model_dir(&settings).unwrap(),
-                snapshot
-            );
-        },
-    );
-}
-
-/// The on-demand tier fetch is gated on the request's tier toggle — the krea twin of
-/// `mochi_on_demand_tier_fetch_is_gated_on_the_toggle`, and it matters more here: krea's opt-in tiers
-/// are 27 GB (q8) and 40 GB (bf16), so a default job that wanted one would drag an enormous
-/// unrequested download into every generation.
-///
-/// This tests the decision DIRECTLY. Both end-to-end tests only ever reach
-/// `ensure_krea_realtime_tier_present`'s default arm — and their fixtures point `data_dir` at a
-/// non-existent dir, so `huggingface_snapshot_dir` returns `None` and the function exits before the
-/// tier mapping is even consulted. A mutation making a DEFAULT job want q8/bf16, or dropping the
-/// `{tier}/` prefix from the fetched paths, would stay GREEN through them.
-///
-/// Mutation checks (each verified RED): make the `_` arm return `Some("q8")`; swap the `None`/`Q8`
-/// arms; drop the `{tier}/` prefix in `krea_realtime_tier_fetch_files`.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_on_demand_tier_fetch_is_gated_on_the_toggle() {
-    // Default ⇒ nothing to fetch: q4 ships with the base install.
-    assert_eq!(
-        krea_realtime_on_demand_tier(&krea_tier_request(json!({}))),
-        None
-    );
-    // An explicit q4 pick is still the base install.
-    assert_eq!(
-        krea_realtime_on_demand_tier(&krea_tier_request(json!({ "mlxQuantize": 4 }))),
-        None
-    );
-    // q8 toggle ⇒ q8 ONLY (never bf16 too — that would drag 40 GB on a 27 GB request).
-    assert_eq!(
-        krea_realtime_on_demand_tier(&krea_tier_request(json!({ "mlxQuantize": 8 }))),
-        Some("q8")
-    );
-    // bf16 toggle ⇒ bf16 only.
-    assert_eq!(
-        krea_realtime_on_demand_tier(&krea_tier_request(json!({ "mlxQuantize": 0 }))),
-        Some("bf16")
-    );
-    // A numeric STRING is the same toggle (the shared resolver parses both forms).
-    assert_eq!(
-        krea_realtime_on_demand_tier(&krea_tier_request(json!({ "mlxQuantize": "8" }))),
-        Some("q8")
-    );
-
-    // The fetched paths are the tier's EXPLICIT file list, each prefixed with `<tier>/` — the same
-    // paths the manifest declares, not a `<tier>/*` glob.
-    assert_eq!(
-        krea_realtime_tier_fetch_files("q8").expect("q8 is published"),
-        vec![
-            "q8/config.json",
-            "q8/dit.safetensors",
-            "q8/t5_encoder.safetensors",
-            "q8/tokenizer.json",
-            "q8/vae.safetensors",
-        ]
-    );
-    // bf16 fetches its NESTED shards, individually — the packed row would miss the transformer/ dir
-    // entirely, leaving an "installed" tier with no DiT.
-    let bf16 = krea_realtime_tier_fetch_files("bf16").expect("bf16 is published");
-    assert_eq!(bf16.len(), 11);
-    assert!(bf16.contains(&"bf16/transformer/dit-00007-of-00007.safetensors".to_owned()));
-    assert!(
-        bf16.iter().all(|file| file.starts_with("bf16/")),
-        "every fetched path must be tier-prefixed, or the fetch pulls the wrong files: {bf16:?}"
-    );
-    assert_eq!(krea_realtime_tier_fetch_files("q6"), None);
-}
-
-/// 🔴 The guarantee the on-demand fetch's own doc makes, exercised against a stub hub whose `q8/` tier
-/// is MISSING its DiT — the "published but torn remotely" case.
-///
-/// This is the hole the fetch would otherwise have. `ensure_hf_files_cached` does NOT run the sc-12283
-/// `unmatched_patterns` per-pattern hard-fail (that lives in `model_jobs::run_model_download_job`), so
-/// a declared path matching nothing remotely is silently a no-op: the other four q8 files land, the
-/// tier reads INCOMPLETE, and `krea_realtime_tier_subdir` quietly serves q4 instead — the exact silent
-/// tier downgrade this lane exists to prevent, arriving through the back door. So the fetch verifies on
-/// disk afterwards and fails loud, NAMING the missing file.
-///
-/// The stub serves the HF tree + file bytes AND the worker's own progress endpoint, so the whole fetch
-/// path runs for real (resolve → download → verify) rather than being mocked out at the seam.
-///
-/// Mutation checks (each verified RED): delete the post-fetch verification block; make it `warn!`
-/// instead of returning `Err`; have it check the request's tier instead of the fetched one.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_fetch_of_a_remotely_torn_tier_fails_loudly_instead_of_downgrading() {
-    use axum::body::Body;
-    use axum::http::{Response, StatusCode};
-    use axum::Router;
-
-    let hub_guard = tempfile::Builder::new()
-        .prefix("sw_krea_fetch_")
-        .tempdir()
-        .expect("temp dir");
-    let hub = hub_guard.path();
-    let repo_dir = hub.join(format!(
-        "models--{}",
-        sceneworks_core::hf_home::safe_repo_dir_name(KREA_REALTIME_REPO)
-            .expect("the krea repo slug")
-    ));
-    let snapshot = repo_dir.join("snapshots").join(KREA_REALTIME_REVISION);
-    // The repo IS downloaded (so `huggingface_snapshot_dir` resolves and the fetch is attempted) but
-    // holds only the default q4 tier — a q8 job must fetch q8.
-    std::fs::create_dir_all(&snapshot).unwrap();
-    write_complete_krea_tier(&snapshot, "q4");
-    std::fs::create_dir_all(repo_dir.join("refs")).unwrap();
-    std::fs::write(repo_dir.join("refs").join("main"), KREA_REALTIME_REVISION).unwrap();
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test runtime builds");
-
-    // A stub hub whose q8 tier is missing `dit.safetensors` — every other declared file resolves.
-    let served: Vec<String> = krea_realtime_tier_fetch_files("q8")
-        .expect("q8 is published")
-        .into_iter()
-        .filter(|file| file != "q8/dit.safetensors")
-        .collect();
-    let job_json = serde_json::to_string(&krea_job_snapshot()).expect("job snapshot serializes");
-    let address = runtime.block_on(async move {
-        let app = Router::new().fallback(move |uri: axum::http::Uri| {
-            let served = served.clone();
-            let job_json = job_json.clone();
-            async move {
-                let path = uri.path().to_owned();
-                if path.contains("/tree/") {
-                    let entries: Vec<Value> = served
-                        .iter()
-                        .map(|file| json!({ "type": "file", "path": file, "size": 4 }))
-                        .collect();
-                    return Response::builder()
-                        .header("content-type", "application/json")
-                        .body(Body::from(
-                            serde_json::to_string(&entries).expect("tree serializes"),
-                        ))
-                        .expect("response");
-                }
-                if path.ends_with("/progress") {
-                    return Response::builder()
-                        .header("content-type", "application/json")
-                        .body(Body::from(job_json))
-                        .expect("response");
-                }
-                if path.contains("/resolve/") {
-                    return Response::builder()
-                        .header("content-length", "4")
-                        .body(Body::from(b"xxxx".to_vec()))
-                        .expect("response");
-                }
-                Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Body::empty())
-                    .expect("response")
-            }
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let address = listener.local_addr().expect("address");
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        address
-    });
-    let base = format!("http://{address}");
-
-    let settings = Settings {
-        data_dir: hub.join("data"),
-        api_url: base.clone(),
-        huggingface_base_url: base,
-        ..offline_settings()
-    };
-    let job = krea_job_snapshot();
-    let q8_req = krea_tier_request(json!({ "mlxQuantize": 8 }));
-
-    let error = temp_env_vars(
-        &[
-            ("SCENEWORKS_MLX_KREA_REALTIME_DIR", ""),
-            ("HF_HUB_CACHE", hub.to_str().unwrap()),
-            ("HUGGINGFACE_HUB_CACHE", ""),
-            ("HF_HOME", ""),
-        ],
-        || {
-            runtime.block_on(ensure_krea_realtime_tier_present(
-                &ApiClient::new(&settings),
-                &settings,
-                &job,
-                &q8_req,
-            ))
-        },
-    )
-    .expect_err("a remotely-torn tier must not be accepted");
-
-    let WorkerError::InvalidPayload(message) = error else {
-        panic!("expected an actionable InvalidPayload, got {error:?}");
-    };
-    assert!(
-        message.contains("q8/dit.safetensors"),
-        "the failure must NAME the file that never arrived: {message}"
-    );
-    assert!(
-        message.contains("q8"),
-        "the failure must name the tier the user picked: {message}"
-    );
-    // The other four q8 files DID land — proving the fetch really ran and it is the verification,
-    // not a transport error, that refused the job.
-    for file in ["config.json", "tokenizer.json", "vae.safetensors"] {
-        assert!(
-            snapshot.join("q8").join(file).is_file(),
-            "the fetch should have downloaded q8/{file}"
-        );
-    }
-}
-
-/// The Krea tier repo must pin an exact commit (not the mutable `main`) so an upstream re-push can't
-/// swap a checkpoint the on-demand fetch loads (mirrors the Wan / SCAIL-2 pins), and
-/// `krea_realtime_tier_repo` routes only the krea id to it.
-#[cfg(target_os = "macos")]
-#[test]
-fn krea_realtime_tier_revision_is_a_pinned_commit_not_main() {
-    assert_ne!(
-        KREA_REALTIME_REVISION, "main",
-        "the Krea tier repo must pin a fixed revision before release"
-    );
-    assert_eq!(
-        KREA_REALTIME_REVISION.len(),
-        40,
-        "a pinned HF revision is a 40-char commit sha"
-    );
-    assert!(
-        KREA_REALTIME_REVISION
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-        "the pinned Krea revision must be lowercase hex"
-    );
-    assert_eq!(
-        krea_realtime_tier_repo("krea_realtime_14b"),
-        Some((KREA_REALTIME_REPO, KREA_REALTIME_REVISION))
-    );
-    for other in ["scail2_14b", "wan_2_2", "bernini", "krea_2_turbo"] {
-        assert_eq!(
-            krea_realtime_tier_repo(other),
-            None,
-            "{other} must not route to the Krea Realtime tier repo"
-        );
-    }
-}
-
 /// The on-demand tier fetches are gated on the request's tier toggle — the "fetched on demand if
 /// toggled but not downloaded" AC. Pins that a default (q4) job asks for NEITHER extra tier, so
 /// no job accidentally pulls the ~13 GB q8 / ~20 GB bf16.
@@ -9333,7 +7175,6 @@ fn wan_lightning_subdir_is_canonical_for_fetch_and_resolution() {
         Some("Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
     );
     assert_eq!(wan_lightning_subdir("wan2_2_ti2v_5b"), None);
-    assert_eq!(wan_lightning_subdir("bernini"), None);
 }
 
 /// sc-9879 (F-077 follow-up): `ensure_ltx_q8_present` pulls `q8/*` from the FIXED SceneWorks LTX-2.3
@@ -9673,70 +7514,6 @@ fn candle_vace_fun_attaches_fail_closed_sequential_cold_admission() {
     assert!(SOURCE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
 }
 
-/// sc-10997 (epic 6562): the candle Bernini VIDEO lane routes t2v + every editing/reference/
-/// multi-source mode to `CandleVideoRoute::Bernini` (a DISTINCT engine, NOT the generic wan/ltx
-/// txt2video arm), and only when the backend-candle flag is on. This per-mode dispatch is the
-/// story's validation (GPU-val is gated on the `SceneWorks/bernini` weights, sc-11003).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn candle_video_route_bernini_every_mode() {
-    let mut settings = crate::test_env::offline_settings();
-    settings.backend_candle_enabled = true;
-    let engine = bernini_engine_id("bernini").expect("bernini engine id");
-    for mode in [
-        "text_to_video",
-        "video_to_video",
-        "reference_to_video",
-        "reference_video_to_video",
-        "multi_video_to_video",
-        "ads2v",
-    ] {
-        let req = request(json!({ "projectId": "p", "model": "bernini", "mode": mode }));
-        assert_eq!(
-            resolve_candle_video_route(&req, &settings)
-                .expect("route resolution must not fail for this fixture"),
-            CandleVideoRoute::Bernini(engine),
-            "bernini {mode} must route to CandleVideoRoute::Bernini",
-        );
-    }
-    // Backend-candle off → Stub (routing unchanged until the flag is set), even for bernini.
-    settings.backend_candle_enabled = false;
-    let off = request(json!({
-        "projectId": "p", "model": "bernini", "mode": "text_to_video",
-    }));
-    assert_eq!(
-        resolve_candle_video_route(&off, &settings)
-            .expect("route resolution must not fail for this fixture"),
-        CandleVideoRoute::Stub,
-    );
-}
-
-/// sc-10997: the candle Bernini engine id + the SceneWorks-mode → engine `video_mode` task mapping,
-/// the byte-identical twin of the MLX `bernini_engine_id` / `bernini_engine_video_mode`.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn bernini_backends_share_engine_id_and_video_mode_mapping() {
-    assert_eq!(bernini_engine_id("bernini"), Some("bernini"));
-    // The still `bernini_image` id + every other video family keep their own routing.
-    assert_eq!(bernini_engine_id("bernini_image"), None);
-    assert_eq!(bernini_engine_id("wan_2_2"), None);
-    assert_eq!(bernini_engine_id("scail2_14b"), None);
-    assert_eq!(bernini_engine_id(""), None);
-
-    assert_eq!(bernini_engine_video_mode("text_to_video"), "t2v");
-    assert_eq!(bernini_engine_video_mode("video_to_video"), "v2v");
-    assert_eq!(bernini_engine_video_mode("reference_to_video"), "r2v");
-    assert_eq!(
-        bernini_engine_video_mode("reference_video_to_video"),
-        "rv2v"
-    );
-    assert_eq!(bernini_engine_video_mode("multi_video_to_video"), "mv2v");
-    assert_eq!(bernini_engine_video_mode("ads2v"), "ads2v");
-    // Unknown / image_to_video ⇒ plain t2v (the renderer is text-conditioned Wan2.2-T2V).
-    assert_eq!(bernini_engine_video_mode("image_to_video"), "t2v");
-    assert_eq!(bernini_engine_video_mode(""), "t2v");
-}
-
 #[cfg(native_lane)]
 const NO_H3: super::minimax_h3_sequence::MinimaxH3StallRequest<'static> =
     super::minimax_h3_sequence::MinimaxH3StallRequest::EMPTY;
@@ -9964,13 +7741,7 @@ fn video_stall_timeout_wan_a14b_default_request_outlasts_the_measured_silent_win
         assert!(policy.timeout >= Duration::from_secs(2 * (527 + 453)));
     }
     // Other Wan-derived engines are not A14B-scaled and keep the global default.
-    for engine in [
-        "wan2_2_ti2v_5b",
-        "wan_vace",
-        "bernini",
-        "scail2_14b",
-        "krea_realtime_14b",
-    ] {
+    for engine in ["wan2_2_ti2v_5b", "wan_vace", "scail2_14b"] {
         assert_eq!(
             video_stall_timeout_policy(None, engine, 1280, 720, 77, None, NO_H3),
             VideoStallTimeoutPolicy::with_generic_pre_step(VIDEO_STALL_TIMEOUT, "default"),
@@ -10379,7 +8150,6 @@ fn asset_fact_and_streaming_result_shape() {
         "fitMode",
         "sourceClipAssetIds",
         "referenceAssetIds",
-        "referenceClipAssetId",
         "characterId",
         "characterLookId",
         "personTrackId",
@@ -10442,18 +8212,18 @@ fn asset_fact_and_streaming_result_shape() {
 /// The fit and the list-valued source ids reach the fact (sc-12345). These arrive as
 /// TOP-LEVEL payload fields, so the `advanced.clone()` every real `*_raw_settings` builder
 /// starts with does not carry them — `video_asset_fact` is their only path onto the recipe.
-/// ads2v is the densest mode: source clip + reference clip + subject references at once.
+/// MiniMax-H3 References is the densest retained shape: ordered reference clips plus subject
+/// references at once.
 #[test]
 fn asset_fact_records_fit_and_multi_source_ids() {
-    let ads2v = request(json!({
-        "projectId": "p", "model": "bernini_2", "mode": "ads2v",
+    let references = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video",
         "prompt": "the hero drives past",
-        "sourceClipAssetId": "clip_main",
-        "referenceClipAssetId": "clip_ref",
+        "sourceClipAssetIds": ["clip_a", "clip_b"],
         "referenceAssetIds": ["ref_1", "ref_2"],
         "fitMode": "pad",
     }));
-    let plan = VideoPlan::new(&ads2v, Path::new("/tmp/project"));
+    let plan = VideoPlan::new(&references, Path::new("/tmp/project"));
     // The clip these ids ride on is irrelevant to them, but it is not optional: `video_asset_fact`
     // requires the MEASURED clip so no caller can record a predicted length (sc-12371).
     let clip = EncodedClip {
@@ -10461,20 +8231,25 @@ fn asset_fact_records_fit_and_multi_source_ids() {
         fps: 16,
         has_audio: false,
     };
-    let fact = video_asset_fact(&plan, 5, "mlx_bernini", json!({}), None, clip);
-    assert_eq!(fact["referenceClipAssetId"], json!("clip_ref"));
+    let fact = video_asset_fact(&plan, 5, "mlx_minimax_h3", json!({}), None, clip);
+    assert_eq!(fact["sourceClipAssetIds"], json!(["clip_a", "clip_b"]));
     assert_eq!(fact["referenceAssetIds"], json!(["ref_1", "ref_2"]));
     assert_eq!(fact["fitMode"], json!("pad"));
+    // SW-7541: the retired ads2v reference-video slot is no longer recorded.
+    assert!(fact.get("referenceClipAssetId").is_none());
 
-    // mv2v carries the clip array instead; the other list stays empty rather than absent.
-    let mv2v = request(json!({
-        "projectId": "p", "model": "bernini_2", "mode": "multi_video_to_video",
+    // A clip-only request carries the clip array; the other list stays empty rather than absent.
+    let clips_only = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video",
         "prompt": "stitch them", "sourceClipAssetIds": ["clip_a", "clip_b"],
     }));
-    let mv2v_plan = VideoPlan::new(&mv2v, Path::new("/tmp/project"));
-    let mv2v_fact = video_asset_fact(&mv2v_plan, 5, "mlx_bernini", json!({}), None, clip);
-    assert_eq!(mv2v_fact["sourceClipAssetIds"], json!(["clip_a", "clip_b"]));
-    assert_eq!(mv2v_fact["referenceAssetIds"], json!([]));
+    let clips_plan = VideoPlan::new(&clips_only, Path::new("/tmp/project"));
+    let clips_fact = video_asset_fact(&clips_plan, 5, "mlx_minimax_h3", json!({}), None, clip);
+    assert_eq!(
+        clips_fact["sourceClipAssetIds"],
+        json!(["clip_a", "clip_b"])
+    );
+    assert_eq!(clips_fact["referenceAssetIds"], json!([]));
 }
 
 /// A replace_person asset fact carries the `replacementStatus` object the API folds into
@@ -10820,409 +8595,14 @@ fn wan_vace_real_weights() {
         .all(|f| f.pixels.len() == (f.width * f.height * 3) as usize));
 }
 
-/// A Bernini MLX snapshot dir if present: env override (`SCENEWORKS_MLX_BERNINI_DIR`), then the
-/// bring-up staging / cache dirs, then the app-managed default. `None` ⇒ the smoke skips.
-#[cfg(target_os = "macos")]
-fn bernini_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("SCENEWORKS_MLX_BERNINI_DIR") {
-        let path = PathBuf::from(dir.trim());
-        if path.join("config.json").is_file() {
-            return Some(path);
-        }
-    }
-    let home = std::env::var("HOME").ok()?;
-    for rel in [
-        ".cache/mlx-gen-models/bernini-mlx-upload",
-        ".cache/mlx-gen-models/bernini_full_mlx_bf16",
-        "Library/Application Support/SceneWorks/data/models/mlx/bernini",
-    ] {
-        let path = PathBuf::from(&home).join(rel);
-        if path.join("config.json").is_file() {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// Test-only override for the quant tier a Bernini smoke loads (sc-4709): `SCENEWORKS_BERNINI_
-/// SMOKE_QUANT` = `8` → Q8, `0` → bf16 (no quant), anything else / unset → Q4 (the committed
-/// default). Lets the manual smokes profile peak memory at either tier without changing the
-/// product default (e.g. capturing the Q8 video peak this story tracks).
-#[cfg(target_os = "macos")]
-fn bernini_smoke_quant() -> Option<Quant> {
-    match std::env::var("SCENEWORKS_BERNINI_SMOKE_QUANT")
-        .ok()
-        .and_then(|v| v.trim().parse::<i64>().ok())
-    {
-        Some(bits) if bits <= 0 => None,
-        Some(bits) if bits > 4 => Some(Quant::Q8),
-        _ => Some(Quant::Q4),
-    }
-}
-
-/// A test-only `usize`/`u32` env override, falling back to `default` when unset/unparseable.
-#[cfg(target_os = "macos")]
-fn bernini_smoke_u32(key: &str, default: u32) -> u32 {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(default)
-}
-
-/// Real in-process Bernini text-to-video through the WORKER registry path (epic 4699 / sc-4707):
-/// `crate::inference_runtime::load("bernini")` (proves runtime-macos includes Bernini — the
-/// "no generator registered" trap) → Q4 → a tiny t2v clip, asserting RGB8 frames
-/// stream back with denoise progress. Also confirms the lean published `SceneWorks/bernini-mlx`
-/// snapshot loads. `#[ignore]` — weights live outside CI; run on a Mac with the snapshot present.
-/// The quant tier (`SCENEWORKS_BERNINI_SMOKE_QUANT`) and dims (`..._W`/`_H`/`_FRAMES`/`_STEPS`)
-/// are env-overridable for memory profiling (sc-4709 Q8 peak); defaults reproduce the Q4 run.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real Bernini snapshot; run manually on a Mac with SceneWorks/bernini-mlx present"]
-#[test]
-fn bernini_t2v_real_weights() {
-    let Some(model_dir) = bernini_dir() else {
-        eprintln!("skipping bernini_t2v_real_weights: no Bernini MLX snapshot found");
-        return;
-    };
-    let w = bernini_smoke_u32("SCENEWORKS_BERNINI_SMOKE_W", 832);
-    let h = bernini_smoke_u32("SCENEWORKS_BERNINI_SMOKE_H", 480);
-    let input = VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id: "bernini",
-        model_dir,
-        quant: bernini_smoke_quant(),
-        prompt: "a golden retriever puppy running across a sunlit meadow, cinematic".to_owned(),
-        width: w,
-        height: h,
-        frames: bernini_smoke_u32("SCENEWORKS_BERNINI_SMOKE_FRAMES", 17),
-        fps: 16,
-        steps: Some(bernini_smoke_u32("SCENEWORKS_BERNINI_SMOKE_STEPS", 20)),
-        seed: 7,
-        video_mode: Some("t2v".to_owned()),
-        ..VideoGenInput::default()
-    };
-    let cancel = CancelFlag::new();
-    let mut steps = 0u32;
-    let mut on_progress = |progress: Progress| {
-        if let Progress::Step { .. } = progress {
-            steps += 1;
-        }
-    };
-    let decoded =
-        run_video_generation(input, &cancel, &mut on_progress).expect("bernini t2v generation");
-    assert!(decoded.fps >= 1);
-    assert!(steps > 0, "denoise progress streamed");
-    assert!(!decoded.frames.is_empty(), "frames returned");
-    assert!(decoded
-        .frames
-        .iter()
-        .all(|f| f.pixels.len() == (f.width * f.height * 3) as usize));
-}
-
-/// The SceneWorks mode → engine guidance-task mapping (sc-4703). Pure; runs in CI on Mac.
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_engine_video_mode_maps_each_sceneworks_mode() {
-    assert_eq!(bernini_engine_video_mode("text_to_video"), "t2v");
-    assert_eq!(bernini_engine_video_mode("video_to_video"), "v2v");
-    assert_eq!(bernini_engine_video_mode("reference_to_video"), "r2v");
-    assert_eq!(
-        bernini_engine_video_mode("reference_video_to_video"),
-        "rv2v"
-    );
-    // Multi-source modes (sc-5425).
-    assert_eq!(bernini_engine_video_mode("multi_video_to_video"), "mv2v");
-    assert_eq!(bernini_engine_video_mode("ads2v"), "ads2v");
-    // Unknown / unset falls back to plain text-to-video.
-    assert_eq!(bernini_engine_video_mode("image_to_video"), "t2v");
-    assert_eq!(bernini_engine_video_mode(""), "t2v");
-}
-
-/// Only the `bernini` catalog id routes to the Bernini engine (sc-4707). Other video
-/// families (Wan/LTX/SVD/image-typed ids) are `None` so they keep their own routing.
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_engine_id_maps_only_the_bernini_family() {
-    assert_eq!(bernini_engine_id("bernini"), Some("bernini"));
-    assert_eq!(bernini_engine_id("wan_2_2"), None);
-    assert_eq!(bernini_engine_id("wan_2_2_t2v_14b"), None);
-    assert_eq!(bernini_engine_id("ltx_2_3"), None);
-    assert_eq!(bernini_engine_id("z_image_turbo"), None);
-    assert_eq!(bernini_engine_id(""), None);
-}
-
-/// Bernini load quantization (sc-4709): Q4 is the default (the validated 64 GB-fitting tier),
-/// `mlxQuantize` opts up to Q8 or down to bf16 (`<= 0`), and the control parses from a JSON
-/// number or a string. The snapshot is ~93 GB at bf16 so a missing control NEVER means bf16.
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_resolve_quant_defaults_q4_and_honors_override() {
-    let quant = |advanced: Value| {
-        resolve_bernini_quant(&request(json!({ "projectId": "p", "advanced": advanced })))
-    };
-    // No control → Q4 default (never bf16).
-    assert!(matches!(quant(json!({})), Some(Quant::Q4)));
-    // Explicit tiers (number).
-    assert!(matches!(
-        quant(json!({ "mlxQuantize": 4 })),
-        Some(Quant::Q4)
-    ));
-    assert!(matches!(
-        quant(json!({ "mlxQuantize": 8 })),
-        Some(Quant::Q8)
-    ));
-    // `<= 0` opts into bf16 (no quantization) for power users with ample RAM.
-    assert!(quant(json!({ "mlxQuantize": 0 })).is_none());
-    assert!(quant(json!({ "mlxQuantize": -1 })).is_none());
-    // String forms parse the same (the advanced map can carry stringly-typed values).
-    assert!(matches!(
-        quant(json!({ "mlxQuantize": "8" })),
-        Some(Quant::Q8)
-    ));
-    assert!(matches!(
-        quant(json!({ "mlxQuantize": " 4 " })),
-        Some(Quant::Q4)
-    ));
-    assert!(quant(json!({ "mlxQuantize": "0" })).is_none());
-    // A bits value between 4 and 8 rounds to the nearest supported tier (> 4 ⇒ Q8).
-    assert!(matches!(
-        quant(json!({ "mlxQuantize": 6 })),
-        Some(Quant::Q8)
-    ));
-}
-
-/// Raw-settings lineage captured on a real Bernini asset (sc-4709): the real-inference marker,
-/// the catalog model id, the produced frame count / fps, the resolved engine guidance task
-/// (`berniniTask`), and a pass-through of the user's advanced controls.
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_raw_settings_capture_lineage_and_task() {
-    let req = request(json!({
-        "projectId": "p",
-        "model": "bernini",
-        "mode": "reference_video_to_video",
-        "duration": 5,
-        "fps": 16,
-        "advanced": { "mlxQuantize": 8, "userKnob": "keep-me" }
-    }));
-    let raw = bernini_raw_settings(&req);
-    let raw = raw.as_object().expect("raw settings is an object");
-    assert_eq!(raw["realModelInference"], json!(true));
-    assert_eq!(raw["model"], json!("bernini"));
-    assert_eq!(raw["fps"], json!(req.fps));
-    // No frameCount: this builder is exactly where the sc-12371 bug lived (it recorded
-    // `request.frame_count()` = the raw 150 while `generate_bernini` rendered 149). The clip's
-    // length is now stamped from the encoded frames at the funnel — see
-    // `no_raw_settings_builder_records_its_own_frame_count`.
-    assert!(raw.get("frameCount").is_none());
-    // The SceneWorks mode resolved to its engine guidance task for observability/lineage.
-    assert_eq!(raw["berniniTask"], json!("rv2v"));
-    // The user's advanced controls survive verbatim (provenance).
-    assert_eq!(raw["userKnob"], json!("keep-me"));
-    assert_eq!(raw["mlxQuantize"], json!(8));
-}
-
-/// Bernini conditioning resolution enforces each editing/reference mode's required media
-/// (sc-4703 / sc-4709), failing loudly BEFORE any IO when it is missing — defense in depth
-/// behind the API-side validation. `text_to_video` needs none and resolves to empty
-/// conditioning. The guards fire before touching the api / job / disk, so a minimal snapshot
-/// suffices (mirrors `video_clip_conditioning_requires_ic_lora`).
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn bernini_conditioning_enforces_required_media() {
-    // Offline: this builds a real `ApiClient`, and the guards under test are all that stand
-    // between it and the network. Pinned so a regression that moves a guard AFTER the I/O fails
-    // locally and loudly instead of dialing the real API/hub (sc-12380).
-    let settings = offline_settings();
-    let api = ApiClient::new(&settings);
-    let job: JobSnapshot = serde_json::from_value(json!({
-        "id": "job-bernini-1",
-        "type": "video_generate",
-        "status": "preparing",
-        "projectId": "p",
-        "projectName": "P",
-        "payload": {},
-        "result": {},
-        "requestedGpu": "auto",
-        "assignedGpu": null,
-        "workerId": null,
-        "progress": 0,
-        "stage": "preparing",
-        "message": "",
-        "error": null,
-        "etaSeconds": null,
-        "attempts": 1,
-        "cancelRequested": false,
-        "createdAt": "2026-06-14T00:00:00Z",
-        "updatedAt": "2026-06-14T00:00:00Z"
-    }))
-    .expect("job snapshot");
-    let resolve = |mode: &str, extra: Value| {
-        let mut payload = json!({ "projectId": "p", "model": "bernini", "prompt": "go" });
-        payload
-            .as_object_mut()
-            .unwrap()
-            .insert("mode".to_owned(), json!(mode));
-        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
-            payload.as_object_mut().unwrap().insert(k, v);
-        }
-        let req = request(payload);
-        let api = &api;
-        let settings = &settings;
-        let job = &job;
-        async move { resolve_bernini_conditioning(api, settings, job, &req, Path::new("/tmp/p")).await }
-    };
-
-    // text_to_video needs no source media → empty conditioning, no IO.
-    let t2v = resolve("text_to_video", json!({}))
-        .await
-        .expect("t2v resolves");
-    assert!(t2v.is_empty(), "t2v needs no conditioning");
-
-    // video_to_video / reference_video_to_video require a source clip.
-    let v2v_err = resolve("video_to_video", json!({}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        v2v_err.contains("source clip"),
-        "v2v missing-clip error: {v2v_err}"
-    );
-    let rv2v_err = resolve("reference_video_to_video", json!({}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        rv2v_err.contains("source clip"),
-        "rv2v missing-clip error: {rv2v_err}"
-    );
-
-    // reference_to_video requires at least one reference image.
-    let r2v_err = resolve("reference_to_video", json!({}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        r2v_err.contains("reference image"),
-        "r2v missing-refs error: {r2v_err}"
-    );
-}
-
-/// Real in-process Bernini editing/reference/multi-source video modes through the engine
-/// (sc-4703 / sc-4709 / sc-5425): drive v2v (synthetic source clip → `VideoClip`), r2v
-/// (synthetic reference → `MultiReference`), rv2v (both), mv2v (two source clips), and ads2v
-/// (source clip + reference clip + reference), asserting each mode loads, consumes its
-/// conditioning, and streams RGB8 frames. `#[ignore]` — weights live outside CI; run on a Mac
-/// with the `SceneWorks/bernini-mlx` snapshot.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real Bernini snapshot; run manually on a Mac with SceneWorks/bernini-mlx present"]
-#[test]
-fn bernini_editing_reference_modes_real_weights() {
-    let Some(model_dir) = bernini_dir() else {
-        eprintln!("skipping bernini_editing_reference_modes_real_weights: no snapshot found");
-        return;
-    };
-    let (w, h) = (256u32, 256u32);
-    let frame = |shade: u8| Image {
-        width: w,
-        height: h,
-        pixels: vec![shade; (w * h * 3) as usize],
-    };
-    // Two 5-frame synthetic source clips and one synthetic subject reference.
-    let clip: Vec<Image> = (0..5).map(|i| frame(60 + i * 12)).collect();
-    let clip_b: Vec<Image> = (0..5).map(|i| frame(40 + i * 16)).collect();
-    let reference = frame(150);
-    let video_clip = |frames: Vec<Image>| Conditioning::VideoClip {
-        frames,
-        frame_idx: 0,
-        strength: 1.0,
-    };
-
-    let cases: &[(&str, Vec<Conditioning>)] = &[
-        ("v2v", vec![video_clip(clip.clone())]),
-        (
-            "r2v",
-            vec![Conditioning::MultiReference {
-                images: vec![reference.clone()],
-            }],
-        ),
-        (
-            "rv2v",
-            vec![
-                video_clip(clip.clone()),
-                Conditioning::MultiReference {
-                    images: vec![reference.clone()],
-                },
-            ],
-        ),
-        // mv2v: two source clips, no references.
-        (
-            "mv2v",
-            vec![video_clip(clip.clone()), video_clip(clip_b.clone())],
-        ),
-        // ads2v: source clip + reference clip + reference image (videos first, then images).
-        (
-            "ads2v",
-            vec![
-                video_clip(clip.clone()),
-                video_clip(clip_b.clone()),
-                Conditioning::MultiReference {
-                    images: vec![reference.clone()],
-                },
-            ],
-        ),
-    ];
-
-    for (task, conditioning) in cases {
-        let input = VideoGenInput {
-            sampler: None,
-            scheduler: None,
-            engine_id: "bernini",
-            model_dir: model_dir.clone(),
-            quant: Some(Quant::Q4),
-            conditioning: conditioning.clone(),
-            prompt: "the subject walks through a neon-lit street, cinematic".to_owned(),
-            width: w,
-            height: h,
-            frames: 5,
-            fps: 16,
-            steps: Some(8),
-            seed: 11,
-            video_mode: Some((*task).to_owned()),
-            ..VideoGenInput::default()
-        };
-        let cancel = CancelFlag::new();
-        let mut steps = 0u32;
-        let mut on_progress = |progress: Progress| {
-            if let Progress::Step { .. } = progress {
-                steps += 1;
-            }
-        };
-        let decoded = run_video_generation(input, &cancel, &mut on_progress)
-            .unwrap_or_else(|error| panic!("bernini {task} generation: {error}"));
-        assert!(steps > 0, "{task}: denoise progress streamed");
-        assert!(!decoded.frames.is_empty(), "{task}: frames returned");
-        assert!(
-            decoded
-                .frames
-                .iter()
-                .all(|f| f.pixels.len() == (f.width * f.height * 3) as usize),
-            "{task}: frames are RGB8-sized"
-        );
-    }
-}
-
 // ===================== SCAIL-2 validation (epic 5439 / sc-5450) =====================
 
 /// Only the `scail2_14b` catalog id routes to the SCAIL-2 engine (sc-5448). Every other video
-/// family (Wan/LTX/SVD/Bernini/image ids) is `None`, so they keep their own routing.
+/// family (Wan/LTX/image ids) is `None`, so they keep their own routing.
 #[cfg(target_os = "macos")]
 #[test]
 fn scail2_engine_id_maps_only_the_scail2_family() {
     assert_eq!(scail2_engine_id("scail2_14b"), Some("scail2_14b"));
-    assert_eq!(scail2_engine_id("bernini"), None);
     assert_eq!(scail2_engine_id("wan_2_2"), None);
     assert_eq!(scail2_engine_id("ltx_2_3"), None);
     assert_eq!(scail2_engine_id("scail2"), None);
@@ -11432,7 +8812,7 @@ fn candle_scail2_tier_selector_is_exact_and_adapter_safe() {
 
 /// SCAIL-2 load quantization (sc-5450): Q4 is the default (the validated ~16 GB tier),
 /// `mlxQuantize` opts up to Q8 or down to bf16 (`<= 0`), parsing a JSON number or string. The
-/// bf16 snapshot is ~47 GB so a missing control NEVER means bf16. Mirrors the Bernini quant test.
+/// bf16 snapshot is ~47 GB so a missing control NEVER means bf16.
 #[cfg(target_os = "macos")]
 #[test]
 fn scail2_resolve_quant_defaults_q4_and_honors_override() {
@@ -12268,87 +9648,7 @@ fn wan_tier_revisions_are_pinned_commits_not_main() {
         wan_tier_repo("wan_2_2_i2v_14b"),
         Some((WAN_I2V_14B_REPO, WAN_I2V_14B_REVISION))
     );
-    assert_eq!(wan_tier_repo("bernini"), None);
-}
-
-/// sc-9945: the Bernini quant-matrix repo must pin an exact commit (not the mutable `main`) so an
-/// upstream re-push can't swap a checkpoint the on-demand tier fetch loads. INTENTIONALLY red until
-/// the tiers are hosted and `BERNINI_REVISION` is pinned to the real commit (mirrors sc-9941's flow).
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_tier_revision_is_pinned_commit_not_main() {
-    assert_ne!(
-        BERNINI_REVISION, "main",
-        "the Bernini tier repo must pin a fixed revision before release"
-    );
-    assert_eq!(
-        BERNINI_REVISION.len(),
-        40,
-        "a pinned HF revision is a 40-char commit sha"
-    );
-    assert!(
-        BERNINI_REVISION
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-        "the pinned Bernini revision must be lowercase hex"
-    );
-}
-
-/// sc-9945: a COMPLETE Bernini tier (all [`BERNINI_TIER_FILES`], incl. the planner's nested
-/// `mllm/tokenizer.json`) resolves for the requested quant, and a missing preferred tier falls
-/// through to the next smaller complete tier — never silently to the wrong one. Composite: the three
-/// packable weights live in the SAME tier subdir as the dense remainder, so one resolution covers
-/// both the planner and the renderer.
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_tier_subdir_resolves_complete_tier() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("bernini-tier-test-")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    let make_tier = |tier: &str| {
-        for file in BERNINI_TIER_FILES {
-            let path = root.join(tier).join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, b"x").unwrap();
-        }
-    };
-    make_tier("q4");
-    make_tier("q8");
-
-    // No explicit pick: the default is LANE-DEPENDENT (sc-10859), clamped to what's on disk. The
-    // VIDEO lane defaults q4-first (OOM carve-out); the IMAGE lane keeps epic-10721's q8 default.
-    assert_eq!(
-        bernini_tier_subdir(root, None, BERNINI_VIDEO_DEFAULT_TIER_ORDER),
-        Some(root.join("q4"))
-    );
-    assert_eq!(
-        bernini_tier_subdir(root, None, BERNINI_IMAGE_DEFAULT_TIER_ORDER),
-        Some(root.join("q8"))
-    );
-    // Explicit picks are lane-independent (`default_order` is consulted ONLY for `None`).
-    // An explicit Q4 pick stays q4 (never overridden by a default).
-    assert_eq!(
-        bernini_tier_subdir(root, Some(4), BERNINI_IMAGE_DEFAULT_TIER_ORDER),
-        Some(root.join("q4"))
-    );
-    // Q8 (bits >= 8) → q8.
-    assert_eq!(
-        bernini_tier_subdir(root, Some(8), BERNINI_VIDEO_DEFAULT_TIER_ORDER),
-        Some(root.join("q8"))
-    );
-    // bf16 (bits <= 0) with no bf16 tier falls back to q8 (never silently to a default).
-    assert_eq!(
-        bernini_tier_subdir(root, Some(0), BERNINI_VIDEO_DEFAULT_TIER_ORDER),
-        Some(root.join("q8"))
-    );
-    // An incomplete tier (missing the nested planner tokenizer) is not resolved.
-    std::fs::remove_file(root.join("q8").join("mllm/tokenizer.json")).unwrap();
-    assert_eq!(
-        bernini_tier_subdir(root, Some(8), BERNINI_VIDEO_DEFAULT_TIER_ORDER),
-        Some(root.join("q4"))
-    );
+    assert_eq!(wan_tier_repo("scail2_14b"), None);
 }
 
 /// The single-expert TI2V-5B tier (sc-9941) is COMPLETE with one `model.safetensors` (not the
@@ -12485,7 +9785,6 @@ fn scail2_tier_revision_is_pinned_commit_not_main() {
         Some((SCAIL2_REPO, SCAIL2_REVISION))
     );
     assert_eq!(scail2_tier_repo("wan_2_2"), None);
-    assert_eq!(scail2_tier_repo("bernini"), None);
 }
 
 /// The `.high_noise.safetensors` → `.low_noise.safetensors` sibling convention
@@ -12909,13 +10208,13 @@ fn non_empty_negative_prompt_trims_and_drops_empty() {
     assert_eq!(non_empty_negative_prompt(&real), Some("blurry".to_owned()));
 }
 
-/// sc-8830: the shared [`resolve_mlx_dense_quant`] (Bernini / SCAIL-2) defaults to Q4, honors
+/// sc-8830: the shared [`resolve_mlx_dense_quant`] (SCAIL-2) defaults to Q4, honors
 /// `mlxQuantize: 8` → Q8, and treats `<= 0` as bf16 (`None`) — never defaulting to bf16.
 ///
 /// The Q4 default is the OWNED exception to epic 10721's app-wide Q8 default (sc-10750): this
 /// resolver is the legacy flat-snapshot load-time quant + the on-demand tier-fetch gate, where Q4 is
 /// the OOM-safe / no-surprise-download floor. The modern turnkey default (Q8-clamped-to-installed)
-/// lives in [`bernini_tier_order`] / [`scail2_tier_order`], not here. This assertion guards that
+/// lives in [`scail2_tier_order`], not here. This assertion guards that
 /// decision — do not flip it to Q8 without the sc-10733 (S8) capability clamp.
 #[cfg(target_os = "macos")]
 #[test]
@@ -14152,7 +11451,7 @@ fn ltx_memory_axes_declare_one_pipeline_shape_for_both_lanes() {
     );
 
     // A non-LTX model carries no LTX-2.5 axes at all — the candle arm shares one `VideoGenInput`
-    // literal with Wan, Mochi and SVD.
+    // literal with Wan and Mochi.
     let wan = request(json!({ "projectId": "p", "model": "wan_2_2", "prompt": "a fox" }));
     assert_eq!(
         ltx_memory_axes(&wan, false).expect("non-LTX axes resolve"),
@@ -15418,7 +12717,7 @@ fn video_load_spec_threads_text_encoder_dir() {
 /// `candle.vramGbByTier` peak load with `OffloadPolicy::Sequential` — the A14B (T2V + I2V) so its two
 /// 14B experts swap one-resident-at-a-time, and the dense TI2V-5B (sc-13175) so its UMT5 TE + z48 VAE
 /// are flushed off-GPU around the denoise. That residency is the coupling that makes the gate's
-/// admission number truthful. SVD-XT stages conditioner → UNet → VAE decode, while LTX has no
+/// admission number truthful. LTX has no
 /// offload lifecycle and stays `Resident`. Both halves are pinned: the policy predicate AND that
 /// `video_load_spec` actually threads it onto the `LoadSpec`
 /// (a decoupled predicate that never reached the spec would silently OOM on the resident path the gate
@@ -15426,12 +12725,7 @@ fn video_load_spec_threads_text_encoder_dir() {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn candle_sequential_video_engines_offload_others_resident() {
-    for id in [
-        "svd_xt",
-        "wan2_2_ti2v_5b",
-        "wan2_2_t2v_14b",
-        "wan2_2_i2v_14b",
-    ] {
+    for id in ["wan2_2_ti2v_5b", "wan2_2_t2v_14b", "wan2_2_i2v_14b"] {
         assert_eq!(
             candle_video_offload_policy(id),
             OffloadPolicy::Sequential,
@@ -15467,41 +12761,6 @@ fn candle_sequential_video_engines_offload_others_resident() {
         video_load_spec(&input).offload_policy,
         OffloadPolicy::Resident,
         "{id}: video_load_spec must keep Resident"
-    );
-}
-
-/// The SVD production arm returns before the generic Wan/LTX input builder. Exercise the exact
-/// builder that arm calls so moving Sequential only onto the later generic input cannot silently
-/// restore the resident/OOM path.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn candle_svd_production_input_threads_sequential_into_load_spec() {
-    let request = request(json!({
-        "projectId": "p",
-        "model": "svd",
-        "mode": "image_to_video",
-        "width": 1024,
-        "height": 576,
-        "fps": 7,
-        "seed": 42,
-        "advanced": { "numFrames": 25, "decodeChunkSize": 8, "steps": 25 }
-    }));
-    let input = candle_svd_input(
-        "svd_xt",
-        PathBuf::from("/models/svd"),
-        Vec::new(),
-        &request,
-        SvdVramPreflight {
-            frames: 25,
-            decode_chunk_size: 8,
-            steps: 25,
-        },
-    );
-    assert_eq!(input.offload_policy, OffloadPolicy::Sequential);
-    assert_eq!(
-        video_load_spec(&input).offload_policy,
-        OffloadPolicy::Sequential,
-        "the exact production SVD input must load the measured sequential lifecycle"
     );
 }
 
@@ -15554,335 +12813,6 @@ fn ltx_wants_bf16_and_tier_order() {
         ltx_bundle_tier_order(&with(json!({ "mlxQuantize": 4 }))),
         &["q4", "q8"]
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn svd_engine_id_maps_only_svd() {
-    assert_eq!(svd_engine_id("svd"), Some("svd_xt"));
-    assert_eq!(svd_engine_id("ltx_2_3"), None);
-    assert_eq!(svd_engine_id("wan_2_2"), None);
-    assert_eq!(svd_engine_id("svd_xt"), None);
-}
-
-/// SVD knobs resolve advanced → manifest entry → builtin default, then clamp; `conditioningFps`
-/// reads the `condFps` manifest key. Mirrors the torch `svd_video` `_pipeline_kwargs` mapping.
-#[cfg(target_os = "macos")]
-#[test]
-fn svd_knobs_resolve_advanced_over_manifest_over_default() {
-    // Bare request → builtin defaults.
-    let bare = request(json!({ "projectId": "p", "model": "svd", "sourceAssetId": "a" }));
-    assert_eq!(
-        resolved_svd_i32(&bare, "numFrames", "numFrames", 25, 1, 25),
-        25
-    );
-    assert_eq!(
-        resolved_svd_i32(&bare, "motionBucketId", "motionBucketId", 127, 1, 255),
-        127
-    );
-    assert_eq!(
-        resolved_svd_i32(&bare, "conditioningFps", "condFps", 7, 1, 30),
-        7
-    );
-    assert_eq!(
-        resolved_svd_i32(&bare, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
-        8
-    );
-    assert_eq!(
-        resolved_svd_f32(&bare, "noiseAugStrength", "noiseAugStrength", 0.02),
-        0.02
-    );
-    assert_eq!(svd_steps(&bare), 25); // balanced
-
-    // Manifest entry overrides the builtin default; advanced overrides the manifest.
-    let layered = request(json!({
-        "projectId": "p", "model": "svd", "sourceAssetId": "a", "quality": "fast",
-        "modelManifestEntry": {
-            "motionBucketId": 180, "condFps": 6, "noiseAugStrength": 0.1,
-            "steps": { "fast": 12, "balanced": 25, "best": 30 }
-        },
-        "advanced": { "motionBucketId": 200, "decodeChunkSize": "16" }
-    }));
-    // advanced wins for motionBucketId; manifest wins for condFps + noiseAug.
-    assert_eq!(
-        resolved_svd_i32(&layered, "motionBucketId", "motionBucketId", 127, 1, 255),
-        200
-    );
-    assert_eq!(
-        resolved_svd_i32(&layered, "conditioningFps", "condFps", 7, 1, 30),
-        6
-    );
-    assert_eq!(
-        resolved_svd_f32(&layered, "noiseAugStrength", "noiseAugStrength", 0.02),
-        0.1
-    );
-    // numeric string parses.
-    assert_eq!(
-        resolved_svd_i32(&layered, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
-        16
-    );
-    // steps from manifest's quality ladder (fast).
-    assert_eq!(svd_steps(&layered), 12);
-
-    // Out-of-range values clamp to the engine-safe bounds.
-    let extreme = request(json!({
-        "projectId": "p", "model": "svd", "sourceAssetId": "a",
-        "advanced": { "motionBucketId": 999, "numFrames": 99, "decodeChunkSize": 0 }
-    }));
-    assert_eq!(
-        resolved_svd_i32(&extreme, "motionBucketId", "motionBucketId", 127, 1, 255),
-        255
-    );
-    assert_eq!(
-        resolved_svd_i32(&extreme, "numFrames", "numFrames", 25, 1, 25),
-        25
-    );
-    assert_eq!(
-        resolved_svd_i32(&extreme, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
-        1
-    );
-}
-
-/// Locate the cached SVD-XT diffusers snapshot (the stock HF repo the engine loads directly), or
-/// `None` if absent — `$SCENEWORKS_MLX_SVD_DIR` else the default HF hub cache.
-#[cfg(target_os = "macos")]
-fn svd_real_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("SCENEWORKS_MLX_SVD_DIR") {
-        let path = PathBuf::from(dir.trim());
-        if svd_dir_is_complete(&path) {
-            return Some(path);
-        }
-    }
-    let snaps = PathBuf::from(std::env::var("HOME").ok()?)
-        .join(".cache/huggingface/hub")
-        .join("models--stabilityai--stable-video-diffusion-img2vid-xt")
-        .join("snapshots");
-    std::fs::read_dir(&snaps)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| svd_dir_is_complete(path))
-}
-
-/// Real in-process SVD-XT image→video through the engine: load the stock diffusers snapshot,
-/// animate a synthetic reference image into a tiny clip, and assert the decode seam returns the
-/// requested RGB8 frames at the OUTPUT/playback fps (decoupled from the conditioning fps; sc-3764)
-/// with NO audio and streamed denoise progress. Exercises the worker's `run_video_generation`
-/// path (with the sc-3523 motion knobs) end to end. `#[ignore]` — the weights live outside CI.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real SVD-XT weights; run manually on a Mac with the checkpoint cached"]
-#[test]
-fn svd_real_weights_image_to_video() {
-    let Some(model_dir) = svd_real_dir() else {
-        eprintln!("skipping svd_real_weights_image_to_video: no SVD-XT checkpoint found");
-        return;
-    };
-    let (w, h) = (64u32, 64u32);
-    let mut pixels = vec![0u8; (w * h * 3) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let i = ((y * w + x) * 3) as usize;
-            pixels[i] = (x * 255 / w) as u8;
-            pixels[i + 1] = (y * 255 / h) as u8;
-            pixels[i + 2] = 128;
-        }
-    }
-    let input = VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id: "svd_xt",
-        model_dir,
-        width: 256,
-        height: 256,
-        frames: 4,
-        // Playback fps (24) distinct from the conditioning fps (7) to prove the decouple (sc-3764).
-        fps: 24,
-        steps: Some(2),
-        seed: 7,
-        conditioning: vec![Conditioning::Reference {
-            image: Image {
-                width: w,
-                height: h,
-                pixels,
-            },
-            strength: None,
-        }],
-        motion_bucket_id: Some(127.0),
-        noise_aug_strength: Some(0.02),
-        decode_chunk_size: Some(2),
-        conditioning_fps: Some(7),
-        ..VideoGenInput::default()
-    };
-    let cancel = CancelFlag::new();
-    let mut steps = 0u32;
-    let mut on_progress = |progress: Progress| {
-        if let Progress::Step { .. } = progress {
-            steps += 1;
-        }
-    };
-    let decoded =
-        run_video_generation(input, &cancel, &mut on_progress).expect("svd i2v generation");
-    assert_eq!(decoded.frames.len(), 4, "4 frames");
-    assert_eq!(
-        decoded.fps, 24,
-        "output fps follows the playback fps, not the conditioning fps (sc-3764)"
-    );
-    assert!(decoded.audio.is_none(), "SVD emits no audio");
-    assert!(steps > 0, "denoise progress streamed");
-    assert!(decoded
-        .frames
-        .iter()
-        .all(|f| f.pixels.len() == (f.width * f.height * 3) as usize));
-}
-
-/// sc-14625's SceneWorks-side real route: load the CUDA provider through the pinned runtime bundle
-/// with sequential offload, render a one-step 25-frame 1024x576 clip, run the same libx264 encoder
-/// used by production, and verify both the physical MP4 and routing/provenance facts. The full
-/// 25-step memory gate lives in inference's ignored smoke; one step here keeps this independent
-/// worker/encoder/provenance gate practical while retaining the same peak shapes and decode recipe.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[ignore = "loads real SVD-XT weights and requires CUDA plus ffmpeg/ffprobe"]
-#[test]
-fn svd_cuda_real_weights_encode_h264_and_preserve_provenance() {
-    let model_dir = PathBuf::from(
-        std::env::var("SCENEWORKS_CUDA_SVD_DIR")
-            .expect("set SCENEWORKS_CUDA_SVD_DIR to the complete SVD-XT snapshot"),
-    );
-    assert!(
-        svd_dir_is_complete(&model_dir),
-        "SCENEWORKS_CUDA_SVD_DIR is not a complete SVD-XT snapshot"
-    );
-
-    let (source_w, source_h) = (64u32, 64u32);
-    let mut source_pixels = vec![0u8; (source_w * source_h * 3) as usize];
-    for y in 0..source_h {
-        for x in 0..source_w {
-            let i = ((y * source_w + x) * 3) as usize;
-            source_pixels[i] = (x * 255 / source_w) as u8;
-            source_pixels[i + 1] = (y * 255 / source_h) as u8;
-            source_pixels[i + 2] = ((x + y) % 251) as u8;
-        }
-    }
-
-    let input = VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id: "svd_xt",
-        model_dir,
-        width: 1024,
-        height: 576,
-        frames: 25,
-        fps: 7,
-        steps: Some(1),
-        seed: 42,
-        conditioning: vec![Conditioning::Reference {
-            image: Image {
-                width: source_w,
-                height: source_h,
-                pixels: source_pixels,
-            },
-            strength: None,
-        }],
-        motion_bucket_id: Some(127.0),
-        noise_aug_strength: Some(0.02),
-        decode_chunk_size: Some(8),
-        conditioning_fps: Some(7),
-        ..VideoGenInput::default()
-    };
-    let spec = LoadSpec::new(WeightsSource::Dir(input.model_dir.clone()))
-        .with_offload_policy(OffloadPolicy::Sequential);
-    let generator = crate::inference_runtime::load("svd_xt", &spec)
-        .expect("load pinned candle SVD provider sequentially");
-    assert!(
-        generator
-            .descriptor()
-            .capabilities
-            .supports_sequential_offload
-    );
-
-    let cancel = CancelFlag::new();
-    let mut progress_events = 0usize;
-    let decoded =
-        run_loaded_video_generation(generator.as_ref(), input, &cancel, &mut |_progress| {
-            progress_events += 1
-        })
-        .expect("real CUDA SVD generation");
-    assert_eq!(decoded.frames.len(), 25);
-    assert_eq!(decoded.fps, 7);
-    assert!(decoded.audio.is_none());
-    assert!(progress_events > 0);
-    assert!(decoded
-        .frames
-        .iter()
-        .all(|frame| (frame.width, frame.height) == (1024, 576)));
-
-    let clip = EncodedClip::measure(&decoded);
-    let temp = tempfile::tempdir().expect("temp output dir");
-    let media_path = temp.path().join("svd-real.mp4");
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime")
-        .block_on(encode_media(&media_path, decoded, None, None))
-        .expect("SceneWorks libx264 encode");
-
-    let probe = std::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-count_frames",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=codec_name,width,height,avg_frame_rate,nb_read_frames",
-            "-of",
-            "json",
-        ])
-        .arg(&media_path)
-        .output()
-        .expect("run ffprobe");
-    assert!(
-        probe.status.success(),
-        "ffprobe failed: {}",
-        String::from_utf8_lossy(&probe.stderr)
-    );
-    let probe: Value = serde_json::from_slice(&probe.stdout).expect("ffprobe JSON");
-    let stream = &probe["streams"][0];
-    assert_eq!(stream["codec_name"], json!("h264"));
-    assert_eq!(stream["width"], json!(1024));
-    assert_eq!(stream["height"], json!(576));
-    assert_eq!(stream["avg_frame_rate"], json!("7/1"));
-    assert_eq!(stream["nb_read_frames"], json!("25"));
-
-    let request = request(json!({
-        "projectId": "p",
-        "model": "svd",
-        "mode": "image_to_video",
-        "width": 1024,
-        "height": 576,
-        "fps": 7,
-        "seed": 42,
-        "advanced": { "numFrames": 25, "decodeChunkSize": 8, "steps": 1 }
-    }));
-    let plan = VideoPlan::new(&request, temp.path());
-    let fact = video_asset_fact(
-        &plan,
-        resolve_video_seed(&request),
-        candle_video_adapter_label("svd_xt"),
-        svd_raw_settings(&request),
-        None,
-        clip,
-    );
-    let raw = &fact["rawAdapterSettings"];
-    assert_eq!(candle_video_engine_id(&request.model), Some("svd_xt"));
-    assert_eq!(candle_video_adapter_label("svd_xt"), "candle_svd");
-    assert_eq!(fact["seed"], json!(42));
-    assert_eq!(fact["model"], json!("svd"));
-    assert_eq!(fact["adapter"], json!("candle_svd"));
-    assert_eq!(raw["model"], json!("svd"));
-    assert_eq!(raw["frameCount"], json!(25));
-    assert_eq!(raw["fps"], json!(7));
-    assert_eq!(raw["realModelInference"], json!(true));
 }
 
 /// SeedVR2 video upscale (epic 4811 / sc-4816) end-to-end against the real 3B weights:
@@ -16671,7 +13601,7 @@ fn ltx_i2v_strength_is_accepted_and_keyed_as_its_own_admission_axis() {
             },
             strength: Some(strength),
         }];
-        video_admission_overlay(&input, "", None)
+        video_admission_overlay(&input, "")
             .unwrap()
             .expect("LTX reference overlay")
     };
@@ -17341,7 +14271,6 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
                 sample_rate: 32_000,
                 channels: 2,
             }),
-            adapter_apply_reports: Vec::new(),
             veda_execution: None,
             step_cache: None,
             nag: None,
@@ -17393,7 +14322,6 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             sample_rate: 32_000,
             channels: 2,
         }),
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -18279,7 +15207,6 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         }],
         fps: 24,
         audio: None,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -18388,20 +15315,17 @@ mod candle_video_label_tests {
         );
         // ltx maps to the candle distilled id, not the MLX `ltx_2_3`.
         assert_eq!(candle_video_engine_id("ltx_2_3"), Some("ltx_2_3_distilled"));
-        // SVD maps to the candle `svd_xt` engine (sc-5493).
-        assert_eq!(candle_video_engine_id("svd"), Some("svd_xt"));
+        // SW-7541: retired families resolve no candle engine at all — never a substitute.
+        for retired in ["svd", "bernini", "krea_realtime_14b"] {
+            assert_eq!(candle_video_engine_id(retired), None, "{retired}");
+            assert!(!is_candle_video_engine(retired), "{retired}");
+        }
         // sc-18902: exact-head Candle/CUDA acceptance rendered unresolved noise from Eros's
         // undistilled dense checkpoint. Until Candle has a complete validated distill recipe it
         // must not resolve an engine id or advertise this model.
         assert_eq!(candle_video_engine_id("ltx_2_3_eros"), None);
         assert!(!is_candle_video_engine("ltx_2_3_eros"));
-        for model in [
-            "wan_2_2",
-            "wan_2_2_t2v_14b",
-            "wan_2_2_i2v_14b",
-            "ltx_2_3",
-            "svd",
-        ] {
+        for model in ["wan_2_2", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b", "ltx_2_3"] {
             assert!(is_candle_video_engine(model), "{model}");
         }
     }
@@ -18507,7 +15431,6 @@ mod candle_video_label_tests {
             candle_video_adapter_label("ltx_2_3_distilled"),
             "candle_ltx"
         );
-        assert_eq!(candle_video_adapter_label("svd_xt"), "candle_svd");
         // Mochi (sc-11992) must have its OWN arm. The `_` fall-through is the Wan default, so a
         // missing arm silently stamps `candle_wan` onto a Mochi asset's sidecar + telemetry — wrong
         // provenance with no error anywhere.
@@ -18596,11 +15519,6 @@ mod candle_video_label_tests {
         assert_eq!(
             candle_video_default_repo("ltx_2_3_distilled"),
             "SceneWorks/ltx-2.3-mlx"
-        );
-        // SVD-XT loads the stock diffusers img2vid-xt snapshot directly (sc-5493).
-        assert_eq!(
-            candle_video_default_repo("svd_xt"),
-            "stabilityai/stable-video-diffusion-img2vid-xt"
         );
     }
 
@@ -18982,96 +15900,6 @@ mod candle_video_label_tests {
     }
 
     #[test]
-    fn candle_video_engine_ids_map_svd() {
-        assert_eq!(candle_video_engine_id("svd"), Some("svd_xt"));
-        assert!(is_candle_video_engine("svd"));
-    }
-
-    /// sc-14625: the complete default recipe proven on 32 GB must pass the real candle preflight and
-    /// retain the routing/recipe provenance required by the story.
-    #[test]
-    fn candle_svd_default_profile_preserves_provenance_after_vram_preflight() {
-        let request = request(json!({
-            "projectId": "p",
-            "model": "svd",
-            "mode": "image_to_video",
-            "width": 1024,
-            "height": 576,
-            "advanced": { "numFrames": 25, "decodeChunkSize": 8, "steps": 25 }
-        }));
-        let preflight = svd_vram_preflight(
-            &request,
-            "0",
-            crate::vram_gate::apply_vram_cap(None, Some(32.0)),
-            false,
-        )
-        .expect("the real-hardware-validated default profile is admitted");
-        assert_eq!(preflight.frames, 25);
-        assert_eq!(preflight.decode_chunk_size, 8);
-        assert_eq!(preflight.steps, 25);
-        assert_eq!(candle_video_engine_id(&request.model), Some("svd_xt"));
-        assert_eq!(candle_video_adapter_label("svd_xt"), "candle_svd");
-
-        let raw = svd_raw_settings(&request);
-        assert_eq!(raw["model"], json!("svd"));
-        assert_eq!(raw["numFrames"], json!(25));
-        assert_eq!(raw["decodeChunkSize"], json!(8));
-        assert_eq!(raw["steps"], json!(25));
-        assert_eq!(raw["realModelInference"], json!(true));
-    }
-
-    /// The production-order pin remains discriminating after admitting the measured default: a recipe
-    /// just beyond the measured boundary must still refuse before snapshot resolution, source-image
-    /// IO, or the supplied loader.
-    #[test]
-    fn generate_candle_svd_refuses_an_unvalidated_32gb_recipe_before_loading() {
-        let probe = ArmProbe::default();
-        let request = request(json!({
-            "projectId": "p",
-            "model": "svd",
-            "mode": "image_to_video",
-            "quality": "fast",
-            "width": 1024,
-            "height": 576,
-            "advanced": { "numFrames": 25, "decodeChunkSize": 9, "steps": 25 }
-        }));
-        let settings = offline_settings();
-        let job = mochi_job_snapshot();
-        let loader = probe.loader();
-        let out = temp_env_var(crate::vram_gate::CUDA_VRAM_CAP_ENV, "32", || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds")
-                .block_on(generate_candle_video_using(
-                    &ApiClient::new(&settings),
-                    &settings,
-                    &job,
-                    &request,
-                    std::path::Path::new(""),
-                    "candle",
-                    loader,
-                ))
-        });
-
-        let message = out
-            .err()
-            .expect("the over-limit SVD recipe must be rejected on a 32 GB card")
-            .to_string();
-        assert!(
-            message.contains("rejected before model load")
-                && message.contains("decode-chunk-9")
-                && message.contains("decodeChunkSize=8")
-                && message.contains("25 steps"),
-            "the production arm must surface the measured SVD boundary: {message}"
-        );
-        assert!(
-            !probe.loaded(),
-            "the SVD preflight must refuse before snapshot resolution and engine load"
-        );
-    }
-
-    #[test]
     fn candle_video_conditioning_matches_each_native_request_shape() {
         let settings = crate::test_env::offline_settings();
         let project_path = std::path::Path::new("");
@@ -19087,14 +15915,9 @@ mod candle_video_label_tests {
                 "{engine_id} text_to_video must be unconditioned"
             );
         }
-        // The 14B I2V + SVD-XT require a source image — a request without one errors before touching
+        // The 14B I2V requires a source image — a request without one errors before touching
         // disk (sc-5175 / sc-5493).
-        for engine_id in [
-            "wan2_2_ti2v_5b",
-            "wan2_2_i2v_14b",
-            "ltx_2_3_distilled",
-            "svd_xt",
-        ] {
+        for engine_id in ["wan2_2_ti2v_5b", "wan2_2_i2v_14b", "ltx_2_3_distilled"] {
             let payload = json!({ "mode": "image_to_video" });
             let no_source = VideoRequest::from_payload(payload.as_object().expect("object"));
             assert!(
@@ -20826,7 +17649,7 @@ fn minimax_h3_engine_id_is_one_id_for_both_partitions() {
     use crate::video_jobs::minimax_h3::minimax_h3_engine_id;
     assert_eq!(minimax_h3_engine_id("minimax_h3"), Some("minimax_h3"));
     assert_eq!(minimax_h3_engine_id("minimax_h3_ref"), Some("minimax_h3"));
-    for outside in ["mochi_1", "wan_2_2", "krea_realtime_14b", "minimax_h4"] {
+    for outside in ["mochi_1", "wan_2_2", "scail2_14b", "minimax_h4"] {
         assert_eq!(
             minimax_h3_engine_id(outside),
             None,
@@ -21342,7 +18165,7 @@ fn minimax_h3_reference_clip_filter_never_pads_or_upscales() {
 /// A blank `sourceClipAssetIds` entry is refused rather than turned into a path component.
 ///
 /// Deliberately a DIRECT call: `string_list` drops blank entries at parse
-/// (`parses_mv2v_and_ads2v_multi_source_fields`), so no HTTP payload can reach this refusal and no
+/// (`sceneworks-core::video_request`'s list parser), so no HTTP payload can reach this refusal and no
 /// payload-level test can exercise it. It guards the producers that never touch that parser — a
 /// replayed job row, a hand-built `VideoRequest` — where an empty id resolves to the project
 /// directory rather than to a clip.
@@ -22981,7 +19804,6 @@ async fn stage_minimax_h3_clip_asset(
             sample_rate: 32_000,
             channels: 2,
         }),
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
         nag: None,
@@ -24279,23 +21101,12 @@ fn shared_mlx_family_dirs_preserve_override_managed_and_snapshot_resolution() {
         data_dir: temp.path().join("data"),
         ..offline_settings()
     };
-    for (env, name, repo) in [
-        (
-            "SCENEWORKS_MLX_BERNINI_DIR",
-            "bernini",
-            "SceneWorks/bernini-mlx",
-        ),
-        (
+    {
+        let (env, name, repo) = (
             "SCENEWORKS_MLX_SCAIL2_DIR",
             "scail2",
             "SceneWorks/scail2-mlx",
-        ),
-        (
-            "SCENEWORKS_MLX_KREA_REALTIME_DIR",
-            "krea_realtime",
-            "SceneWorks/krea-realtime-14b-mlx",
-        ),
-    ] {
+        );
         let managed = settings.data_dir.join("models/mlx").join(name);
         let override_dir = temp.path().join(format!("override-{name}"));
         let hub = temp.path().join("hub");
@@ -24349,7 +21160,7 @@ fn shared_mlx_family_dirs_preserve_override_managed_and_snapshot_resolution() {
 #[cfg(native_lane)]
 #[test]
 fn video_prepared_adapter_tokens_reject_swaps_for_every_user_route() {
-    for route in ["dense", "wan", "ltx", "h3", "krea"] {
+    for route in ["dense", "wan", "ltx", "h3"] {
         let data = tempfile::tempdir().unwrap();
         let dir = data.path().canonicalize().unwrap().join("loras/style");
         std::fs::create_dir_all(&dir).unwrap();
@@ -24367,16 +21178,6 @@ fn video_prepared_adapter_tokens_reject_swaps_for_every_user_route() {
             "dense" => resolve_dense_adapters(&settings, &request, MAX_JOB_LORAS),
             "wan" => resolve_wan_adapters(&settings, &request, "wan2_2_ti2v_5b"),
             "h3" => super::minimax_h3::resolve_minimax_h3_adapters(&settings, &request),
-            "krea" => {
-                #[cfg(target_os = "macos")]
-                {
-                    resolve_krea_realtime_adapters(&settings, &request)
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    continue;
-                }
-            }
             _ => resolve_ltx_user_adapters(&settings, &request),
         }
         .unwrap();
@@ -24900,8 +21701,8 @@ fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixel
     };
     let generator = InspectingWorkspaceGenerator {
         descriptor: gen_core::ModelDescriptor {
-            id: "bernini",
-            family: "bernini",
+            id: "multiclip_probe",
+            family: "multiclip_probe",
             backend: "mlx",
             modality: gen_core::Modality::Video,
             capabilities: gen_core::Capabilities::default(),

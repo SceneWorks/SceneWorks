@@ -9,7 +9,6 @@ import {
 import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from "../../components/SamplerSchedulerFields.jsx";
 import React from "react";
 import { turboRecipeSummary } from "../../minimaxH3Turbo.js";
-import { qualityChoices } from "../../jobTypes.js";
 import { guidanceDefaultFromModel, stepsDefaultFromModel } from "../../samplerOptions.js";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
@@ -28,7 +27,7 @@ export function videoModelSpecificSettingsApply({ showLightning, showTurbo, veda
 }
 
 // Settings tab › Sampling: the sampling overrides that lived in Advanced (seed, steps, guidance,
-// sampler / scheduler / shift, negative prompt, clip strength, SVD quality),
+// sampler / scheduler / shift, negative prompt, clip strength),
 // then the "For this model" group of engine-specific blocks. Cleared values → model default.
 export function VideoSamplingSettings({
   showTurbo,
@@ -61,9 +60,6 @@ export function VideoSamplingSettings({
   videoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   bridgeRightVideoConditioningStrength,
-  showQualitySegment,
-  quality,
-  setQuality,
   seed,
   setSeed,
   sampler,
@@ -460,32 +456,6 @@ export function VideoSamplingSettings({
         value: bridgeRightVideoConditioningStrength,
         onChange: setBridgeRightVideoConditioningStrength,
       },
-    },
-    {
-      key: "quality-segment",
-      visible: Boolean(showQualitySegment),
-      render: () => (
-        <label
-          className="video-quality-field span-2"
-          title="Step-count preset for Stable Video Diffusion: Draft 15, Balanced 25, Final 30. An explicit Steps value overrides it."
-        >
-          Quality
-          <div className="quality-segment" role="radiogroup" aria-label="Quality">
-            {qualityChoices.map(([value, label]) => (
-              <button
-                aria-checked={quality === value}
-                className={quality === value ? "active" : ""}
-                key={value}
-                onClick={() => setQuality(value)}
-                role="radio"
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </label>
-      ),
     },
     {
       id: "video.negativePrompt",

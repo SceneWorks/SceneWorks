@@ -211,7 +211,7 @@ import {
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
-import { availableUpscaleEngines as upscaleEnginesForPlatform, kandinskyControlsFromRecord, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
+import { availableUpscaleEngines as upscaleEnginesForPlatform, isOfferedUpscaleEngine, kandinskyControlsFromRecord, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
 import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
@@ -867,12 +867,16 @@ export function ImageStudio() {
     }
   }, [upscaleFactor]);
 
-  // Engines offered in the picker; AuraSR is dropped on every platform (sc-3668 / sc-5499).
+  // Engines offered in the picker on this platform.
   // Iris restoration (sc-25683) is offered only once its own `iris_3b_restore` task is installed.
   const availableUpscaleEngines = upscaleEnginesForPlatform(macCapabilities, models);
   const irisUpscale = upscaleEnabled && upscaleEngineIsRestoration(upscaleEngine);
-  // If a restored/saved engine is gated out (e.g. a stale saved AuraSR selection), fall back to the
-  // default real-esrgan engine so the user never submits an aura-sr job the native workers refuse (sc-8853).
+  // A saved or replayed engine SceneWorks no longer ships (the retired `aura-sr`, SW-7541) keeps its
+  // recorded identity rather than being swapped for another upscaler; the run stays blocked until
+  // the user picks a supported engine.
+  const retiredUpscaleEngine = upscaleEnabled && !isOfferedUpscaleEngine(upscaleEngine);
+  // If a restored/saved shipped engine is gated out on this platform, fall back to the default
+  // real-esrgan engine so the user never submits a job the native workers refuse (sc-8853).
   useUpscaleEngineFallback({
     macCapabilities,
     models,
@@ -3477,6 +3481,7 @@ export function ImageStudio() {
     !selectedModelServesMode ||
     !generateValidity.ready ||
     (structuredActive && !captionValidation?.ok) ||
+    retiredUpscaleEngine ||
     Boolean(macActiveModeBlock);
 
   // The Structure tool's reveal contract (formerly the ControlPanel disclosure's own): a workflow

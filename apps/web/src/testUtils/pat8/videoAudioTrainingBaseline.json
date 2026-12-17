@@ -31,7 +31,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -343,7 +342,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -691,7 +689,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -965,7 +962,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -1321,270 +1317,6 @@
         }
       }
     },
-    "video:svd:linux:i2v": {
-      "id": "video:svd:linux:i2v",
-      "studio": "video",
-      "platform": "linux",
-      "model": "svd",
-      "mode": "image_to_video",
-      "persistenceKey": "sceneworks-studio-video-baseline-project",
-      "defaultDisclosuresCollapsed": true,
-      "defaultPayload": {
-        "mode": "image_to_video",
-        "prompt": "A lighthouse in heavy fog",
-        "negativePrompt": "",
-        "model": "svd",
-        "duration": 4,
-        "fps": 7,
-        "width": 1024,
-        "height": 576,
-        "quality": "balanced",
-        "seed": 42,
-        "recipePresetId": null,
-        "characterId": null,
-        "characterLookId": null,
-        "sourceAssetId": "baseline-image",
-        "fitMode": "crop",
-        "lastFrameAssetId": null,
-        "sourceClipAssetId": null,
-        "sourceClipAssetIds": [],
-        "bridgeRightClipAssetId": null,
-        "referenceAssetIds": [],
-        "referenceAudioAssetIds": [],
-        "refModIds": [],
-        "referenceClipAssetId": null,
-        "personTrackId": null,
-        "replacementMode": "face_only",
-        "loras": [],
-        "advanced": {
-          "resolution": "1024x576",
-          "durationHint": "Produces a fixed ~25-frame clip from one image; adjust playback fps for pacing.",
-          "selectedPersonTrack": null,
-          "replacementModeLabel": "Face Only"
-        }
-      },
-      "sections": {
-        "Model & output": [
-          {
-            "role": "combobox",
-            "label": "ModelStable Video Diffusion",
-            "value": "svd",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "svd",
-                "label": "Stable Video Diffusion"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Resolution1024 \u00d7 576576 \u00d7 1024",
-            "value": "1024x576",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "1024x576",
-                "label": "1024 \u00d7 576"
-              },
-              {
-                "id": "576x1024",
-                "label": "576 \u00d7 1024"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "DurationProduces a fixed ~25-frame clip from one image; adjust playback fps for pacing.Learn more4s \u00b7 28 frames",
-            "value": "4",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "4",
-                "label": "4s \u00b7 28 frames"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Frames6 fps7 fps8 fps10 fps12 fps25 fps",
-            "value": "7",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "6",
-                "label": "6 fps"
-              },
-              {
-                "id": "7",
-                "label": "7 fps"
-              },
-              {
-                "id": "8",
-                "label": "8 fps"
-              },
-              {
-                "id": "10",
-                "label": "10 fps"
-              },
-              {
-                "id": "12",
-                "label": "12 fps"
-              },
-              {
-                "id": "25",
-                "label": "25 fps"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "GPU",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": []
-          },
-          {
-            "role": "checkbox",
-            "label": "Flash attention",
-            "value": true,
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
-          },
-          {
-            "role": "checkbox",
-            "label": "Lossy attention (experimental)",
-            "value": false,
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
-          }
-        ],
-        "Sampling": [
-          {
-            "role": "number",
-            "label": "Seed",
-            "value": "42",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project"
-          },
-          {
-            "role": "number",
-            "label": "Steps",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "1",
-            "max": "80"
-          },
-          {
-            "role": "combobox",
-            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
-            "value": "default",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "default",
-                "label": "Model default"
-              },
-              {
-                "id": "euler",
-                "label": "Euler"
-              },
-              {
-                "id": "euler_ancestral",
-                "label": "Euler ancestral"
-              },
-              {
-                "id": "heun",
-                "label": "Heun (2nd-order)"
-              },
-              {
-                "id": "dpmpp_2m",
-                "label": "DPM++ (2M)"
-              },
-              {
-                "id": "dpmpp_sde",
-                "label": "DPM++ SDE"
-              },
-              {
-                "id": "uni_pc",
-                "label": "UniPC"
-              },
-              {
-                "id": "lcm",
-                "label": "LCM"
-              },
-              {
-                "id": "ddim",
-                "label": "DDIM"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "SchedulerModel default",
-            "value": "default",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "default",
-                "label": "Model default"
-              }
-            ]
-          },
-          {
-            "role": "number",
-            "label": "Schedule shift",
-            "value": "",
-            "disabled": true,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "step": "any",
-            "disabledReason": "This model has no native flow schedule shift.",
-            "tooltip": "This model has no native flow schedule shift."
-          },
-          {
-            "role": "radio",
-            "label": "QualityDraftBalancedFinal",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "Step-count preset for Stable Video Diffusion: Draft 15, Balanced 25, Final 30. An explicit Steps value overrides it."
-          },
-          {
-            "role": "radio",
-            "label": "QualityDraftBalancedFinal",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "Step-count preset for Stable Video Diffusion: Draft 15, Balanced 25, Final 30. An explicit Steps value overrides it."
-          },
-          {
-            "role": "radio",
-            "label": "QualityDraftBalancedFinal",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "Step-count preset for Stable Video Diffusion: Draft 15, Balanced 25, Final 30. An explicit Steps value overrides it."
-          }
-        ]
-      },
-      "mutations": {
-        "seed": {
-          "set": "777",
-          "emittedSeed": 777
-        }
-      }
-    },
     "video:wan_2_2:linux:extend": {
       "id": "video:wan_2_2:linux:extend",
       "studio": "video",
@@ -1615,7 +1347,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],
@@ -1910,7 +1641,6 @@
         "referenceAssetIds": [],
         "referenceAudioAssetIds": [],
         "refModIds": [],
-        "referenceClipAssetId": null,
         "personTrackId": null,
         "replacementMode": "face_only",
         "loras": [],

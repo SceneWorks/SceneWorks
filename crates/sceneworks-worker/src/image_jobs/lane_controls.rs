@@ -1374,7 +1374,7 @@ mod tests {
     }
 
     /// SW-7523 review: the bespoke edit/reference lanes (SDXL edit, FLUX.2 edit, the IP-Adapter
-    /// lanes, PuLID), the imported single-file SDXL lane and the Bernini still lane forward NAG resolved from the model's DECLARED capability instead of refusing
+    /// lanes, PuLID) and the imported single-file SDXL lane forward NAG resolved from the model's DECLARED capability instead of refusing
     /// it after enqueue: CFG off resolves and prices a non-zero workspace, CFG on and a model that
     /// declares no NAG are typed refusals, and an inactive config is NAG off.
     #[test]
@@ -1388,7 +1388,6 @@ mod tests {
             super::super::routing::CandleImageRoute::FluxIpAdapter,
             super::super::routing::CandleImageRoute::Pulid,
             super::super::routing::CandleImageRoute::SdxlImported,
-            super::super::routing::CandleImageRoute::Bernini,
         ] {
             assert!(route.forwards_nag(), "{route:?} forwards NAG");
         }
@@ -1399,14 +1398,7 @@ mod tests {
             let payload = payload.as_object().unwrap();
             ImageRequest::from_resolved(payload, payload).unwrap()
         };
-        for model in [
-            "sdxl",
-            "realvisxl",
-            "kolors",
-            "flux2_klein_9b",
-            "flux_dev",
-            "bernini_image",
-        ] {
+        for model in ["sdxl", "realvisxl", "kolors", "flux2_klein_9b", "flux_dev"] {
             let capability = crate::execution_planner::declared_request_nag_capability(&request(
                 model,
                 json!({}),

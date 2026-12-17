@@ -79,7 +79,7 @@ fn the_minimax_h3_turbo_surface_is_the_servers_predicate() {
     for (id, expected) in [
         ("minimax_h3", true),
         ("minimax_h3_ref", true),
-        ("bernini", false),
+        ("wan_2_2", false),
         ("community_h3", false),
     ] {
         let mut entry = json!({"id": id, "family": "minimax-h3"})
@@ -101,7 +101,7 @@ fn the_minimax_h3_turbo_surface_is_the_servers_predicate() {
 /// and size fields) serves the core memory guidance for the entry as projected.
 #[test]
 fn size_enrichment_serves_the_core_memory_guidance() {
-    let mut model = sceneworks_core::builtin_manifests::builtin_model_entry("krea_realtime_14b")
+    let mut model = sceneworks_core::builtin_manifests::builtin_model_entry("wan_2_2_t2v_14b")
         .map(|entry| Value::Object(entry.clone()))
         .expect("shipped entry");
     let data_dir = tempfile::tempdir().unwrap();

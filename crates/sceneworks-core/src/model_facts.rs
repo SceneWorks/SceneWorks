@@ -89,8 +89,6 @@ pub fn import_adapter_for_family(family: &str) -> Option<&'static str> {
             | "sd3"
             | "ltx-video"
             | "wan-video"
-            | "svd"
-            | "bernini"
             | "scail2"
             | "anima"
             | "krea_2"
@@ -147,7 +145,7 @@ mod tests {
             let id = row["id"].as_str().unwrap();
             match family(row).as_deref() {
                 Some("ltx-video") => assert!(lora_generation(id, None).is_some(), "{id}"),
-                Some("wan-video" | "krea-realtime" | "scail2") => {
+                Some("wan-video" | "scail2") => {
                     assert!(lora_size_class(id, None).is_some(), "{id}");
                     assert!(lora_image_conditioned_backbone(id, None).is_some(), "{id}");
                 }
@@ -171,8 +169,6 @@ mod tests {
             ("sd3", "sd3"),
             ("ltx-video", "ltx_video"),
             ("wan-video", "wan_video"),
-            ("svd", "svd_video"),
-            ("bernini", "bernini"),
             ("scail2", "scail2"),
             ("anima", "anima"),
             ("krea2", "mlx_krea"),

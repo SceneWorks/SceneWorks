@@ -188,7 +188,7 @@ pub(crate) fn needed_gb(lane: RestoreLane, plan: &RestorationPlan) -> f64 {
 
 /// The admission decision for `plan` on `lane` against the host's total memory (unified total on
 /// MLX, physical card VRAM on CUDA — this gate establishes a hardware boundary, not a transient
-/// working-set threshold, exactly like the SVD gate). `None` admits; no budget signal admits (the
+/// working-set threshold, exactly like the other fit gates). `None` admits; no budget signal admits (the
 /// worker-wide convention: no invented signal means no refusal). A refusal names what the request
 /// needs and the levers that actually move it; it never changes the scale or budget mode itself.
 #[cfg_attr(not(test), allow(dead_code))]

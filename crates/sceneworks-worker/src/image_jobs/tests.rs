@@ -68,26 +68,6 @@ use super::artifact_resolution::IDEOGRAM_MLX_TURNKEY_REVISION;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::artifact_resolution::KREA_MLX_TURNKEY_REVISION;
 use super::backend_label;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::bernini_adapter_resident_bytes;
-#[cfg(target_os = "macos")]
-use super::bernini::bernini_image_available;
-#[cfg(target_os = "macos")]
-use super::bernini::bernini_image_engine_task;
-#[cfg(native_lane)]
-use super::bernini::bernini_image_generate_one;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::candle_bernini_snapshot_ok;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::candle_bernini_tier_order;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::candle_bernini_tier_quant;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::candle_bernini_tree_present;
-#[cfg(target_os = "macos")]
-use super::bernini::resolve_bernini_image_quant;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::bernini::resolve_candle_bernini_tier_dir_and_quant;
 use super::cached_lora_hash_for_file;
 use super::cached_model_hash_for_file;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -515,7 +495,7 @@ use super::load_spec::attach_selected_decoder;
 use super::load_spec::load_control_engine;
 #[cfg(target_os = "macos")]
 use super::load_spec::load_engine;
-#[cfg(native_lane)]
+#[cfg(target_os = "macos")]
 use super::load_spec::load_spec;
 use super::lora_weight;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -5754,15 +5734,15 @@ fn the_embed_toggle_is_read_from_the_config_dir_each_job() {
 /// The inline-upscaled variant carries the pass that produced IT, and specifically the pass that
 /// RAN rather than the one that was requested (sc-15948).
 ///
-/// The request here asks for `aura-sr` at 3x — an engine that no longer exists and a factor the
-/// worker does not offer. `apply_inline_upscale` normalizes both before upscaling, so a shared
+/// The request here asks for an unrecognized `legacy-upscaler` at 3x — an engine the worker does not
+/// offer and a factor it does not offer either. `apply_inline_upscale` normalizes both before upscaling, so a shared
 /// upscaled image that echoed the request would describe a pass nobody can reproduce.
 #[test]
 fn the_upscaled_variant_describes_the_pass_that_actually_ran() {
     let mut payload = embed_payload();
     payload.insert(
         "upscale".to_owned(),
-        json!({ "enabled": true, "engine": "aura-sr", "factor": 3 }),
+        json!({ "enabled": true, "engine": "legacy-upscaler", "factor": 3 }),
     );
     let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let base_fact = json!({
@@ -5805,11 +5785,12 @@ fn the_upscaled_variant_describes_the_pass_that_actually_ran() {
 /// `apply_inline_upscale` keeps the base render as its own retained asset and appends the upscaled
 /// variant beside it, so an inline-upscale generation ships TWO files. `write_image_asset` embeds the
 /// raw request payload, which means the base file used to claim `upscale.enabled: true` — and claim
-/// it in the REQUESTED terms, which the pass then clamps (`factor` to 2 or 4) and normalizes (the
-/// dropped `aura-sr` to `real-esrgan`). The hostile request below asks for `aura-sr` at 3x: neither
-/// exists, and the base image was never upscaled at all, so a base envelope echoing them named a
-/// dropped engine at an unoffered factor on a file that received no pass. sc-15952 prefills the
-/// studio from this.
+/// it in the REQUESTED terms, which the pass then clamps (`factor` to 2 or 4) and normalizes (an
+/// unrecognized engine to `real-esrgan`). The hostile request below asks for `legacy-upscaler` at
+/// 3x: neither is offered, and the base image was never upscaled at all, so a base envelope echoing
+/// them named an unoffered engine at an unoffered factor on a file that received no pass. (A
+/// retired engine such as `aura-sr` never gets this far: SW-7541 refuses it before execution.)
+/// sc-15952 prefills the studio from this.
 ///
 /// The two halves are asserted together on one generation, because "drop it from the base" is only
 /// right if the variant still carries it — otherwise the pass would go unrecorded everywhere.
@@ -5824,7 +5805,7 @@ fn the_base_image_of_an_inline_upscale_describes_no_upscale_pass() {
     let mut payload = embed_payload();
     payload.insert(
         "upscale".to_owned(),
-        json!({ "enabled": true, "engine": "aura-sr", "factor": 3 }),
+        json!({ "enabled": true, "engine": "legacy-upscaler", "factor": 3 }),
     );
     let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
@@ -5841,7 +5822,7 @@ fn the_base_image_of_an_inline_upscale_describes_no_upscale_pass() {
     // Not merely absent from the typed field — absent from the FILE. A serialized `"upscale"` key
     // would still reach sc-15952's prefill.
     let text = serde_json::to_string(&base).unwrap();
-    for fragment in ["upscale", "aura-sr"] {
+    for fragment in ["upscale", "legacy-upscaler"] {
         assert!(
             !text.contains(fragment),
             "{fragment:?} must not appear in the base image's envelope: {text}"
@@ -5853,7 +5834,7 @@ fn the_base_image_of_an_inline_upscale_describes_no_upscale_pass() {
     assert_eq!((base.width, base.height), (Some(320), Some(256)));
 
     // The derived variant is where the pass lives, in APPLIED terms: `apply_inline_upscale` clamps
-    // 3 to 2 and normalizes `aura-sr` to `real-esrgan` before upscaling.
+    // 3 to 2 and normalizes `legacy-upscaler` to `real-esrgan` before upscaling.
     let applied = json!({ "enabled": true, "engine": "real-esrgan", "factor": 2 });
     let variant = upscaled_workflow_share(&req, &base_fact, &payload, &applied)
         .expect("a fixture envelope is far under the recording ceiling");
@@ -6856,16 +6837,8 @@ fn mlx_model_table_maps_known_families() {
     assert_eq!(fast.adapter_label(), "mlx_sensenova");
     assert!(fast.supports_guidance() && !fast.supports_negative_prompt());
 
-    // Bernini still-image companion (sc-5424): the image-typed `bernini_image` id maps to the SAME
-    // `bernini` engine the video id uses (two ids, one engine — like z_image_edit → z_image_turbo).
-    // Engine defaults 40 steps / guidance 4.0 (`FullDefaults`); standard guidance family (the
-    // descriptor advertises both guidance and a negative prompt).
-    let bernini_image = mlx_model("bernini_image").unwrap();
-    assert_eq!(bernini_image.engine_id(), "bernini");
-    assert_eq!(bernini_image.adapter_label(), "mlx_bernini");
-    assert_eq!(bernini_image.default_steps(), 40);
-    assert_eq!(bernini_image.default_guidance(), 4.0);
-    assert!(bernini_image.supports_guidance() && bernini_image.supports_negative_prompt());
+    // SW-7541: the retired Bernini still-image companion is no longer a MODEL_TABLE row.
+    assert!(mlx_model("bernini_image").is_none());
 }
 
 #[cfg(target_os = "macos")]
@@ -7142,45 +7115,6 @@ fn sensenova_fast_batch_releases_cache_between_images() {
     );
 }
 
-/// Bernini still-image companion (epic 4699 / sc-5424) pure mapping: the SceneWorks image mode →
-/// engine task string and the Q4-default quant resolver. Runs in CI on Mac (no weights).
-#[cfg(target_os = "macos")]
-#[test]
-fn bernini_image_task_and_quant_mapping() {
-    // `edit_image` → i2i; everything else (text_to_image / empty / anything) → t2i.
-    assert_eq!(bernini_image_engine_task("edit_image"), "i2i");
-    assert_eq!(bernini_image_engine_task("text_to_image"), "t2i");
-    assert_eq!(bernini_image_engine_task(""), "t2i");
-    assert_eq!(bernini_image_engine_task("character_image"), "t2i");
-    // Q4 default (NOT the generic image Q8 default); `mlxQuantize` selects Q8 / bf16.
-    let quant = |bits: Option<i64>| {
-        let advanced = match bits {
-            Some(b) => json!({ "mlxQuantize": b }),
-            None => json!({}),
-        };
-        resolve_bernini_image_quant(&request(json!({
-            "projectId": "p", "model": "bernini_image", "prompt": "p", "advanced": advanced,
-        })))
-    };
-    let (q, bits) = quant(None);
-    assert!(
-        matches!(q, Some(gen_core::Quant::Q4)) && bits == Some(4),
-        "default → Q4"
-    );
-    let (q, bits) = quant(Some(4));
-    assert!(matches!(q, Some(gen_core::Quant::Q4)) && bits == Some(4));
-    let (q, bits) = quant(Some(8));
-    assert!(matches!(q, Some(gen_core::Quant::Q8)) && bits == Some(8));
-    let (q, bits) = quant(Some(0));
-    assert!(q.is_none() && bits.is_none(), "<=0 → bf16 dense");
-    // The dedicated route claims only the `bernini_image` id (the model check short-circuits before
-    // any weight resolution), so a different model never diverts here.
-    assert!(!bernini_image_available(
-        &request(json!({ "projectId": "p", "model": "z_image_turbo", "prompt": "p" })),
-        &crate::test_env::offline_settings()
-    ));
-}
-
 /// sc-11042 (epic 11037 SC#5): the ComfyUI FLUX.2-dev lane NEVER selects `Quant::Nvfp4` — not even for
 /// an explicit `quantTier: "nvfp4"` pick, and not on a Blackwell host.
 ///
@@ -7263,438 +7197,6 @@ fn flux2_comfyui_rejects_unexecutable_tiers_instead_of_relabeling_them() {
         }
     }));
     assert_eq!(flux2_comfyui_quant(&fixed).unwrap(), None);
-}
-
-/// Candle Bernini tier-subdir selection (sc-11003): the published `SceneWorks/bernini` layout nests
-/// `bf16/`|`q8/`|`q4/` component trees, so the candle lane descends into the requested quant tier and
-/// pairs it with the matching load quant. Asserts the pure selection helpers: bf16-dense DEFAULT
-/// (unlike the MLX q4-first video default), explicit Q4/Q8 opt-in, the smaller-tier fallback when the
-/// preferred subfolder is absent, and the legacy flat-tree (`transformer/` at root) path. Runs in CI
-/// on the candle build (no weights — just directory sentinels).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn candle_bernini_tier_subdir_selection() {
-    // Tier order: no pick / <=0 ⇒ bf16-first; explicit 4 ⇒ q4-first; >=8 ⇒ q8-first (all with the
-    // always-present smaller fallbacks).
-    assert_eq!(candle_bernini_tier_order(None), &["bf16", "q8", "q4"]);
-    assert_eq!(candle_bernini_tier_order(Some(0)), &["bf16", "q8", "q4"]);
-    assert_eq!(candle_bernini_tier_order(Some(4)), &["q4", "q8", "bf16"]);
-    assert_eq!(candle_bernini_tier_order(Some(8)), &["q8", "q4", "bf16"]);
-    // Tier → load quant: q4/q8 packed, bf16 dense (None).
-    assert!(matches!(
-        candle_bernini_tier_quant("q4"),
-        Some(gen_core::Quant::Q4)
-    ));
-    assert!(matches!(
-        candle_bernini_tier_quant("q8"),
-        Some(gen_core::Quant::Q8)
-    ));
-    assert!(candle_bernini_tier_quant("bf16").is_none());
-
-    // Sentinels on a temp root: a tier subfolder with a `transformer/` tree, plus a bare root.
-    let root_guard = tempfile::Builder::new()
-        .prefix("candle-bernini-tier-")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    let make_tier = |tier: &str| {
-        std::fs::create_dir_all(root.join(tier).join("transformer")).unwrap();
-    };
-    make_tier("q8");
-    make_tier("q4");
-    // A tier root (has subfolders) is a usable snapshot; a bare/empty dir is not.
-    assert!(candle_bernini_snapshot_ok(root));
-    let empty = root.join("empty");
-    std::fs::create_dir_all(&empty).unwrap();
-    assert!(!candle_bernini_snapshot_ok(&empty));
-    // `transformer/` sentinel resolves the tier tree, not a bare dir.
-    assert!(candle_bernini_tree_present(&root.join("q4")));
-    assert!(!candle_bernini_tree_present(root));
-    // A legacy flat tree (`transformer/` AT root) is accepted as a snapshot too.
-    let flat = root.join("flat");
-    std::fs::create_dir_all(flat.join("transformer")).unwrap();
-    assert!(candle_bernini_snapshot_ok(&flat));
-}
-
-/// Resolve the Bernini MLX snapshot dir for the real-weight smokes: env override → the local
-/// mlx-gen-models conversion caches / app-managed dir → the turnkey `SceneWorks/bernini-mlx` HF-cache
-/// snapshot. Mirrors the video test's `bernini_dir()` candidate list. `None` ⇒ skip (weights live
-/// outside CI).
-#[cfg(target_os = "macos")]
-fn bernini_image_dir() -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    if let Ok(dir) = std::env::var("SCENEWORKS_MLX_BERNINI_DIR") {
-        let path = PathBuf::from(dir.trim());
-        if path.join("config.json").is_file() {
-            return Some(path);
-        }
-    }
-    let home = dirs_home();
-    for rel in [
-        ".cache/mlx-gen-models/bernini-mlx-upload",
-        ".cache/mlx-gen-models/bernini_full_mlx_bf16",
-        "Library/Application Support/SceneWorks/data/models/mlx/bernini",
-    ] {
-        let path = home.join(rel);
-        if path.join("config.json").is_file() {
-            return Some(path);
-        }
-    }
-    let snaps = home.join(".cache/huggingface/hub/models--SceneWorks--bernini-mlx/snapshots");
-    std::fs::read_dir(&snaps)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.join("config.json").is_file())
-}
-
-/// Real-weights smoke: Bernini t2i (sc-5424 / sc-4709). Loads `bernini` through the SAME
-/// `load_engine` → `crate::inference_runtime::load("bernini")` seam the worker image path uses
-/// (proving the bundle catalog includes Bernini), then drives the dedicated
-/// `bernini_image_generate_one` with `frames:1` + `video_mode:"t2i"`, asserting it returns a single
-/// RGB8 still with denoise progress. 8 steps + 512² for speed (~44 GB Q4 peak). Run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored bernini_image_t2i_real_weights`.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real Bernini snapshot; run manually on a Mac with SceneWorks/bernini-mlx present"]
-#[test]
-fn bernini_image_t2i_real_weights_generates_one_image() {
-    let Some(dir) = bernini_image_dir() else {
-        eprintln!("skipping bernini_image_t2i_real_weights: no Bernini MLX snapshot found");
-        return;
-    };
-    let generator =
-        load_engine("bernini", dir, Some(gen_core::Quant::Q4), Vec::new(), None).unwrap();
-    let cancel = gen_core::CancelFlag::new();
-    let mut steps_seen = 0u32;
-    let (w, h, pixels) = bernini_image_generate_one(
-        generator.as_ref(),
-        "a weathered lighthouse on a rocky cliff at golden hour, photorealistic, cinematic",
-        None,
-        512,
-        512,
-        42,
-        8,
-        Some(4.0),
-        "t2i",
-        Vec::new(),
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |p| {
-            if let gen_core::Progress::Step { current, .. } = p {
-                steps_seen = steps_seen.max(current);
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(pixels.len(), (w * h * 3) as usize, "RGB8-sized buffer");
-    assert!(w >= 256 && h >= 256, "plausible still dimensions");
-    assert!(steps_seen >= 1, "expected denoise step progress");
-    assert!(
-        pixels.windows(2).any(|x| x[0] != x[1]),
-        "non-constant image"
-    );
-}
-
-/// Real-weights smoke: Bernini i2i (sc-5424). Same load seam, but `video_mode:"i2i"` + a synthetic
-/// source as the engine's `Conditioning::Reference` (the planner ViT/VAE-encodes it; the worker does
-/// no pre-fit). Asserts the edit returns a single RGB8 still. Run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored bernini_image_i2i_real_weights`.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real Bernini snapshot; run manually on a Mac with SceneWorks/bernini-mlx present"]
-#[test]
-fn bernini_image_i2i_real_weights_generates_one_image() {
-    let Some(dir) = bernini_image_dir() else {
-        eprintln!("skipping bernini_image_i2i_real_weights: no Bernini MLX snapshot found");
-        return;
-    };
-    let generator =
-        load_engine("bernini", dir, Some(gen_core::Quant::Q4), Vec::new(), None).unwrap();
-    let source = gen_core::Image {
-        width: 512,
-        height: 512,
-        pixels: stub_rgb8(512, 512, 7),
-    };
-    let conditioning = vec![gen_core::Conditioning::Reference {
-        image: source,
-        strength: None,
-    }];
-    let cancel = gen_core::CancelFlag::new();
-    let mut steps_seen = 0u32;
-    let (w, h, pixels) = bernini_image_generate_one(
-        generator.as_ref(),
-        "make it a watercolor painting, soft pastel palette",
-        None,
-        512,
-        512,
-        42,
-        8,
-        Some(4.0),
-        "i2i",
-        conditioning,
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |p| {
-            if let gen_core::Progress::Step { current, .. } = p {
-                steps_seen = steps_seen.max(current);
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(pixels.len(), (w * h * 3) as usize, "RGB8-sized buffer");
-    assert!(w >= 256 && h >= 256, "plausible still dimensions");
-    assert!(steps_seen >= 1, "expected denoise step progress");
-    assert!(
-        pixels.windows(2).any(|x| x[0] != x[1]),
-        "non-constant image"
-    );
-}
-
-/// Real-weight GPU smoke (sc-11003, epic 6562): candle Bernini t2i THROUGH THE WORKER LANE. Exercises
-/// the exact off-Mac still path `generate_candle_bernini_image_stream` drives —
-/// `resolve_candle_bernini_tier_dir_and_quant(bits)` (the `SCENEWORKS_CANDLE_BERNINI_DIR` root resolver +
-/// `bf16/`|`q8/`|`q4/` tier-select) → `load_spec(dir, quant, …)` →
-/// `crate::inference_runtime::load("bernini")` (the CUDA bundle registration) →
-/// `bernini_image_generate_one(frames:1,
-/// video_mode:"t2i")` — minus only the API/job/asset-write plumbing. Default bits (no `mlxQuantize`)
-/// selects the **bf16 dense** tier (the off-Mac validated baseline). Env: point
-/// `SCENEWORKS_CANDLE_BERNINI_DIR` at the tier ROOT (containing `bf16/`|`q8/`|`q4/`, e.g.
-/// `E:\bernini-tiers`) or directly at a tier; optional `BERNINI_W`/`BERNINI_H`/`BERNINI_STEPS`/
-/// `BERNINI_GUIDANCE`/`BERNINI_PROMPT`/`BERNINI_SEED`/`BERNINI_OUT` (PNG). Run on demand (RTX PRO 6000,
-/// sm_120):
-/// `cargo test -p sceneworks-worker --release --features backend-candle -- --ignored --nocapture bernini_image_t2i_candle_real_weights`
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[ignore = "real-weight GPU smoke; needs a candle Bernini tier root at $SCENEWORKS_CANDLE_BERNINI_DIR + a CUDA device"]
-#[test]
-fn bernini_image_t2i_candle_real_weights_generates_one_image() {
-    // Anchor the provider's inventory registration into the test binary (parity with scail2_gpu_smoke).
-
-    fn env_u32(key: &str, default: u32) -> u32 {
-        std::env::var(key)
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(default)
-    }
-
-    let settings = Settings::from_env();
-    // The ACTUAL worker resolver: root (env → managed → HF) + tier-select. `None` bits ⇒ bf16 dense.
-    let (weights_dir, quant) = match resolve_candle_bernini_tier_dir_and_quant(&settings, None) {
-        Ok(pair) => pair,
-        Err(error) => {
-            eprintln!(
-                "skipping bernini_image_t2i_candle_real_weights: no candle Bernini tier ({error})"
-            );
-            return;
-        }
-    };
-    let width = env_u32("BERNINI_W", 768);
-    let height = env_u32("BERNINI_H", 768);
-    let steps = env_u32("BERNINI_STEPS", 20);
-    let seed = env_u32("BERNINI_SEED", 42) as i64;
-    let guidance = std::env::var("BERNINI_GUIDANCE")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .or(Some(4.0));
-    let prompt = std::env::var("BERNINI_PROMPT").unwrap_or_else(|_| {
-        "a weathered lighthouse on a rocky cliff at golden hour, photorealistic, cinematic"
-            .to_owned()
-    });
-
-    println!(
-        "[bernini-smoke] tier_dir={} quant={quant:?} {width}x{height} steps={steps} seed={seed} guidance={guidance:?}",
-        weights_dir.display()
-    );
-
-    // Byte-identical to the lane's `load_spec(weights_dir, quant, …)` — bf16 dense loads quant None.
-    let spec = load_spec(weights_dir, quant, Vec::new(), None);
-    let start = std::time::Instant::now();
-    let generator =
-        crate::inference_runtime::load("bernini", &spec).expect("load bernini candle provider");
-    println!(
-        "[bernini-smoke] loaded in {:.1}s",
-        start.elapsed().as_secs_f64()
-    );
-
-    let cancel = gen_core::CancelFlag::new();
-    let mut steps_seen = 0u32;
-    let gen_start = std::time::Instant::now();
-    // The EXACT request-builder the worker lane calls (frames:1 + video_mode:"t2i").
-    let (w, h, pixels) = bernini_image_generate_one(
-        generator.as_ref(),
-        &prompt,
-        None,
-        width,
-        height,
-        seed,
-        steps,
-        guidance,
-        "t2i",
-        Vec::new(),
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |p| {
-            if let gen_core::Progress::Step { current, .. } = p {
-                steps_seen = steps_seen.max(current);
-            }
-        },
-    )
-    .expect("bernini candle t2i generate");
-    let secs = gen_start.elapsed().as_secs_f64();
-
-    assert_eq!(pixels.len(), (w * h * 3) as usize, "RGB8-sized buffer");
-    assert_eq!((w, h), (width, height), "engine honored the requested dims");
-    assert!(steps_seen >= 1, "expected denoise step progress");
-
-    // Coherence: a real render is neither constant nor a collapsed (all-black / NaN-clamped) frame.
-    let n = pixels.len() as f64;
-    let mean = pixels.iter().map(|&v| v as f64).sum::<f64>() / n;
-    let var = pixels
-        .iter()
-        .map(|&v| (v as f64 - mean).powi(2))
-        .sum::<f64>()
-        / n;
-    let std = var.sqrt();
-    println!(
-        "[bernini-smoke] DONE {w}x{h} in {secs:.1}s | steps_seen={steps_seen} mean={mean:.1} std={std:.1}"
-    );
-    if let Ok(out) = std::env::var("BERNINI_OUT") {
-        image::RgbImage::from_raw(w, h, pixels.clone())
-            .expect("rgb buffer")
-            .save(out.trim())
-            .expect("save output png");
-        println!("[bernini-smoke] wrote {}", out.trim());
-    }
-    assert!(
-        pixels.windows(2).any(|x| x[0] != x[1]),
-        "non-constant image"
-    );
-    assert!(
-        std > 8.0,
-        "frame looks degenerate (std {std:.1}) — possible NaN / all-black decode"
-    );
-}
-
-/// Real-weight GPU smoke (sc-11003, epic 6562): candle Bernini t2v THROUGH THE VIDEO LANE's load seam.
-/// The video lane `crate::video_jobs::generate_candle_bernini` resolves the SAME tier
-/// (`resolve_candle_bernini_tier_dir_and_quant`) → `load_spec(dir, quant, …)` → `crate::inference_runtime::load("bernini")`
-/// → a `GenerationRequest{frames:N, video_mode:"t2v"}` → `GenerationOutput::Video`. This drives that
-/// identical seam directly (minus the API/job/`generate_video` streaming plumbing), asserting the
-/// video-modality engine returns a coherent multi-frame clip on GPU. `bf16` dense tier (bits `None`).
-/// Env: `SCENEWORKS_CANDLE_BERNINI_DIR` (tier root) + optional `BERNINI_V_FRAMES`/`BERNINI_V_W`/
-/// `BERNINI_V_H`/`BERNINI_V_STEPS`/`BERNINI_V_OUT` (frame PNG dir). Heavier than t2i — run on demand:
-/// `cargo test -p sceneworks-worker --release --features backend-candle -- --ignored --nocapture bernini_t2v_candle_real_weights`
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[ignore = "real-weight GPU smoke; heavy Wan renderer — needs a candle Bernini tier root + a CUDA device"]
-#[test]
-fn bernini_t2v_candle_real_weights_generates_a_clip() {
-    fn env_u32(key: &str, default: u32) -> u32 {
-        std::env::var(key)
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(default)
-    }
-
-    let settings = Settings::from_env();
-    let (weights_dir, quant) = match resolve_candle_bernini_tier_dir_and_quant(&settings, None) {
-        Ok(pair) => pair,
-        Err(error) => {
-            eprintln!("skipping bernini_t2v_candle_real_weights: no candle Bernini tier ({error})");
-            return;
-        }
-    };
-    // Wan 1-mod-4 frame stride (the renderer is Wan2.2-A14B) — 17 = 4*4+1 keeps the clip short.
-    let frames = env_u32("BERNINI_V_FRAMES", 17);
-    let width = env_u32("BERNINI_V_W", 512);
-    let height = env_u32("BERNINI_V_H", 512);
-    let steps = env_u32("BERNINI_V_STEPS", 10);
-
-    println!(
-        "[bernini-v-smoke] tier_dir={} quant={quant:?} {width}x{height} frames={frames} steps={steps}",
-        weights_dir.display()
-    );
-
-    let spec = load_spec(weights_dir, quant, Vec::new(), None);
-    let start = std::time::Instant::now();
-    let generator =
-        crate::inference_runtime::load("bernini", &spec).expect("load bernini candle provider");
-    println!(
-        "[bernini-v-smoke] loaded in {:.1}s",
-        start.elapsed().as_secs_f64()
-    );
-
-    // The video lane's request shape: frames>1 + video_mode "t2v" ⇒ GenerationOutput::Video.
-    let request = gen_core::GenerationRequest {
-        prompt: "a slow cinematic drone shot over a misty pine forest at dawn".to_owned(),
-        negative_prompt: None,
-        width,
-        height,
-        count: 1,
-        seed: Some(42),
-        steps: Some(steps),
-        guidance: Some(4.0),
-        frames: Some(frames),
-        fps: Some(16),
-        video_mode: Some("t2v".into()),
-        cancel: gen_core::CancelFlag::new(),
-        ..Default::default()
-    };
-    let mut last = String::new();
-    let gen_start = std::time::Instant::now();
-    let output = generator
-        .generate(&request, &mut |p| {
-            let s = format!("{p:?}");
-            if s != last {
-                println!("[progress] {s}");
-                last = s;
-            }
-        })
-        .expect("bernini candle t2v generate");
-    let secs = gen_start.elapsed().as_secs_f64();
-
-    let out_frames = match output {
-        gen_core::GenerationOutput::Video { frames, .. } => frames,
-        other => panic!("expected Video output, got {other:?}"),
-    };
-    assert!(!out_frames.is_empty(), "engine returned no frames");
-    let avg_std = {
-        let mut total = 0f64;
-        for f in &out_frames {
-            let n = f.pixels.len() as f64;
-            let mean = f.pixels.iter().map(|&v| v as f64).sum::<f64>() / n;
-            let var = f
-                .pixels
-                .iter()
-                .map(|&v| (v as f64 - mean).powi(2))
-                .sum::<f64>()
-                / n;
-            total += var.sqrt();
-        }
-        total / out_frames.len() as f64
-    };
-    println!(
-        "[bernini-v-smoke] DONE {} frames {}x{} in {secs:.1}s | avg per-frame std {avg_std:.1}",
-        out_frames.len(),
-        out_frames[0].width,
-        out_frames[0].height,
-    );
-    if let Ok(dir) = std::env::var("BERNINI_V_OUT") {
-        std::fs::create_dir_all(dir.trim()).ok();
-        for (i, f) in out_frames.iter().enumerate() {
-            let p = std::path::Path::new(dir.trim()).join(format!("frame_{i:03}.png"));
-            image::RgbImage::from_raw(f.width, f.height, f.pixels.clone())
-                .expect("rgb buffer")
-                .save(&p)
-                .expect("save frame");
-        }
-        println!(
-            "[bernini-v-smoke] wrote {} frames to {}",
-            out_frames.len(),
-            dir.trim()
-        );
-    }
-    assert!(
-        avg_std > 8.0,
-        "clip looks degenerate (avg std {avg_std:.1}) — possible NaN / all-black decode"
-    );
 }
 
 /// sc-8827 (F-025): the worker feeds the PuLID-FLUX engine its adapter / EVA / face-stack paths on
@@ -7985,11 +7487,6 @@ fn adapter_id_reports_per_family_mlx_label() {
         adapter_id(&request(json!({ "model": "kolors" }))),
         "mlx_kolors"
     );
-    // Bernini still-image companion (sc-5424) IS a MODEL_TABLE row (engine `bernini`).
-    assert_eq!(
-        adapter_id(&request(json!({ "model": "bernini_image" }))),
-        "mlx_bernini"
-    );
     // The request-only helper remains a registry fallback. Production generation-set telemetry uses
     // the resolved route's label, which covers bespoke IDs such as PuLID and InstantID.
     assert_eq!(
@@ -8049,7 +7546,6 @@ fn every_generating_mlx_route_has_a_real_generation_set_adapter() {
             "sensenova_u1_8b",
             "mlx_sensenova",
         ),
-        (ImageRoute::Bernini, "bernini_image", "mlx_bernini"),
         (ImageRoute::Mlx, "flux_schnell", "mlx_flux"),
     ];
     for (route, model, expected) in cases {
@@ -8080,9 +7576,6 @@ fn mlx_engine_registry_links_image_families() {
         "sensenova_u1_8b",
         "sensenova_u1_8b_fast",
         "kolors",
-        // Bernini still-image companion (sc-5424): the `Modality::Both` engine must appear in the
-        // explicit IMAGE catalog too (the "no generator registered" trap).
-        "bernini",
     ] {
         assert!(ids.contains(&id), "registry missing {id}");
     }
@@ -12248,54 +11741,6 @@ impl QwenImage21EditFixture {
     }
 }
 
-/// Both Bernini still generators call this shared resolver before encoding an owned Edit source.
-#[cfg(native_lane)]
-#[test]
-fn bernini_still_edit_resolver_honors_crop_pad_on_both_backends() {
-    let fixture = QwenImage21EditFixture::new();
-    for fit in ["crop", "pad", "stretch"] {
-        let edit = request(
-            json!({"projectId": fixture.project_id, "model":"bernini_image",
-            "mode":"edit_image", "sourceAssetId":fixture.ids[0],
-            "width":64,"height":32,"fitMode":fit}),
-        );
-        let conditioning = super::bernini::resolve_bernini_image_conditioning(
-            &edit,
-            &fixture.settings,
-            &fixture.project_path,
-        )
-        .unwrap();
-        let [Conditioning::Reference {
-            image,
-            strength: None,
-        }] = conditioning.as_slice()
-        else {
-            panic!("Bernini must receive its source reference");
-        };
-        assert_eq!(
-            (image.width, image.height),
-            if fit == "stretch" { (16, 16) } else { (64, 32) }
-        );
-        assert_eq!(qwen_edit_centre_rgb(image), QWEN_EDIT_FIXTURE_COLOURS[0]);
-        assert_eq!(
-            &image.pixels[..3],
-            if fit == "pad" {
-                &[0, 0, 0]
-            } else {
-                &QWEN_EDIT_FIXTURE_COLOURS[0]
-            }
-        );
-    }
-    let text = request(json!({"projectId":fixture.project_id,"model":"bernini_image"}));
-    assert!(super::bernini::resolve_bernini_image_conditioning(
-        &text,
-        &fixture.settings,
-        &fixture.project_path,
-    )
-    .unwrap()
-    .is_empty());
-}
-
 /// The centre pixel of an RGB8 engine image — the fixture colours are solid, so this names WHICH
 /// asset an emitted image is, whatever the lane's fit did to its edges.
 #[cfg(native_lane)]
@@ -14947,10 +14392,10 @@ fn every_scheduler_routed_candle_image_has_a_native_worker_route() {
     // Scope is deliberately the core built-in oracle. Manifest-routed imported ids are a separate
     // contract: for example `resolve_candle_image_route_sends_imported_single_file_krea_to_the_bespoke_lane`
     // exercises a forwarded external manifest and proves it reaches its native worker route.
-    // Built-in scheduler ids that intentionally bypass the generic txt2img engine.
-    const BESPOKE_BUILTIN_ROUTES: &[(&str, CandleImageRoute)] =
-        &[("bernini_image", CandleImageRoute::Bernini)];
-    const BESPOKE_BUILTIN_MODELS: &[&str] = &["bernini_image"];
+    // Built-in scheduler ids that intentionally bypass the generic txt2img engine. SW-7541 retired
+    // the only one (Bernini's still companion); keep the seam so a future bespoke id is explicit.
+    const BESPOKE_BUILTIN_ROUTES: &[(&str, CandleImageRoute)] = &[];
+    const BESPOKE_BUILTIN_MODELS: &[&str] = &[];
 
     let mut settings = crate::test_env::offline_settings();
     settings.backend_candle_enabled = true;
@@ -14995,8 +14440,7 @@ fn every_scheduler_routed_candle_image_has_a_native_worker_route() {
 /// the toggle) must reach a worker lane that forwards it. A lane outside `forwards_nag` refuses an
 /// active NAG after enqueue, which is offered-then-refused. Driven by declared capability data over
 /// every scheduler-routed Candle image id, so a newly declaring model on a non-forwarding lane fails
-/// here without naming it. Bernini (whose image product projects the engine route's NAG) was the
-/// first such regression.
+/// here without naming it.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn every_candle_image_entry_that_declares_nag_reaches_a_lane_that_forwards_it() {
@@ -15026,8 +14470,8 @@ fn every_candle_image_entry_that_declares_nag_reaches_a_lane_that_forwards_it() 
         }
     }
     assert!(
-        declaring.contains(&"bernini_image"),
-        "the Bernini image product projects its engine route's declared NAG"
+        !declaring.is_empty(),
+        "at least one scheduler-routed Candle image entry declares NAG"
     );
 
     // A legacy imported fused SDXL checkpoint (no persisted plan) inherits the linked `sdxl`
@@ -15055,7 +14499,6 @@ fn every_candle_image_entry_that_declares_nag_reaches_a_lane_that_forwards_it() 
         "the lane resolves NAG against the provider capability the catalog projected: {projected}"
     );
     assert!(CandleImageRoute::SdxlImported.forwards_nag());
-    assert!(CandleImageRoute::Bernini.forwards_nag());
 }
 
 // The capability half above must remain independent of the scheduler oracle consumed by
@@ -15069,10 +14512,7 @@ fn scheduler_only_unregistered_model_fails_native_generator_parity() {
     mutated_scheduler_models.push("synthetic_scheduler_only_model");
 
     assert_eq!(
-        scheduler_models_without_native_candle_generator(
-            &mutated_scheduler_models,
-            &["bernini_image"],
-        ),
+        scheduler_models_without_native_candle_generator(&mutated_scheduler_models, &[],),
         vec!["synthetic_scheduler_only_model"],
     );
 }
@@ -16579,7 +16019,6 @@ fn sc18477_every_named_bespoke_lane_declares_real_adapter_application() {
         CandleImageRoute::Flux1Control,
         CandleImageRoute::Flux2Control,
         CandleImageRoute::Flux2Comfyui,
-        CandleImageRoute::Bernini,
         CandleImageRoute::KreaImported,
         CandleImageRoute::KreaImportedControl,
         CandleImageRoute::SdxlImported,
@@ -16700,46 +16139,12 @@ fn every_generating_candle_route_has_a_real_generation_set_adapter() {
             "external_flux2",
             "candle_flux2_dev_comfyui",
         ),
-        (CandleImageRoute::Bernini, "bernini_image", "candle_bernini"),
         (CandleImageRoute::CandleTxt2Img, "sdxl", "candle_sdxl"),
     ];
     for (route, model, expected) in cases {
         let label = route.adapter_label(&request(json!({ "model": model })));
         assert_eq!(label, expected, "{route:?} must match its asset label");
     }
-}
-
-// sc-10996 (epic 6562): `bernini_image` t2i / i2i route to the dedicated candle Bernini lane
-// (`CandleImageRoute::Bernini` → `generate_candle_bernini_image_stream`), NOT the generic txt2img arm
-// (the engine is `Modality::Video`, so `bernini_image` is not an `is_candle_engine` id). Routed on the
-// model id alone (no staged weights), the candle sibling of the MLX `ImageRoute::Bernini` arm — this is
-// the dispatch proof for the story (GPU-val is blocked on the `SceneWorks/bernini` weights,
-// sc-11003).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn candle_image_route_selects_bernini_lane_for_bernini_image() {
-    let mut settings = crate::test_env::offline_settings();
-
-    // Candle disabled (default) → None (the job stubs), regardless of model.
-    settings.backend_candle_enabled = false;
-    let t2i = request(json!({ "projectId": "p", "model": "bernini_image", "count": 1 }));
-    assert_eq!(resolve_candle_image_route(&t2i, &settings), None);
-
-    settings.backend_candle_enabled = true;
-    // Plain t2i → the dedicated Bernini lane (not CandleTxt2Img — bernini_image is not is_candle_engine).
-    assert_eq!(
-        resolve_candle_image_route(&t2i, &settings),
-        Some(CandleImageRoute::Bernini),
-    );
-    // i2i (edit_image + a source) → the SAME Bernini lane (the stream forces the engine i2i task).
-    let i2i = request(json!({
-        "projectId": "p", "model": "bernini_image", "count": 1,
-        "mode": "edit_image", "sourceAssetId": "asset_1"
-    }));
-    assert_eq!(
-        resolve_candle_image_route(&i2i, &settings),
-        Some(CandleImageRoute::Bernini),
-    );
 }
 
 #[cfg(target_os = "macos")]
@@ -20642,16 +20047,6 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
             "{route} adapter bytes must raise admission"
         );
     }
-    assert_eq!(
-        bernini_adapter_resident_bytes(&adapters, None).expect("dense Bernini folds adapters"),
-        0
-    );
-    assert_eq!(
-        bernini_adapter_resident_bytes(&adapters, Some(Quant::Q4))
-            .expect("packed Bernini sizes both resident experts"),
-        8192,
-        "an untargeted packed Bernini adapter is resident on both co-resident experts"
-    );
     let missing = vec![AdapterSpec::new(
         root.path().join("missing.safetensors"),
         1.0,
@@ -20666,10 +20061,6 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
         (
             "FLUX.2 control",
             flux2_control_adapter_source_bytes(&missing),
-        ),
-        (
-            "packed Bernini still",
-            bernini_adapter_resident_bytes(&missing, Some(Quant::Q4)),
         ),
     ] {
         assert!(
@@ -20715,7 +20106,6 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
         ("FLUX.2 edit selector", include_str!("flux2_edit_candle.rs"), "predicted_peak_gb_with_adapter_bytes(\n        &request.model_manifest_entry,\n        tier,\n        adapter_source_bytes,"),
         ("FLUX.1 control selector", include_str!("flux1_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
         ("FLUX.2 control selector", include_str!("flux2_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
-        ("Bernini admission", include_str!("bernini.rs"), "admit_candle_base_floor_with_resident_overlay(\n        &request.model,\n        \"Bernini still image\",\n        settings,\n        &[weights_dir.as_path()],\n        adapter_resident_bytes.saturating_add(nag_workspace_bytes),"),
         ("Qwen control", include_str!("qwen_control.rs"), "self.adapters.iter()"),
         ("Kolors control", include_str!("kolors_control.rs"), "self.adapters.iter()"),
         ("Z-Image control", include_str!("zimage_control.rs"), "self.adapters.iter()"),
@@ -24137,8 +23527,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
     // Routes that overlay NO second network, so the conditioning gate does not apply to them. Each is
     // listed to make the classification explicit rather than implied by absence.
     //
-    // This list remains only the overlay classification. The edit / imported / ComfyUI / Bernini routes
-    // that load a single base are ALSO enumerated in BASE_ADMITTED below: built-in tiered models use the
+    // This list remains only the overlay classification. The edit / imported / ComfyUI routes that load
+    // a single base are ALSO enumerated in BASE_ADMITTED below: built-in tiered models use the
     // catalog per-tier gate when evidenced (or a pinned, reasoned exception), while user-owned
     // checkpoints use the explicitly weaker weights floor. Z-Image Edit is the exception: its catalog
     // alias enters the generic provider path, whose shared selector owns base admission.
@@ -24187,8 +23577,6 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         "ZimageComfyui",
         "QwenImageComfyui",
         "Flux2Comfyui",
-        // Bernini still-image companion: a plain base load.
-        "Bernini",
         // These reject arms error before any generation, so they never allocate or load an overlay.
         "PoseReject",
         "PoseControlBaseMissing",
@@ -24298,12 +23686,6 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "flux2_comfyui_candle.rs",
             include_str!("flux2_comfyui_candle.rs"),
             "prepare_cached_candle_base_floor(",
-        ),
-        (
-            "Bernini",
-            "bernini.rs",
-            include_str!("bernini.rs"),
-            "admit_candle_base_floor_with_resident_overlay(",
         ),
     ];
     // A pure substring grep says nothing about what a route does NOT call. Both routes that pair
@@ -32912,16 +32294,19 @@ fn write_upscaled_asset_embeds_pag_execution_report_in_png_workflow_chunk() {
 #[test]
 fn normalize_upscale_engine_preserves_kandinsky_imagesr_without_fallback() {
     assert_eq!(
-        super::normalize_upscale_engine("kandinsky-imagesr"),
+        super::normalize_upscale_engine("kandinsky-imagesr").unwrap(),
         "kandinsky-imagesr"
     );
     assert_eq!(
-        super::normalize_upscale_engine(" KANDINSKY-IMAGESR "),
+        super::normalize_upscale_engine(" KANDINSKY-IMAGESR ").unwrap(),
         "kandinsky-imagesr"
     );
-    assert_eq!(super::normalize_upscale_engine("seedvr2"), "seedvr2");
     assert_eq!(
-        super::normalize_upscale_engine("real-esrgan"),
+        super::normalize_upscale_engine("seedvr2").unwrap(),
+        "seedvr2"
+    );
+    assert_eq!(
+        super::normalize_upscale_engine("real-esrgan").unwrap(),
         "real-esrgan"
     );
 }
