@@ -812,24 +812,6 @@ pub(super) fn qwen_edit_generate_one(
     }
 }
 
-/// `advanced.nag` resolved against the registered (weights-free) descriptor of the Qwen edit
-/// provider `engine_id`, at the guidance the lane sends (SW-7523). `Ok(None)` when NAG is absent
-/// or inactive; a provider that declares no NAG, or CFG left on, is a typed refusal.
-fn qwen_edit_resolved_nag(
-    request: &ImageRequest,
-    engine_id: &str,
-    guidance: f32,
-) -> WorkerResult<Option<gen_core::NagConfig>> {
-    let capability = crate::inference_runtime::media()
-        .generators()
-        .map(|registration| (registration.descriptor)())
-        .find(|descriptor| descriptor.id == engine_id)
-        .and_then(|descriptor| descriptor.capabilities.nag);
-    request
-        .resolved_nag_with_capability(capability.as_ref(), Some(guidance))
-        .map_err(WorkerError::InvalidPayload)
-}
-
 /// Real Qwen-Image-Edit generation: load the `qwen_image_edit` engine model once, then
 /// one output per grouped iteration each conditioned on the shared reference set. Mirrors
 /// [`generate_flux2_edit_stream`]'s blocking-thread + streamed-events shape and reuses the
@@ -860,7 +842,8 @@ pub(super) async fn generate_qwen_edit_stream(
     // SW-7523: `advanced.nag` resolved against the registered edit provider's DECLARED capability
     // at the true-CFG guidance this lane sends, before any download or load. A provider without
     // NAG, or CFG left on, is a typed refusal here; the twin of the Candle Qwen edit lane.
-    sampling.features.nag = qwen_edit_resolved_nag(request, engine_id, guidance)?;
+    sampling.features.nag =
+        super::lane_controls::resolve_registered_provider_nag(request, engine_id, guidance)?;
     let weights_dir = resolve_weights_dir(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Qwen-Image-Edit weights not found".to_owned())
     })?;

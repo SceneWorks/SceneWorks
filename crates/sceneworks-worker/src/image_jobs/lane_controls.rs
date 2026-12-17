@@ -103,6 +103,35 @@ pub(crate) fn resolve_declared_lane_nag(
         .map_err(WorkerError::InvalidPayload)
 }
 
+/// The NAG capability the registered (weights-free) descriptor of provider `engine_id` declares;
+/// `None` when it declares none or no provider with that id is registered (SW-7523).
+pub(crate) fn registered_provider_nag_capability(
+    engine_id: &str,
+) -> Option<gen_core::NagCapability> {
+    crate::inference_runtime::media()
+        .generators()
+        .map(|registration| (registration.descriptor)())
+        .find(|descriptor| descriptor.id == engine_id)
+        .and_then(|descriptor| descriptor.capabilities.nag)
+}
+
+/// `advanced.nag` for a lane that runs one specific registered provider (the Qwen edit lanes on
+/// both backends), resolved against that provider's DECLARED capability at the guidance the lane
+/// sends (SW-7523). `Ok(None)` when NAG is absent or inactive; a provider that declares no NAG,
+/// or CFG left on, is the shared policy's typed refusal, before any download or load.
+pub(crate) fn resolve_registered_provider_nag(
+    request: &ImageRequest,
+    engine_id: &str,
+    guidance: f32,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    request
+        .resolved_nag_with_capability(
+            registered_provider_nag_capability(engine_id).as_ref(),
+            Some(guidance),
+        )
+        .map_err(WorkerError::InvalidPayload)
+}
+
 pub(crate) fn record_nag_execution_report(
     facts: &mut JsonObject,
     nag: Option<&gen_core::NagExecutionReport>,

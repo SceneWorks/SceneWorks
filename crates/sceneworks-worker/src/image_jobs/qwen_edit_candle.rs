@@ -706,16 +706,6 @@ fn qwen_edit_candle_engine_id(model: &str) -> &'static str {
     }
 }
 
-/// The NAG capability the registered (weights-free) descriptor of a Qwen edit provider declares,
-/// `None` when it declares none or the provider is not registered (SW-7523).
-fn qwen_edit_registered_nag_capability(engine_id: &str) -> Option<gen_core::NagCapability> {
-    crate::inference_runtime::media()
-        .generators()
-        .map(|registration| (registration.descriptor)())
-        .find(|descriptor| descriptor.id == engine_id)
-        .and_then(|descriptor| descriptor.capabilities.nag)
-}
-
 /// The guidance workspace the Qwen edit lane admits above its NAG-off peak (SW-7523).
 ///
 /// The lane runs no PAG; [`crate::execution_planner::request_pag_workspace_bytes`] already adds an
@@ -935,13 +925,11 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     // SW-7523: `advanced.nag` resolved against the selected Qwen edit provider's DECLARED capability
     // (its registered, weights-free descriptor) at the guidance this lane actually runs, before any
     // download or load. A provider without NAG, or CFG left on, is a typed refusal here.
-    sampling.features.nag = request
-        .resolved_nag_with_capability(
-            qwen_edit_registered_nag_capability(qwen_edit_candle_engine_id(&request.model))
-                .as_ref(),
-            Some(guidance),
-        )
-        .map_err(WorkerError::InvalidPayload)?;
+    sampling.features.nag = super::lane_controls::resolve_registered_provider_nag(
+        request,
+        qwen_edit_candle_engine_id(&request.model),
+        guidance,
+    )?;
     let repo = qwen_edit_candle_repo(request);
     // The lightx2v distill LoRA, lazily fetched into the HF cache — `QwenEdit` folds it into the MMDiT at
     // load (sc-6220). Empty for the production (multi-step true-CFG) variants.
@@ -1452,8 +1440,12 @@ mod qwen_edit_tier_reconcile_tests {
     #[test]
     fn edit_lane_resolves_nag_against_the_registered_provider_capability() {
         assert!(super::super::routing::CandleImageRoute::QwenEdit.forwards_nag());
+        use crate::image_jobs::lane_controls::{
+            registered_provider_nag_capability, resolve_registered_provider_nag,
+        };
         for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
-            let capability = qwen_edit_registered_nag_capability(qwen_edit_candle_engine_id(model))
+            let engine_id = qwen_edit_candle_engine_id(model);
+            let capability = registered_provider_nag_capability(engine_id)
                 .unwrap_or_else(|| panic!("{model}: the provider declares NAG"));
             let request = |advanced: Value| {
                 let value = json!({"projectId":"p","model":model,"mode":"edit_image",
@@ -1463,26 +1455,25 @@ mod qwen_edit_tier_reconcile_tests {
             };
             let nag = json!({"negativePrompt":"watermark","phi":4,"tau":2.5,"alpha":0.25});
             let off = request(json!({"nag": nag, "guidanceScale": capability.cfg_off_guidance}));
-            let resolved = off
-                .resolved_nag_with_capability(
-                    Some(&capability),
-                    Some(qwen_edit_candle_guidance(&off)),
-                )
-                .unwrap()
-                .expect("NAG runs at CFG off");
+            let resolved =
+                resolve_registered_provider_nag(&off, engine_id, qwen_edit_candle_guidance(&off))
+                    .unwrap()
+                    .expect("NAG runs at CFG off");
             assert_eq!(resolved.negative_prompt, "watermark");
             let on = request(json!({"nag": nag, "guidanceScale": 4.0}));
-            assert!(on
-                .resolved_nag_with_capability(
-                    Some(&capability),
-                    Some(qwen_edit_candle_guidance(&on))
-                )
-                .unwrap_err()
-                .contains("CFG off"));
+            let refusal =
+                resolve_registered_provider_nag(&on, engine_id, qwen_edit_candle_guidance(&on))
+                    .unwrap_err();
+            assert!(refusal.to_string().contains("CFG off"), "{refusal}");
             let inactive = request(json!({"nag": {"negativePrompt":"watermark","phi":0}}));
             assert_eq!(
-                inactive.resolved_nag_with_capability(Some(&capability), Some(4.0)),
-                Ok(None)
+                resolve_registered_provider_nag(&inactive, engine_id, 4.0).unwrap(),
+                None
+            );
+            // A provider id nothing registers declares no NAG: active NAG is a typed refusal.
+            assert!(registered_provider_nag_capability("not_a_registered_provider").is_none());
+            assert!(
+                resolve_registered_provider_nag(&off, "not_a_registered_provider", 1.0).is_err()
             );
         }
     }
@@ -1494,8 +1485,10 @@ mod qwen_edit_tier_reconcile_tests {
     #[test]
     fn enqueue_and_lane_agree_on_alias_only_cfg_scale() {
         for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
-            let capability = qwen_edit_registered_nag_capability(qwen_edit_candle_engine_id(model))
-                .unwrap_or_else(|| panic!("{model}: the provider declares NAG"));
+            let capability = crate::image_jobs::lane_controls::registered_provider_nag_capability(
+                qwen_edit_candle_engine_id(model),
+            )
+            .unwrap_or_else(|| panic!("{model}: the provider declares NAG"));
             // The registry entry as enqueue sees it: the declared family and the provider's NAG.
             let entry = json!({"id":model,"family":"qwen-image",
                 "capabilities":["edit_image","character_image"],
