@@ -23,7 +23,7 @@ fn is_public_project_file(path: &Path) -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     // Durable sidecars are API state, even when next to a public image or document.
-    if name.contains(".sceneworks.") {
+    if name.contains(".sceneworks.") || is_h3_continuity_path(&normalized) {
         return false;
     }
     let extension = name

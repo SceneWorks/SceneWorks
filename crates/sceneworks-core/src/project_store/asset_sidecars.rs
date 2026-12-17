@@ -123,6 +123,11 @@ pub(super) fn build_generated_asset_sidecar(
             }
         }
     }
+    if media_type == "video" {
+        if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
+            asset[H3_CONTINUITY_ATTACHMENT_KEY] = attachment.clone();
+        }
+    }
     if media_type == "tensor" {
         if let Some(tensor) = fact.get("tensor") {
             asset["tensor"] = tensor.clone();
@@ -418,7 +423,7 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "referenceAssetIds",
         "referenceAudioAssetIds",
     ];
-    let parents: Vec<Value> = source_keys
+    let mut parents: Vec<Value> = source_keys
         .iter()
         .chain(std::iter::once(&"referenceClipAssetId"))
         .filter_map(|key| fact.get(*key).and_then(Value::as_str))
@@ -521,6 +526,21 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
             if let Some(status) = fact.get("replacementStatus").and_then(Value::as_object) {
                 for (key, value) in status {
                     object.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    if let Some(settings) = fact.get(H3_CONTINUITY_SETTINGS_KEY) {
+        normalized[H3_CONTINUITY_ATTACHMENT_KEY] = settings.clone();
+    }
+    if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
+        for key in ["parentAssetId", "sceneOriginAssetId"] {
+            if let Some(id) = attachment.get(key).filter(|id| {
+                id.as_str()
+                    .is_some_and(|id| fact.get("assetId").and_then(Value::as_str) != Some(id))
+            }) {
+                if !parents.contains(id) {
+                    parents.push(id.clone());
                 }
             }
         }
@@ -676,7 +696,7 @@ impl ProjectStore {
         // create_dir_all/write so the worker->API boundary can't write outside the
         // project root (sc-5721 / CORE-002->F). Mirrors the is_safe_relative_path guard
         // used at every other path-from-outside site in this store.
-        if !is_safe_relative_path(media_rel) {
+        if !is_safe_relative_path(media_rel) || is_h3_continuity_path(media_rel) {
             return Err(ProjectStoreError::BadRequest(
                 "Invalid media path".to_owned(),
             ));
@@ -716,6 +736,16 @@ impl ProjectStore {
                     || existing.pointer("/file/path").and_then(Value::as_str) != Some(media_rel))
             {
                 return Ok(existing);
+            }
+        }
+        if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
+            H3ContinuityAttachment::parse(attachment, asset_id)?;
+            let path =
+                confine_h3_continuity_file(&project_path, &h3_continuity_file_rel(asset_id)?)?;
+            if !path.is_file() {
+                return Err(ProjectStoreError::NotFound(
+                    "Linked H3 state was not promoted".to_owned(),
+                ));
             }
         }
         let mut asset = build_generated_asset_sidecar(project_id, job_id, generation_set_id, fact);

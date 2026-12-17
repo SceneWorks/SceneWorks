@@ -1,0 +1,92 @@
+[
+  {
+    "name": "ordinary Extend omits continuity",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"motionAnchorFrames":22,"trimOverlap":false}},
+    "renderFrames": 192,
+    "expected": null
+  },
+  {
+    "name": "ordinary Extend can place the result on the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8}}},
+    "renderFrames": 192,
+    "expected": null
+  },
+  {
+    "name": "linked Extend cannot append raw media to the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8},"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "Generate the linked take in Video Studio"
+  },
+  {
+    "name": "capture a fresh scene",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56}
+  },
+  {
+    "name": "inherit a scene with default motion and audio",
+    "payload": {"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":22}
+  },
+  {
+    "name": "redraw 17 of 39 frames with a different audio boundary",
+    "payload": {"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"captureTailFrames":73,"overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":12}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":73,"overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":12}
+  },
+  {
+    "name": "carry motion without holding audio",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"audioHoldFrames":0}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":0}
+  },
+  {
+    "name": "require a source asset for a link",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires sourceClipAssetId"
+  },
+  {
+    "name": "require native frame rate",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","fps":25,"advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires 24 fps"
+  },
+  {
+    "name": "require catalog H3",
+    "payload": {"model":"ltx_2_3","mode":"text_to_video","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires a catalog MiniMax-H3"
+  },
+  {
+    "name": "refuse overlap on an initial take",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{"overlapFrames":39}}},
+    "renderFrames": 192,
+    "errorContains": "overlap controls require extend_clip"
+  },
+  {
+    "name": "refuse a full-window overlap",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":192}}},
+    "renderFrames": 192,
+    "errorContains": "smaller than the 192-frame render"
+  },
+  {
+    "name": "refuse an off-grid overlap",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":38}}},
+    "renderFrames": 192,
+    "errorContains": "17n + 5"
+  },
+  {
+    "name": "refuse an off-grid regeneration count",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":39,"regenerateFrames":22}}},
+    "renderFrames": 192,
+    "errorContains": "must be a multiple of 17"
+  },
+  {
+    "name": "refuse excess audio hold",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"audioHoldFrames":23}}},
+    "renderFrames": 192,
+    "errorContains": "must be between zero and overlapFrames"
+  }
+]

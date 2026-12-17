@@ -69,6 +69,7 @@ export function useVideoRecipeReplay({
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
+  setH3Continuity,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -249,6 +250,18 @@ export function useVideoRecipeReplay({
         : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
     );
     setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
+    const continuity = settings.h3Continuity ?? rawSettings.h3Continuity;
+    setH3Continuity?.(continuity && typeof continuity === "object" && !Array.isArray(continuity)
+      ? {
+          kind: nextMode === "extend_clip" ? "linked" : "capture",
+          settings: {
+            ...(continuity.captureTailFrames != null ? { captureTailFrames: continuity.captureTailFrames } : {}),
+            ...(continuity.overlapFrames != null ? { overlapFrames: continuity.overlapFrames } : {}),
+            ...(continuity.regenerateFrames != null ? { regenerateFrames: continuity.regenerateFrames } : {}),
+            ...(continuity.audioHoldFrames != null ? { audioHoldFrames: continuity.audioHoldFrames } : {}),
+          },
+        }
+      : null);
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");

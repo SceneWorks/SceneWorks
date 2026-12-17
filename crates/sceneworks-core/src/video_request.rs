@@ -111,6 +111,7 @@ video_option_fields! {
     motion_anchor_frames: i64 => integer("motionAnchorFrames"),
     // SW-6060: whether an H3 continuation trims its guided overlap from the output.
     trim_overlap: bool => boolean("trimOverlap"),
+    h3_continuity: JsonObject => structured("h3Continuity"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -613,8 +614,32 @@ impl VideoRequest {
                 .trim_overlap
                 .as_ref()
                 .map(|bound| Value::Bool(bound.value)),
+            linked_take: options.h3_continuity.is_some(),
             frames: Some(self.frame_count()),
         }
+    }
+
+    pub fn h3_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<sceneworks_options::h3_continuity::H3ContinuityOptions>, String> {
+        let Some(bound) = self.options().h3_continuity.as_ref() else {
+            return Ok(None);
+        };
+        sceneworks_options::h3_continuity::resolve_h3_continuity(
+            &Value::Object(bound.value.clone()),
+            &self.model,
+            &self.mode,
+            self.fps,
+            self.model_manifest_entry
+                .get("importPlan")
+                .and_then(|plan| plan.get("checkpointId"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.trim().is_empty()),
+            self.source_clip_asset_id.is_some(),
+            Some(render_frames),
+        )
+        .map(Some)
     }
 
     /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.

@@ -2241,6 +2241,26 @@
       }
     },
     {
+      "id": "advanced.h3Continuity",
+      "shape": {
+        "object": "MiniMax-H3 linked take capture and overlap"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "modality": "video"
+          },
+          {
+            "family": "minimax-h3"
+          }
+        ]
+      },
+      "ui": {
+        "label": "h3Continuity",
+        "renderer": "MiniMax-H3 linked take capture and overlap"
+      }
+    },
+    {
       "id": "advanced.veda",
       "shape": {
         "object": "H3VedaSettings"

@@ -3,7 +3,8 @@ import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
-import { minimaxH3ContinuationModel } from "../../minimaxH3Composition.js";
+import { minimaxH3ContinuationModel, minimaxH3SavedContinuity } from "../../minimaxH3Composition.js";
+import { h3FrameDuration } from "./H3ContinuityControls.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function VideoReviewPanel({
@@ -62,13 +63,29 @@ export function VideoReviewPanel({
                       updateAssetStatus={updateAssetStatus}
                       actions={
                         onContinueClip && minimaxH3ContinuationModel(asset) ? (
-                          <button
-                            onClick={() => onContinueClip(asset)}
-                            title="Extend this clip on the same MiniMax-H3 model, carrying its last frames and soundtrack forward"
-                            type="button"
-                          >
-                            Continue clip
-                          </button>
+                          <>
+                            {minimaxH3SavedContinuity(asset)?.join ? (
+                              <p className="field-hint">
+                                Adds {h3FrameDuration(asset.h3Continuity.join.netAddedFrames)} when joined.
+                              </p>
+                            ) : null}
+                            {minimaxH3SavedContinuity(asset)?.hasAudio ? (
+                              <button
+                                onClick={() => onContinueClip(asset, true)}
+                                title="Reuse this clip's saved motion, audio and scene origin"
+                                type="button"
+                              >
+                                Continue linked clip
+                              </button>
+                            ) : null}
+                            <button
+                              onClick={() => onContinueClip(asset)}
+                              title="Extend this clip using its rendered frames and soundtrack"
+                              type="button"
+                            >
+                              Continue clip
+                            </button>
+                          </>
                         ) : null
                       }
                     />

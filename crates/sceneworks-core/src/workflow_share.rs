@@ -1208,6 +1208,12 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Authored continuation overlap trim (SW-6060): whether the guided frames and their audio \
          are dropped from the output. It changes the clip's length and content.",
     ),
+    deny_from(
+        "h3Continuity",
+        AdvancedKeySource::VideoStudioBuilder,
+        "MiniMax-H3 continuity is local to its project. Linked renders need the original take's \
+         saved latents and model identity, which a portable recipe cannot resolve.",
+    ),
     allow_from(
         "veda",
         AdvancedShape::H3VedaSettings,

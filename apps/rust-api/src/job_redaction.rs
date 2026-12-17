@@ -50,9 +50,21 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     }
     redact_manifest_locators_from_job_payload(&mut job.payload);
     redact_manifest_locators_from_job_payload(&mut job.result);
+    if let Some(writes) = job
+        .result
+        .get_mut("assetWrites")
+        .and_then(Value::as_array_mut)
+    {
+        use sceneworks_core::attempt_staging::{STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY};
+        for fact in writes.iter_mut().filter_map(Value::as_object_mut) {
+            fact.remove(STAGED_COMPANIONS_KEY);
+            fact.remove(STAGED_MEDIA_PATH_KEY);
+        }
+    }
     for map in [&mut job.payload, &mut job.result] {
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
+        map.remove(sceneworks_core::options::h3_continuity::H3_CONTINUITY_SOURCE_KEY);
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
         for value in map.values_mut() {
             redact_private_binding_markers(value);

@@ -88,7 +88,7 @@ pub fn atomic_create_supported(directory: &Path) -> io::Result<bool> {
     }
 }
 
-fn publish_noclobber(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_noclobber(source: &Path, destination: &Path) -> io::Result<()> {
     // tempfile uses exclusive rename on Apple/Linux and MoveFileExW without
     // replacement/copy on Windows. Its older-Unix fallback is link+unlink.
     if let Err(mut error) =

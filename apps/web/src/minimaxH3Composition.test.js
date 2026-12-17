@@ -9,6 +9,9 @@ import {
   minimaxH3ContinuationModel,
   minimaxH3FramesForDuration,
   minimaxH3GuideKeptFrames,
+  minimaxH3LinkedResolution,
+  minimaxH3LinkedSourceError,
+  resolveMinimaxH3Continuity,
   MINIMAX_H3_GUIDE_LENGTHS,
 } from "./minimaxH3Composition.js";
 
@@ -110,5 +113,43 @@ describe("MiniMax-H3 composition (SW-6060)", () => {
         refModIds: [{ id: "a" }],
       }),
     ).toMatch(/base checkpoint/);
+  });
+});
+
+const CONTINUITY_CASES = JSON.parse(
+  readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/h3_continuity_cases.json"),
+    "utf8",
+  ),
+);
+
+describe("MiniMax-H3 linked takes", () => {
+  it.each(CONTINUITY_CASES)("$name", ({ payload, renderFrames, expected, errorContains }) => {
+    const resolved = resolveMinimaxH3Continuity(payload, renderFrames);
+    if (errorContains) {
+      expect(resolved.error).toBeTruthy();
+    } else {
+      expect(resolved).toEqual({ settings: expected });
+    }
+  });
+
+  it("requires the saved source's model, geometry, overlap and audio", () => {
+    const source = {
+      id: "take",
+      type: "video",
+      file: { width: 1344, height: 768 },
+      recipe: { model: "minimax_h3", rawAdapterSettings: { minimaxH3Tier: "q8" } },
+      h3Continuity: { version: 1, tailFrames: 22, windowFrames: 192, hasAudio: true },
+    };
+    const request = { source, model: "minimax_h3", settings: { audioHoldFrames: 0 } };
+    expect(minimaxH3LinkedSourceError(request)).toBeNull();
+    expect(minimaxH3LinkedSourceError({ ...request, model: "minimax_h3_ref" })).toContain("same MiniMax-H3 model");
+    expect(minimaxH3LinkedResolution({ file: { width: 640, height: 384 } })).toBe("640x384");
+    expect(minimaxH3LinkedSourceError({ ...request, source: { ...source, file: {} } })).toContain("no recorded resolution");
+    expect(minimaxH3LinkedSourceError({ ...request, source: { ...source, recipe: { model: "minimax_h3" } } })).toContain("no recorded model tier");
+    expect(minimaxH3LinkedSourceError({ ...request, settings: { overlapFrames: 39 } })).toContain("Reduce the overlap");
+    const silent = { ...source, h3Continuity: { ...source.h3Continuity, hasAudio: false } };
+    expect(minimaxH3LinkedSourceError({ ...request, source: silent })).toContain("no saved native audio");
+    expect(minimaxH3LinkedSourceError({ ...request, source: null })).toContain("ordinary Extend");
   });
 });

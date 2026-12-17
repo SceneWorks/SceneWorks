@@ -7,12 +7,16 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::project_store::{
+    confine_h3_continuity_file, h3_continuity_file_rel, is_h3_continuity_path,
+    H3ContinuityAttachment, H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY,
+};
 use crate::safe_path::{
     confine_under, is_link_or_reparse_point, portable_relative_path_parts, Confinement,
 };
@@ -90,6 +94,7 @@ pub struct AttemptStagingMarker {
 #[derive(Debug)]
 pub enum AttemptStagingError {
     InvalidPath(String),
+    InvalidH3Carry(String),
     MissingStagedFile {
         staged_path: String,
         target_path: String,
@@ -101,6 +106,7 @@ impl fmt::Display for AttemptStagingError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidPath(detail) => write!(formatter, "Invalid staged path: {detail}"),
+            Self::InvalidH3Carry(detail) => formatter.write_str(detail),
             Self::MissingStagedFile {
                 staged_path,
                 target_path,
@@ -239,6 +245,210 @@ pub fn validate_staged_relative_path(
     Ok(attempt_part.to_owned())
 }
 
+/// Match the private companion to its asset and the exact mirrored path in this attempt.
+fn h3_continuity_companion(
+    fact: &Value,
+    job_id: &str,
+    attempt_id: Option<&str>,
+    companions: &[StagedCompanionFile],
+) -> Result<Option<(String, H3ContinuityAttachment)>, AttemptStagingError> {
+    let invalid = || {
+        AttemptStagingError::InvalidPath(
+            "linked H3 state must be an attempt-staged companion of its owning video".to_owned(),
+        )
+    };
+    let private_staging = |path: &str| {
+        path.splitn(5, '/')
+            .nth(4)
+            .is_some_and(is_h3_continuity_path)
+    };
+    let private_target = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .is_some_and(is_h3_continuity_path);
+    let private_source = fact
+        .get(STAGED_MEDIA_PATH_KEY)
+        .and_then(Value::as_str)
+        .is_some_and(private_staging);
+    if private_target || private_source {
+        return Err(invalid());
+    }
+    let mut states = companions.iter().filter(|file| {
+        is_h3_continuity_path(&file.target_path) || private_staging(&file.staged_path)
+    });
+    let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) else {
+        return if states.next().is_some() || fact.get(H3_CONTINUITY_SETTINGS_KEY).is_some() {
+            Err(invalid())
+        } else {
+            Ok(None)
+        };
+    };
+    let asset_id = fact
+        .get("assetId")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let attachment = H3ContinuityAttachment::parse(attachment, asset_id)
+        .map_err(|error| AttemptStagingError::InvalidPath(error.to_string()))?;
+    let target = h3_continuity_file_rel(asset_id).map_err(|_| invalid())?;
+    let companion = states.next().ok_or_else(&invalid)?;
+    let attempt = attempt_id.ok_or_else(&invalid)?;
+    let media = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let staged_media = staged_relative_path(job_id, attempt, media)?;
+    let poster = Path::new(media)
+        .with_extension("poster.jpg")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let staged_poster = staged_relative_path(job_id, attempt, &poster)?;
+    if states.next().is_some()
+        || fact.get("type").and_then(Value::as_str) != Some("video")
+        || fact.get(STAGED_MEDIA_PATH_KEY).and_then(Value::as_str) != Some(staged_media.as_str())
+        || !fact
+            .get(H3_CONTINUITY_SETTINGS_KEY)
+            .is_some_and(Value::is_object)
+        || companion.target_path != target
+        || companion.staged_path != staged_relative_path(job_id, attempt, &target)?
+        || companions.iter().any(|entry| {
+            entry != companion
+                && (entry.target_path != poster || entry.staged_path != staged_poster)
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(Some((target, attachment)))
+}
+
+/// Verify the native digest (payload SHA-256 followed by its 32-byte trailer) with bounded
+/// working memory before moving any member of the set, including during recovery.
+fn verify_h3_continuity_companion(
+    path: &Path,
+    attachment: &H3ContinuityAttachment,
+) -> Result<(), AttemptStagingError> {
+    let invalid = || {
+        AttemptStagingError::InvalidH3Carry(
+            "linked H3 state is corrupt. Render the take again or use ordinary Extend.".to_owned(),
+        )
+    };
+    let mut file = fs::File::open(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => invalid(),
+        _ => AttemptStagingError::Io(error),
+    })?;
+    let digest_len = 32;
+    let payload_len = file
+        .metadata()?
+        .len()
+        .checked_sub(digest_len)
+        .filter(|len| *len > 0)
+        .ok_or_else(&invalid)?;
+    let (digest, bytes) = crate::hashing::sha256_reader_retry((&mut file).take(payload_len))?;
+    let mut trailer = [0; 32];
+    file.read_exact(&mut trailer)
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof => invalid(),
+            _ => AttemptStagingError::Io(error),
+        })?;
+    if bytes != payload_len
+        || digest != crate::hashing::hex(&trailer)
+        || !digest.eq_ignore_ascii_case(&attachment.digest)
+        || file.read(&mut [0])? != 0
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn verify_h3_carry_locations(
+    root: &Path,
+    job_id: &str,
+    attempt_id: &str,
+    target: &str,
+    attachment: &H3ContinuityAttachment,
+    allow_promoted: bool,
+) -> Result<(), AttemptStagingError> {
+    let resolve = |path| {
+        confine_h3_continuity_file(root, path).map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidInput => AttemptStagingError::InvalidH3Carry(
+                "Saved linked H3 state has an unsafe path.".to_owned(),
+            ),
+            _ => AttemptStagingError::Io(error),
+        })
+    };
+    let exists = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(AttemptStagingError::InvalidH3Carry(
+            "Saved linked H3 state is not a regular file.".to_owned(),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AttemptStagingError::Io(error)),
+    };
+    let staged_rel = staged_relative_path(job_id, attempt_id, target)?;
+    let staged = resolve(&staged_rel)?;
+    let target = resolve(target)?;
+    let staged_exists = exists(&staged)?;
+    let target_exists = exists(&target)?;
+    if staged_exists {
+        verify_h3_continuity_companion(&staged, attachment)?;
+    } else if !allow_promoted || !target_exists {
+        return Err(AttemptStagingError::InvalidH3Carry(
+            "Saved linked H3 state is missing. Render the take again or use ordinary Extend."
+                .to_owned(),
+        ));
+    }
+    if target_exists {
+        // The bytes must match even when a valid copy is still staged. Check the immutable
+        // destination up front so an unrelated file cannot block publication after video moves.
+        verify_h3_continuity_companion(&target, attachment)?;
+    }
+    Ok(())
+}
+
+/// Verify a worker's carry file while its report is still an active claim. Recovery also verifies
+/// the file independently because the server can restart after accepting and before publishing.
+pub fn preflight_h3_carry_staging(
+    root: &Path,
+    job_id: &str,
+    attempt_id: &str,
+    writes: &[Value],
+) -> Result<(), AttemptStagingError> {
+    validate_asset_writes_staging(writes, job_id, Some(attempt_id))?;
+    for fact in writes {
+        let companions = staged_companion_files(fact)?;
+        if let Some((target, attachment)) =
+            h3_continuity_companion(fact, job_id, Some(attempt_id), &companions)?
+        {
+            verify_h3_carry_locations(root, job_id, attempt_id, &target, &attachment, false)?;
+            let staged = fact[STAGED_MEDIA_PATH_KEY]
+                .as_str()
+                .expect("staging validated");
+            let target = fact["mediaPath"].as_str().expect("staging validated");
+            let (staged, target) =
+                resolve_promotion_paths(root, job_id, attempt_id, staged, target)?;
+            let media_is_staged = match fs::metadata(&staged) {
+                Ok(meta) => meta.is_file(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+            if !media_is_staged || target.try_exists()? {
+                return Err(AttemptStagingError::InvalidH3Carry(
+                    "The linked H3 video could not be published from this attempt.".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn staged_companion_files(fact: &Value) -> Result<Vec<StagedCompanionFile>, AttemptStagingError> {
+    match fact.get(STAGED_COMPANIONS_KEY) {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+            AttemptStagingError::InvalidPath(format!("invalid stagedCompanions: {error}"))
+        }),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Check whether any `assetWrites` entry declares staged files, and verify every staged path in
 /// the array is confined to `(job_id, expected_attempt_id)` with one consistent attempt id.
 pub fn validate_asset_writes_staging(
@@ -272,29 +482,22 @@ pub fn validate_asset_writes_staging(
                 resolved_attempt = Some(attempt);
             }
         }
-        if let Some(companions_val) = fact.get(STAGED_COMPANIONS_KEY) {
-            let companions: Vec<StagedCompanionFile> =
-                serde_json::from_value(companions_val.clone()).map_err(|error| {
-                    AttemptStagingError::InvalidPath(format!("invalid stagedCompanions: {error}"))
-                })?;
-            for companion in &companions {
-                let attempt = validate_staged_relative_path(
-                    &companion.staged_path,
-                    job_id,
-                    expected_attempt_id,
-                )?;
-                validate_generated_output_target_rel(&companion.target_path)?;
-                if let Some(prev) = &resolved_attempt {
-                    if prev != &attempt {
-                        return Err(AttemptStagingError::InvalidPath(format!(
-                            "mixed attempt ids in stagedCompanions: '{prev}' vs '{attempt}'"
-                        )));
-                    }
-                } else {
-                    resolved_attempt = Some(attempt);
+        let companions = staged_companion_files(fact)?;
+        for companion in &companions {
+            let attempt =
+                validate_staged_relative_path(&companion.staged_path, job_id, expected_attempt_id)?;
+            validate_generated_output_target_rel(&companion.target_path)?;
+            if let Some(prev) = &resolved_attempt {
+                if prev != &attempt {
+                    return Err(AttemptStagingError::InvalidPath(format!(
+                        "mixed attempt ids in stagedCompanions: '{prev}' vs '{attempt}'"
+                    )));
                 }
+            } else {
+                resolved_attempt = Some(attempt);
             }
         }
+        h3_continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
     }
     Ok(resolved_attempt)
 }
@@ -327,6 +530,42 @@ pub fn read_attempt_marker(attempt_dir: &Path) -> Option<AttemptStagingMarker> {
     serde_json::from_slice(&raw).ok()
 }
 
+/// Check the resolved paths too. A symlink inside the project must not let a primary or
+/// companion cross into another attempt's staging area or into the reserved carry directory.
+fn resolve_promotion_paths(
+    root: &Path,
+    job_id: &str,
+    attempt_id: &str,
+    staged_rel: &str,
+    target_rel: &str,
+) -> Result<(PathBuf, PathBuf), AttemptStagingError> {
+    if is_h3_continuity_path(target_rel) {
+        return Ok((
+            confine_h3_continuity_file(root, staged_rel)?,
+            confine_h3_continuity_file(root, target_rel)?,
+        ));
+    }
+    let staged = confine_under(root, staged_rel, Confinement::SymlinkSafe)?;
+    let target = confine_under(root, target_rel, Confinement::SymlinkSafe)?;
+    let root = root.canonicalize()?;
+    let attempt = root.join(attempt_staging_dir_rel(job_id, attempt_id)?);
+    let private = |path: &Path| {
+        path.strip_prefix(&root)
+            .ok()
+            .is_some_and(|path| is_h3_continuity_path(&path.to_string_lossy().replace('\\', "/")))
+    };
+    let private_staged = staged
+        .strip_prefix(&attempt)
+        .ok()
+        .is_some_and(|path| is_h3_continuity_path(&path.to_string_lossy().replace('\\', "/")));
+    if !staged.starts_with(&attempt) || staged == attempt || private_staged || private(&target) {
+        return Err(AttemptStagingError::InvalidPath(
+            "staged file aliases another attempt or a private carry path".to_owned(),
+        ));
+    }
+    Ok((staged, target))
+}
+
 /// Idempotently promote one staged file into its public `target_rel` inside `project_path`.
 ///
 /// Returns `Ok(true)` if the file was moved from staging to target on this call, or `Ok(false)` if
@@ -342,12 +581,36 @@ pub fn promote_staged_file(
 ) -> Result<(bool, String), AttemptStagingError> {
     let attempt_id = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
     validate_generated_output_target_rel(target_rel)?;
-    let staged_abs = confine_under(project_path, staged_rel, Confinement::SymlinkSafe)?;
-    let target_abs = confine_under(project_path, target_rel, Confinement::SymlinkSafe)?;
+    let private = is_h3_continuity_path(target_rel);
+    let (staged_abs, target_abs) =
+        resolve_promotion_paths(project_path, job_id, &attempt_id, staged_rel, target_rel)?;
 
     if staged_abs.is_file() {
         if let Some(parent) = target_abs.parent() {
             fs::create_dir_all(parent)?;
+            if private {
+                crate::fsutil::sync_parent_directory(parent)?;
+            }
+        }
+        if private {
+            let promoted = match crate::fsutil::publish_noclobber(&staged_abs, &target_abs) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if crate::hashing::sha256_file(&staged_abs)?
+                        != crate::hashing::sha256_file(&target_abs)?
+                    {
+                        return Err(AttemptStagingError::InvalidH3Carry(
+                            "Cannot replace immutable linked H3 state. Render the take again or use ordinary Extend.".to_owned(),
+                        ));
+                    }
+                    fs::remove_file(&staged_abs)?;
+                    false
+                }
+                Err(error) => return Err(error.into()),
+            };
+            crate::fsutil::sync_parent_directory(&target_abs)?;
+            crate::fsutil::sync_parent_directory(&staged_abs)?;
+            return Ok((promoted, attempt_id));
         }
         match fs::rename(&staged_abs, &target_abs) {
             Ok(()) => return Ok((true, attempt_id)),
@@ -371,6 +634,9 @@ pub fn promote_staged_file(
     }
 
     if target_abs.is_file() {
+        if private {
+            crate::fsutil::sync_parent_directory(&target_abs)?;
+        }
         return Ok((false, attempt_id));
     }
 
@@ -408,12 +674,7 @@ pub fn promote_asset_write_staged_files(
         planned_promotions.push((staged_rel.to_owned(), target_rel.to_owned()));
     }
 
-    let companions: Vec<StagedCompanionFile> = match fact.get(STAGED_COMPANIONS_KEY) {
-        Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
-            AttemptStagingError::InvalidPath(format!("invalid stagedCompanions: {error}"))
-        })?,
-        None => Vec::new(),
-    };
+    let companions = staged_companion_files(fact)?;
     for companion in &companions {
         let attempt_id = validate_staged_relative_path(
             &companion.staged_path,
@@ -433,19 +694,32 @@ pub fn promote_asset_write_staged_files(
         planned_promotions.push((companion.staged_path.clone(), companion.target_path.clone()));
     }
 
-    // All staged sources and generated-output targets have been validated above; verify every
-    // planned file exists (either in staging or already promoted for crash-recovery idempotency)
-    // BEFORE moving any file, so a missing companion (e.g., `.poster.jpg`) can never partially
-    // promote the primary asset (`.mp4`).
-    for (staged_rel, target_rel) in &planned_promotions {
-        let staged_abs = confine_under(project_path, staged_rel, Confinement::SymlinkSafe)?;
-        let target_abs = confine_under(project_path, target_rel, Confinement::SymlinkSafe)?;
-        if !staged_abs.is_file() && !target_abs.is_file() {
-            return Err(AttemptStagingError::MissingStagedFile {
-                staged_path: staged_rel.clone(),
-                target_path: target_rel.clone(),
-            });
+    let h3 = h3_continuity_companion(fact, job_id, resolved_attempt.as_deref(), &companions)?;
+    if let Some(attempt) = resolved_attempt.as_deref() {
+        if let Some((target, attachment)) = h3 {
+            verify_h3_carry_locations(project_path, job_id, attempt, &target, &attachment, true)?;
         }
+        // Check the entire footprint before moving any file. Unowned links and missing
+        // companions must never leave the primary output partially promoted.
+        for (staged_rel, target_rel) in &planned_promotions {
+            let (staged_abs, target_abs) =
+                resolve_promotion_paths(project_path, job_id, attempt, staged_rel, target_rel)?;
+            if !staged_abs.is_file() && !target_abs.is_file() {
+                return Err(AttemptStagingError::MissingStagedFile {
+                    staged_path: staged_rel.clone(),
+                    target_path: target_rel.clone(),
+                });
+            }
+        }
+    }
+    if let Some(index) = planned_promotions
+        .iter()
+        .position(|(_, target)| is_h3_continuity_path(target))
+    {
+        // A destination collision discovered during the no-clobber promotion must leave the
+        // public media untouched. The carry remains recoverable if a later media move fails.
+        let carry = planned_promotions.remove(index);
+        planned_promotions.insert(0, carry);
     }
     let mut promoted_attempt: Option<String> = None;
     for (staged_rel, target_rel) in &planned_promotions {
@@ -897,6 +1171,43 @@ mod tests {
             assert!(external_victim.is_file());
             assert!(internal_victim.is_file());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn promotion_refuses_another_attempt_and_private_carry_aliases() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let target = "assets/videos/genset/take.mp4";
+        let staged = staged_relative_path("job", "winner", target).unwrap();
+        let other = root.join(staged_relative_path("job", "other", target).unwrap());
+        let staged_file = root.join(&staged);
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, b"other attempt").unwrap();
+        fs::create_dir_all(staged_file.parent().unwrap()).unwrap();
+        symlink(&other, &staged_file).unwrap();
+        let fact = serde_json::json!({"mediaPath":target, STAGED_MEDIA_PATH_KEY:staged});
+        assert!(
+            promote_asset_write_staged_files(root, "job", Some("winner"), &mut fact.clone())
+                .is_err()
+        );
+        assert!(!root.join(target).exists());
+        assert!(other.is_file());
+
+        fs::remove_file(&staged_file).unwrap();
+        fs::write(&staged_file, b"winning attempt").unwrap();
+        let private = root.join(h3_continuity_file_rel("owner").unwrap());
+        fs::create_dir_all(private.parent().unwrap()).unwrap();
+        fs::write(&private, b"immutable carry").unwrap();
+        fs::create_dir_all(root.join(target).parent().unwrap()).unwrap();
+        symlink(&private, root.join(target)).unwrap();
+        assert!(
+            promote_asset_write_staged_files(root, "job", Some("winner"), &mut fact.clone())
+                .is_err()
+        );
+        assert!(staged_file.is_file());
+        assert_eq!(fs::read(private).unwrap(), b"immutable carry");
     }
 
     #[test]

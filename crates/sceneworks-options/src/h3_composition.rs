@@ -129,6 +129,8 @@ pub struct MinimaxH3Composition {
     pub anchor_frames: Option<Value>,
     /// `advanced.trimOverlap` as authored (`None` = default on).
     pub trim_overlap: Option<Value>,
+    /// A linked take uses native saved latents instead of the decoded guide.
+    pub linked_take: bool,
     /// The rendered frame count when known (the API and worker know it; shape-only callers not).
     pub frames: Option<u32>,
 }
@@ -185,6 +187,7 @@ impl MinimaxH3Composition {
             ),
             anchor_frames: advanced.and_then(|a| a.get("motionAnchorFrames")).cloned(),
             trim_overlap: advanced.and_then(|a| a.get("trimOverlap")).cloned(),
+            linked_take: crate::h3_continuity::h3_continuity_authored(payload),
             frames,
         }
     }
@@ -327,6 +330,9 @@ pub fn minimax_h3_composition_error(c: &MinimaxH3Composition) -> Option<String> 
             "{model}: a continuation's opening frames come from the source clip, so it takes no \
              sourceAssetId (first frame). A lastFrameAssetId end frame is allowed."
         ));
+    }
+    if c.linked_take {
+        return None;
     }
     let continuation =
         match minimax_h3_continuation(c.anchor_frames.as_ref(), c.trim_overlap.as_ref()) {

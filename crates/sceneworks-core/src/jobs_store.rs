@@ -5509,6 +5509,53 @@ impl JobsStore {
         })
     }
 
+    /// Read-only authorization for checking the staged carry before accepting the terminal CAS.
+    /// Progress acceptance rechecks all credentials after the file read, including cancellation.
+    pub fn h3_carry_preflight_project(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        attempt_id: &str,
+        token: &str,
+        capability: Option<&str>,
+        result: &Map<String, Value>,
+    ) -> JobsStoreResult<Option<String>> {
+        let connection = self.open_connection()?;
+        let current = self.get_job_on_connection(&connection, job_id)?;
+        if current.worker_id.as_deref() != Some(worker_id)
+            || is_terminal_status(current.status.as_str())
+            || current.cancel_requested
+        {
+            return Ok(None);
+        }
+        let credentials: Option<(String, Option<String>)> = connection
+            .query_row(
+                "select attempt_token, execution_claim_capability from jobs \
+                 where id = ?1 and attempt_id = ?2 and worker_id = ?3 and attempt_token is not null",
+                params![job_id, attempt_id, worker_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((actual_token, actual_capability)) = credentials else {
+            return Ok(None);
+        };
+        if !bool::from(actual_token.as_bytes().ct_eq(token.as_bytes()))
+            || actual_capability.as_deref().is_some_and(|actual| {
+                !capability
+                    .is_some_and(|value| bool::from(actual.as_bytes().ct_eq(value.as_bytes())))
+            })
+        {
+            return Ok(None);
+        }
+        crate::project_store::validate_h3_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        Ok(current.project_id)
+    }
+
     /// Return the winning or active `attempt_id` recorded on `job_id`, if any.
     pub fn job_attempt_id(&self, job_id: &str) -> JobsStoreResult<Option<String>> {
         let connection = self.open_connection()?;
@@ -6380,6 +6427,12 @@ impl JobsStore {
                 }
             }
         }
+        crate::project_store::validate_h3_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         if current.job_type == JobType::ImageAiAnalysis
             && update.status == JobStatus::Completed
             && update.result.is_none()
@@ -6862,6 +6915,37 @@ impl JobsStore {
             ],
         )?;
         let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(job)
+    }
+
+    /// Fail a winning H3 terminal report whose required private companion is permanently lost
+    /// before publication. Leave delivery of the resulting failed event to the same outbox.
+    pub fn fail_h3_carry_publication(
+        &self,
+        expected: &JobSnapshot,
+        detail: &str,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = self.get_job_on_connection(&transaction, &expected.id)?;
+        if current.status != JobStatus::Completed
+            || current.worker_id != expected.worker_id
+            || current.result != expected.result
+            || !self.progress_side_effects_pending_on_connection(&transaction, &expected.id)?
+        {
+            return Ok(current);
+        }
+        transaction.execute(
+            "update jobs set status = 'failed', stage = 'failed', message = ?1, error = ?1, \
+                    result_json = '{}', execution_receipt_json = null, updated_at = ?2, \
+                    progress_side_effects_pending = 0, progress_side_effects_retry_count = 0, \
+                    progress_side_effects_retry_at = 0, completion_event_pending = 1 \
+              where id = ?3",
+            params![detail, utc_now(), expected.id],
+        )?;
+        let job = self.get_job_on_connection(&transaction, &expected.id)?;
         transaction.commit()?;
         Ok(job)
     }

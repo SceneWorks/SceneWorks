@@ -1022,6 +1022,11 @@ fn video_request_is_candle_eligible_with_context(
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return false;
     };
+    if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
+        model, payload,
+    ) {
+        return false;
+    }
     if candle_request_wants_torch_quantization_with_facts(context.options) {
         // `advanced.quantization` selects a Torch GGUF overlay. Native Candle tiers use
         // `mlxQuantize`; accepting this field would silently discard the user's explicit choice.

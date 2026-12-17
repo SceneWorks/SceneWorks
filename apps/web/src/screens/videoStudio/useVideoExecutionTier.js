@@ -12,6 +12,7 @@ export function useVideoExecutionTier({
   model,
   preferencesHydrated,
   recipeTierRequest: savedRecipeTierRequest,
+  linkedTier = null,
   videoModels,
   macVideoModels,
   mode,
@@ -101,7 +102,7 @@ export function useVideoExecutionTier({
   // Seed from the per-(video, model) sticky, then the global quality/Auto policy, clamped to installed.
   // A model transition always re-seeds even when both models happen to expose the same tier list.
   const {
-    quantTier,
+    quantTier: pickedTier,
     setQuantTier,
     tierSwitching,
     handleTierChange,
@@ -117,6 +118,7 @@ export function useVideoExecutionTier({
     preferencesHydrated,
   });
 
+  const quantTier = linkedTier ?? pickedTier;
   const availableTierKey = availableTiers.join(",");
 
   const recipeTierTargetModel = recipeTierRequest
@@ -193,7 +195,10 @@ export function useVideoExecutionTier({
         : null
     : null;
 
-  const executionTierBlockMessage = replayTierBlockMessage ?? baseExecutionTierBlockMessage;
+  const linkedTierBlockMessage = linkedTier && !availableTiers.includes(linkedTier)
+    ? `This linked take requires ${tierLabel(linkedTier)}. Install that tier in Model Manager or use ordinary Extend.`
+    : null;
+  const executionTierBlockMessage = linkedTierBlockMessage ?? replayTierBlockMessage ?? baseExecutionTierBlockMessage;
 
   const canStartNewBf16FromReplay =
     replayTierTargetsActiveModel &&

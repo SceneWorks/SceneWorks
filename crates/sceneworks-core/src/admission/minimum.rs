@@ -1147,12 +1147,71 @@ impl MinimumProvider for VideoMinimumProvider {
             });
         };
         let tier = extract_video_tier(ctx.payload, &model_id);
-        let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
-        let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+        let carry_authored = sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload);
+        let (width, height, frames) = if carry_authored {
+            // Match the canvas and the full native window before the overlap is removed.
+            let request = crate::video_request::VideoRequest::from_payload(ctx.payload);
+            (request.width, request.height, request.frame_count())
+        } else {
+            let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
+            let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+            (width, height, frames)
+        };
         let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
         let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
+        let carry_budget = if carry_authored {
+            use sceneworks_options::h3_continuity::{
+                h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
+            };
+            let resolved = (|| {
+                let options = h3_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
+                    .ok_or_else(|| "missing MiniMax-H3 continuity options".to_owned())?;
+                let source = ctx
+                    .payload
+                    .get(H3_CONTINUITY_SOURCE_KEY)
+                    .filter(|value| options.overlap.is_some() && !value.is_null())
+                    .map(|value| serde_json::from_value::<H3ContinuitySource>(value.clone()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
+                if let (Some(overlap), Some(source)) = (options.overlap, source.as_ref()) {
+                    let project_id = ctx.payload.get("projectId").and_then(Value::as_str);
+                    let asset_id = ctx.payload.get("sourceClipAssetId").and_then(Value::as_str);
+                    if !project_id.zip(asset_id).is_some_and(|(project, asset)| {
+                        source.matches_asset(project.trim(), asset.trim())
+                    }) {
+                        return Err(
+                            "Linked H3 continuity is bound to a different project or source take."
+                                .to_owned(),
+                        );
+                    }
+                    overlap.validate_source(
+                        source.tail_frames,
+                        source.window_frames,
+                        source.has_audio,
+                    )?;
+                }
+                super::h3_continuity::estimate_carry_with_geometry(
+                    width, height, frames, options, source,
+                )
+                .map_err(|error| error.to_string())
+            })();
+            match resolved {
+                Ok(allowance) => match domain {
+                    BudgetDomain::UnifiedMemory => allowance.combined_bytes(),
+                    _ => allowance.device_bytes,
+                },
+                Err(reason) => {
+                    return Some(MinimumResolution::None {
+                        job_kind: Some(MinimumJobKind::Video),
+                        reason,
+                    })
+                }
+            }
+        } else {
+            0
+        };
 
         if let Some(store) = ctx.store {
             let manifest_entry = ctx
@@ -1180,8 +1239,12 @@ impl MinimumProvider for VideoMinimumProvider {
                     tier,
                     backend: backend_key.to_owned(),
                     domain,
-                    minimum_bytes: resolved.minimum_bytes,
-                    basis: resolved.basis,
+                    minimum_bytes: resolved.minimum_bytes.saturating_add(carry_budget),
+                    basis: if carry_budget == 0 {
+                        resolved.basis
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    },
                     source_anchor_id: Some(resolved.source_anchor_id),
                     reserve_rule: MinimumReserveRule::BackendDefault,
                     exact_replay_pinned,

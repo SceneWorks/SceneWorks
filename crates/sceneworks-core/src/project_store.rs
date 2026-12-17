@@ -13,6 +13,7 @@ mod characters;
 mod errors;
 mod film_drafts;
 mod film_runs;
+mod h3_continuity;
 mod indexing;
 mod keypoints;
 mod media;
@@ -73,6 +74,13 @@ use asset_sidecars::build_video_sidecar_parts;
 use film_drafts::copy_film_reference_files;
 #[cfg(test)]
 use film_drafts::stage_draft_file;
+pub(crate) use h3_continuity::{
+    confine_h3_continuity_file, is_h3_continuity_path, validate_h3_continuity_result,
+};
+pub use h3_continuity::{
+    h3_continuity_file_rel, H3ContinuityAttachment, H3ContinuityJoin, H3_CONTINUITY_ATTACHMENT_KEY,
+    H3_CONTINUITY_SETTINGS_KEY,
+};
 use indexing::project_has_sidecars;
 use indexing::reindex_project_path;
 #[cfg(test)]

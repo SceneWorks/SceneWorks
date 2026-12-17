@@ -49,6 +49,7 @@ fn admit_video_fixture(
                     .unwrap(),
             }),
             native_quant_request: None,
+            continuity_bytes: 0,
             model_id: model,
             model_family: model,
             route: input.engine_id,
@@ -4938,6 +4939,8 @@ fn encoded_clip_measures_the_file_not_the_request() {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&decoded);
@@ -4963,6 +4966,8 @@ fn encoded_clip_measures_the_file_not_the_request() {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&zero_fps);
@@ -4991,6 +4996,8 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
     let track = AudioTrack {
@@ -17021,6 +17028,8 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             veda_execution: None,
             step_cache: None,
             execution_report: None,
+            #[cfg(native_lane)]
+            h3_carry: None,
             memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
@@ -17072,6 +17081,8 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
@@ -17957,6 +17968,8 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
 
@@ -22658,6 +22671,8 @@ async fn stage_minimax_h3_clip_asset(
         veda_execution: None,
         step_cache: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        h3_carry: None,
         memory_decision: None,
     };
     encode_media(&media_path, decoded, None, None)

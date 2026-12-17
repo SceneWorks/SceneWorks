@@ -76933,7 +76933,8 @@
         "supported_family_extensions": [
           "h3_veda",
           "h3_reference",
-          "h3_ref_mods"
+          "h3_ref_mods",
+          "h3_continuity"
         ],
         "supported_guidance_methods": [],
         "supported_quants": [
