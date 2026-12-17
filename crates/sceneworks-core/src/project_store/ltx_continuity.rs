@@ -1,6 +1,10 @@
 //! Project metadata for the two-stage LTX-2.3 carry. Actual model and codec identities
 //! remain sealed inside the native state.
 
+use std::io::{Read, Seek};
+
+use gen_core::ltx_continuity::{LtxCarryEndSettings, LtxCarryMetadata, LtxCarryOverlapSettings};
+
 use super::*;
 
 pub const LTX_CONTINUITY_ATTACHMENT_KEY: &str = "ltxContinuity";
@@ -95,6 +99,114 @@ impl LtxContinuityAttachment {
     }
 }
 
+/// The native envelope begins with an eight-byte, versioned marker and a bounded JSON header.
+/// Match the declared geometry and allocation length without materializing latent rows in the API.
+pub(crate) fn read_ltx_carry_header(
+    file: &mut fs::File,
+    attachment: &LtxContinuityAttachment,
+    width: u32,
+    height: u32,
+) -> ProjectStoreResult<LtxCarryMetadata> {
+    const MAGIC: &[u8; 8] = b"LTXC23\0\x01";
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+    let invalid = || {
+        ProjectStoreError::BadRequest(
+        "Linked LTX-2.3 state has an invalid native header or length. Render the source again or use ordinary Extend.".to_owned(),
+    )
+    };
+    let read_error = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => invalid(),
+        _ => ProjectStoreError::Io(error),
+    };
+    let mut magic = [0; 8];
+    file.read_exact(&mut magic).map_err(read_error)?;
+    if &magic != MAGIC {
+        return Err(invalid());
+    }
+    let mut length = [0; 4];
+    file.read_exact(&mut length).map_err(read_error)?;
+    let length = u32::from_le_bytes(length) as usize;
+    if length == 0 || length > MAX_HEADER_BYTES {
+        return Err(invalid());
+    }
+    let mut header = vec![0; length];
+    file.read_exact(&mut header).map_err(read_error)?;
+    let metadata: LtxCarryMetadata = serde_json::from_slice(&header).map_err(|_| invalid())?;
+    let geometry = metadata.geometry;
+    let values = metadata.value_counts().map_err(|_| invalid())?;
+    let bytes = values
+        .into_iter()
+        .flatten()
+        .try_fold(0u64, |total, count| total.checked_add(count as u64))
+        .and_then(|values| values.checked_mul(4))
+        .and_then(|bytes| bytes.checked_add(44 + length as u64))
+        .ok_or_else(&invalid)?;
+    if (
+        geometry.width,
+        geometry.height,
+        geometry.frames,
+        geometry.fps,
+    ) != (width, height, attachment.window_frames, attachment.fps)
+        || metadata.start_frame != attachment.start_frame
+        || metadata.tail_frames != attachment.tail_frames
+        || metadata.head_frames != attachment.head_frames
+        || metadata.audio_enabled != attachment.has_audio
+        || file.metadata()?.len() != bytes
+        || serde_json::to_vec(&metadata).map_err(|_| invalid())? != header
+    {
+        return Err(invalid());
+    }
+    file.rewind()?;
+    Ok(metadata)
+}
+
+pub(crate) fn ltx_carry_matches_request(
+    metadata: &LtxCarryMetadata,
+    settings: &Value,
+    input_bindings: &Value,
+) -> bool {
+    use crate::options::ltx_continuity::{
+        LTX_CONTINUITY_END_KEY, LTX_CONTINUITY_SCENE_KEY, LTX_CONTINUITY_SOURCE_KEY,
+    };
+    let digest = |key: &str| {
+        input_bindings
+            .get(key)
+            .and_then(|source| source.get("digest"))
+            .and_then(Value::as_str)
+            .and_then(crate::hashing::sha256_digest_from_hex)
+    };
+    let parent = digest(LTX_CONTINUITY_SOURCE_KEY);
+    let scene_selection = settings.pointer("/scene/source").and_then(Value::as_str);
+    let scene = match scene_selection {
+        Some("reset") => None,
+        Some("replace") => digest(LTX_CONTINUITY_SCENE_KEY),
+        _ => parent,
+    };
+    let field = |value: &Value, key| value.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let overlap = settings
+        .get("overlapFrames")
+        .map(|_| LtxCarryOverlapSettings {
+            frames: field(settings, "overlapFrames"),
+            regenerate_frames: field(settings, "regenerateFrames"),
+            audio_hold_frames: field(settings, "audioHoldFrames"),
+        });
+    let end = settings.get("endAnchor").map(|anchor| LtxCarryEndSettings {
+        frames: field(anchor, "frames"),
+        audio_hold_frames: field(anchor, "audioHoldFrames"),
+    });
+    metadata.parent == parent
+        && metadata.end_anchor == digest(LTX_CONTINUITY_END_KEY)
+        && metadata.sampling.scene_reference == scene
+        && metadata.sampling.scene_reset == (scene_selection == Some("reset"))
+        && metadata.sampling.scene_strength
+            == settings
+                .pointer("/scene/strength")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32
+        && metadata.sampling.overlap == overlap
+        && metadata.sampling.end == end
+}
+
 impl ProjectStore {
     pub(super) fn read_ltx_take(
         &self,
@@ -150,12 +262,26 @@ impl ProjectStore {
         let (path, _guard) = self.lock_project(project_id)?;
         let (attachment, mut asset) = self.read_ltx_take(&path, project_id, asset_id)?;
         let relative = ltx_continuity_file_rel(asset_id)?;
-        let file = h3_continuity::open_linked_carry(
+        let mut file = h3_continuity::open_linked_carry(
             &path,
             &relative,
             &attachment.digest,
             unavailable,
             "LTX-2.3",
+        )?;
+        let dimension = |key| {
+            asset
+                .get("file")
+                .and_then(|file| file.get(key))
+                .and_then(Value::as_u64)
+                .and_then(|number| u32::try_from(number).ok())
+                .ok_or_else(unavailable)
+        };
+        read_ltx_carry_header(
+            &mut file,
+            &attachment,
+            dimension("width")?,
+            dimension("height")?,
         )?;
         redact_h3_input_bindings(&mut asset);
         Ok((file, attachment, asset))
@@ -361,4 +487,130 @@ pub(crate) fn validate_ltx_continuity_result(
         return Err(invalid());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attempt_staging::{
+        preflight_carry_staging, promote_asset_write_staged_files, staged_relative_path,
+        AttemptStagingError, STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY,
+    };
+    use gen_core::ltx_continuity::{
+        LtxCarryGeometry, LtxCarrySampling, LtxCarryStageBuffers, LtxCarryState,
+    };
+
+    fn initial_state() -> LtxCarryState {
+        let metadata = LtxCarryMetadata {
+            geometry: LtxCarryGeometry {
+                width: 64,
+                height: 64,
+                frames: 65,
+                fps: 24,
+            },
+            weights: [1; 32],
+            start_frame: 0,
+            tail_frames: 25,
+            head_frames: Some(17),
+            audio_enabled: true,
+            parent: None,
+            end_anchor: None,
+            scene_source: None,
+            sampling: LtxCarrySampling {
+                seed: 17,
+                stage1_steps: 8,
+                stage2_steps: 3,
+                invocation: [2; 32],
+                scene_strength: 0.0,
+                solver: "euler".to_owned(),
+                overlap: None,
+                end: None,
+                scene_anchor_row: None,
+                scene_reset: false,
+                scene_reference: None,
+            },
+        };
+        let stages = metadata
+            .value_counts()
+            .unwrap()
+            .map(|count| LtxCarryStageBuffers {
+                video_tail: vec![1.0; count[0]],
+                video_head: vec![2.0; count[1]],
+                audio_tail: vec![3.0; count[2]],
+                audio_head: vec![4.0; count[3]],
+                scene: vec![5.0; count[4]].into(),
+            });
+        LtxCarryState::new(metadata, stages).unwrap()
+    }
+
+    #[test]
+    fn ltx_carry_promotion_verifies_native_header_then_keeps_private_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::new(dir.path(), "test");
+        let project = store.create_project("LTX carry promotion").unwrap();
+        let root = Path::new(&project.path);
+        let target = ltx_continuity_file_rel("take").unwrap();
+        let stage = staged_relative_path("job", "attempt", &target).unwrap();
+        let stage_path = root.join(&stage);
+        let media = "assets/videos/set/take.mp4";
+        let stage_media = staged_relative_path("job", "attempt", media).unwrap();
+        fs::create_dir_all(stage_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(root.join(&stage_media).parent().unwrap()).unwrap();
+        fs::write(root.join(&stage_media), b"movie fixture").unwrap();
+        let state = initial_state();
+        let mut encoded = Vec::new();
+        state.write_to(&mut encoded).unwrap();
+        fs::write(&stage_path, &encoded).unwrap();
+        let digest = crate::hashing::hex(&state.digest());
+        let mut fact = json!({
+            "assetId":"take","model":"ltx_2_3","type":"video","displayName":"Take",
+            "createdAt":"2026-12-17T00:00:00Z","width":64,"height":64,"mediaPath":media,
+            "encodedFrameCount":65,"encodedFps":24,"hasAudio":true,
+            STAGED_MEDIA_PATH_KEY:stage_media,
+            STAGED_COMPANIONS_KEY:[{"stagedPath":stage,"targetPath":target}],
+            LTX_CONTINUITY_ATTACHMENT_KEY:{
+                "version":1,"digest":digest,"sceneOriginAssetId":"take","startFrame":0,
+                "tailFrames":25,"headFrames":17,"windowFrames":65,"fps":24,"hasAudio":true
+            },
+            LTX_CONTINUITY_SETTINGS_KEY:{"captureTailFrames":25,"captureHeadFrames":17,"scene":{"source":"inherit","strength":0}},
+            LTX_CONTINUITY_INPUTS_KEY:{}
+        });
+        let valid = fact.clone();
+        fact[LTX_CONTINUITY_ATTACHMENT_KEY]["fps"] = json!(25);
+        assert!(matches!(
+            preflight_carry_staging(root, "job", "attempt", &[fact]),
+            Err(AttemptStagingError::InvalidLtxCarry(_))
+        ));
+        fs::write(&stage_path, &encoded[..encoded.len() - 1]).unwrap();
+        assert!(matches!(
+            promote_asset_write_staged_files(root, "job", Some("attempt"), &mut valid.clone()),
+            Err(AttemptStagingError::InvalidLtxCarry(_))
+        ));
+        assert!(!root.join(media).exists());
+        fs::write(&stage_path, encoded).unwrap();
+        preflight_carry_staging(root, "job", "attempt", std::slice::from_ref(&valid)).unwrap();
+        let mut promoted = valid;
+        promote_asset_write_staged_files(root, "job", Some("attempt"), &mut promoted).unwrap();
+        let asset = store
+            .persist_generated_asset(&project.id, "job", "set", &promoted)
+            .unwrap();
+        assert!(asset.pointer("/lineage/ltxInputs").is_none());
+        assert_eq!(asset["ltxContinuity"]["digest"], digest);
+        assert_eq!(
+            asset["recipe"]["normalizedSettings"][LTX_CONTINUITY_ATTACHMENT_KEY],
+            promoted[LTX_CONTINUITY_SETTINGS_KEY]
+        );
+        assert!(store.project_file(&project.id, &target).is_err());
+        let (file, attachment, _) = store
+            .open_ltx_continuity_with_asset(&project.id, "take")
+            .unwrap();
+        assert_eq!(
+            LtxCarryState::read_from(file).unwrap().digest(),
+            state.digest()
+        );
+        assert_eq!(attachment.head_frames, Some(17));
+        assert!(store.open_h3_continuity(&project.id, "take").is_err());
+        store.purge_asset(&project.id, "take", true).unwrap();
+        assert!(!root.join(target).exists());
+    }
 }

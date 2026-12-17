@@ -371,3 +371,79 @@ mod tests {
         assert!(H3SequencePlan::build(vec![first, second], 640).is_err());
     }
 }
+
+#[cfg(test)]
+mod ltx_tests {
+    use super::*;
+
+    fn take(id: &str, has_audio: bool, join: Option<H3ContinuityJoin>) -> H3SequenceTake {
+        H3SequenceTake {
+            asset_id: id.to_owned(),
+            media_sha256: None,
+            width: 768,
+            height: 512,
+            window_frames: 65,
+            has_audio,
+            join,
+        }
+    }
+
+    fn join(start: u64, previous: bool, incoming: bool, hold: u64) -> H3ContinuityJoin {
+        const SAMPLES_PER_FRAME: u64 = 1920;
+        let previous_samples = (40 + hold) * SAMPLES_PER_FRAME;
+        H3ContinuityJoin {
+            start_frame: start,
+            video_join_frame: start + 17,
+            audio_join_frame: start + hold,
+            drop_previous_frames: 8,
+            drop_incoming_frames: 17,
+            net_added_frames: 40,
+            previous_audio_samples: Some([0, if previous { previous_samples } else { 0 }]),
+            previous_silence_samples: (!previous).then_some(previous_samples),
+            incoming_audio_samples: incoming
+                .then_some([hold * SAMPLES_PER_FRAME, 65 * SAMPLES_PER_FRAME]),
+        }
+    }
+
+    #[test]
+    fn ltx_sequence_uses_native_sample_clock_and_separate_joins() {
+        let plan = H3SequencePlan::build_ltx(
+            vec![
+                take("start", true, None),
+                take("child", true, Some(join(40, true, true, 12))),
+            ],
+            25,
+            480,
+        )
+        .unwrap();
+        assert_eq!((plan.fps, plan.audio_sample_rate), (25, 48_000));
+        assert_eq!((plan.frame_count, plan.audio_sample_count), (105, 201_600));
+        assert_eq!(plan.takes[0].video_frames, [0, 57]);
+        assert_eq!(plan.takes[0].audio_samples, [0, 99_840]);
+        assert_eq!(plan.takes[1].video_frames, [17, 65]);
+        assert_eq!(plan.takes[1].audio_samples, [23_040, 124_800]);
+        assert!(plan.takes[1].audio_feather.is_some());
+        assert_eq!(plan.sample_boundary(52).unwrap(), 99_840);
+    }
+
+    #[test]
+    fn ltx_sequence_preserves_silence_on_both_sides_of_audible_media() {
+        let mut takes = vec![
+            take("muted-start", false, None),
+            take("audible", true, Some(join(40, false, true, 0))),
+            take("muted-end", false, Some(join(80, true, false, 0))),
+        ];
+        let plan = H3SequencePlan::build_ltx(takes.clone(), 25, 0).unwrap();
+        assert!(plan.has_audio);
+        assert_eq!((plan.frame_count, plan.audio_sample_count), (145, 278_400));
+        assert_eq!(
+            plan.takes
+                .iter()
+                .map(|segment| segment.audio_samples)
+                .collect::<Vec<_>>(),
+            [[0, 76_800], [0, 76_800], [0, 124_800]]
+        );
+        takes[1].join.as_mut().unwrap().previous_silence_samples = Some(100);
+        assert!(H3SequencePlan::build_ltx(takes, 25, 0).is_err());
+    }
+}

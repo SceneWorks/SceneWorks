@@ -4111,14 +4111,15 @@ async fn preflight_reported_carry(
         }
     })
     .await?;
-    let Some(project) = project else {
+    let Some((project, payload)) = project else {
         // Inactive claims and redeliveries use the existing terminal CAS without an FS read.
         return Ok(());
     };
     let verified = project_call(state.clone(), {
         let job_id = job_id.to_owned();
         let attempt = attempt.to_owned();
-        let writes = writes.clone();
+        let mut writes = writes.clone();
+        crate::ltx_sources::stamp_ltx_input_history(&payload, &mut writes);
         move |store| {
             let project = store.get_project(&project)?;
             sceneworks_core::attempt_staging::preflight_carry_staging(
