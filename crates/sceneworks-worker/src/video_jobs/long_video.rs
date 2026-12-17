@@ -4,13 +4,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gen_core::video_windows::{
-    VideoWindowChunk, VideoWindowRequest, VideoWindowRun, VideoWindowSink, VideoWindowStatus,
+    VideoWindowChunk, VideoWindowEvaluation, VideoWindowFusion, VideoWindowRequest, VideoWindowRun,
+    VideoWindowSink, VideoWindowStatus,
 };
 use gen_core::{CancelFlag, GenerationRequest, Generator, Progress};
 use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
 use sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY;
-use sceneworks_core::video_request::VideoWindowOptions;
-use sceneworks_core::video_request::{native_video_window_request, VideoRequest};
+use sceneworks_core::video_request::{
+    native_video_window_request, VideoRequest, VideoWindowOptions,
+};
 
 use super::{EncodedClip, VideoPlan, CANCEL_MESSAGE};
 use crate::generation_lane::staging::{shared_stager, AttemptContext, AttemptOutputStager};
@@ -43,20 +45,23 @@ pub(super) struct WindowOutput {
     run: VideoWindowRun,
     preview_window: Option<usize>,
     movie: Option<WindowMovie>,
-    _scratch: tempfile::TempDir,
+    scratch: tempfile::TempDir,
+    late_steps: usize,
     pub memory_decision: Option<super::VideoMemoryDecisionStamp>,
 }
 
 struct WindowCollector<'a> {
     execution: &'a WindowExecution,
-    canvas: (u32, u32),
+    plan: &'a H3WindowPlan,
     runtime: &'a tokio::runtime::Handle,
+    on_activity: &'a mut dyn FnMut() -> bool,
     cancel: &'a CancelFlag,
     scratch: &'a Path,
     movie: Option<WindowMovie>,
     preview_window: Option<usize>,
     completed: Option<VideoWindowRun>,
     progress: ProgressThrottle,
+    activity: ProgressThrottle,
     late_steps: usize,
 }
 
@@ -134,22 +139,26 @@ impl WindowExecution {
         plan: &H3WindowPlan,
         runtime: &tokio::runtime::Handle,
         on_progress: &mut dyn FnMut(Progress),
+        on_activity: &mut dyn FnMut() -> bool,
     ) -> WorkerResult<WindowOutput> {
         check_local_cancel(&request.cancel)?;
         let scratch = tempfile::Builder::new()
             .prefix("h3-window-media-")
             .tempdir_in(&self.attempt_root)?;
+        let late_steps = plan.schedule().num_evals() - self.native.handoff_step;
         let mut collector = WindowCollector {
             execution: self,
-            canvas: plan.canvas(),
+            plan,
             runtime,
+            on_activity,
             cancel: &request.cancel,
             scratch: scratch.path(),
             movie: None,
             preview_window: None,
             completed: None,
             progress: ProgressThrottle::default(),
-            late_steps: plan.schedule().num_evals() - self.native.handoff_step,
+            activity: ProgressThrottle::default(),
+            late_steps,
         };
         let run = generator
             .generate_video_windows(request, &self.native, &mut collector, on_progress)
@@ -166,26 +175,20 @@ impl WindowExecution {
             completed,
             ..
         } = collector;
-        let valid = match run.status {
-            VideoWindowStatus::Complete => {
-                completed.as_ref() == Some(&run) && movie.is_some() && preview_window.is_none()
-            }
-            VideoWindowStatus::Paused => {
-                completed.is_none()
-                    && self.native.preview_on_pause == preview_window.is_some()
-                    && preview_window.is_some() == movie.is_some()
-            }
-        };
-        if !valid {
-            return Err(WorkerError::Engine(
-                "Native continuous video returned an inconsistent completion report.".into(),
-            ));
-        }
+        verify_native_result(
+            &self.native,
+            plan,
+            &run,
+            completed.as_ref(),
+            preview_window,
+            movie.is_some(),
+        )?;
         Ok(WindowOutput {
             run,
             preview_window,
             movie,
-            _scratch: scratch,
+            scratch,
+            late_steps,
             memory_decision: None,
         })
     }
@@ -195,6 +198,58 @@ impl WindowExecution {
             .leaving_cancel_to_caller()
             .with_local_cancel(cancel)
     }
+}
+
+fn verify_native_result(
+    job: &VideoWindowRequest,
+    plan: &H3WindowPlan,
+    run: &VideoWindowRun,
+    completed: Option<&VideoWindowRun>,
+    preview: Option<usize>,
+    has_movie: bool,
+) -> WorkerResult<()> {
+    use gen_core::h3_continuity::clock_boundary;
+    use gen_core_h3::h3_audio_config::AUDIO_SAMPLE_RATE;
+    let expected_samples = clock_boundary(plan.total_frames(), AUDIO_SAMPLE_RATE)
+        .map_err(|error| crate::classify_engine_error("Continuous video audio clock", error))?;
+    let late_steps = plan.schedule().num_evals() - job.handoff_step;
+    let window_count = plan.windows().len();
+    let plan_matches = run.frames == plan.total_frames()
+        && run.sample_frames == expected_samples
+        && run.window_count == window_count;
+    let status_matches = match run.status {
+        VideoWindowStatus::Complete => {
+            completed == Some(run)
+                && has_movie
+                && preview.is_none()
+                && job.pause_after_window.is_none()
+                && job.pause_after_blend_step.is_none()
+                && run.early_windows == window_count
+                && run.blend_steps == late_steps
+        }
+        VideoWindowStatus::Paused => {
+            let pause_matches = match (job.pause_after_window, job.pause_after_blend_step) {
+                (Some(window), None) => {
+                    run.early_windows == window + 1
+                        && run.blend_steps == 0
+                        && preview == job.preview_on_pause.then_some(window)
+                }
+                (None, Some(step)) => {
+                    run.early_windows == window_count
+                        && run.blend_steps == step
+                        && preview.is_none()
+                }
+                _ => false,
+            };
+            pause_matches && completed.is_none() && preview.is_some() == has_movie
+        }
+    };
+    if !plan_matches || !status_matches {
+        return Err(WorkerError::Engine(
+            "Native continuous video returned an inconsistent completion report.".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn owned_checkpoint_bytes(workspace: &Path, cancel: &CancelFlag) -> WorkerResult<u64> {
@@ -236,7 +291,29 @@ impl WindowCollector<'_> {
                 "Native continuous video wrote media after its output boundary.".into(),
             ));
         }
-        let window = chunk.window;
+        self.pulse()?;
+        let window = self.plan.windows().get(chunk.window).ok_or_else(|| {
+            WorkerError::Engine("Native continuous video wrote an unknown window.".into())
+        })?;
+        let range = if preview {
+            if Some(window.index) != self.execution.native.pause_after_window
+                || !self.execution.native.preview_on_pause
+            {
+                return Err(WorkerError::Engine(
+                    "Native continuous video wrote an unrequested preview.".into(),
+                ));
+            }
+            window.start_frame
+                ..(window.start_frame + window.frames as u64).min(self.plan.total_frames())
+        } else {
+            window.output_frames.clone()
+        };
+        if chunk.frame_start != range.start || chunk.frames.len() as u64 != range.end - range.start
+        {
+            return Err(WorkerError::Engine(
+                "Native continuous video wrote the wrong retained frame span.".into(),
+            ));
+        }
         let movie = match self.movie.as_mut() {
             Some(movie) if !preview => movie,
             Some(_) => {
@@ -246,7 +323,7 @@ impl WindowCollector<'_> {
             }
             None => self.movie.insert(WindowMovie::new(
                 self.scratch.join("picture"),
-                self.canvas,
+                self.plan.canvas(),
                 if preview { chunk.frame_start } else { 0 },
             )?),
         };
@@ -257,9 +334,16 @@ impl WindowCollector<'_> {
         ))?;
         fs::remove_file(raw)?;
         if preview {
-            self.preview_window = Some(window);
+            self.preview_window = Some(window.index);
         }
-        Ok(())
+        self.pulse()
+    }
+
+    fn pulse(&mut self) -> WorkerResult<()> {
+        if self.activity.should_report() && !(self.on_activity)() {
+            self.cancel.cancel();
+        }
+        check_local_cancel(self.cancel)
     }
 }
 
@@ -272,13 +356,19 @@ impl VideoWindowSink for WindowCollector<'_> {
         self.append(chunk, true).map_err(sink_error)
     }
 
+    fn evaluation(&mut self, _evaluation: VideoWindowEvaluation) -> gen_core::Result<()> {
+        self.pulse().map_err(sink_error)
+    }
+
+    fn fusion(&mut self, _fusion: VideoWindowFusion) -> gen_core::Result<()> {
+        self.pulse().map_err(sink_error)
+    }
+
     fn checkpoint(&mut self, run: &VideoWindowRun) -> gen_core::Result<()> {
-        check_local_cancel(self.cancel).map_err(sink_error)?;
+        self.pulse().map_err(sink_error)?;
         if !self.progress.should_report() {
             return Ok(());
         }
-        let early = run.early_windows as f64 / run.window_count.max(1) as f64;
-        let late = run.blend_steps as f64 / self.late_steps.max(1) as f64;
         self.runtime
             .block_on(crate::progress::with_active_attempt(
                 Some(self.execution.attempt.clone()),
@@ -288,7 +378,7 @@ impl VideoWindowSink for WindowCollector<'_> {
                     super::video_progress(
                         JobStatus::Running,
                         ProgressStage::Checkpointing,
-                        0.15 + 0.33 * early.min(1.0) + 0.27 * late.min(1.0),
+                        render_fraction(run, self.late_steps),
                         "Saved a continuous video checkpoint.",
                         Some(result_metadata(run, "rendering", None)),
                         &self.execution.backend,
@@ -327,6 +417,12 @@ fn sink_error(error: WorkerError) -> gen_core::Error {
         WorkerError::Canceled(_) => gen_core::Error::Canceled,
         other => gen_core::Error::backend(other),
     }
+}
+
+fn render_fraction(run: &VideoWindowRun, late_steps: usize) -> f64 {
+    let early = run.early_windows as f64 / run.window_count.max(1) as f64;
+    let late = run.blend_steps as f64 / late_steps.max(1) as f64;
+    0.2 + 0.28 * early.min(1.0) + 0.27 * late.min(1.0)
 }
 
 fn result_metadata(run: &VideoWindowRun, status: &str, preview: Option<usize>) -> JsonObject {
@@ -424,7 +520,7 @@ pub(super) async fn run(
     let context = Some(FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE));
     if output.run.status == VideoWindowStatus::Paused {
         if let Some(movie) = output.movie.take() {
-            let preview = output._scratch.path().join("preview.mp4");
+            let preview = output.scratch.path().join("preview.mp4");
             movie.finish(&preview, None, context).await?;
             check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
             tokio::fs::OpenOptions::new()
@@ -442,7 +538,7 @@ pub(super) async fn run(
             super::video_progress(
                 JobStatus::Interrupted,
                 ProgressStage::Interrupted,
-                1.0,
+                render_fraction(&output.run, output.late_steps),
                 "Continuous video paused for review.",
                 Some(result_metadata(
                     &output.run,
@@ -472,7 +568,7 @@ pub(super) async fn run(
     // not fit the legacy i64 asset seed field.
     let seed =
         i64::try_from(options.seed).unwrap_or_else(|_| super::resolve_video_seed(&plan.request));
-    let workflow = output._scratch.path().join("workflow.ffmeta");
+    let workflow = output.scratch.path().join("workflow.ffmeta");
     let embedded = super::video_workflow_metadata(
         settings,
         job,
@@ -497,6 +593,7 @@ pub(super) async fn run(
         has_audio: samples != 0,
     };
     let mut fact = super::video_asset_fact(plan, seed, adapter, raw_settings, None, clip);
+    fact["byteSize"] = json!(tokio::fs::metadata(&staged).await?.len());
     attach_staged_video_paths(&mut fact, &plan.media_rel, staged_rel, &staged)?;
     let mut result = super::streaming_result(plan, &fact, adapter);
     result.extend(result_metadata(&output.run, "complete", None));
@@ -526,4 +623,68 @@ pub(super) async fn run(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gen_core::video_windows::VideoWindowBlend;
+
+    #[test]
+    fn continuous_result_only_accepts_requested_review_and_verified_completion() {
+        let mut job = VideoWindowRequest {
+            total_frames: 482,
+            window_frames: 192,
+            overlap_frames: 39,
+            handoff_step: 2,
+            blend: VideoWindowBlend::Linear,
+            blend_strength: 1.0,
+            seed: u64::MAX,
+            windows: Vec::new(),
+            workspace: PathBuf::new(),
+            checkpoint_byte_limit: None,
+            pause_after_window: Some(1),
+            pause_after_blend_step: None,
+            require_resume_after_blend_step: None,
+            preview_on_pause: true,
+        };
+        let request = GenerationRequest {
+            prompt: "A rabbit crosses a meadow.".into(),
+            width: 384,
+            height: 256,
+            count: 1,
+            fps: Some(FPS),
+            frames: Some(192),
+            steps: Some(4),
+            seed: Some(job.seed),
+            ..GenerationRequest::default()
+        };
+        let plan = H3WindowPlan::new(&request, &job).unwrap();
+        let mut report = VideoWindowRun {
+            status: VideoWindowStatus::Paused,
+            window_count: 3,
+            early_windows: 2,
+            blend_steps: 0,
+            reused_checkpoints: 0,
+            written_checkpoints: 6,
+            auxiliary_evaluations: 2,
+            frames: 482,
+            sample_frames: 642_667,
+        };
+
+        assert!(verify_native_result(&job, &plan, &report, None, Some(1), true).is_ok());
+        assert!(verify_native_result(&job, &plan, &report, None, Some(0), true).is_err());
+        assert!(verify_native_result(&job, &plan, &report, None, Some(1), false).is_err());
+
+        job.pause_after_window = None;
+        job.preview_on_pause = false;
+        assert!(verify_native_result(&job, &plan, &report, None, None, false).is_err());
+        report.status = VideoWindowStatus::Complete;
+        report.early_windows = 3;
+        report.blend_steps = 2;
+        assert!(verify_native_result(&job, &plan, &report, None, None, true).is_err());
+        assert!(verify_native_result(&job, &plan, &report, Some(&report), None, true).is_ok());
+        report.sample_frames -= 1;
+        assert!(verify_native_result(&job, &plan, &report, Some(&report), None, true).is_err());
+    }
 }

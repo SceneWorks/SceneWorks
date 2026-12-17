@@ -38,6 +38,8 @@ pub(crate) type PromptEnhancementReports = HashMap<usize, (String, PromptEnhance
 /// Events produced by a generation stream and consumed by [`consume_stream_events`] (`LANE-4`).
 #[allow(dead_code)] // Modality-general variants (StageProgress/Warning/TypedOutput) serve video/audio/tests.
 pub(crate) enum StreamEvent {
+    /// Completed native work that resets the stall watchdog without changing UI progress.
+    Activity,
     AssetWritten {
         index: usize,
         fact: JsonObject,
@@ -610,6 +612,7 @@ where
             }
 
             match event {
+                StreamEvent::Activity => {}
                 StreamEvent::Step {
                     index,
                     current,
