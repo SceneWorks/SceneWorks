@@ -1277,6 +1277,7 @@ pub(super) async fn generate_candle_video_using(
                 request,
                 project_path,
                 prepared.frames,
+                false,
             )
             .await?,
             None,
@@ -1721,6 +1722,7 @@ pub(super) async fn prepare_candle_ltx_windows_input(
         request,
         project_path,
         options.largest_window_frames(),
+        true,
     )
     .await?;
     prepare_candle_registry_input(
@@ -1902,9 +1904,13 @@ async fn prepare_candle_registry_input(
             || resolve_video_seed(request) as u64,
             |options| options.seed,
         ),
-        video_mode: (request.model == "ltx_2_3")
-            .then(|| super::ltx::ltx_audio_mode(request))
-            .flatten(),
+        // On this pin the ordinary packed routes are silent and dense always
+        // decodes audio. Only native carry and windows consume this flag.
+        video_mode: if windows.is_some() || carry.is_some() {
+            super::ltx::ltx_audio_mode(request)
+        } else {
+            None
+        },
         ltx_continuity: carry.map(|carry| carry.native.clone()),
         // ltx's Gemma-3 encoder dir rides the LoadSpec (sc-8827); `None` for wan (bundled TE).
         text_encoder_dir: ltx_gemma_dir,
