@@ -137,10 +137,10 @@ export const VIDEO_AUDIO_TRAINING_SURFACES = [
   },
   // Document Studio (SenseNova interleave)
   {
-    id: "document:sensenova_u1_8b:linux:interleave",
+    id: "document:sensenova_u1_8b_infographic_v3:linux:interleave",
     platform: "linux",
     studio: "document",
-    model: "sensenova_u1_8b",
+    model: "sensenova_u1_8b_infographic_v3",
     mode: "interleave",
   },
 ];

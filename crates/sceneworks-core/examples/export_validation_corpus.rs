@@ -11,7 +11,7 @@ fn main() {
         ("wan_2_2_i2v_14b", "first_last_frame"),
         ("kokoro_82m", "text_to_speech"),
         ("starvector_1b", "image_to_svg"),
-        ("sensenova_u1_8b", "text_to_image"),
+        ("sensenova_u1_8b_infographic_v3", "text_to_image"),
         ("scail2_14b", "animate_character"),
         ("moss_image_base", "text_to_image"),
         ("moss_image_sft", "text_to_image"),
@@ -436,53 +436,53 @@ fn main() {
     add(
         "VQA source question",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What is shown?"}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What is shown?"}),
     );
     add(
         "VQA clamped tokens",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What is shown?","maxNewTokens":9999}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What is shown?","maxNewTokens":9999}),
     );
     add(
         "VQA blank question refusal",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":" "}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":" "}),
     );
     add(
         "interleave prompt",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree"}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"a tree"}),
     );
     add(
         "interleave clamped top-level budget",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree","maxImages":99}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"a tree","maxImages":99}),
     );
     add(
         "interleave blank prompt refusal",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":" "}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":" "}),
     );
     for (name, kind, payload) in [
         (
             "VQA legacy numeric controls",
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
         ),
         (
             "VQA historical invalid integer fallback",
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"bad"}),
         ),
         (
             "interleave legacy numeric controls",
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9,"maxNewTokens":"9000","numInferenceSteps":0}}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9,"maxNewTokens":"9000","numInferenceSteps":0}}),
         ),
         (
             "interleave historical invalid geometry fallback",
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"bad"}),
         ),
     ] {
         add(name, kind, payload);
@@ -491,13 +491,13 @@ fn main() {
         add(
             &format!("interleave historical integer string fallback {spelling}"),
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","maxImages":spelling}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","maxImages":spelling}),
         );
     }
     add(
         "interleave historical geometry strings",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"2.5","height":"1e100","maxImages":null}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"2.5","height":"1e100","maxImages":null}),
     );
     add(
         "video upscale",

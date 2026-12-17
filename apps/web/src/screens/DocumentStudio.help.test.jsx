@@ -11,7 +11,7 @@ const HelpShell = ({ children }) => <HelpActionsContext.Provider value={helpActi
 import { withAppContext } from "../main.testSupport.jsx";
 import { DocumentStudio } from "./DocumentStudio.jsx";
 
-const SENSENOVA = { id: "sensenova_u1_8b", name: "SenseNova-U1 8B", type: "image", capabilities: ["text_to_image", "interleave"] };
+const SENSENOVA = { id: "sensenova_u1_8b_infographic_v3", name: "SenseNova-U1 8B Infographic V3", type: "image", capabilities: ["text_to_image", "interleave"] };
 const context = (imageModels) => ({
   activeProject: { id: "project-1", name: "Noir" },
   assets: [],

@@ -472,7 +472,8 @@ export function CharacterStudio() {
   //   instantid_realvisxl                 — landmark deterministic, highest
   //   qwen_image_edit_2511_lightning      — 0.62, prompt-driven fast tier
   //   flux2_klein_9b                      — 0.52, holds portrait at profiles
-  //   sensenova_u1_8b_fast                — 0.29, wardrobe-continuity tier
+  //   sensenova_u1_8b_infographic_v3_fast — wardrobe-continuity tier (0.29 measured on the
+  //                                         retired U1 8B Fast, same engine; SW-F408)
   //
   // Spike-validated pose backbones:
   //   instantid_realvisxl                 — OpenPose ControlNet strict

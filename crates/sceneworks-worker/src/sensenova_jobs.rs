@@ -278,7 +278,7 @@ fn sensenova_manifest_peak_gb(
 #[cfg(native_lane)]
 fn sensenova_model_id(request: &ImageRequest) -> String {
     if request.model.trim().is_empty() {
-        "sensenova_u1_8b".to_owned()
+        sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID.to_owned()
     } else {
         request.model.clone()
     }
@@ -2191,7 +2191,7 @@ fn model_repo_for(request: &ImageRequest) -> String {
     crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model)
-                .unwrap_or("sensenova/SenseNova-U1-8B-MoT")
+                .unwrap_or("sensenova/SenseNova-U1-8B-MoT-Infographic-V3")
         })
         .to_owned()
 }
@@ -2375,7 +2375,12 @@ mod tests {
     /// so it is asserted cross-platform (no weights / device / backend cfg).
     #[test]
     fn vqa_result_json_has_the_shared_answer_shape() {
-        let result = vqa_result_json("the answer", "the question", "asset_src", "sensenova_u1_8b");
+        let result = vqa_result_json(
+            "the answer",
+            "the question",
+            "asset_src",
+            "sensenova_u1_8b_infographic_v3",
+        );
         assert_eq!(
             result.get("answer").and_then(Value::as_str),
             Some("the answer")
@@ -2390,7 +2395,7 @@ mod tests {
         );
         assert_eq!(
             result.get("model").and_then(Value::as_str),
-            Some("sensenova_u1_8b")
+            Some("sensenova_u1_8b_infographic_v3")
         );
         assert_eq!(
             result.get("realModelInference").and_then(Value::as_bool),
@@ -2571,15 +2576,15 @@ mod tests {
         }
     }
 
-    /// Real-weights smoke: SenseNova-U1 VQA. Loads the dense base `T2iModel` (~35GB
-    /// `sensenova/SenseNova-U1-8B-MoT`), preprocesses a synthetic image, and asserts the answer
+    /// Real-weights smoke: SenseNova-U1 VQA. Loads the dense Infographic V3 `T2iModel` (~35GB
+    /// `sensenova/SenseNova-U1-8B-MoT-Infographic-V3`), preprocesses a synthetic image, and asserts the answer
     /// text is non-empty (post think-strip). Needs the HF cache + a Metal device; run on demand:
     /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_vqa_real_weights`.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "needs real SenseNova-U1-8B-MoT weights (~35GB) + Metal device"]
+    #[ignore = "needs real SenseNova-U1-8B-MoT-Infographic-V3 weights (~35GB) + Metal device"]
     fn sensenova_vqa_real_weights_answers_non_empty() {
-        let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT");
+        let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT-Infographic-V3");
         let (model, tokenizer) = load_sensenova_model(&snapshot).expect("load model");
         let image = gradient_image(512, 512);
         let pixel_values = image_to_chw01(&image, 256 * 256, 768 * 768).expect("preprocess");
@@ -2608,9 +2613,9 @@ mod tests {
     /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_interleave_real_weights`.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "needs real SenseNova-U1-8B-MoT weights (~35GB) + Metal device"]
+    #[ignore = "needs real SenseNova-U1-8B-MoT-Infographic-V3 weights (~35GB) + Metal device"]
     fn sensenova_interleave_real_weights_produces_document() {
-        let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT");
+        let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT-Infographic-V3");
         let (model, tokenizer) = load_sensenova_model(&snapshot).expect("load model");
         let opts = T2iOptions {
             cfg_scale: 4.0,
@@ -2659,90 +2664,9 @@ mod tests {
         );
     }
 
-    /// sc-9960 (epic 9959) S0 engine-load de-risk: prove the NEW `Infographic-V2` checkpoint
-    /// (`sensenova/SenseNova-U1-8B-MoT-Infographic-V2`, ~33GB dense bf16) loads and runs on the
-    /// CURRENTLY pinned `mlx-gen-sensenova` with NO engine change. Static analysis already showed
-    /// V2's `config.json` is byte-identical to V1's and its tensor namespace adds nothing new, so
-    /// this is expected to be a no-op like the LTX-2.3 dense tier — but S0's AC requires an actual
-    /// render + VQA, not just the static diff. Exercises the full stack in one shot: config +
-    /// sharded weight load + tokenizer (V2 ships slow-only vocab.json/merges.txt, no tokenizer.json —
-    /// a `load_tokenizer` failure here means a derived-tokenizer overlay is an S1 conversion step,
-    /// NOT an architecture problem), the understanding path (VQA), and the generation path
-    /// (interleave decode + non-degenerate render check). Run on demand:
-    /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_v2_infographic_real_weights`.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "needs real SenseNova-U1-8B-MoT-Infographic-V2 weights (~33GB) + Metal device"]
-    fn sensenova_v2_infographic_real_weights_load_render_vqa() {
-        let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT-Infographic-V2");
-        let (model, tokenizer) =
-            load_sensenova_model(&snapshot).expect("load V2 model on the current pinned engine");
-
-        // Understanding path: VQA over a synthetic image must return non-empty text post think-strip.
-        let image = gradient_image(512, 512);
-        let pixel_values = image_to_chw01(&image, 256 * 256, 768 * 768).expect("preprocess");
-        let answer = model
-            .vqa(
-                &tokenizer,
-                "What colors appear in this image?",
-                std::slice::from_ref(&pixel_values),
-                64,
-                Sampler::Greedy,
-                None,
-            )
-            .expect("V2 vqa");
-        let answer = strip_reasoning(&answer);
-        assert!(
-            !answer.is_empty(),
-            "V2 VQA answer should be non-empty: {answer:?}"
-        );
-
-        // Generation path: the PRIMARY t2i render (what the Infographic-V2 checkpoint is tuned for).
-        // 512² + 16 steps for speed (production is 2048²/50); we only assert the decode is a real,
-        // non-degenerate image, not infographic quality (that's S4 on-device validation).
-        let opts = T2iOptions {
-            cfg_scale: 4.0,
-            img_cfg_scale: 1.0,
-            num_steps: 16,
-            timestep_shift: 3.0,
-            seed: 42,
-            think_mode: false,
-            ..Default::default()
-        };
-        let out = model
-            .generate(
-                &tokenizer,
-                "an infographic poster about the water cycle, clean vector style",
-                512,
-                512,
-                &opts,
-                None,
-                None,
-            )
-            .expect("V2 t2i generate");
-        let decoded = decoded_to_image(&out.image).expect("decode");
-        assert_eq!(
-            decoded.pixels.len(),
-            (decoded.width * decoded.height * 3) as usize
-        );
-        // Non-degenerate check: a NaN/all-black/flat decode collapses the per-pixel std toward 0.
-        let n = decoded.pixels.len() as f64;
-        let mean = decoded.pixels.iter().map(|&p| p as f64).sum::<f64>() / n;
-        let std = (decoded
-            .pixels
-            .iter()
-            .map(|&p| (p as f64 - mean).powi(2))
-            .sum::<f64>()
-            / n)
-            .sqrt();
-        assert!(
-            std > 10.0,
-            "V2 render looks degenerate (std {std:.2}, mean {mean:.2}) — possible NaN / all-black / flat decode"
-        );
-    }
-
     /// sc-8771 on-device verify (MLX, epic 8506 Group-B): drive the ACTUAL packed worker seam against
-    /// a downloaded SceneWorks/sensenova-u1-8b-mlx packed turnkey tier (q4 preferred, q8 fallback —
+    /// a downloaded SceneWorks/sensenova-u1-8b-infographic-v3-mlx packed turnkey tier (the retained
+    /// Infographic V3 re-host; SW-F408 retired the U1 8B base re-host the smoke first ran on) (q4 preferred, q8 fallback —
     /// sc-13968). SenseNova-U1 is a unified MoT (no separate TE/VAE) whose whole backbone packs into a
     /// flat `q{4,8}/model.safetensors`; the worker's `standard_tier_subdir` (covered by
     /// `resolves_flat_unified_backbone_tiers`) resolves the packed subdir from the tier root, then
@@ -2754,15 +2678,16 @@ mod tests {
     /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_q4_tier_real_weights`.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-mlx packed tier (q4 or q8) cached + a Metal device"]
+    #[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-infographic-v3-mlx packed tier (q4 or q8) cached + a Metal device"]
     fn sensenova_q4_tier_real_weights_produces_image() {
         // Resolve whichever packed tier the host cached (sc-13968): prefer `q4/`, fall back to `q8/`
         // (or the `SCENEWORKS_SENSENOVA_FAST_TIER` override). Like a production default job this clamps
         // down to the sole installed tier (this dev box has only `q8`); it diverges only when BOTH are
         // present — this smoke then exercises q4, whereas `standard_tier_subdir`'s default resolves q8
         // (its fallback order is q8 → bf16 → q4).
-        let root = hf_snapshot("models--SceneWorks--sensenova-u1-8b-mlx");
-        let tier_dir = resolve_packed_tier_dir(&root, "SceneWorks/sensenova-u1-8b-mlx");
+        let root = hf_snapshot("models--SceneWorks--sensenova-u1-8b-infographic-v3-mlx");
+        let tier_dir =
+            resolve_packed_tier_dir(&root, "SceneWorks/sensenova-u1-8b-infographic-v3-mlx");
         let (model, tokenizer) = load_sensenova_model(&tier_dir).expect("load packed model");
         let opts = T2iOptions {
             cfg_scale: 4.0,
@@ -2816,7 +2741,7 @@ mod tests {
     }
 
     /// sc-8775 on-device verify (MLX, epic 8506 Group-B): the DISTILLED `_fast` variant's own packed
-    /// re-host. `SceneWorks/sensenova-u1-8b-fast-mlx` ships the 8-step distill LoRA PRE-MERGED into the
+    /// re-host, now on the retained `SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx`, which ships the 8-step distill LoRA PRE-MERGED into the
     /// generation path and then packed, so its packed `q{4,8}/model.safetensors` is a distinct
     /// checkpoint from the base re-host. The worker's `standard_tier_subdir` resolves the flat packed
     /// subdir (q4 preferred, q8 fallback — sc-13968) identically to the base (covered by
@@ -2831,13 +2756,14 @@ mod tests {
     /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_fast_q4_tier_real_weights`.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-fast-mlx packed tier (q4 or q8) cached + a Metal device"]
+    #[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx packed tier (q4 or q8) cached + a Metal device"]
     fn sensenova_fast_q4_tier_real_weights_produces_image() {
-        let root = hf_snapshot("models--SceneWorks--sensenova-u1-8b-fast-mlx");
+        let root = hf_snapshot("models--SceneWorks--sensenova-u1-8b-infographic-v3-fast-mlx");
         // Tier-flexible (sc-13968): prefer `q4/`, fall back to `q8/` (or the
         // `SCENEWORKS_SENSENOVA_FAST_TIER` override), so the smoke runs on a host that cached only one
         // tier. Both tiers ship the same flat packed checkpoint; q8 is the tier sc-13795 rendered.
-        let tier_dir = resolve_packed_tier_dir(&root, "SceneWorks/sensenova-u1-8b-fast-mlx");
+        let tier_dir =
+            resolve_packed_tier_dir(&root, "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx");
         // The distill LoRA is baked in; the marker rides WHICHEVER packed tier resolves, for
         // provenance/loader gating (both `q4/` and `q8/` ship it).
         assert!(
@@ -2909,16 +2835,14 @@ mod tests {
     // Worker-owned direct memory admission (SC-20799 gap 3)
     // =======================================================================
 
-    /// The six public SenseNova routes, in the exact spelling both pinned providers publish
-    /// (`QUALITY_PUBLIC_ROUTES` + `FAST_PUBLIC_ROUTES` on MLX, `QUALITY_ROUTES` + `FAST_ROUTES` on
-    /// candle).
+    /// The public SenseNova routes SceneWorks still ships, in the exact spelling both pinned
+    /// providers publish (`QUALITY_PUBLIC_ROUTES` + `FAST_PUBLIC_ROUTES` on MLX, `QUALITY_ROUTES` +
+    /// `FAST_ROUTES` on candle). SW-F408 retired the U1 8B and Infographic V2 catalog routes (and
+    /// their `MODEL_TABLE` rows); the pinned providers may still publish them, but no SceneWorks
+    /// request can name them, so only the retained Infographic V3 pair is resolved here.
     #[cfg(target_os = "macos")]
-    const SENSENOVA_PUBLIC_ROUTES: [&str; 6] = [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
+    const SENSENOVA_PUBLIC_ROUTES: [&str; 2] = [
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
     ];
 
@@ -3002,8 +2926,8 @@ mod tests {
         }
         // A sibling route's re-host is equally refused — the binding is per-route, not per-family.
         assert!(!provider_binds_repository(
-            "sensenova_u1_8b",
-            &PathBuf::from("/data/models/sensenova-u1-8b-fast-mlx/q8"),
+            "sensenova_u1_8b_infographic_v3",
+            &PathBuf::from("/data/models/sensenova-u1-8b-infographic-v3-fast-mlx/q8"),
         ));
     }
 
@@ -3148,7 +3072,7 @@ mod tests {
         let contract = test_contract(true);
         let context = sensenova_admitted_context(
             &contract,
-            &test_admission("sensenova_u1_8b", "q8"),
+            &test_admission("sensenova_u1_8b_infographic_v3", "q8"),
             vqa_shape(),
         )
         .expect("an ample budget admits the VQA ladder");
@@ -3169,7 +3093,7 @@ mod tests {
         for shape in [vqa_shape(), interleave_shape()] {
             let context = sensenova_admitted_context(
                 &contract,
-                &test_admission("sensenova_u1_8b", "q8"),
+                &test_admission("sensenova_u1_8b_infographic_v3", "q8"),
                 shape,
             )
             .expect("an ample budget admits the ladder");
@@ -3229,7 +3153,7 @@ mod tests {
         let contract = test_contract(true);
         let context = sensenova_admitted_context(
             &contract,
-            &test_admission("sensenova_u1_8b", "q8"),
+            &test_admission("sensenova_u1_8b_infographic_v3", "q8"),
             interleave_shape(),
         )
         .expect("an ample budget admits the interleave ladder");
@@ -3269,7 +3193,7 @@ mod tests {
         }
         let context = sensenova_admitted_context(
             &contract,
-            &test_admission("sensenova_u1_8b", "bf16"),
+            &test_admission("sensenova_u1_8b_infographic_v3", "bf16"),
             interleave_shape(),
         )
         .expect("the resident baseline must remain reachable");
@@ -3293,7 +3217,7 @@ mod tests {
     fn admission_fails_closed_when_no_candidate_fits_the_budget() {
         let contract = test_contract(true);
         let admission = SenseNovaDirectAdmission {
-            model_id: "sensenova_u1_8b".to_owned(),
+            model_id: "sensenova_u1_8b_infographic_v3".to_owned(),
             tier: "q8",
             total_gb: Some(8.0),
             free_gb: Some(8.0),
@@ -3347,7 +3271,7 @@ mod tests {
     #[test]
     fn predicted_peak_prefers_the_manifest_then_the_contracts_asset_facts() {
         let contract = test_contract(false);
-        let declared = test_admission("sensenova_u1_8b", "q8");
+        let declared = test_admission("sensenova_u1_8b_infographic_v3", "q8");
         assert_eq!(
             sensenova_predicted_peak_bytes(&contract, &declared).expect("declared"),
             sensenova_gib_bytes(24.0)
@@ -3377,7 +3301,7 @@ mod tests {
     fn the_mlx_tier_key_reads_the_resolved_subdir_then_the_request() {
         let payload = json!({ "projectId": "p" });
         let mut request = ImageRequest::from_payload(payload.as_object().expect("payload object"));
-        let root = Path::new("/data/models/sensenova-u1-8b-mlx");
+        let root = Path::new("/data/models/sensenova-u1-8b-infographic-v3-mlx");
         assert_eq!(sensenova_mlx_tier_key(&request, &root.join("q4")), "q4");
         assert_eq!(sensenova_mlx_tier_key(&request, &root.join("q8")), "q8");
         assert_eq!(sensenova_mlx_tier_key(&request, &root.join("bf16")), "bf16");
@@ -3407,7 +3331,7 @@ mod tests {
         std::fs::create_dir_all(&project_path).expect("project dir");
         let payload = json!({
             "projectId": "p",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "prompt": "a fox",
             "advanced": { "prefixKvCache": { "path": "cached" }, "sampler": "euler" },
         });
@@ -3423,7 +3347,7 @@ mod tests {
             None,
             project_path,
             "a fox".to_owned(),
-            "sensenova_u1_8b".to_owned(),
+            "sensenova_u1_8b_infographic_v3".to_owned(),
             7,
             1,
             4,

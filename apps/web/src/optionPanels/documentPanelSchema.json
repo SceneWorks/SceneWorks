@@ -1612,7 +1612,7 @@
       "id": "interleave.model",
       "shape": "text",
       "default": {
-        "literal": "\"sensenova_u1_8b\""
+        "literal": "\"sensenova_u1_8b_infographic_v3\""
       },
       "appliesWhen": {
         "capability": "interleave"

@@ -1072,8 +1072,8 @@ describe("SceneWorks app shell", () => {
           gpuOptions: ["auto", "1"],
           imageModels: [
             {
-              id: "sensenova_u1_8b",
-              name: "SenseNova-U1 8B",
+              id: "sensenova_u1_8b_infographic_v3",
+              name: "SenseNova-U1 8B Infographic V3",
               type: "image",
               family: "sensenova-u1",
               defaults: { resolution: "2048x2048" },
@@ -2493,16 +2493,16 @@ describe("SceneWorks app shell", () => {
           imageModels: [
             { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image", capabilities: ["text_to_image"] },
             {
-              id: "sensenova_u1_8b",
-              name: "SenseNova-U1 8B",
+              id: "sensenova_u1_8b_infographic_v3",
+              name: "SenseNova-U1 8B Infographic V3",
               type: "image",
               family: "sensenova-u1",
               capabilities: ["text_to_image", "edit_image"],
               limits: { resolutions: ["2048x2048"] },
             },
             {
-              id: "sensenova_u1_8b_fast",
-              name: "SenseNova-U1 8B Fast",
+              id: "sensenova_u1_8b_infographic_v3_fast",
+              name: "SenseNova-U1 8B Infographic V3 Fast",
               type: "image",
               family: "sensenova-u1",
               capabilities: ["text_to_image", "edit_image"],
@@ -2529,14 +2529,14 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     const modelValues = [...field(container, "Model").querySelectorAll("option")].map((option) => option.value);
-    expect(modelValues).toContain("sensenova_u1_8b");
+    expect(modelValues).toContain("sensenova_u1_8b_infographic_v3");
     // The distilled fast variant also edits, so it appears in the edit picker.
-    expect(modelValues).toContain("sensenova_u1_8b_fast");
+    expect(modelValues).toContain("sensenova_u1_8b_infographic_v3_fast");
     // The text-to-image-only model is filtered out of the edit-mode picker.
     expect(modelValues).not.toContain("z_image_turbo");
     // The selected model resets to an edit-capable one, so Generate doesn't submit
     // the (filtered-out) text default and get rejected by the worker.
-    expect(field(container, "Model").value).toBe("sensenova_u1_8b");
+    expect(field(container, "Model").value).toBe("sensenova_u1_8b_infographic_v3");
   });
 
   it("uses preset modes as the Image Studio picker surface", async () => {

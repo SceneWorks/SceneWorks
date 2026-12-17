@@ -3195,7 +3195,7 @@ fn auto_claim_prefers_job_matching_loaded_model() {
         })
         .expect("worker registers");
     let other_model_job = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("other model job creates");
     let warm_model_job = store
         .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
@@ -3396,7 +3396,7 @@ fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
     assert_eq!(claimed.id, active.id);
 
     let selected = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("selected job creates");
     let affinity_favorite = store
         .create_job(CreateJob {
@@ -3455,7 +3455,7 @@ fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "chroma1_base" })))
+            ..image_job(object(json!({ "model": "flux_schnell" })))
         })
         .expect("explicit job creates");
     store
@@ -3489,12 +3489,12 @@ fn explicit_gpu_job_beats_younger_warm_auto_match() {
         })
         .expect("worker registers");
     let auto_other = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("auto other job creates");
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "chroma1_base" })))
+            ..image_job(object(json!({ "model": "flux_schnell" })))
         })
         .expect("explicit job creates");
     let warm_auto = store
@@ -4872,12 +4872,12 @@ fn sensenova_understanding_jobs_defer_to_mlx_worker() {
         (
             "vqa",
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b", "sourceAssetId": "asset_1", "question": "what is this?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "sourceAssetId": "asset_1", "question": "what is this?" }),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            json!({ "model": "sensenova_u1_8b_fast", "prompt": "a short illustrated guide" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3_fast", "prompt": "a short illustrated guide" }),
         ),
     ];
     for (label, job_type, payload) in cases {
@@ -5265,7 +5265,7 @@ fn candle_supported_accepts_eligible_and_in_process_jobs() {
 
 #[test]
 fn candle_supported_rejects_unsupported_strict_pose() {
-    // The sc-5968 case generalized: Chroma + poses has no candle strict-pose lane, so the
+    // The sc-5968 case generalized: FLUX.1 Schnell + poses has no candle strict-pose lane, so the
     // candle/CUDA flow can't serve it — it must fail loudly off-Mac, not silently render an
     // unconditioned T2I. SDXL is no longer a valid unsupported sentinel: sc-20747 added its native
     // OpenPose lane on both MLX and Candle.
@@ -5273,10 +5273,10 @@ fn candle_supported_rejects_unsupported_strict_pose() {
     let job = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     let reason = candle_supported(&job).unwrap_err();
-    assert_eq!(reason.model.as_deref(), Some("chroma1_base"));
+    assert_eq!(reason.model.as_deref(), Some("flux_schnell"));
     assert!(reason.feature.contains("strict-pose"));
     assert!(reason
         .candle_error_message()
@@ -5301,11 +5301,7 @@ fn candle_supported_rejects_unsupported_strict_pose() {
 #[test]
 fn mac_rust_supported_classifies_every_sensenova_id_as_the_same_strict_pose_gap() {
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
     ] {
         let store = store(&format!("sensenova-strict-pose-{model}"));
@@ -5443,7 +5439,7 @@ fn candle_required_enforce_fails_unsupported_job() {
     let job = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     // Warn mode (enforce = false): no-op; the unsupported job stays queued.
     let warn = store
@@ -5626,12 +5622,12 @@ fn an_unhealthy_candle_worker_keeps_stranded_jobs_queued() {
 #[test]
 fn candle_stranded_sweep_partitions_and_is_noop_when_off() {
     let store = store("candle-strand-partition");
-    // No candle worker. An UNSUPPORTED job (Chroma + poses) is not candle-eligible, so the stranded
+    // No candle worker. An UNSUPPORTED job (FLUX.1 Schnell + poses) is not candle-eligible, so the stranded
     // sweep leaves it for the enforce sweep — the two partition the queue.
     let unsupported = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     backdate_job_created_at(&store, &unsupported.id);
     let failed = store.fail_stranded_candle_jobs(true, 90).expect("sweep ok");
@@ -5955,18 +5951,6 @@ fn mac_rust_supported_accepts_eligible_and_mlx_agnostic_jobs() {
         json!({ "model": "z_image_turbo", "prompt": "p" }),
     );
     assert!(mac_rust_supported(&eligible).is_ok());
-    // Chroma text-to-image (epic 3531 / sc-3843) is now MLX-eligible on every variant.
-    for id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let chroma = job_of(
-            &store,
-            JobType::ImageGenerate,
-            json!({ "model": id, "prompt": "p" }),
-        );
-        assert!(
-            mac_rust_supported(&chroma).is_ok(),
-            "{id} should be MLX-eligible"
-        );
-    }
     // MLX-agnostic job types run in-process with no Python torch dependency.
     let download = job_of(&store, JobType::ModelDownload, json!({ "repo": "x/y" }));
     assert!(mac_rust_supported(&download).is_ok());
@@ -6520,15 +6504,15 @@ fn mac_rust_supported_feature_gaps_point_at_their_spikes() {
     for (job_type, payload) in [
         (
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b", "sourceAssetId": "asset_1", "question": "what is this?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "sourceAssetId": "asset_1", "question": "what is this?" }),
         ),
         (
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b_fast", "sourceAssetId": "asset_1", "question": "?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3_fast", "sourceAssetId": "asset_1", "question": "?" }),
         ),
         (
             JobType::ImageInterleave,
-            json!({ "model": "sensenova_u1_8b", "prompt": "a tutorial" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "prompt": "a tutorial" }),
         ),
     ] {
         let job = job_of(&store, job_type, payload);
@@ -6596,13 +6580,6 @@ fn model_mac_support_hides_torch_only_models_keeps_mlx_models() {
     let z_image_base = model_mac_support("z_image", "image", None);
     assert!(z_image_base.supported);
     assert!(z_image_base.reason.is_none());
-    // Chroma (epic 3531 / sc-3843) is now MLX-routed — all three variants stay in the picker
-    // and no longer report an `mlx_unsupported` port-epic gap.
-    for id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let chroma = model_mac_support(id, "image", None);
-        assert!(chroma.supported, "{id} should be MLX-supported");
-        assert!(chroma.reason.is_none(), "{id} should carry no gap reason");
-    }
     // MLX-routed video models stay in the picker; a genuinely engine-less video model id is still
     // hidden.
     assert!(model_mac_support("wan_2_2", "video", None).supported);
@@ -6659,7 +6636,7 @@ fn model_mac_support_feature_flags_mirror_routing_without_over_gating() {
     assert!(qwen_edit.features.reference);
     assert!(qwen_edit.features.edit);
     // Lens / Lens-Turbo (epic 3164 / sc-5105) are pure T2I — no edit path on any platform, so
-    // `edit_image` is gated off (mirrors Chroma / FLUX.1); a lens edit job never silently degrades to
+    // `edit_image` is gated off (mirrors FLUX.1); a lens edit job never silently degrades to
     // T2I against a dropped source image.
     // Third-party LyCORIS now applies on every MLX provider (epic 3641) → supported.
     assert!(model_mac_support("sdxl", "image", None).features.lycoris);

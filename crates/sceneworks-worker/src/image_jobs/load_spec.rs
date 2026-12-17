@@ -381,12 +381,7 @@ pub(super) fn seal_recursive_receipt_load_spec(
 ) -> WorkerResult<()> {
     if !matches!(
         engine_id,
-        "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
-            | "sd3_5_large"
-            | "sd3_5_large_turbo"
-            | "sd3_5_medium"
+        "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium"
     ) || !artifact_is_certified
     {
         return Ok(());
@@ -1085,8 +1080,8 @@ mod sdxl_endpoint_inventory_tests;
 
 #[cfg(native_lane)]
 #[cfg(test)]
-#[path = "tests/chroma_load_seal_tests.rs"]
-mod chroma_load_seal_tests;
+#[path = "tests/recursive_receipt_seal_tests.rs"]
+mod recursive_receipt_seal_tests;
 
 #[cfg(native_lane)]
 #[cfg(test)]

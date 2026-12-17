@@ -682,16 +682,12 @@
     },
     {
       "id": "chroma1",
-      "models": [
-        "chroma1_base",
-        "chroma1_hd",
-        "chroma1_flash"
-      ],
+      "models": [],
       "name": "Chroma1",
       "publisher": "Lodestone Rock",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/lodestones/Chroma1-Base",
-      "usage": "Image generation model (Base / HD / Flash). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/chroma1-{base,hd,flash}-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/chroma1-{base,hd,flash}-candle. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired image generation model (Chroma1 Base / HD / Flash, from lodestones/Chroma1). The license text remains bundled for existing installations of the converted SceneWorks/chroma1-{base,hd,flash}-mlx and SceneWorks/chroma1-{base,hd,flash}-candle weights and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Chroma1.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1031,18 +1027,14 @@
     {
       "id": "sensenova-u1",
       "models": [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast"
       ],
       "name": "SenseNova-U1 8B",
       "publisher": "SenseTime",
       "license": "Apache-2.0",
-      "homepage": "https://huggingface.co/SceneWorks/sensenova-u1-8b-mlx",
-      "usage": "Unified multimodal image generation model (base, 8-step distilled Fast, and the Infographic V2/V3 checkpoint refreshes). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/sensenova-u1-8b*-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/sensenova-u1-8b*-candle); each snapshot ships the Apache-2.0 LICENSE reproduced here. Redistributed with attribution as permitted by Apache-2.0.",
+      "homepage": "https://huggingface.co/SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+      "usage": "Unified multimodal image generation model (the Infographic V3 checkpoint and its 8-step distilled Fast variant). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/sensenova-u1-8b-infographic-v3*-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/sensenova-u1-8b-infographic-v3*-candle); each snapshot ships the Apache-2.0 LICENSE reproduced here. The license also remains bundled for existing installations of the retired SenseNova-U1 8B base / Fast and Infographic V2 re-hosts (SceneWorks/sensenova-u1-8b*-mlx and -candle), which current SceneWorks releases neither offer nor download. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",

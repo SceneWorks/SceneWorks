@@ -115,7 +115,7 @@ pub use sceneworks_options::image_request::default_count;
 /// caller that named no size rendered a blanket 1024x1024 for **5 of the 45** image models that
 /// declare something else — the four `sensenova_u1_8b` variants at `2048x2048` (HALF the declared
 /// resolution, on the text/infographic family where pixels are the point) and `chroma1_flash` at
-/// `768x768`.
+/// `768x768`. (Those ids were retired in SW-F408; Infographic V3 / V3 fast still declare `2048x2048`.)
 ///
 /// Same never-invent-from-a-typo posture as its video twin; see [`declared_resolution`].
 pub use sceneworks_options::image_request::default_resolution;

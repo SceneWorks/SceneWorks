@@ -29,33 +29,6 @@
         "served": true
       }
     },
-    "chroma1_base": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "chroma1_flash": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "chroma1_hd": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
     "clip_vit_l14": {
       "routing": "bespoke"
     },

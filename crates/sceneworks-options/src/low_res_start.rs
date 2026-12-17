@@ -211,8 +211,9 @@ pub fn pid_backbone_for(model: &str) -> Option<&'static str> {
         | "qwen_image_edit_2511_lightning"
         | "krea_2_turbo"
         | "krea_2_raw" => Some("qwenimage"),
-        "flux_dev" | "flux_schnell" | "pulid_flux_dev" | "chroma1_hd" | "chroma1_base"
-        | "chroma1_flash" | "z_image_turbo" | "z_image_edit" => Some("flux"),
+        "flux_dev" | "flux_schnell" | "pulid_flux_dev" | "z_image_turbo" | "z_image_edit" => {
+            Some("flux")
+        }
         "flux2_dev"
         | "flux2_klein_9b"
         | "flux2_klein_9b_kv"
@@ -1456,11 +1457,11 @@ mod tests {
         .expect("present");
         assert_eq!(flux2_dev_resolved.executed_steps, 6);
 
-        // Pure text-to-image routes without ordinary img2img source resolution (e.g. chroma1_hd)
+        // Pure text-to-image routes without ordinary img2img source resolution (e.g. anima_base)
         // must refuse sourceAssetId + lowResStart instead of silently dropping the source:
-        let chroma_entry = json!({
-            "id": "chroma1_hd",
-            "family": "chroma",
+        let t2i_only_entry = json!({
+            "id": "anima_base",
+            "family": "anima",
             "defaults": {
                 "steps": 28,
                 "resolution": "1024x1024"
@@ -1472,8 +1473,8 @@ mod tests {
         .as_object()
         .unwrap()
         .clone();
-        let chroma_src_payload = json!({
-            "model": "chroma1_hd",
+        let t2i_only_src_payload = json!({
+            "model": "anima_base",
             "mode": "text_to_image",
             "sourceAssetId": "src_1",
             "width": 1024,
@@ -1488,13 +1489,13 @@ mod tests {
         .unwrap()
         .clone();
         let err = requested_low_res_start(
-            "chroma1_hd",
-            &chroma_src_payload,
-            chroma_src_payload["advanced"].as_object().unwrap(),
-            &chroma_entry,
+            "anima_base",
+            &t2i_only_src_payload,
+            t2i_only_src_payload["advanced"].as_object().unwrap(),
+            &t2i_only_entry,
         )
         .expect_err(
-            "chroma1_hd does not resolve sourceAssetId img2img and must refuse lowResStart",
+            "anima_base does not resolve sourceAssetId img2img and must refuse lowResStart",
         );
         assert_eq!(err.field, "advanced.lowResStart");
     }

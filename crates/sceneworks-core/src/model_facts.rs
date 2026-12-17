@@ -83,7 +83,6 @@ pub fn import_adapter_for_family(family: &str) -> Option<&'static str> {
             | "sensenova-u1"
             | "flux"
             | "flux3"
-            | "chroma"
             | "kolors"
             | "sdxl"
             | "sd3"
@@ -163,7 +162,6 @@ mod tests {
             ("sensenova-u1", "sensenova_u1"),
             ("flux", "flux_diffusers"),
             ("flux3", "mlx_flux3"),
-            ("chroma", "chroma_diffusers"),
             ("kolors", "kolors_diffusers"),
             ("sdxl", "sdxl_diffusers"),
             ("sd3", "sd3"),

@@ -105,7 +105,7 @@ fn equivalent_numeric_aliases_keep_authored_representations() {
 }
 #[test]
 fn interleave_keeps_independent_scheduler_and_timestep_controls() {
-    let request = json!({"model":"sensenova_u1_8b","prompt":"tree","advanced":{"schedulerShift":9,"timestepShift":1.5}});
+    let request = json!({"model":"sensenova_u1_8b_infographic_v3","prompt":"tree","advanced":{"schedulerShift":9,"timestepShift":1.5}});
     let job = json!({"payload":request});
     assert_eq!(
         upgrade(&request, request_carrier("interleave")).unwrap(),

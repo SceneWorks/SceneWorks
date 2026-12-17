@@ -833,6 +833,70 @@ async fn invalid_mode_is_rejected_before_submitting_a_job() {
     let _ = harness.client.cancel().await;
 }
 
+/// SW-F408: a retired Chroma or SenseNova-U1 8B / Infographic V2 model is refused by the tool with
+/// the retired-model detail and NOTHING reaches the API — no substitution onto FLUX or Infographic
+/// V3. Infographic V3 Fast (which rides the `sensenova_u1_8b_fast` engine id) still submits under
+/// its own id.
+#[tokio::test]
+async fn generate_image_refuses_retired_chroma_and_sensenova_before_the_api() {
+    let harness = harness(vec![snapshot(
+        "completed",
+        1.0,
+        "completed",
+        json!({ "result": { "assets": [image_asset("asset_1", PNG_PATH, "image/png")] } }),
+    )])
+    .await;
+    for model in [
+        "chroma1_hd",
+        "chroma1_base",
+        "chroma1_flash",
+        "mlx_chroma",
+        "sensenova_u1_8b",
+        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast",
+    ] {
+        let outcome = harness
+            .client
+            .call_tool(
+                CallToolRequestParams::new("generate_image")
+                    .with_arguments(generate_args(json!({ "model": model }))),
+            )
+            .await;
+        let message = match outcome {
+            Err(error) => error.to_string(),
+            Ok(result) => {
+                assert_eq!(result.is_error, Some(true), "{model}: {result:?}");
+                error_text(&result)
+            }
+        };
+        assert!(
+            message.contains("no longer supported"),
+            "{model} must carry the retired-model detail: {message}"
+        );
+    }
+    assert!(
+        harness.submitted.lock().unwrap().is_empty(),
+        "a retired model must never reach the API"
+    );
+
+    let result = harness
+        .client
+        .call_tool(
+            CallToolRequestParams::new("generate_image").with_arguments(generate_args(
+                json!({ "model": "sensenova_u1_8b_infographic_v3_fast" }),
+            )),
+        )
+        .await
+        .expect("Infographic V3 Fast submits");
+    assert_ne!(result.is_error, Some(true), "unexpected error: {result:?}");
+    let submitted = harness.submitted.lock().unwrap().clone();
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0]["model"], "sensenova_u1_8b_infographic_v3_fast");
+
+    let _ = harness.client.cancel().await;
+}
+
 /// F-041 (sc-11236): an over-cap result (one 5 MiB image, above the 4 MiB
 /// per-image inline cap) must NOT be base64-inlined — the tool falls back to the
 /// `get_job_result` ticketed-link shape (resource links + a JSON summary carrying

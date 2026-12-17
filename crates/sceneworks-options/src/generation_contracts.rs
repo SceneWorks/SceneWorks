@@ -581,7 +581,7 @@ fn default_image_size() -> u32 {
 }
 
 fn default_interleave_model() -> String {
-    "sensenova_u1_8b".to_owned()
+    crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID.to_owned()
 }
 
 fn default_replacement_mode() -> String {
@@ -609,7 +609,7 @@ fn default_video_quality() -> String {
 }
 
 fn default_vqa_model() -> String {
-    "sensenova_u1_8b".to_owned()
+    crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID.to_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

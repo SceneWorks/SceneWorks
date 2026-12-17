@@ -60,7 +60,6 @@ crates/media/candle-gen/candle-gen
 crates/media/candle-gen/candle-gen-anima
 crates/media/candle-gen/candle-gen-body
 crates/media/candle-gen/candle-gen-catalog
-crates/media/candle-gen/candle-gen-chroma
 crates/media/candle-gen/candle-gen-clip
 crates/media/candle-gen/candle-gen-depth
 crates/media/candle-gen/candle-gen-face
@@ -105,7 +104,6 @@ crates/media/mlx-gen
 crates/media/mlx-gen/mlx-gen-anima
 crates/media/mlx-gen/mlx-gen-body
 crates/media/mlx-gen/mlx-gen-catalog
-crates/media/mlx-gen/mlx-gen-chroma
 crates/media/mlx-gen/mlx-gen-clip
 crates/media/mlx-gen/mlx-gen-depth
 crates/media/mlx-gen/mlx-gen-face

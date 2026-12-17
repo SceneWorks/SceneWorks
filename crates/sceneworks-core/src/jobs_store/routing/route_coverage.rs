@@ -618,10 +618,8 @@ fn owner(spec: &ModelSpec) -> Result<&'static str, String> {
         "audio" => "ENG-14/APP-6",
         "image" | "video" => match product.family.as_str() {
             "flux" | "pulid" => "ENG-1a/APP-5",
-            "chroma" | "flux2-dev" | "flux2-klein" | "lens" | "anima" | "sd3" | "sana"
-            | "qwen-image" | "qwen-image-2-1" | "z-image" | "kolors" | "sdxl" | "instantid" => {
-                "ENG-2/ENG-5/APP-5"
-            }
+            "flux2-dev" | "flux2-klein" | "lens" | "anima" | "sd3" | "sana" | "qwen-image"
+            | "qwen-image-2-1" | "z-image" | "kolors" | "sdxl" | "instantid" => "ENG-2/ENG-5/APP-5",
             "wan-video" | "scail2" | "mochi" => "ENG-3/ENG-5/APP-6",
             "krea_2" => "ENG-4b/APP-5",
             "flux3" | "moss_image" | "iris" | "ideogram" | "ideogram-4-6-dev" | "supra2" => {
@@ -662,6 +660,8 @@ fn registry_owner(
                 .ok_or_else(|| format!("generator {provider} has no route family"))?;
             match family {
                 "flux" | "pulid" => "ENG-1a",
+                // `chroma` is retired from the product (SW-F408) but the pinned inference exports
+                // still register its generators until the pin moves.
                 "chroma" | "flux2" | "lens" | "anima" | "sd3" | "stable-diffusion-3" | "sana"
                 | "qwen-image" | "qwen-image-2-1" | "z-image" | "kolors" | "sdxl" | "instantid" => {
                     "ENG-2/ENG-5"
@@ -1898,7 +1898,7 @@ mod tests {
         let vqa = report
             .cells
             .iter()
-            .find(|c| c.model == "sensenova_u1_8b" && c.mode == "vqa")
+            .find(|c| c.model == "sensenova_u1_8b_infographic_v3" && c.mode == "vqa")
             .unwrap();
         assert_eq!(vqa.output, "text");
         assert!(vqa.entry_point.ends_with("sensenova_jobs.rs::run_vqa_job"));

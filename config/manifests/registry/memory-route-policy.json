@@ -541,63 +541,6 @@
     },
     {
       "backend": "candle",
-      "provider": "chroma1_hd",
-      "tiers": [
-        "bf16",
-        "q4",
-        "q8"
-      ],
-      "modes": [
-        "text_to_image"
-      ],
-      "loadProfiles": [
-        "plain",
-        "lora",
-        "lora_pid",
-        "pid"
-      ],
-      "requiresSequentialSelection": false
-    },
-    {
-      "backend": "candle",
-      "provider": "chroma1_base",
-      "tiers": [
-        "bf16",
-        "q4",
-        "q8"
-      ],
-      "modes": [
-        "text_to_image"
-      ],
-      "loadProfiles": [
-        "plain",
-        "lora",
-        "lora_pid",
-        "pid"
-      ],
-      "requiresSequentialSelection": false
-    },
-    {
-      "backend": "candle",
-      "provider": "chroma1_flash",
-      "tiers": [
-        "bf16",
-        "q4",
-        "q8"
-      ],
-      "modes": [
-        "text_to_image"
-      ],
-      "loadProfiles": [
-        "plain",
-        "lora",
-        "lora_pid",
-        "pid"
-      ],
-      "requiresSequentialSelection": false
-    },
-    {
-      "backend": "candle",
       "provider": "kolors",
       "tiers": [
         "bf16",

@@ -57,7 +57,6 @@ use crate::vram_gate::VramBudget;
 use crate::{WorkerError, WorkerResult};
 
 const BYTES_PER_GIB: f64 = crate::fit_gate::BYTES_PER_GIB;
-const CHROMA_ADAPTER_OVERLAY_PREFIX: &str = "chroma.adapters.ordered-additive.sha256:";
 const IDEOGRAM_ADAPTER_OVERLAY_PREFIX: &str = "ideogram.adapters.ordered-additive.sha256:";
 const IDEOGRAM_TURBO_ADAPTER_PREFIX: &str = "ideogram.turbo-time.sha256:";
 const IDEOGRAM_PID_PREFIX: &str = "ideogram.pid.flux2.sha256:";

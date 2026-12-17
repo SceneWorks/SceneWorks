@@ -1231,7 +1231,7 @@ fn torn_sana_tier_reads_incomplete_not_installed() {
 /// shared `sensenova_tier_complete` (sc-14432).
 fn sensenova_matrix_model(repo: &str) -> Value {
     json!({
-        "id": "sensenova_u1_8b",
+        "id": "sensenova_u1_8b_infographic_v3",
         "family": "sensenova-u1",
         "downloads": [
             { "provider": "huggingface", "repo": repo, "variant": "q4", "default": true, "files": ["q4/*"] },
@@ -1269,7 +1269,7 @@ fn tokenizerless_sensenova_tier_reads_incomplete_unless_a_sibling_can_lend_one()
     let _env = isolate_hf_cache(); // seed/resolve under the tempdir, never a dev's real HF cache (sc-13835)
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path();
-    let repo = "SceneWorks/sensenova-u1-8b-mlx";
+    let repo = "SceneWorks/sensenova-u1-8b-infographic-v3-mlx";
     let model = sensenova_matrix_model(repo);
 
     // q4 alone, and it ships no tokenizer: nothing to borrow, so it cannot load.

@@ -575,8 +575,8 @@ pub(crate) fn evaluate_shared_image_dispatch(
 /// Exact ordered physical overlay identity shared by registered and bespoke SDXL admissions.
 ///
 /// Every sibling receipt-priced family binds its overlay to the exact materialized artifact —
-/// Kolors through `KOLORS_CONTROL_RECEIPT_PREFIX`/`KOLORS_IP_RECEIPT_PREFIX`, SD3.5 and Chroma
-/// through their ordered additive-adapter receipts. SDXL cannot read those from its contract:
+/// Kolors through `KOLORS_CONTROL_RECEIPT_PREFIX`/`KOLORS_IP_RECEIPT_PREFIX`, SD3.5 through its
+/// ordered additive-adapter receipt. SDXL cannot read those from its contract:
 /// `candle_gen_sdxl::memory_strategy::build_contract` emits no `resident_components`, and the
 /// physical digest `SdxlArtifactSeal::capture` computes is discarded before the contract is
 /// returned. So the worker seals its own ordered twin here, over the ROLE and the resolved SOURCE
@@ -1163,10 +1163,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
             contract
         }
     };
-    let provider_overlay = if is_chroma(engine_id) {
-        validate_chroma_asset_facts(engine_id, &contract)?;
-        chroma_provider_overlay_identity(&contract, provider_overlay)?
-    } else if is_ideogram(engine_id) {
+    let provider_overlay = if is_ideogram(engine_id) {
         validate_ideogram_asset_facts(engine_id, &contract, use_pid, &mode.mode, worker_multipass)?;
         ideogram_provider_overlay_identity(engine_id, &contract, provider_overlay)?
     } else if dev_pricing.is_some() {
@@ -1308,8 +1305,8 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     // Calibration records describe the certified overlay fixture. User-provided adapters can be
     // larger, so every optimized candidate must reserve the bytes for the actual request before
     // the common selector performs its fit check. Legacy resident estimates already include the
-    // caller's source-byte charge and must not be adjusted twice. Chroma instead ignores that raw
-    // value and uses the provider receipt's materialized adapter + PiD aggregate here and above.
+    // caller's source-byte charge and must not be adjusted twice. Receipt-priced families instead
+    // ignore that raw value and use the provider receipt's materialized adapter + PiD aggregate.
     let runtime_overlay_bytes = if receipt_priced {
         contract.asset_facts.overlay_bytes
     } else {
