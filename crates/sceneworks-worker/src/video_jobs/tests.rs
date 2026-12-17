@@ -19400,7 +19400,6 @@ async fn the_upscaled_clip_carries_its_own_recipe() {
         &Seedvr2Timing::from_fps(8),
         Some(document.as_path()),
         None,
-        false,
     )
     .await
     .unwrap();
