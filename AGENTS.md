@@ -18,8 +18,9 @@
   exports `CARGO_TARGET_DIR` (this worktree's build slot) and `TMPDIR` from
   `dev-host env`. Don't build into `<worktree>/target/`. Anywhere else, run
   `eval "$(dev-host env --project sceneworks --worktree "$PWD")"` before cargo.
-  A script that still reads `<repo>/target` needs `unset CARGO_TARGET_DIR` for
-  that one command.
+  Code that reads build output never assumes `<repo>/target`: scripts use
+  `scripts/lib/cargo-target-dir.mjs` (`cargoTargetDir()`, `cargoBinary()`, or the CLI
+  from shell and workflow steps, `--github-env SCENEWORKS_TARGET_DIR`).
 - The Codex block in `~/.zshenv` (host setup, once per Mac):
 
   ```sh

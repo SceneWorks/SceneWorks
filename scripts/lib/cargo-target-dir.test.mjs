@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { cargoBinary, cargoTargetDir } from "./cargo-target-dir.mjs";
+
+const script = fileURLToPath(new URL("./cargo-target-dir.mjs", import.meta.url));
+const repo = path.resolve(path.dirname(script), "..", "..");
+const noExec = () => assert.fail("cargo must not run when CARGO_TARGET_DIR is set");
+
+test("CARGO_TARGET_DIR answers directly, relative to the workspace root", () => {
+  assert.equal(cargoTargetDir("/ws", { env: { CARGO_TARGET_DIR: "/slots/slot-1" }, exec: noExec }), path.resolve("/slots/slot-1"));
+  assert.equal(cargoTargetDir("/ws", { env: { CARGO_TARGET_DIR: "out" }, exec: noExec }), path.resolve("/ws/out"));
+});
+
+test("without CARGO_TARGET_DIR, cargo metadata's target_directory answers, once per root", () => {
+  const calls = [];
+  const exec = (cmd, args, opts) => {
+    calls.push([cmd, args, opts.cwd]);
+    return JSON.stringify({ target_directory: path.resolve("/configured/target-dir") });
+  };
+  const root = path.resolve("/ws-config-" + process.pid);
+  for (let i = 0; i < 2; i++) assert.equal(cargoTargetDir(root, { env: {}, exec }), path.resolve("/configured/target-dir"));
+  assert.deepEqual(calls, [["cargo", ["metadata", "--format-version", "1", "--no-deps"], root]]);
+});
+
+test("a cargo failure names the root and cargo's own error", () => {
+  const exec = () => { throw Object.assign(new Error("exit 101"), { stderr: "error: could not find `Cargo.toml`\n" }); };
+  assert.throws(() => cargoTargetDir("/no-workspace-" + process.pid, { env: {}, exec }),
+    /cargo metadata failed in \/no-workspace-\d+, so the build folder is unknown: error: could not find `Cargo.toml`/);
+});
+
+test("cargoBinary joins profile and name, with .exe on Windows", () => {
+  const env = { CARGO_TARGET_DIR: "/slots/slot-2" };
+  assert.equal(cargoBinary("sceneworks-rust-api", { root: "/ws", env, platform: "linux" }), path.join(path.resolve("/slots/slot-2"), "release", "sceneworks-rust-api"));
+  assert.equal(cargoBinary("sceneworks-rust-api", { root: "/ws", env, platform: "win32", profile: "debug" }), path.join(path.resolve("/slots/slot-2"), "debug", "sceneworks-rust-api.exe"));
+});
+
+test("this repository's real build folder comes from cargo metadata", () => {
+  const env = { ...process.env };
+  delete env.CARGO_TARGET_DIR;
+  const result = spawnSync(process.execPath, [script, "--root", repo], { env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const answer = result.stdout.trim();
+  assert.ok(path.isAbsolute(answer), answer);
+});
+
+test("--github-env appends the folder to GITHUB_ENV under the given name", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "cargo-target-dir-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const githubEnv = path.join(dir, "github-env");
+  const env = { ...process.env, CARGO_TARGET_DIR: path.join(dir, "slot"), GITHUB_ENV: githubEnv };
+  const ok = spawnSync(process.execPath, [script, "--github-env", "SCENEWORKS_CARGO_TARGET_DIR"], { env, encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(readFileSync(githubEnv, "utf8"), `SCENEWORKS_CARGO_TARGET_DIR=${path.join(dir, "slot")}\n`);
+  const bad = spawnSync(process.execPath, [script, "--github-env", "not a name"], { env, encoding: "utf8" });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /--github-env takes a variable name/);
+});

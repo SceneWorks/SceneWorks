@@ -1934,7 +1934,9 @@ test("windows-candle runs the YuE2 terminal acceptance and profile only on dispa
   const acceptance = step("Run the YuE2 terminal acceptance matrix (CUDA)");
   assert.match(acceptance, /if: \$\{\{ !inputs\.yue2_fp8_profile_only \}\}/);
   assert.match(acceptance, vcvars);
-  assert.match(acceptance, /node scripts\\yue2-acceptance\.mjs --platform cuda .*--data-dir "%YUE2_TERMINAL_STATE%\\app-data" --hf-home "%YUE2_TERMINAL_STATE%\\hf-home" --api-bin target\\release\\sceneworks-rust-api\.exe/);
+  assert.match(acceptance, /node scripts\\yue2-acceptance\.mjs --platform cuda .*--data-dir "%YUE2_TERMINAL_STATE%\\app-data" --hf-home "%YUE2_TERMINAL_STATE%\\hf-home" --ffmpeg-bin /);
+  // The API binary comes from the cargo build folder (yue2-acceptance.mjs default), not a fixed path.
+  assert.doesNotMatch(acceptance, /--api-bin/);
   const profile = step("Run the YuE2 memory profile campaign (CUDA)");
   assert.match(profile, /if: \$\{\{ !inputs\.yue2_acceptance_only && !inputs\.yue2_fp8_profile_only \}\}/);
   assert.match(profile, vcvars);
@@ -2534,7 +2536,7 @@ test("Linux release scan bounds the measured CUDA sidecar without changing other
   const release = await source(".github/workflows/release.yml");
   const job = workflowJob(release, "linux");
   const step = workflowStep(job, guard);
-  assert.match(step, /check-no-nc-weights\.mjs --dir target\/release\/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736/);
+  assert.match(step, /check-no-nc-weights\.mjs --dir "\$SCENEWORKS_TARGET_DIR"\/release\/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736/);
   assert.doesNotMatch(step, /--max-(?:archive-bytes|uncompressed|entries|depth)|continue-on-error/);
   assert.ok(job.indexOf(`- name: ${guard}`) > job.indexOf("- name: Reject host NVIDIA drivers"));
   for (const platform of ["macos", "windows"]) {

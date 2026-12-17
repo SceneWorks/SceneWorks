@@ -7,6 +7,7 @@ import { lstat, open, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cargoTargetDir } from "../lib/cargo-target-dir.mjs";
 
 const LOCK_INFERENCE_RE = /source\s*=\s*"git\+https:\/\/github\.com\/SceneWorks\/inference\?[^"#]*#([0-9a-f]{7,40})"/g;
 const DEP_INFERENCE_RE = /git[\\/]checkouts[\\/]inference-[^\\/\s]+[\\/]([0-9a-f]{7,40})[\\/]/;
@@ -62,7 +63,7 @@ async function safeReaddir(dirPath) {
 
 export async function pruneStaleInferenceCache({
   lockPath = "Cargo.lock",
-  targetDir = process.env.CARGO_TARGET_DIR || "target",
+  targetDir = cargoTargetDir(),
   cargoHome = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"),
   profile = "debug",
 } = {}) {

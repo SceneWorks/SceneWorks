@@ -210,7 +210,7 @@ if (process.argv.length === 1) {
   const manifestPath = path.join(weightsRoot, "starvector-terminal-weights-v1.json");
   await writeFile(manifestPath, JSON.stringify(manifest));
   const contract = terminalProductWorkerContract(tuple);
-  const cliEnv = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require="${runtime.replaceAll("\\", "/")}"`.trim(), PATH: `${shimRoot}${path.delimiter}${process.env.PATH ?? ""}`, STARVECTOR_TERMINAL_GPU_ID: contract.gpu_id, STARVECTOR_TEST_TUPLE: tuple, STARVECTOR_TEST_TAMPER_RELOCATION: tamperRelocation ? "1" : "0", STARVECTOR_TEST_DEFER_REGISTRATION: deferRegistrationUntilPoll ? "1" : "0" };
+  const cliEnv = { ...process.env, CARGO_TARGET_DIR: path.join(root, "target"), NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require="${runtime.replaceAll("\\", "/")}"`.trim(), PATH: `${shimRoot}${path.delimiter}${process.env.PATH ?? ""}`, STARVECTOR_TERMINAL_GPU_ID: contract.gpu_id, STARVECTOR_TEST_TUPLE: tuple, STARVECTOR_TEST_TAMPER_RELOCATION: tamperRelocation ? "1" : "0", STARVECTOR_TEST_DEFER_REGISTRATION: deferRegistrationUntilPoll ? "1" : "0" }; // dev-host: allow-path test fixture
   // Programmatic test-only lease injection; the actual production CLI/path remains fixed.
   // This wrapper calls the actual service implementations and preserves their real child PIDs.
   const actualService = path.resolve("scripts/starvector-terminal-product-service.mjs");
@@ -917,8 +917,14 @@ test("owned reload rejects changed binary and preserves an unloaded API for fina
     // never write into that shared executable inode.
     await rename(binary, original);
     await writeFile(binary, "changed binary");
+    // In-process call: give it the build folder the fixture's CLI runs use.
+    const targetDir = process.env.CARGO_TARGET_DIR;
+    process.env.CARGO_TARGET_DIR = path.join(fixture.root, "target"); // dev-host: allow-path test fixture
     try { await assert.rejects(() => reloadOwnedWorker(fixture.root, fixture.output), /binary differs from initial provenance/); }
-    finally { await rm(binary); await rename(original, binary); }
+    finally {
+      if (targetDir === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = targetDir; // dev-host: allow-path test fixture
+      await rm(binary); await rename(original, binary);
+    }
     assert.doesNotThrow(() => process.kill(record.api_pid, 0));
     await runProductServiceCli(fixture, "stop", 0); record = null;
   } finally { await forceFixtureCleanup(fixture, record); }

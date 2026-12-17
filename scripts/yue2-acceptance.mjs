@@ -64,6 +64,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { cargoBinary } from "./lib/cargo-target-dir.mjs";
 
 import { isDeepStrictEqual } from "node:util";
 
@@ -2360,7 +2361,7 @@ async function runAcceptance(options, completion) {
   if (existsSync(path.join(paths.dataDir, "cache", "jobs.db"))) fail(`${paths.dataDir} already holds an app; the acceptance run starts cold — use a fresh --data-dir`);
   const hubMode = await hubModeOf(paths.hfHub);
   for (const dir of [paths.records, paths.logs, paths.dataDir, paths.configDir, paths.hfHub]) await mkdir(dir, { recursive: true });
-  options.apiBin = path.resolve(options.apiBin ?? path.join(ROOT, "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api"));
+  options.apiBin = path.resolve(options.apiBin ?? cargoBinary("sceneworks-rust-api", { root: ROOT }));
   if (!existsSync(options.apiBin)) fail(`no API binary at ${options.apiBin}; build it first (cargo build --release --locked -p sceneworks-rust-api${options.platform === "cuda" ? " --features backend-candle" : ""})`);
   const ffmpeg = await resolveFfmpeg(options.ffmpegBin);
   options.ffmpegBin = ffmpeg.path;
