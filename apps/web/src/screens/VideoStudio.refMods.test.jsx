@@ -29,6 +29,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
   usePortableFeedback: vi.fn(() => ({ state: "valid" })),
 }));
 
+import { assetsApi } from "../api/assetsResources.js";
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
@@ -736,6 +737,43 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.h3Continuity.protection).toMatchObject({
         scene: "reset", front: null, trailing: null,
       });
+    });
+
+    it("plays and downloads a published render from the mixed project catalog", async () => {
+      const tip = linkedAsset("final_take");
+      const output = {
+        id: "sequence_movie", type: "render", projectId: "project_1", displayName: "Linked H3 sequence",
+        file: { path: "renders/linked sequence.mp4", mimeType: "video/mp4" },
+      };
+      const context = baseContext({
+        videoModels: [tieredH3],
+        assets: [videoAsset("unlinked", MINIMAX.id), output, tip],
+        recentVideoAssets: [tip],
+        jobs: [{
+          id: "export_job", type: "timeline_export", projectId: "project_1", status: "completed",
+          payload: { h3SequenceTipAssetId: tip.id, audioFeatherSamples: 960 },
+          result: { assetIds: [output.id], renderPath: "staged/not-the-catalog-path.mp4" },
+        }],
+      });
+      const preview = vi.spyOn(assetsApi, "h3Sequence").mockResolvedValue({
+        plan: {
+          width: 1344, height: 768, frameCount: 192, audioSampleCount: 256000,
+          takes: [{ assetId: tip.id, videoFrames: [0, 192], audioSamples: [0, 256000], hasAudio: true }],
+        },
+        descendantAssetIds: [],
+      });
+      try {
+        await render(context, { openTab: false });
+        await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Review sequence"));
+        expect(preview).toHaveBeenCalledWith("project_1", tip.id, 960, "test-token", expect.anything());
+        const panel = container.querySelector('section[aria-label="Review linked takes"]');
+        expect([...panel.querySelector("select").options].map((option) => option.value)).toEqual([tip.id]);
+        expect(panel.querySelector("a[download]").getAttribute("href")).toContain("/renders/linked%20sequence.mp4");
+        await click([...panel.querySelectorAll("button")].find((button) => button.textContent === "Play export"));
+        expect(context.setPreviewAsset).toHaveBeenCalledWith(output, [output]);
+      } finally {
+        preview.mockRestore();
+      }
     });
 
     it("replays protected and end-anchor settings with the recorded asset identity when regenerating a take", async () => {

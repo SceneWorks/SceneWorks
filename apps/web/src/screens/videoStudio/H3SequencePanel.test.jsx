@@ -76,9 +76,21 @@ describe("linked take sequence review", () => {
     });
     expect(byButton("Export this path").disabled).toBe(true);
 
+    for (const status of ["preparing", "saving", "running"]) {
+      await act(async () => root.render(<View jobs={[{ ...queued, status, stage: "saving" }]} />));
+      expect(byButton("Export this path").disabled).toBe(true);
+      expect(container.querySelector("a[download]")).toBeNull();
+    }
+    const renderPath = "exports/turn left.mp4";
+    await act(async () => root.render(<View jobs={[{ ...queued, status: "completed", result: { renderPath } }]} />));
+    expect(container.textContent).toContain("Saving the sequence");
+    expect(byButton("Export this path").disabled).toBe(true);
+    expect(container.querySelector("a[download]")).toBeNull();
+
     await act(async () => root.render(<View jobs={[{
-      ...queued, status: "completed", result: { renderPath: "exports/turn left.mp4" },
+      ...queued, status: "completed", result: { renderPath, assetIds: ["published-render"] },
     }]} />));
+    expect(byButton("Export this path").disabled).toBe(false);
     expect(container.querySelector("a[download]").getAttribute("href")).toContain("/exports/turn%20left.mp4");
 
     const tip = container.querySelector("select");

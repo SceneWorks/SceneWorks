@@ -3,11 +3,11 @@ import { assetsApi } from "../../api/assetsResources.js";
 import { assetUrl } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { errorMessage } from "../../errorMessage.js";
+import { terminalStatuses } from "../../jobTypes.js";
 import { minimaxH3SavedContinuity } from "../../minimaxH3Composition.js";
 import { h3FrameDuration } from "./H3ContinuityControls.jsx";
 
 const samplesPerMillisecond = 32;
-const activeJob = (job) => ["queued", "running"].includes(job?.status);
 const assetName = (asset, fallback = "Saved take") => asset?.displayName ?? asset?.name ?? fallback;
 
 export function H3SequencePanel({
@@ -20,7 +20,7 @@ export function H3SequencePanel({
   const [openingRecipe, setOpeningRecipe] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [refresh, setRefresh] = useState(0);
-  const selectable = assets.filter((asset) => !asset.status?.trashed && minimaxH3SavedContinuity(asset));
+  const selectable = assets.filter((asset) => asset.type === "video" && !asset.status?.trashed && minimaxH3SavedContinuity(asset));
   const tipId = selectedTipId || selectable[0]?.id;
   const tip = selectable.find((asset) => asset.id === tipId);
   const replacedId = tip?.h3Continuity?.replacesAssetId ?? tip?.recipe?.normalizedSettings?.h3Continuity?.replacesAssetId;
@@ -50,14 +50,17 @@ export function H3SequencePanel({
   const justSubmitted = matchesRequest(submitted) && !jobs.some((job) => job.id === submitted.id) ? submitted : null;
   const lastExport = justSubmitted ?? jobs.find(matchesRequest);
   const output = lastExport?.status === "completed" ? lastExport.result : null;
-  const renderPath = output?.renderPath;
-  const renderedAsset = assets.find((asset) => asset.id === output?.assetIds?.[0]);
-  const downloadUrl = renderedAsset?.file?.path || renderPath
-    ? assetUrl(renderedAsset?.file?.path ? renderedAsset : { projectId, file: { path: renderPath } })
+  // The worker can report a path before the asset is published.
+  const publishedAssetId = Array.isArray(output?.assetIds) ? output.assetIds[0] : null;
+  const awaitingPublication = Boolean(output?.renderPath && !publishedAssetId);
+  const exportInFlight = Boolean(lastExport && !terminalStatuses.has(lastExport.status)) || awaitingPublication;
+  const renderedAsset = publishedAssetId ? assets.find((asset) => asset.id === publishedAssetId) : null;
+  const downloadUrl = publishedAssetId && (renderedAsset?.file?.path || output.renderPath)
+    ? assetUrl(renderedAsset?.file?.path ? renderedAsset : { projectId, file: { path: output.renderPath } })
     : null;
 
   async function exportSequence() {
-    if (!plan || !tip || publishing || activeJob(lastExport)) return;
+    if (!plan || !tip || publishing || exportInFlight) return;
     setActionError(null);
     setPublishing(true);
     try {
@@ -166,7 +169,7 @@ export function H3SequencePanel({
             })}
           </ol>
           <div className="h3-sequence-actions">
-            <button className="prompt-cta" type="button" disabled={publishing || !tip || activeJob(lastExport)} onClick={exportSequence}>
+            <button className="prompt-cta" type="button" disabled={publishing || !tip || exportInFlight} onClick={exportSequence}>
               {publishing ? "Queueing export…" : "Export this path"}
             </button>
             {downloadUrl ? <a className="secondary-action" download href={downloadUrl}>Download sequence</a> : null}
@@ -175,7 +178,7 @@ export function H3SequencePanel({
         </>
       ) : null}
       {actionError?.key === requestKey ? <p role="alert">{actionError.message}</p> : null}
-      {lastExport ? (
+      {awaitingPublication ? <p role="status">Saving the sequence…</p> : lastExport ? (
         <WorkerProgressCard job={lastExport} onCancel={onCancel} onOpenQueue={onOpenQueue} />
       ) : null}
     </section>

@@ -1598,7 +1598,7 @@ export function VideoStudio() {
     <H3SequencePanel
       projectId={activeProject.id}
       token={token}
-      assets={videoAssets}
+      assets={assets}
       jobs={jobs}
       selectedTipId={h3SequenceTipId}
       onSelectTip={setH3SequenceTipId}
