@@ -863,7 +863,8 @@ pub struct PlatformReachabilitySweepStats {
 // and convRot), so a persisted pre-variant projection must be recomputed.
 // Version 7 gives LLM model/tier affinity its own key, including already queued requests.
 // Version 8 requires explicit worker support for continuous video.
-const CLAIM_ROUTING_FACTS_VERSION: i64 = 8;
+// Version 9 separates LTX native workflow jobs from older H3-aware workers.
+const CLAIM_ROUTING_FACTS_VERSION: i64 = 9;
 
 /// Payload-derived facts needed by worker compatibility and affinity scoring.
 ///
@@ -9412,7 +9413,15 @@ fn required_capability(job: &JobSnapshot) -> &str {
         JobType::VideoGenerate
             if sceneworks_options::video_windows::video_windows_authored(&job.payload) =>
         {
-            WorkerCapability::VideoWindows.as_str()
+            match job.payload.get("model").and_then(Value::as_str) {
+                Some("ltx_2_3") => WorkerCapability::LtxVideoWindows.as_str(),
+                _ => WorkerCapability::VideoWindows.as_str(),
+            }
+        }
+        JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge
+            if sceneworks_options::ltx_continuity::ltx_continuity_authored(&job.payload) =>
+        {
+            WorkerCapability::LtxContinuity.as_str()
         }
         JobType::VectorGenerate => match job.payload.get("mode").and_then(Value::as_str) {
             Some("image_to_svg") => WorkerCapability::VectorImageToSvg.as_str(),

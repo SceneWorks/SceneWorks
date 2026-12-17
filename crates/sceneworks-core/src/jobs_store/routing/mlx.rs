@@ -1003,9 +1003,8 @@ pub(crate) fn video_request_is_mlx_eligible(
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return false;
     };
-    if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
-        model, payload,
-    ) {
+    if !sceneworks_options::video_eligibility::video_model_supports_native_workflow(model, payload)
+    {
         return false;
     }
     // **A DELIBERATE, TESTED NEGATIVE (sc-20651), with ONE entry-keyed exception (sc-26680).**
