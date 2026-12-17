@@ -1191,6 +1191,40 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(await renderRequest(context)).toMatchObject({ sourceClipAssetId: parent.id });
     });
 
+    it("clears the hidden scene strength when saving an unlinked take as its own scene", async () => {
+      const savedScene = take("Existing scene");
+      const scene = { ...savedScene, file: { ...savedScene.file, width: 768, height: 512 } };
+      const context = baseContext({
+        videoModels: [model], assets: [scene],
+        studioLaunch: {
+          id: "standalone-scene-roundtrip", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "An empty observatory",
+            normalizedSettings: { width: 768, height: 512, fps: 24, duration: 6, ltxContinuity: { captureHeadFrames: 25 } },
+            rawAdapterSettings: { ltx23Tier: "q8" },
+          },
+        },
+      });
+      await render(context, { openTab: false });
+      const reference = () => field("Scene reference").querySelector("select");
+      await act(async () => setSelect(reference(), "replace"));
+      await act(async () => setSelect(field("Saved scene take").querySelector("select"), scene.id));
+      await act(async () => setInput(field("Scene strength").querySelector("input"), "0.6"));
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({
+        source: "replace", assetId: scene.id, strength: 0.6,
+      });
+
+      await act(async () => setSelect(reference(), "inherit"));
+      expect(field("Scene strength")).toBeUndefined();
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({ source: "inherit", strength: 0 });
+
+      await act(async () => setSelect(reference(), "replace"));
+      expect(field("Scene strength").querySelector("input").value).toBe("0.25");
+      await act(async () => setSelect(field("Saved scene take").querySelector("select"), scene.id));
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({
+        source: "replace", assetId: scene.id, strength: 0.25,
+      });
+    });
+
     it.each(["macos", "linux"])("offers mute only for effective %s routes, including recipe replay", async (platform) => {
       const mlx = platform === "macos";
       const context = baseContext({ videoModels: [model],

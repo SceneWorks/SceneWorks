@@ -27,7 +27,7 @@ export function LtxSceneControls({ assets, settings, setSettings, frames, linked
           Scene reference
           <select value={sceneSource} onChange={(event) => {
             const source = event.target.value;
-            setScene(source === "reset" ? { source, strength: 0 }
+            setScene(source === "reset" || (source === "inherit" && !linked) ? { source, strength: 0 }
               : { source, strength: scene?.strength || (source === "replace" ? LTX23_SCENE_STRENGTH : 0) });
           }}>
             <option value="inherit">{linked ? "Inherit the saved scene" : "Save this take as the scene"}</option>

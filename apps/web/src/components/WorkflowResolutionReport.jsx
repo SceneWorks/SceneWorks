@@ -85,7 +85,7 @@ function verdictText({ report, blocking, notRestored, replayBlocked }) {
   return `Everything this recipe names is installed here.${inputClause}${tensorClause}`;
 }
 
-export function WorkflowResolutionReport({ report, share = null, replayNotRestored = [] }) {
+export function WorkflowResolutionReport({ report, share = null, replayNotRestored = [], replayOptions = null }) {
   if (!report) {
     return (
       <p className="workflow-req-empty">
@@ -95,7 +95,7 @@ export function WorkflowResolutionReport({ report, share = null, replayNotRestor
     );
   }
   const blocking = workflowUnresolved(report);
-  const notRestored = [...workflowNotRestored(share, report)];
+  const notRestored = [...workflowNotRestored(share, report, replayOptions)];
   for (const entry of replayNotRestored) {
     if (!notRestored.some((existing) => existing.kind === entry.kind && existing.key === entry.key)) {
       notRestored.push(entry);
