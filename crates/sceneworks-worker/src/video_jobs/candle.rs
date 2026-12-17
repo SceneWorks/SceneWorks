@@ -1277,7 +1277,7 @@ pub(super) async fn generate_candle_video_using(
                 request,
                 project_path,
                 prepared.frames,
-                false,
+                None,
             )
             .await?,
             None,
@@ -1722,7 +1722,7 @@ pub(super) async fn prepare_candle_ltx_windows_input(
         request,
         project_path,
         options.largest_window_frames(),
-        true,
+        Some(options.total_frames),
     )
     .await?;
     prepare_candle_registry_input(
