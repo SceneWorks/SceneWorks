@@ -679,6 +679,10 @@ impl VideoRequest {
         let Some(bound) = options.ltx_continuity.as_ref() else {
             return Ok(None);
         };
+        sceneworks_options::ltx_continuity::validate_ltx_continuity_guides(
+            &self.mode,
+            !self.source_clip_asset_ids.is_empty(),
+        )?;
         sceneworks_options::ltx_continuity::resolve_ltx_continuity(
             &Value::Object(bound.value.clone()),
             self.mode == "extend_clip",
