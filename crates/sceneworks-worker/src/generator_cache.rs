@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
@@ -355,6 +356,7 @@ impl LoadIdentity {
             extra_controls,
             ip_adapter,
             adapters,
+            ltx23_ic_lora_digests,
             pid,
             identity,
             text_encoder,
@@ -385,6 +387,7 @@ impl LoadIdentity {
         field!(extra_controls);
         field!(ip_adapter);
         field!(adapters);
+        field!(ltx23_ic_lora_digests);
         field!(pid);
         field!(identity);
         field!(text_encoder);
@@ -409,6 +412,7 @@ impl LoadIdentity {
                     .any(|adapter| adapter.path == pin.loader_path())
             });
             result.adapters.clear();
+            result.ltx23_ic_lora_digests.clear();
             result
         };
         base(self) == base(other)

@@ -1107,6 +1107,14 @@ pub(crate) async fn run_video_generate_job(
     encoded?;
 
     let mut fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
+    if linked_ltx {
+        let media = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged_media_abs)
+            .await?;
+        media.sync_all().await?;
+        fact["byteSize"] = json!(media.metadata().await?.len());
+    }
     if let Some(execution) = decoded_execution_report {
         fact.as_object_mut()
             .expect("video fact is an object")

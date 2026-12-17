@@ -4039,23 +4039,23 @@ pub(super) async fn generate_video_with_windows_using(
                     }
                 }
                 let run_memory_warning = outcome.memory_warning.clone();
-                let mut context = apply_video_admission_outcome(&mut request, outcome)?;
-                if let Some(carry) = ltx_carry {
-                    if crate::video_admission::LANE
-                        == sceneworks_core::video_request::VideoLane::Candle
-                    {
-                        super::ltx_continuity::admit_host(
-                            carry.capture_storage_bytes,
-                            host_probe_runtime
-                                .block_on(crate::admission::budget::probe_host_available_bytes()),
-                        )?;
-                        if let Some(context) = &mut context {
-                            context.mode = gen_core::MemoryMode::Other(
-                                super::ltx_continuity::CARRY_MEMORY_MODE.into(),
-                            );
-                        }
-                    }
-                }
+                let context = apply_video_admission_outcome(&mut request, outcome)?;
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                let context = if let Some(carry) = ltx_carry {
+                    super::ltx_continuity::admit_host(
+                        carry.capture_storage_bytes,
+                        host_probe_runtime
+                            .block_on(crate::admission::budget::probe_host_available_bytes()),
+                    )?;
+                    context.map(|mut context| {
+                        context.mode = gen_core::MemoryMode::Other(
+                            super::ltx_continuity::CARRY_MEMORY_MODE.into(),
+                        );
+                        context
+                    })
+                } else {
+                    context
+                };
                 if let Some(warning) = run_memory_warning {
                     host_probe_runtime.block_on(crate::progress::report_memory_warning(
                         &warning_api,
