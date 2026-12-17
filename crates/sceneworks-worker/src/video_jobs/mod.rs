@@ -1023,6 +1023,7 @@ pub(crate) async fn run_video_generate_job(
         decoded,
         embedded.then_some(workflow_metadata.as_path()),
         Some(ctx),
+        linked_h3,
     )
     .await;
     let _ = tokio::fs::remove_file(&workflow_metadata).await;

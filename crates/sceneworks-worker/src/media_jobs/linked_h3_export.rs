@@ -1,5 +1,6 @@
 //! Publish an exact linked-take export through the ordinary timeline job and attempt staging.
 
+use std::io::{Read, Write};
 use std::path::Path;
 
 use sceneworks_core::h3_sequence::{h3_sequence_sample, H3SequencePlan, H3SequenceSegment};
@@ -11,6 +12,7 @@ use crate::generation_lane::video_adapter::{
     attach_staged_video_paths, StagedAssetAttemptPublisher,
 };
 use crate::generation_lane::{AttemptPublisher, GenerationExecutionReport, TerminalReceipt};
+use crate::progress::{no_cancel_ack, run_blocking_with_heartbeat, HeartbeatPump};
 
 const CANCEL_EXPORT: &str = "Linked take export canceled by user.";
 const AUDIO_SAMPLE_BYTES: u64 = 8; // Two little-endian f32 values per stereo sample frame.
@@ -23,6 +25,7 @@ pub(super) async fn run_linked_h3_export(
     job: &JobSnapshot,
     queued: &Value,
 ) -> WorkerResult<()> {
+    let heartbeat = HeartbeatPump::start_overdue(api, settings, &job.id);
     let project_id = required_payload_string(&job.payload, "projectId")?;
     if job.project_id.as_deref() != Some(project_id) {
         return Err(invalid(
@@ -48,8 +51,15 @@ pub(super) async fn run_linked_h3_export(
             "The saved linked sequence does not match its export plan.",
         ));
     }
-    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
-    let project_path = PathBuf::from(store.get_project(project_id)?.path);
+    let data_dir = settings.data_dir.clone();
+    let source_project_id = project_id.to_owned();
+    let project_path = crate::load_progress::spawn_blocking(move || {
+        ProjectStore::new(data_dir, "worker")
+            .get_project(&source_project_id)
+            .map(|project| PathBuf::from(project.path))
+    })
+    .await
+    .map_err(|error| crate::task_join_error("resolve linked export project", error))??;
     let asset_id = fresh_asset_id();
     let media_rel = format!(
         "assets/renders/{}_linked-h3-{}.mp4",
@@ -73,17 +83,21 @@ pub(super) async fn run_linked_h3_export(
         .tempdir_in(output_dir)?;
     let context = FfmpegContext::new(api, settings, &job.id, CANCEL_EXPORT);
     let duration = plan.frame_count as f64 / f64::from(plan.fps);
-    let context = Some(context);
+    let ffmpeg_context = Some(context);
 
-    let video_bytes = plan
-        .frame_count
-        .saturating_mul(VIDEO_RATE_BYTES)
-        .div_ceil(u64::from(plan.fps))
-        .saturating_add((plan.takes.len() as u64).saturating_mul(VIDEO_BUFFER_BYTES));
+    let video_bytes = video_disk_bytes(plan.frame_count, plan.fps, plan.takes.len() as u64);
+    // Each sample frame consumes eight bytes in the assembled stereo PCM, plus the
+    // encoded AAC and packet/index overhead in the final MP4.
+    let audio_bytes = if plan.has_audio {
+        plan.audio_sample_count
+            .saturating_mul(AUDIO_SAMPLE_BYTES + 2)
+    } else {
+        0
+    };
     let scratch_bytes = video_bytes
         .saturating_mul(3)
-        .saturating_add(plan.audio_sample_count.saturating_mul(AUDIO_SAMPLE_BYTES))
-        .saturating_add(8 * 1024 * 1024);
+        .saturating_add(audio_bytes)
+        .saturating_add(16 * 1024 * 1024);
     require_disk(output_dir, scratch_bytes)?;
 
     let input = scratch.path().join("take.mp4");
@@ -117,23 +131,28 @@ pub(super) async fn run_linked_h3_export(
         let expected = segment.take.media_sha256.clone().ok_or_else(|| {
             invalid("The linked export is missing a verified media source. Queue the export again.")
         })?;
-        let source = store.resolve_h3_sequence_media(project_id, &segment.take.asset_id)?;
-        let snapshot = input.clone();
-        crate::load_progress::spawn_blocking(move || {
-            let bytes = std::fs::metadata(&source)?.len();
-            let parent = snapshot.parent().ok_or_else(|| invalid("Missing the linked source staging directory."))?;
-            require_disk(parent, bytes)?;
-            std::fs::copy(&source, &snapshot)?;
-            if sceneworks_core::hashing::sha256_file(&snapshot)? != expected {
-                return Err(invalid("A linked take's media changed while this export was queued. Review the selected take and queue a new export."));
-            }
-            Ok::<_, WorkerError>(())
-        }).await.map_err(|error| crate::task_join_error("snapshot linked take media", error))??;
-
         let video_frames = segment.video_frames[1] - segment.video_frames[0];
+        let extra_scratch = video_disk_bytes(video_frames, plan.fps, u64::from(video_frames != 0))
+            .saturating_add(if plan.has_audio { 16 * 1024 * 1024 } else { 0 });
+        let data_dir = settings.data_dir.clone();
+        let owned_project = project_id.to_owned();
+        let source_id = segment.take.asset_id.clone();
+        let snapshot = input.clone();
+        run_source_snapshot(context, move |cancel| {
+            let store = ProjectStore::new(data_dir, "worker");
+            let source = store.resolve_h3_sequence_media(&owned_project, &source_id)?;
+            snapshot_source_file(&source, &snapshot, &expected, extra_scratch, cancel)
+        })
+        .await?;
+        check_cancel(api, &job.id, CANCEL_EXPORT).await?;
+
         if video_frames != 0 {
             let output = scratch.path().join(format!("picture-{index}.mp4"));
-            run_ffmpeg(segment_args(&input, &output, segment, plan.fps), context).await?;
+            run_ffmpeg(
+                segment_args(&input, &output, segment, plan.fps),
+                ffmpeg_context,
+            )
+            .await?;
             picture.push(TimelineSegment {
                 path: output,
                 duration: video_frames as f64 / f64::from(plan.fps),
@@ -145,7 +164,7 @@ pub(super) async fn run_linked_h3_export(
             .as_mut()
             .filter(|_| segment.audio_samples[0] != segment.audio_samples[1])
         {
-            let current = PcmWindow::decode(&input, &pcm, segment, context).await?;
+            let current = PcmWindow::decode(&input, &pcm, segment, ffmpeg_context).await?;
             if let Some(previous) = previous_audio.take() {
                 let cut = current.start + segment.audio_samples[0];
                 let (body_end, next_start) = segment
@@ -163,6 +182,7 @@ pub(super) async fn run_linked_h3_export(
             }
             previous_audio = Some(current);
         }
+        tokio::fs::remove_file(&input).await?;
     }
     if let Some(mut writer) = audio_output {
         let last = previous_audio
@@ -195,7 +215,14 @@ pub(super) async fn run_linked_h3_export(
     )
     .await?;
     let picture_path = scratch.path().join("picture.mp4");
-    mux_segments("ffmpeg", &picture, scratch.path(), &picture_path, context).await?;
+    mux_segments(
+        "ffmpeg",
+        &picture,
+        scratch.path(),
+        &picture_path,
+        ffmpeg_context,
+    )
+    .await?;
     run_ffmpeg(
         mux_args(
             &picture_path,
@@ -203,12 +230,14 @@ pub(super) async fn run_linked_h3_export(
             &staged,
             &plan,
         ),
-        context,
+        ffmpeg_context,
     )
     .await?;
-    verify_packet_timeline(&staged, &plan, context).await?;
+    verify_packet_timeline(&staged, &plan, ffmpeg_context).await?;
     // Release intermediate media before transferring the attempt to API publication.
-    drop(scratch);
+    crate::load_progress::spawn_blocking(move || scratch.close())
+        .await
+        .map_err(|error| crate::task_join_error("remove linked export scratch", error))??;
     check_cancel(api, &job.id, CANCEL_EXPORT).await?;
 
     let source_ids: Vec<_> = plan
@@ -254,6 +283,9 @@ pub(super) async fn run_linked_h3_export(
     );
     let asset_writes = vec![fact];
     let execution_receipt = publisher.build_execution_receipt(&asset_writes).await?;
+    check_cancel(api, &job.id, CANCEL_EXPORT).await?;
+    // Terminal progress takes over the heartbeat through receipt binding and redelivery.
+    drop(heartbeat);
     publisher
         .commit_completed(&TerminalReceipt {
             job_id: job.id.clone(),
@@ -353,7 +385,7 @@ fn mux_args(
         plan.fps.to_string(),
         // A movie tick divides both the 24 fps picture and the 32 kHz soundtrack exactly.
         "-movie_timescale".into(),
-        "96000".into(),
+        crate::video_jobs::media::LINKED_H3_MOVIE_TIMESCALE.into(),
         "-movflags".into(),
         "+faststart".into(),
     ]);
@@ -408,6 +440,7 @@ impl PcmWindow {
             )
             .await?;
             let mut data = tokio::fs::read(pcm).await?;
+            tokio::fs::remove_file(pcm).await?;
             let needed = length * AUDIO_SAMPLE_BYTES;
             // Older MP4s use a millisecond movie timebase. Its edit list can round a track's
             // endpoint by up to one millisecond; recover that edge with silence only.
@@ -475,6 +508,85 @@ impl PcmWindow {
         Ok(((span.start - self.start) * AUDIO_SAMPLE_BYTES) as usize
             ..((span.end - self.start) * AUDIO_SAMPLE_BYTES) as usize)
     }
+}
+
+async fn run_source_snapshot(
+    context: FfmpegContext<'_>,
+    copy: impl FnOnce(&gen_core::CancelFlag) -> WorkerResult<()> + Send + 'static,
+) -> WorkerResult<()> {
+    let cancel = gen_core::CancelFlag::new();
+    let task_cancel = cancel.clone();
+    let task = crate::load_progress::spawn_blocking(move || copy(&task_cancel));
+    run_blocking_with_heartbeat(
+        context.api,
+        context.settings,
+        context.job_id,
+        Some(cancel),
+        CANCEL_EXPORT,
+        "snapshot linked take media",
+        no_cancel_ack(),
+        task,
+    )
+    .await
+}
+
+fn snapshot_source_file(
+    source: &Path,
+    snapshot: &Path,
+    expected_digest: &str,
+    extra_scratch: u64,
+    cancel: &gen_core::CancelFlag,
+) -> WorkerResult<()> {
+    let reader = std::fs::File::open(source)?;
+    let length = reader.metadata()?.len();
+    let parent = snapshot
+        .parent()
+        .ok_or_else(|| invalid("Missing the linked source staging directory."))?;
+    require_disk(parent, length.saturating_add(extra_scratch))?;
+    let mut writer = std::fs::File::create(snapshot)?;
+    let (digest, copied) = copy_source_bytes(reader, &mut writer, length, cancel)?;
+    if digest != expected_digest || copied != length {
+        return Err(changed_source());
+    }
+    Ok(())
+}
+
+fn copy_source_bytes(
+    reader: impl Read,
+    mut writer: impl Write,
+    length: u64,
+    cancel: &gen_core::CancelFlag,
+) -> WorkerResult<(String, u64)> {
+    use sceneworks_core::hashing::{try_sha256_reader_with, ReadEvent};
+    // Bound disk writes even if the source grows during the copy. The extra byte can only
+    // invalidate the snapshot; it never reaches the scratch file.
+    try_sha256_reader_with(
+        reader.take(length.saturating_add(1)),
+        |offset, event| {
+            if cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(CANCEL_EXPORT.to_owned()));
+            }
+            if let ReadEvent::After(bytes) = event {
+                if bytes.len() as u64 > length - offset {
+                    return Err(changed_source());
+                }
+                writer.write_all(bytes)?;
+            }
+            Ok(())
+        },
+        WorkerError::Io,
+    )
+}
+
+fn changed_source() -> WorkerError {
+    invalid("A linked take's media changed while this export was queued. Review the selected take and queue a new export.")
+}
+
+fn video_disk_bytes(frames: u64, fps: u32, segments: u64) -> u64 {
+    frames
+        .saturating_mul(VIDEO_RATE_BYTES)
+        .div_ceil(u64::from(fps))
+        .saturating_add(segments.saturating_mul(VIDEO_BUFFER_BYTES))
 }
 
 fn require_disk(path: &Path, bytes: u64) -> WorkerResult<()> {
@@ -599,6 +711,75 @@ async fn read_packet_times(stderr: tokio::process::ChildStderr) -> std::io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn linked_h3_snapshot_keeps_the_worker_live_during_slow_io() {
+        use axum::{extract::State, routing::post, Json, Router};
+        use std::sync::{mpsc, Arc};
+        use tokio::sync::Notify;
+
+        async fn heartbeat_during_copy(
+            State((entered, release)): State<(Arc<Notify>, mpsc::Sender<()>)>,
+        ) -> Json<Value> {
+            // Reply only after the blocking snapshot has entered its slow I/O. A heartbeat
+            // outside the snapshot's lifetime cannot allow the task to finish.
+            entered.notified().await;
+            release.send(()).unwrap();
+            Json(crate::tests::worker_snapshot_json(
+                "linked-export-slow-copy",
+            ))
+        }
+
+        let entered = Arc::new(Notify::new());
+        let (release, copied) = mpsc::channel();
+        let app = Router::new()
+            .route(
+                "/api/v1/workers/:worker_id/heartbeat",
+                post(heartbeat_during_copy),
+            )
+            .with_state((entered.clone(), release));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.api_url = format!("http://{}", listener.local_addr().unwrap());
+        settings.worker_id = "linked-export-slow-copy".to_owned();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = ApiClient::new(&settings);
+        let context = FfmpegContext::new(&api, &settings, "job-copy", CANCEL_EXPORT);
+        let result = run_source_snapshot(context, move |cancel| {
+            entered.notify_one();
+            copied
+                .recv_timeout(Duration::from_secs(30))
+                .map_err(|error| {
+                    WorkerError::Engine(format!(
+                        "Snapshot received no heartbeat while I/O was waiting: {error}"
+                    ))
+                })?;
+            let mut bytes = Vec::new();
+            let (hash, count) = copy_source_bytes(&b"take"[..], &mut bytes, 4, cancel)?;
+            assert_eq!(hash, sceneworks_core::hashing::sha256_bytes(b"take"));
+            assert_eq!(count, 4);
+            assert_eq!(bytes, b"take");
+            Ok(())
+        })
+        .await;
+        server.abort();
+        result.unwrap();
+    }
+
+    #[test]
+    fn linked_h3_snapshot_copy_limits_growth_and_honors_cancellation() {
+        let cancel = gen_core::CancelFlag::new();
+        let mut snapshot = Vec::new();
+        let grown = copy_source_bytes(&b"unexpected growth"[..], &mut snapshot, 10, &cancel);
+        assert!(matches!(grown, Err(WorkerError::InvalidPayload(_))));
+        assert!(snapshot.len() <= 10);
+
+        cancel.cancel();
+        let mut snapshot = Vec::new();
+        let canceled = copy_source_bytes(&b"take"[..], &mut snapshot, 4, &cancel);
+        assert!(matches!(canceled, Err(WorkerError::Canceled(_))));
+        assert!(snapshot.is_empty());
+    }
 
     fn marker(start: u64, frames: u64, values: Option<[f32; 2]>) -> PcmWindow {
         let samples = values.map(|values| {
