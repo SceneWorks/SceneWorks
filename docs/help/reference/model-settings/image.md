@@ -119,6 +119,13 @@ Shifts the timesteps of the model's flow-matching noise schedule. Leave it blank
 - **Models:** all 51 Image Studio models.
 - **Setting key:** `advanced.schedulerShift`
 
+### Normalized Attention Guidance
+
+Steers the image away from things you do not want while guidance is off, using its own **NAG negative prompt** (for example `blurry text, distorted logo`). Set **Guidance** to its off value, keep Perturbed-Attention Guidance off, and leave the ordinary **Negative prompt** empty. **Phi**, **Tau** and **Alpha** start at 4.0, 2.5 and 0.25; setting Phi or Alpha to 0 turns the effect off.
+
+- **Models:** 48 of 51, all except InstantID (RealVisXL), PuLID-FLUX (FLUX.1 [dev]), Z-Image.
+- **Setting key:** `advanced.nag`
+
 ### Steps
 
 How many denoising steps the model takes. More steps can add detail but take longer; leave it blank for the model's default, shown as the placeholder. Fast distilled models (Turbo, Lightning) are trained for a small step count, and going above it can make results worse. A model that supports only one step count hides this field.
@@ -206,13 +213,6 @@ How MiniMax-H3-Image steps from noise to image. The default, **LCM (stochastic r
 
 - **Models:** 1 of 51: MiniMax-H3-Image.
 - **Setting key:** `advanced.h3ImageSampler`
-
-### Normalized Attention Guidance
-
-Steers the image away from things you do not want while guidance is off, using its own **NAG negative prompt** (for example `blurry text, distorted logo`). Set **Guidance** to its off value, keep Perturbed-Attention Guidance off, and leave the ordinary **Negative prompt** empty. **Phi**, **Tau** and **Alpha** start at 4.0, 2.5 and 0.25; setting Phi or Alpha to 0 turns the effect off.
-
-- **Models:** 4 of 51: Krea 2 Raw, Krea 2 Turbo, Z-Image-Edit, Z-Image-Turbo.
-- **Setting key:** `advanced.nag`
 
 ### Perturbed-Attention Guidance
 
