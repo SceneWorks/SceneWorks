@@ -36,6 +36,7 @@ crates/contracts/gen-core-flux3
 crates/contracts/gen-core-h3
 crates/contracts/gen-core-image
 crates/contracts/gen-core-iris
+crates/contracts/gen-core-kandinsky-imagesr
 crates/contracts/gen-core-ltx
 crates/contracts/gen-core-memory-wan
 crates/contracts/gen-core-moss-image
@@ -57,7 +58,6 @@ crates/llm/mlx-llm
 crates/llm/mlx-llm/server
 crates/media/candle-gen/candle-gen
 crates/media/candle-gen/candle-gen-anima
-crates/media/candle-gen/candle-gen-bernini
 crates/media/candle-gen/candle-gen-body
 crates/media/candle-gen/candle-gen-catalog
 crates/media/candle-gen/candle-gen-chroma
@@ -71,6 +71,7 @@ crates/media/candle-gen/candle-gen-ideogram
 crates/media/candle-gen/candle-gen-instantid
 crates/media/candle-gen/candle-gen-iris
 crates/media/candle-gen/candle-gen-joycaption
+crates/media/candle-gen/candle-gen-kandinsky-imagesr
 crates/media/candle-gen/candle-gen-kolors
 crates/media/candle-gen/candle-gen-krea
 crates/media/candle-gen/candle-gen-ltx
@@ -90,7 +91,6 @@ crates/media/candle-gen/candle-gen-sdxl
 crates/media/candle-gen/candle-gen-seedvr2
 crates/media/candle-gen/candle-gen-sensenova
 crates/media/candle-gen/candle-gen-supra2
-crates/media/candle-gen/candle-gen-svd
 crates/media/candle-gen/candle-gen-wan
 crates/media/candle-gen/candle-gen-z-image
 crates/media/candle-gen/vendor/candle-core
@@ -103,7 +103,6 @@ crates/media/gen-model-flux3
 crates/media/gen-model-supra2
 crates/media/mlx-gen
 crates/media/mlx-gen/mlx-gen-anima
-crates/media/mlx-gen/mlx-gen-bernini
 crates/media/mlx-gen/mlx-gen-body
 crates/media/mlx-gen/mlx-gen-catalog
 crates/media/mlx-gen/mlx-gen-chroma
@@ -118,9 +117,9 @@ crates/media/mlx-gen/mlx-gen-instantid
 crates/media/mlx-gen/mlx-gen-ios-catalog
 crates/media/mlx-gen/mlx-gen-iris
 crates/media/mlx-gen/mlx-gen-joycaption
+crates/media/mlx-gen/mlx-gen-kandinsky-imagesr
 crates/media/mlx-gen/mlx-gen-kolors
 crates/media/mlx-gen/mlx-gen-krea
-crates/media/mlx-gen/mlx-gen-krea-realtime
 crates/media/mlx-gen/mlx-gen-ltx
 crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-mochi
@@ -139,7 +138,6 @@ crates/media/mlx-gen/mlx-gen-sdxl
 crates/media/mlx-gen/mlx-gen-seedvr2
 crates/media/mlx-gen/mlx-gen-sensenova
 crates/media/mlx-gen/mlx-gen-supra2
-crates/media/mlx-gen/mlx-gen-svd
 crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-z-image
 ios-host/smoke

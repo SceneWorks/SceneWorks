@@ -1622,7 +1622,10 @@ mod tests {
                 perms.set_mode(toggled);
                 std::fs::set_permissions(target, perms).unwrap();
             }
+            // Windows-only: `set_readonly(false)` clears the read-only attribute; the lint's
+            // world-writable concern is a Unix mode-bit hazard that cannot occur here.
             #[cfg(windows)]
+            #[allow(clippy::permissions_set_readonly_false)]
             {
                 let mut perms = std::fs::metadata(target).unwrap().permissions();
                 perms.set_readonly(true);
