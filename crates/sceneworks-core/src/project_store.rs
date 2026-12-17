@@ -18,6 +18,8 @@ mod h3_video_sequence;
 pub use h3_video_sequence::LinkedVideoFamily;
 mod long_video;
 mod ltx_continuity;
+#[cfg(feature = "test-support")]
+pub use gen_core::ltx_continuity as ltx_carry_test_types;
 pub(crate) use long_video::validate_long_video_progress;
 pub use long_video::{
     new_long_video_run_id, LongVideoWorkspace, LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY,
