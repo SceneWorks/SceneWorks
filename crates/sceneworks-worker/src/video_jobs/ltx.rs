@@ -1957,7 +1957,7 @@ pub(super) async fn extract_clip_frames(
                             path.display()
                         ))
                     })?
-                    .to_rgb8();
+                    .into_rgb8();
                 frames.push(Image {
                     width: decoded.width(),
                     height: decoded.height(),
