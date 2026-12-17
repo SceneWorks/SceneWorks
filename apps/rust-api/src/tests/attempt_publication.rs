@@ -3372,12 +3372,49 @@ async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {refusal}");
-        assert!(
-            refusal["detail"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("owning project"),
+        assert_eq!(
+            refusal["detail"], "Queue and payload projectId must match",
             "{action}: {refusal}"
+        );
+    }
+    let foreign_changes = json!({"projectId":foreign_id}).as_object().unwrap().clone();
+    let retry_refusal = state
+        .jobs_store
+        .retry_job_with_portable_binding(
+            &job.id,
+            RetryJob {
+                payload_changes: foreign_changes.clone(),
+            },
+            None,
+            None,
+            previous_binding.as_ref(),
+        )
+        .unwrap_err();
+    let duplicate_refusal = state
+        .jobs_store
+        .duplicate_job_with_portable_binding(
+            None,
+            &job.id,
+            DuplicateJob {
+                payload_changes: foreign_changes,
+                requested_gpu: None,
+            },
+            None,
+            None,
+            sceneworks_core::jobs_store::DuplicatePortableBinding {
+                binding: previous_binding.as_ref(),
+                allow_rebind: false,
+                initial_status: None,
+            },
+        )
+        .unwrap_err();
+    for refusal in [retry_refusal, duplicate_refusal] {
+        assert!(
+            matches!(refusal,
+                sceneworks_core::jobs_store::JobsStoreError::InvalidResultItem(ref detail)
+                    if detail.contains("owning project")
+            ),
+            "{refusal}"
         );
     }
     let duplicate = state
