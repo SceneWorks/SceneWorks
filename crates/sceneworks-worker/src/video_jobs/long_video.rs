@@ -10,9 +10,7 @@ use gen_core::video_windows::{
 use gen_core::{CancelFlag, GenerationRequest, Generator, Progress};
 use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
 use sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY;
-use sceneworks_core::video_request::{
-    native_video_window_request, VideoRequest, VideoWindowOptions,
-};
+use sceneworks_core::video_request::{native_video_window_request, VideoWindowOptions};
 
 use super::{EncodedClip, VideoPlan, CANCEL_MESSAGE};
 use crate::generation_lane::staging::{shared_stager, AttemptContext, AttemptOutputStager};
@@ -531,6 +529,8 @@ pub(super) async fn run(
                 .await?;
             tokio::fs::rename(&preview, &preview_path).await?;
         }
+        check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
+        drop(workspace);
         drop(preload_heartbeat);
         crate::progress::update_job_terminal_with_redelivery(
             api,

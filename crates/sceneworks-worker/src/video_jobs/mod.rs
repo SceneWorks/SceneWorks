@@ -706,6 +706,11 @@ pub(crate) async fn run_video_generate_job(
     let video_windows = request
         .video_windows()
         .map_err(WorkerError::InvalidPayload)?;
+    if video_windows.is_some() && job.project_id.as_deref() != Some(request.project_id.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video's project does not match the authorized job project.".to_owned(),
+        ));
+    }
     video_preflight(&request)?;
     let linked_h3 = request
         .h3_continuity(request.frame_count())
