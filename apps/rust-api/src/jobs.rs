@@ -4023,6 +4023,7 @@ pub(crate) async fn update_job_progress(
 const INVALID_LTX_CARRY_OUTPUT: &str = "invalid_ltx_carry_output";
 const INVALID_H3_CARRY_OUTPUT: &str = "invalid_h3_carry_output";
 const MISSING_LONG_VIDEO_OUTPUT: &str = "missing_long_video_output";
+const MISSING_LTX_MOVIE: &str = "missing_ltx_movie";
 
 fn project_staging_error(
     error: sceneworks_core::attempt_staging::AttemptStagingError,
@@ -4051,22 +4052,22 @@ fn project_staging_error(
     }
 }
 
-fn lost_long_video_output() -> ProjectStoreError {
+fn lost_staged_movie(is_long_video: bool) -> ProjectStoreError {
+    let (detail, code) = if is_long_video {
+        (
+            "The staged movie could not be recovered. Retry to resume from the saved windows.",
+            MISSING_LONG_VIDEO_OUTPUT,
+        )
+    } else {
+        (
+            "The staged LTX-2.3 movie could not be recovered. Retry to render it again.",
+            MISSING_LTX_MOVIE,
+        )
+    };
     ProjectStoreError::FieldInvalid {
-        detail: "The staged movie could not be recovered. Retry to resume from the saved windows."
-            .to_owned(),
-        code: MISSING_LONG_VIDEO_OUTPUT,
+        detail: detail.to_owned(),
+        code,
         field: "assetWrites",
-    }
-}
-
-fn long_video_staging_error(
-    error: sceneworks_core::attempt_staging::AttemptStagingError,
-) -> ProjectStoreError {
-    use sceneworks_core::attempt_staging::AttemptStagingError::*;
-    match error {
-        MissingStagedFile { .. } | InvalidPath(_) => lost_long_video_output(),
-        other => project_staging_error(other),
     }
 }
 
@@ -4163,16 +4164,15 @@ async fn fail_unpublished_movie(
         .result
         .get("generationSetId")
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .unwrap_or_default()
+        .to_owned();
     let fact = job
         .result
         .get("assetWrites")
         .and_then(Value::as_array)
         .and_then(|facts| facts.first())
         .cloned();
-    if let (Some(project), Some(attempt), Some(set_id), Some(fact)) =
-        (project_id, attempt_id, set_id, fact)
-    {
+    if let (Some(project), Some(attempt), Some(fact)) = (project_id, attempt_id, fact) {
         project_call(state.clone(), move |store| {
             store.discard_unpublished_movie(&project, &job_id, &attempt, &set_id, &fact)
         })
@@ -4559,6 +4559,7 @@ async fn apply_progress_side_effects(
                         INVALID_H3_CARRY_OUTPUT
                             | INVALID_LTX_CARRY_OUTPUT
                             | MISSING_LONG_VIDEO_OUTPUT
+                            | MISSING_LTX_MOVIE
                     )
                 )
             {
@@ -4886,6 +4887,11 @@ pub(crate) async fn persist_reported_assets(
     let is_long_video = job
         .payload
         .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
+    let checked_movie = is_long_video
+        || job
+            .payload
+            .contains_key(crate::h3_sequences::LTX_SEQUENCE_KEY)
+        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload);
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
         let project = store.get_project(&project_id)?;
@@ -4902,13 +4908,18 @@ pub(crate) async fn persist_reported_assets(
         )
         .map_err(project_staging_error)?;
         let mut promoted_attempts = std::collections::BTreeSet::new();
-        let staging_error = if is_long_video {
-            long_video_staging_error
-        } else {
-            project_staging_error
+        let staging_error = |error| {
+            use sceneworks_core::attempt_staging::AttemptStagingError::{
+                InvalidPath, MissingStagedFile,
+            };
+            if checked_movie && matches!(&error, MissingStagedFile { .. } | InvalidPath(_)) {
+                lost_staged_movie(is_long_video)
+            } else {
+                project_staging_error(error)
+            }
         };
         for fact in &mut asset_writes {
-            if is_long_video
+            if checked_movie
                 && !sceneworks_core::attempt_staging::staged_media_size_matches(
                     &project_path,
                     &job_id_owned,
@@ -4917,7 +4928,7 @@ pub(crate) async fn persist_reported_assets(
                 )
                 .map_err(staging_error)?
             {
-                return Err(lost_long_video_output());
+                return Err(lost_staged_movie(is_long_video));
             }
             if let Some(attempt_id) =
                 sceneworks_core::attempt_staging::promote_asset_write_staged_files(

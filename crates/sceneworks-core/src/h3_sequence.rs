@@ -12,6 +12,7 @@ use crate::project_store::H3ContinuityJoin;
 pub const H3_SEQUENCE_KEY: &str = "h3Sequence";
 pub const H3_SEQUENCE_AUDIO_HZ: u32 = 32_000;
 pub const LTX_SEQUENCE_KEY: &str = "ltxSequence";
+pub const LTX_SEQUENCE_TIP_KEY: &str = "ltxSequenceTipAssetId";
 pub const LTX_SEQUENCE_AUDIO_HZ: u32 = 48_000;
 
 /// Linked exports use the timeline worker and publish from attempt staging.
@@ -20,6 +21,69 @@ pub fn is_linked_sequence_export(job: &crate::contracts::JobSnapshot) -> bool {
         && [H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY]
             .into_iter()
             .any(|key| job.payload.contains_key(key))
+}
+
+/// Only the exact frozen 48 kHz export enters the terminal publication outbox.
+pub(crate) fn validate_ltx_sequence_output(
+    job: &crate::contracts::JobSnapshot,
+    status: &crate::contracts::JobStatus,
+    result: Option<&crate::contracts::JsonObject>,
+) -> Result<(), String> {
+    use crate::contracts::{JobStatus, JobType};
+    use serde_json::Value;
+
+    let Some(wire) = job
+        .payload
+        .get(LTX_SEQUENCE_KEY)
+        .filter(|_| job.job_type == JobType::TimelineExport)
+    else {
+        return Ok(());
+    };
+    let writes = result
+        .and_then(|result| result.get("assetWrites"))
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if status != &JobStatus::Completed {
+        return if writes.is_empty() {
+            Ok(())
+        } else {
+            Err("An LTX sequence publishes only after the complete render.".to_owned())
+        };
+    }
+    let invalid = || "The staged LTX sequence does not match its authorized export.".to_owned();
+    let [fact] = writes else {
+        return Err(invalid());
+    };
+    let plan: H3SequencePlan = serde_json::from_value(wire.clone()).map_err(|_| invalid())?;
+    let render = crate::project_store::linked_render_movie_path(fact).map_err(|_| invalid())?;
+    let number = |key| fact.get(key).and_then(Value::as_u64);
+    let reported = |key| result.and_then(|result| result.get(key));
+    let ids = Value::Array(
+        plan.takes
+            .iter()
+            .map(|segment| Value::String(segment.take.asset_id.clone()))
+            .collect(),
+    );
+    if plan.audio_sample_rate != LTX_SEQUENCE_AUDIO_HZ
+        || fact.get("type").and_then(Value::as_str) != Some("render")
+        || reported("renderPath").and_then(Value::as_str) != Some(render.as_str())
+        || reported("sequenceTipAssetId") != job.payload.get(LTX_SEQUENCE_TIP_KEY)
+        || reported("frameCount").and_then(Value::as_u64) != Some(plan.frame_count)
+        || reported("audioSampleCount").and_then(Value::as_u64) != Some(plan.audio_sample_count)
+        || number("encodedFrameCount") != Some(plan.frame_count)
+        || number("width") != Some(u64::from(plan.width))
+        || number("height") != Some(u64::from(plan.height))
+        || !number("byteSize").is_some_and(|bytes| bytes > 0)
+        || fact.get("encodedFps").and_then(Value::as_f64) != Some(f64::from(plan.fps))
+        || fact.get("hasAudio").and_then(Value::as_bool) != Some(plan.has_audio)
+        || fact.get("sourceClipAssetIds") != Some(&ids)
+        || !fact
+            .get(crate::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .is_some_and(Value::is_string)
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
