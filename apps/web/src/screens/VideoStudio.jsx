@@ -11,6 +11,7 @@ import { LinkedSequencePanel } from "./videoStudio/LinkedSequencePanel.jsx";
 import { VideoReviewPanel } from "./videoStudio/VideoReviewPanel.jsx";
 import { VideoResultsArea } from "./videoStudio/VideoResultsArea.jsx";
 import { LongVideoSettings } from "./videoStudio/LongVideoSettings.jsx";
+import { sameLtxAdapterStack, useLtxTakeAdapters } from "./videoStudio/useLtxTakeAdapters.js";
 import { useLongVideoHistory } from "./videoStudio/useLongVideoHistory.js";
 import { LongVideoReviewPanel } from "./videoStudio/LongVideoReviewPanel.jsx";
 import { VideoModelOutputSettings } from "./videoStudio/VideoModelOutputSettings.jsx";
@@ -1070,6 +1071,25 @@ export function VideoStudio() {
     ltxContinuitySettings.audioHoldFrames == null
     ? { ...ltxContinuitySettings, audioHoldFrames: 0 }
     : ltxContinuitySettings;
+  const parentAsset = linkedLtx && ltxSavedContinuity(continuedClip) && !continuedClip.status?.trashed ? continuedClip : null;
+  const parentAdapters = useLtxTakeAdapters(parentAsset, token);
+  const renderLoras = linkedLtx
+    ? (parentAdapters.stack ?? []).flatMap(({ id, weight }) => {
+        const installed = compatibleLoras.find((lora) => lora.id === id);
+        return installed ? [{ ...installed, linkedWeight: weight }] : [];
+      })
+    : selectedLoras;
+  const renderLoraWeight = linkedLtx
+    ? (lora) => lora.linkedWeight
+    : effectiveLoraWeight;
+  const missingParentAdapters = parentAdapters.stack?.filter(({ id }) => !renderLoras.some((lora) => lora.id === id)) ?? [];
+  const parentAdapterIssue = parentAsset && (
+    parentAdapters.loading ? "Loading the source take’s saved adapters." :
+    !parentAdapters.stack ? "Could not read the source take’s saved adapters. Reload them in Character & LoRAs or choose another source." :
+    missingParentAdapters.length > 0
+      ? `Restore the source take’s installed LoRAs in Character & LoRAs: ${missingParentAdapters.map(({ name, id }) => name ?? id).join(", ")}.`
+      : null
+  );
   const ltxWindowsActive = ltxCatalog && Boolean(currentVideoWindows);
   const ltxNative = Boolean(outgoingLtxContinuity || ltxWindowsActive);
   const fixedLtxSampler = ltxWindowsActive || linkedLtx ||
@@ -1079,7 +1099,7 @@ export function VideoStudio() {
   const ltxGuideError = showLtxGuides && ltxGuideAssetIds.length > 0 && (
     ltxGuideAssetIds.length > refCaps.clips
       ? `LTX-2.3 takes up to ${refCaps.clips} decoded clip guides. Remove the extras.`
-      : !selectedLoras.some((lora) => loraLooksLikeIcLora(lora) && Number(effectiveLoraWeight(lora)) !== 0)
+      : !renderLoras.some((lora) => loraLooksLikeIcLora(lora) && Number(renderLoraWeight(lora)) !== 0)
         ? "Decoded clip guides need a compatible IC-LoRA in Character & LoRAs. Remove the guides to continue without them."
         : null
   );
@@ -1383,6 +1403,27 @@ export function VideoStudio() {
     return !asset.status?.trashed && state && ltxLinkedTier(asset) === quantTier &&
       minimaxH3LinkedResolution(asset) === targetResolution && state.fps === Number(renderFps);
   }) : [];
+  const sceneAnchorAsset = outgoingLtxContinuity?.scene?.source === "replace"
+    ? ltxAnchorAssets.find((asset) => asset.id === outgoingLtxContinuity.scene.assetId) : null;
+  const endAnchorAsset = outgoingLtxContinuity?.endAnchor
+    ? ltxAnchorAssets.find((asset) => asset.id === outgoingLtxContinuity.endAnchor.assetId) : null;
+  const sceneAdapters = useLtxTakeAdapters(sceneAnchorAsset === parentAsset ? null : sceneAnchorAsset, token);
+  const endAdapters = useLtxTakeAdapters(endAnchorAsset === parentAsset || endAnchorAsset === sceneAnchorAsset ? null : endAnchorAsset, token);
+  const renderAdapterStack = linkedLtx ? parentAdapters.stack : renderLoras.map((lora) => ({
+    id: lora.id, weight: renderLoraWeight(lora),
+  }));
+  const anchorAdapterIssue = (asset, adapters, role) => {
+    if (!asset || !renderAdapterStack) return null;
+    if (adapters.loading) return `Loading the ${role} take’s saved adapters.`;
+    if (!adapters.stack) return `Could not read the ${role} take’s saved adapters. Choose another ${role} take or clear the selection.`;
+    if (sameLtxAdapterStack(adapters.stack, renderAdapterStack)) return null;
+    return linkedLtx
+      ? `The ${role} take used a different LoRA stack. Choose a ${role} take rendered with the source take’s LoRAs and weights.`
+      : `The ${role} take used a different LoRA stack. Match its LoRAs, order and weights in Character & LoRAs, or choose another ${role} take.`;
+  };
+  const anchorStackIssue =
+    anchorAdapterIssue(sceneAnchorAsset, sceneAnchorAsset === parentAsset ? parentAdapters : sceneAdapters, "scene") ??
+    anchorAdapterIssue(endAnchorAsset, endAnchorAsset === parentAsset ? parentAdapters : endAnchorAsset === sceneAnchorAsset ? sceneAdapters : endAdapters, "end anchor");
   const ltxUnavailableMessage = activeLtxContinuity && (
     !macVideoModels.some((entry) => entry.id === LTX23_CONTINUITY_MODEL)
       ? "Install LTX-2.3 to restore this linked recipe, or turn off continuity."
@@ -1403,7 +1444,7 @@ export function VideoStudio() {
     hasLastFrame: Boolean(outgoingLastFrame),
   });
   const continuitySourceMessage = h3LinkedSourceMessage || h3AnchorMessage ||
-    ltxUnavailableMessage || ltxLinkedSourceMessage || ltxAnchorMessage || ltxGuideError;
+    ltxUnavailableMessage || ltxLinkedSourceMessage || ltxAnchorMessage || parentAdapterIssue || anchorStackIssue || ltxGuideError;
 
   // Style Catalog axis (sc-13136): mirror the Image Studio's Style picker into the Video Studio.
   // composeStyledPrompt wraps the outgoing prompt LAST — AFTER the general-preset stack fold above —
@@ -1468,9 +1509,9 @@ export function VideoStudio() {
       h3LinkedSourceMessage: continuitySourceMessage,
       videoWindowsBlockMessage,
       modelName: selectedModel?.name,
-      presetMissing: presetValidationResult.missing,
-      presetIncompatible: presetValidationResult.incompatible,
-      loraIncompatible: selectedLoraValidationResult.incompatible,
+      presetMissing: linkedLtx ? [] : presetValidationResult.missing,
+      presetIncompatible: linkedLtx ? [] : presetValidationResult.incompatible,
+      loraIncompatible: linkedLtx ? [] : selectedLoraValidationResult.incompatible,
     }),
     [
       activeProject,
@@ -1487,6 +1528,7 @@ export function VideoStudio() {
       stepCacheBlockMessage,
       refModBlockMessage,
       continuitySourceMessage,
+      linkedLtx,
       videoWindowsBlockMessage,
       selectedModel,
       presetValidationResult,
@@ -1567,8 +1609,8 @@ export function VideoStudio() {
   referenceClipAssetId,
   personTrackId,
   replacementMode,
-  selectedLoras,
-  effectiveLoraWeight,
+  selectedLoras: renderLoras,
+  effectiveLoraWeight: renderLoraWeight,
   veda,
   resolution: renderResolution,
   durationHint,
@@ -1700,10 +1742,11 @@ export function VideoStudio() {
     quantSummary,
   ].filter(Boolean).join(" · ");
   const selectedCharacter = characters.find((character) => character.id === characterId);
-  const loraCount = selectedLoras.length;
+  const loraCount = linkedLtx ? (parentAdapters.stack?.length ?? 0) : selectedLoras.length;
   const lorasTabSummary = [
     selectedCharacter?.name ?? "No character",
-    loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
+    linkedLtx && !parentAdapters.stack ? "Source LoRAs" :
+      loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
   ].join(" · ");
   const refModTokens = refModCompositionPreview.preview?.totalTokens;
   const refModTabSummary = outgoingRefModIds.length
@@ -2030,8 +2073,8 @@ export function VideoStudio() {
                 label: "Character & LoRAs",
                 summary: lorasTabSummary,
                 changed: Boolean(characterId) || userSelectedLoraCount > 0,
-                attention: loraIncompatibleCount > 0,
-                attentionLabel: "Incompatible LoRA selected",
+                attention: linkedLtx ? Boolean(parentAdapterIssue && !parentAdapters.loading) : loraIncompatibleCount > 0,
+                attentionLabel: linkedLtx ? "Source LoRAs need attention" : "Incompatible LoRA selected",
                 content: (
                   <VideoCharacterLoraSettings
                     setCharacterId={setCharacterId}
@@ -2043,6 +2086,7 @@ export function VideoStudio() {
                     selectedLoras={selectedLoras}
                     selectedLoraIds={selectedLoraIds}
                     compatibleLoras={compatibleLoras}
+                    lockedAdapters={linkedLtx ? { ...parentAdapters, issue: parentAdapterIssue, missing: missingParentAdapters } : null}
                     userSelectedLoraCount={userSelectedLoraCount}
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}

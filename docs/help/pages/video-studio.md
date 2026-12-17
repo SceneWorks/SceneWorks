@@ -430,8 +430,10 @@ Enable **Save continuity for linked clips** before rendering a new MiniMax-H3 or
 LTX-2.3 clip. Studio saves the scene reference and recent motion with the take in the project. Choose **Continue
 linked clip** from the result, or select the take in **Extend** and enable **Use linked
 continuation**. Studio uses the source take’s model, tier and exact resolution. LTX-2.3
-also keeps the source frame rate. Choose ordinary Extend if the saved state or required
-model is unavailable.
+also keeps the source frame rate and uses the source take’s installed LoRAs at their saved
+weights. Check **Character & LoRAs** to see or restore the required adapters. For LTX-2.3,
+a saved scene or end anchor must use the same LoRAs in the same order and at the same
+weights. Choose ordinary Extend if the saved state or required model is unavailable.
 
 - **Motion overlap** sets the shared span. **Regenerate overlap** redraws the end of that
   span. **Audio hold** sets the amount of source audio to keep independently. Set it to

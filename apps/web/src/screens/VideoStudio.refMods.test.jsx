@@ -1027,13 +1027,33 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       hasVariantMatrix: true,
       variants: ["q4", "q8"].map((variant) => ({ variant, installState: "installed" })),
     };
-    const take = (id, hasAudio = true) => ({
-      id, listView: "summary", type: "video", projectId: "project_1", displayName: id,
-      file: { width: 384, height: 256, duration: 65 / 24, path: `video/${id}.mp4` },
-      recipe: { model: model.id, mode: "text_to_video", rawAdapterSettings: { ltx23Tier: "q8" } },
-      ltxContinuity: { version: 1, fps: 24, startFrame: 0, sceneOriginAssetId: id,
-        windowFrames: 65, tailFrames: 49, headFrames: 25, hasAudio },
+    const fullAssets = new Map();
+    let loadAsset;
+    beforeEach(() => {
+      fullAssets.clear();
+      loadAsset = vi.spyOn(assetsApi, "item").mockImplementation(async (_project, id) => fullAssets.get(id));
     });
+    afterEach(() => loadAsset.mockRestore());
+
+    const take = (id, hasAudio = true, adapterStack = []) => {
+      const summary = {
+        id, listView: "summary", type: "video", projectId: "project_1", displayName: id,
+        file: { width: 384, height: 256, duration: 65 / 24, path: `video/${id}.mp4` },
+        recipe: { model: model.id, mode: "text_to_video", rawAdapterSettings: { ltx23Tier: "q8" } },
+        ltxContinuity: { version: 1, fps: 24, startFrame: 0, sceneOriginAssetId: id,
+          windowFrames: 65, tailFrames: 49, headFrames: 25, hasAudio, digest: id },
+      };
+      fullAssets.set(id, { ...summary, listView: undefined, recipe: { ...summary.recipe, loras: adapterStack } });
+      return summary;
+    };
+    const installedAdapter = (id, name) => ({
+      id, name, installState: "installed", loraType: "style", family: "ltx-video",
+      compatibility: { families: ["ltx-video"], generation: "2.3" },
+    });
+    const first = installedAdapter("first", "First saved LoRA");
+    const second = installedAdapter("second", "Second saved LoRA");
+    const stale = installedAdapter("stale", "Unrelated draft LoRA");
+    const savedStack = [{ id: second.id, name: second.name, weight: 0.42 }, { id: first.id, name: first.name, weight: -0.25 }];
     const button = (label) => [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === label);
     const generateContinuous = () => [...container.querySelectorAll(".studio-generate")].find((node) => node.textContent.startsWith("Render continuous video"));
     const field = (label) => [...container.querySelectorAll("label")].find((node) => node.firstChild.textContent.trim() === label);
@@ -1079,6 +1099,92 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
       if (platform === "macos") expect(ordinary.advanced.mlxQuantize).toBe(4);
       else expect(ordinary.advanced).not.toHaveProperty("mlxQuantize");
+    });
+
+    it.each([
+      ["saved", savedStack],
+      ["empty", []],
+    ])("locks the source's %s LoRA stack and restores the ordinary draft on exit", async (_name, adapterStack) => {
+      const parent = take("locked-parent", true, adapterStack);
+      const context = baseContext({
+        videoModels: [model], assets: [parent], recentVideoAssets: [parent], loras: [first, second, stale],
+      });
+      window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({
+        model: model.id, mode: "text_to_video", selectedLoraIds: [stale.id, first.id],
+        loraWeights: { [stale.id]: 0.55, [first.id]: 0.7 }, prompt: "An authored prompt",
+      }));
+
+      let finishLoading;
+      const loaded = new Promise((resolve) => { finishLoading = resolve; });
+      loadAsset.mockReturnValueOnce(loaded);
+      await render(context, { openTab: false });
+      await click(button("Review sequence"));
+      await click(button("Continue from this take"));
+      expect(loadAsset).toHaveBeenCalledWith("project_1", parent.id, "test-token", expect.objectContaining({ signal: expect.anything() }));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Loading the source take’s saved adapters");
+      await act(async () => finishLoading(fullAssets.get(parent.id)));
+      await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.startsWith("Character & LoRAs")));
+      const locked = container.querySelector('[aria-label="Source take LoRAs"]');
+      expect(locked?.querySelector("input[type=range], button")).toBeNull();
+      if (adapterStack.length) {
+        expect([...locked.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+          "Second saved LoRA · weight 0.42", "First saved LoRA · weight -0.25",
+        ]);
+      } else {
+        expect(locked.textContent).toContain("The source take used no LoRAs.");
+      }
+
+      await act(async () => {
+        const prompt = container.querySelector("textarea");
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+        setter.call(prompt, "A newly authored continuation");
+        prompt.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      const linked = await renderRequest(context);
+      expect(linked.prompt).toBe("A newly authored continuation");
+      expect(linked.loras.map(({ id, weight }) => ({ id, weight }))).toEqual(adapterStack.map(({ id, weight }) => ({ id, weight })));
+      await click(check("Use linked continuation"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.loras.map(({ id, weight }) => ({ id, weight }))).toEqual([
+        { id: stale.id, weight: 0.55 }, { id: first.id, weight: 0.7 },
+      ]);
+    });
+
+    it("blocks linked rendering until the source's recorded adapters are installed", async () => {
+      const parent = take("restore-parent", true, savedStack);
+      const context = baseContext({ videoModels: [model], assets: [parent], recentVideoAssets: [parent], loras: [first] });
+      await render(context, { openTab: false });
+      await click(button("Continue linked clip"));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Restore the source take’s installed LoRAs in Character & LoRAs: Second saved LoRA");
+      await render({ ...context, loras: [first, second] }, { openTab: false });
+      expect((await renderRequest(context)).loras.map(({ id }) => id)).toEqual([second.id, first.id]);
+    });
+
+    it("explains scene and end anchor order or weight mismatches and lets the user clear them", async () => {
+      const parent = take("adapted-parent", true, savedStack);
+      const scene = take("scene-order-mismatch", true, [...savedStack].reverse());
+      const end = take("end-weight-mismatch", true, [{ ...savedStack[0], weight: 0.5 }, savedStack[1]]);
+      const context = baseContext({
+        videoModels: [model], assets: [parent, scene, end], loras: [first, second],
+        studioLaunch: {
+          id: "anchors-with-incompatible-loras", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Match the scene",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, ltxContinuity: {
+              overlapFrames: 25, scene: { source: "replace", assetId: scene.id, strength: 0.25 },
+              endAnchor: { assetId: end.id, frames: 17 },
+            } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("The scene take used a different LoRA stack");
+      await act(async () => setSelect(field("Scene reference").querySelector("select"), "inherit"));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("The end anchor take used a different LoRA stack");
+      await act(async () => setSelect(field("End anchor take").querySelector("select"), ""));
+      expect(await renderRequest(context)).toMatchObject({ sourceClipAssetId: parent.id });
     });
 
     it("captures standalone motion and keeps the mute choice in ordinary LTX replay", async () => {
