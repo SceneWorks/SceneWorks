@@ -208,8 +208,9 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
-# Local agent/worktree state
-.claude/
+# Local agent/worktree state (the shared Claude Code hook settings are tracked)
+.claude/*
+!.claude/settings.json
 .codex/
 
 # Ruff stuff:
