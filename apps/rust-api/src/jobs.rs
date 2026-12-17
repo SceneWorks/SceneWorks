@@ -4565,6 +4565,7 @@ async fn publish_pending_completion_event(
     .await?;
     if let Some(job) = published {
         publish(state, "job.updated", &public_job_snapshot(job.clone()));
+        crate::long_video::reclaim_completed_workspace(state, &job);
         request_queue_publish(state);
         return Ok(Some(job));
     }

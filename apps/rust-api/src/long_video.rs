@@ -4,8 +4,6 @@ use sceneworks_core::project_store::{
     new_long_video_run_id, LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY,
 };
 
-const RECOVERY_RETENTION_DAYS: u32 = 7;
-
 pub(crate) fn reject_private_options(payload: &JsonObject) -> Result<(), ApiError> {
     if payload.contains_key(LONG_VIDEO_RUN_ID_KEY) || payload.contains_key(LONG_VIDEO_REVISION_KEY)
     {
@@ -125,11 +123,12 @@ pub(crate) async fn get_preview(
 
 async fn reclaim_workspaces(state: &AppState) -> Result<usize, ApiError> {
     let jobs = state.jobs_store.clone();
+    let retention_days = state.settings.jobs_retention_days;
     project_call(state.clone(), move |store| {
         let mut removed = 0;
         for project in store.list_projects_read_only()? {
             removed += store.reclaim_long_video_workspaces(&project.id, |run| {
-                jobs.keep_long_video_workspace(&project.id, run, RECOVERY_RETENTION_DAYS)
+                jobs.keep_long_video_workspace(&project.id, run, retention_days)
                     .unwrap_or(true)
             })?;
         }
@@ -152,4 +151,36 @@ pub(crate) fn spawn_workspace_recovery(state: AppState) -> tokio::task::JoinHand
             }
         }
     })
+}
+
+/// The final asset is indexed and its result committed. A held workspace or transient cleanup
+/// failure can be reclaimed on the next sweep.
+pub(crate) fn reclaim_completed_workspace(state: &AppState, job: &JobSnapshot) {
+    let (Some(project_id), Some(run_id)) = (
+        job.project_id.as_deref(),
+        job.payload
+            .get(LONG_VIDEO_RUN_ID_KEY)
+            .and_then(Value::as_str),
+    ) else {
+        return;
+    };
+    if job.status != JobStatus::Completed {
+        return;
+    }
+    let state = state.clone();
+    let project_id = project_id.to_owned();
+    let run_id = run_id.to_owned();
+    tokio::spawn(async move {
+        if let Err(error) = project_call(state, move |store| {
+            store.reclaim_completed_long_video_workspace(&project_id, &run_id)
+        })
+        .await
+        {
+            tracing::warn!(
+                event = "long_video_workspace_completion_cleanup_failed",
+                detail = %error.detail,
+                "could not reclaim completed long video workspace"
+            );
+        }
+    });
 }

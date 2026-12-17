@@ -5655,7 +5655,8 @@ impl JobsStore {
         Ok(verdict.is_some_and(|(status, updated_at, publishing)| {
             publishing
                 || !is_terminal_status(&status)
-                || status != JobStatus::Completed.as_str() && updated_at >= cutoff
+                || status != JobStatus::Completed.as_str()
+                    && (retention_days == 0 || updated_at >= cutoff)
         }))
     }
 
