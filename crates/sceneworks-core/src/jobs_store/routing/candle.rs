@@ -1022,9 +1022,8 @@ fn video_request_is_candle_eligible_with_context(
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return false;
     };
-    if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
-        model, payload,
-    ) || !sceneworks_options::video_windows::candle_supports_video_windows_options(payload)
+    if !sceneworks_options::video_eligibility::video_model_supports_native_workflow(model, payload)
+        || !sceneworks_options::video_windows::candle_supports_video_windows_options(payload)
     {
         return false;
     }
@@ -1164,6 +1163,18 @@ fn video_request_candle_eligible_with_facts(
         return false;
     }
     if matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5") {
+        let mode = payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if sceneworks_options::video_eligibility::ltx_clip_adapter_required(model, mode, payload)
+            && !payload
+                .get("loras")
+                .and_then(Value::as_array)
+                .is_some_and(|loras| crate::video_request::loras_contain_ltx_ic_lora(loras))
+        {
+            return false;
+        }
         match payload.get("mode").and_then(Value::as_str) {
             Some("text_to_video") => {
                 if has_nonempty_string(payload, "sourceAssetId")
@@ -1197,10 +1208,6 @@ fn video_request_candle_eligible_with_facts(
                     || has_nonempty_string(payload, "bridgeRightClipAssetId")
                     || has_nonempty_string(payload, "sourceAssetId")
                     || has_nonempty_string(payload, "lastFrameAssetId")
-                    || !payload
-                        .get("loras")
-                        .and_then(Value::as_array)
-                        .is_some_and(|loras| crate::video_request::loras_contain_ltx_ic_lora(loras))
                 {
                     return false;
                 }
@@ -1210,10 +1217,6 @@ fn video_request_candle_eligible_with_facts(
                     || !has_nonempty_string(payload, "bridgeRightClipAssetId")
                     || has_nonempty_string(payload, "sourceAssetId")
                     || has_nonempty_string(payload, "lastFrameAssetId")
-                    || !payload
-                        .get("loras")
-                        .and_then(Value::as_array)
-                        .is_some_and(|loras| crate::video_request::loras_contain_ltx_ic_lora(loras))
                 {
                     return false;
                 }

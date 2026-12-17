@@ -112,6 +112,7 @@ video_option_fields! {
     // SW-6060: whether an H3 continuation trims its guided overlap from the output.
     trim_overlap: bool => boolean("trimOverlap"),
     h3_continuity: JsonObject => structured("h3Continuity"),
+    ltx_continuity: JsonObject => structured("ltxContinuity"),
     video_windows: JsonObject => structured("videoWindows"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
@@ -580,6 +581,15 @@ impl VideoRequest {
     /// drift from what the engine renders (sc-12371). The engine's `validate()` stays authoritative
     /// for the real models (sc-3034 / sc-3035); this is the pre-snap.
     pub fn frame_count(&self) -> u32 {
+        if self
+            .options
+            .as_ref()
+            .is_some_and(|options| options.video_windows.is_some())
+        {
+            if let Ok(Some(windows)) = self.video_windows() {
+                return windows.largest_window_frames();
+            }
+        }
         video_frame_count(&self.model, self.raw_frame_count())
     }
 
@@ -661,8 +671,31 @@ impl VideoRequest {
         .map(Some)
     }
 
+    pub fn ltx_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<LtxContinuityOptions>, String> {
+        let options = self.options();
+        let Some(bound) = options.ltx_continuity.as_ref() else {
+            return Ok(None);
+        };
+        sceneworks_options::ltx_continuity::resolve_ltx_continuity(
+            &Value::Object(bound.value.clone()),
+            self.mode == "extend_clip",
+            render_frames,
+            self.fps,
+            !options
+                .no_audio
+                .as_ref()
+                .is_some_and(|setting| setting.value),
+        )
+        .map(Some)
+    }
+
     pub fn video_windows(&self) -> Result<Option<VideoWindowOptions>, String> {
-        use sceneworks_options::video_windows::{effective_h3_window_steps, resolve_video_windows};
+        use sceneworks_options::video_windows::{
+            effective_h3_window_steps, resolve_video_windows_for, VideoWindowFamily,
+        };
         let options = self.options();
         let Some(bound) = options.video_windows.as_ref() else {
             return Ok(None);
@@ -676,11 +709,32 @@ impl VideoRequest {
             .as_ref()
             .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
             .and(steps);
-        let steps = effective_h3_window_steps(&self.model, &self.loras, authored, steps)?;
-        resolve_video_windows(
+        let (family, steps, audio_enabled) = if sceneworks_options::ltx_continuity::is_catalog_ltx23(
+            &self.model,
+            &self.model_manifest_entry,
+        ) {
+            (
+                VideoWindowFamily::Ltx23,
+                steps.unwrap_or(8),
+                !options
+                    .no_audio
+                    .as_ref()
+                    .is_some_and(|setting| setting.value),
+            )
+        } else {
+            (
+                VideoWindowFamily::H3,
+                effective_h3_window_steps(&self.model, &self.loras, authored, steps)?,
+                true,
+            )
+        };
+        resolve_video_windows_for(
             &Value::Object(bound.value.clone()),
             steps,
             self.seed.and_then(|seed| u64::try_from(seed).ok()),
+            family,
+            self.fps,
+            audio_enabled,
         )
         .map(Some)
     }
@@ -697,7 +751,8 @@ impl VideoRequest {
     }
 }
 
-pub use sceneworks_options::video_windows::VideoWindowOptions;
+pub use sceneworks_options::ltx_continuity::LtxContinuityOptions;
+pub use sceneworks_options::video_windows::{VideoWindowFamily, VideoWindowOptions};
 
 /// Bind a portable plan to the job's authorized storage. The strict native resume assertion
 /// belongs to the caller's durable recovery, never to authored options.
@@ -743,7 +798,7 @@ pub fn h3_video_window_protection(
     options: &VideoWindowOptions,
 ) -> Option<Box<gen_core::h3_protection::H3Protection>> {
     use gen_core::h3_protection::{H3Protection, H3SceneAnchor, H3SceneFrame};
-    options.preserve_scene.then(|| {
+    (options.family == VideoWindowFamily::H3 && options.preserve_scene).then(|| {
         Box::new(H3Protection {
             front: Some(H3SceneAnchor {
                 frame: H3SceneFrame::Origin,
@@ -858,21 +913,7 @@ pub fn is_minimax_h3_model(model: &str) -> bool {
 
 /// LTX-2.3 temporal stride: frames snap to the nearest `8k + 1`, minimum 9. Direct
 /// port of the Python `ltx_frame_count`.
-pub fn ltx_frame_count(raw_frames: u32) -> u32 {
-    let frame_count = raw_frames.max(9);
-    let lower = frame_count - ((frame_count - 1) % 8);
-    let upper = lower + 8;
-    if lower < 9 {
-        return upper;
-    }
-    let lower_delta = frame_count - lower;
-    let upper_delta = upper - frame_count;
-    if lower_delta <= upper_delta {
-        lower
-    } else {
-        upper
-    }
-}
+pub use sceneworks_options::video_request::ltx_frame_count;
 
 /// Wan2.2 temporal stride: the VAE math `t_lat = (frames − 1) / 4 + 1` requires
 /// `frames ≡ 1 (mod 4)`. Frames floor to the largest `4k + 1` at or below `raw`,

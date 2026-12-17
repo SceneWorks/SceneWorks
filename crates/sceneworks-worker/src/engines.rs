@@ -1011,6 +1011,14 @@ fn registry_capabilities_from(
         {
             push(Cap::VideoWindows, &mut caps);
         }
+        if in_video
+            && matches!(d.id, "ltx_2_3" | "ltx_2_3_distilled")
+            && d.capabilities
+                .supports_family_extension(gen_core::FamilyExtensionKind::LtxContinuity)
+        {
+            push(Cap::LtxContinuity, &mut caps);
+            push(Cap::LtxVideoWindows, &mut caps);
+        }
         match d.modality {
             gen_core::Modality::Image if in_image => push(Cap::ImageGenerate, &mut caps),
             gen_core::Modality::Video if in_video => push(Cap::VideoGenerate, &mut caps),
@@ -2263,6 +2271,24 @@ mod tests {
         assert_eq!(descriptor.id, "ltx_2_3_distilled");
         assert!(descriptor.capabilities.supports_lora);
         assert!(descriptor.capabilities.supports_lokr);
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn native_ltx_workflow_capabilities_follow_the_active_video_provider() {
+        let mlx = cfg!(target_os = "macos");
+        let expected = if mlx { "ltx_2_3" } else { "ltx_2_3_distilled" };
+        let descriptor = video_descriptor("ltx_2_3").expect("registered native LTX-2.3 provider");
+        assert_eq!(descriptor.id, expected);
+        assert!(descriptor
+            .capabilities
+            .supports_family_extension(gen_core::FamilyExtensionKind::LtxContinuity));
+        let on = registry_capabilities(&settings_with_backends(mlx, !mlx));
+        let off = registry_capabilities(&settings_with_backends(!mlx, mlx));
+        for capability in [Cap::LtxContinuity, Cap::LtxVideoWindows] {
+            assert!(on.contains(&capability), "{expected}: {capability:?}");
+            assert!(!off.contains(&capability), "{expected}: {capability:?}");
+        }
     }
 
     /// sc-11991 (epic 1788): `mochi_1` resolves through THIS module to a real gen-core descriptor on
