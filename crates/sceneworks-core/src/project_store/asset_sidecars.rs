@@ -520,6 +520,14 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "replacementMode": get("replacementMode"),
         "timelineContextRef": "lineage.timeline",
     });
+    if fact.get("model").and_then(Value::as_str) == Some("ltx_2_3") {
+        if let Some(no_audio) = fact
+            .pointer("/rawAdapterSettings/noAudio")
+            .filter(|value| value.is_boolean())
+        {
+            normalized["noAudio"] = no_audio.clone();
+        }
+    }
     if fact.get("mode").and_then(Value::as_str) == Some("replace_person") {
         if let Some(object) = normalized.as_object_mut() {
             object.insert("personDetectionActive".to_owned(), Value::Bool(false));
