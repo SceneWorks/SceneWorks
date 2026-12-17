@@ -305,7 +305,7 @@ mod tests {
             "assetId":id,"type":"video","model":"ltx_2_3","mimeType":"video/mp4","mode":"extend_clip",
             "displayName":id,"createdAt":"2026-12-17T00:00:00Z","mediaPath":media,
             "width":256,"height":256,"encodedFps":24,"encodedFrameCount":65,"hasAudio":true,
-            "rawAdapterSettings":{"ltx23Tier":"q8"},
+            "rawAdapterSettings":{"ltx23Tier":"q8","noAudio":false},
             "ltxContinuity":{
                 "version":1,"digest":digest,"sceneOriginAssetId":scene_origin,
                 "parentAssetId":role_id(LTX_CONTINUITY_SOURCE_KEY),
@@ -398,6 +398,7 @@ mod tests {
             let entries = list.as_array().unwrap();
             let saved = entries.iter().find(|asset| asset["id"] == "saved").unwrap();
             assert_eq!(saved["recipe"]["rawAdapterSettings"]["ltx23Tier"], "q8");
+            assert_eq!(saved["recipe"]["normalizedSettings"]["noAudio"], false);
             assert!(saved.pointer("/lineage/ltxInputs").is_none());
         }
 
