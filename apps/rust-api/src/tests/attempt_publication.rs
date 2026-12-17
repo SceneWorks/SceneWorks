@@ -3652,3 +3652,96 @@ async fn long_video_terminal_recovery_refuses_truncation_and_keeps_checkpoints()
     assert!(!root.join(staged_rel).exists());
     assert_eq!(std::fs::read(checkpoint).unwrap(), b"native slot");
 }
+
+#[tokio::test]
+async fn linked_ltx_export_refuses_wrong_clock_and_recovers_lost_movie() {
+    use sceneworks_core::h3_sequence::{
+        H3SequencePlan, H3SequenceTake, LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY,
+    };
+
+    let (_temp, app, state) = setup_app();
+    let (project_id, root) = create_test_project(app.clone(), "LTX sequence publication").await;
+    let plan = H3SequencePlan::build_ltx(
+        vec![H3SequenceTake {
+            asset_id: "tip".to_owned(),
+            media_sha256: Some("a".repeat(64)),
+            width: 256,
+            height: 256,
+            window_frames: 65,
+            has_audio: true,
+            join: None,
+        }],
+        24,
+        0,
+    )
+    .unwrap();
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type: JobType::TimelineExport,
+            project_id: Some(project_id.clone()),
+            project_name: None,
+            payload: json!({
+                "projectId":project_id, LTX_SEQUENCE_KEY:plan, LTX_SEQUENCE_TIP_KEY:"tip"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    let worker = "linked-ltx-export-worker";
+    let claim = register_and_claim(&app, &state, worker, &["timeline_export"], &job.id).await;
+    let media = "assets/renders/2026-12-17_linked-ltx-linktake.mp4";
+    let movie = b"LTX render fixture";
+    let (staged, digest) = stage_file(&root, &job.id, &claim.attempt_id, worker, media, movie);
+    let terminal = json!({
+        "status":"completed","stage":"completed","progress":1.0,"message":"Export ready",
+        "workerId":worker, ATTEMPT_ID_KEY:claim.attempt_id, ATTEMPT_TOKEN_KEY:claim.attempt_token,
+        FINALIZATION_KEY_KEY:"linked-ltx-export-final","executionClaimCapability":claim.capability,
+        "executionReceipt":unavailable_receipt_for(vec![(0, vec!["asset_linktake".to_owned()], vec![digest])]),
+        "result": {
+            "renderPath":media,"sequenceTipAssetId":"tip","frameCount":65,"audioSampleCount":130_000,
+            "assetWrites":[{
+                "assetId":"asset_linktake","type":"render","mimeType":"video/mp4",
+                "displayName":"LTX render","createdAt":"2026-12-17T00:00:00Z",
+                "width":256,"height":256,"encodedFrameCount":65,"encodedFps":24,
+                "byteSize":movie.len(),"hasAudio":true,"sourceClipAssetIds":["tip"],
+                "mediaPath":media, STAGED_MEDIA_PATH_KEY:staged,
+            }]
+        }
+    });
+    let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
+    let mut wrong_clock = terminal.clone();
+    wrong_clock["result"]["audioSampleCount"] = json!(130_001);
+    let (status, refused) = request(app.clone(), "POST", &endpoint, wrong_clock).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused["detail"]
+        .as_str()
+        .unwrap()
+        .contains("authorized export"));
+    assert!(!root.join(media).exists());
+
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (status, _) = request(app, "POST", &endpoint, terminal).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(state.jobs_store.completion_event_pending(&job.id).unwrap());
+    std::fs::remove_file(root.join(&staged)).unwrap();
+    crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+        .await
+        .unwrap();
+    let (failed, pending) = state
+        .jobs_store
+        .get_job_with_side_effects_pending(&job.id)
+        .unwrap();
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert!(!pending);
+    assert!(!state.jobs_store.completion_event_pending(&job.id).unwrap());
+    assert!(!root.join(media).exists());
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+}

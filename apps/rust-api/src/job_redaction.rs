@@ -118,6 +118,7 @@ pub(super) fn redact_private_binding_markers(value: &mut Value) {
             fields.remove("__portableAuxPaths");
             fields.remove(sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY);
             fields.remove(sceneworks_core::project_store::LTX_CONTINUITY_INPUTS_KEY);
+            fields.remove("ltx23IcLoraAttested");
             for key in crate::ltx_sources::INPUT_KEYS {
                 fields.remove(key);
             }

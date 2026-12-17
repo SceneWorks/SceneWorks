@@ -469,6 +469,7 @@ pub(crate) fn validate_ltx_continuity_result(
         || numeric("width") != Some(u64::from(request.width))
         || numeric("height") != Some(u64::from(request.height))
         || numeric("encodedFrameCount") != Some(u64::from(frames))
+        || !numeric("byteSize").is_some_and(|bytes| bytes > 0)
         || fact.get("encodedFps").and_then(Value::as_f64) != Some(f64::from(options.fps))
         || fact.get("hasAudio").and_then(Value::as_bool) != Some(options.audio_enabled)
         || fact.get(LTX_CONTINUITY_SETTINGS_KEY) != Some(&settings)
@@ -565,7 +566,7 @@ mod tests {
         let mut fact = json!({
             "assetId":"take","model":"ltx_2_3","type":"video","displayName":"Take",
             "createdAt":"2026-12-17T00:00:00Z","width":64,"height":64,"mediaPath":media,
-            "encodedFrameCount":65,"encodedFps":24,"hasAudio":true,
+            "encodedFrameCount":65,"encodedFps":24,"hasAudio":true,"byteSize":b"movie fixture".len(),
             STAGED_MEDIA_PATH_KEY:stage_media,
             STAGED_COMPANIONS_KEY:[{"stagedPath":stage,"targetPath":target}],
             LTX_CONTINUITY_ATTACHMENT_KEY:{

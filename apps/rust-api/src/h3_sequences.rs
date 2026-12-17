@@ -3,9 +3,10 @@
 use super::*;
 use sceneworks_core::{h3_sequence::H3SequencePlan, project_store::LinkedVideoFamily};
 
-pub(crate) use sceneworks_core::h3_sequence::{H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY};
+pub(crate) use sceneworks_core::h3_sequence::{
+    H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY,
+};
 pub(crate) const H3_SEQUENCE_TIP_KEY: &str = "h3SequenceTipAssetId";
-pub(crate) const LTX_SEQUENCE_TIP_KEY: &str = "ltxSequenceTipAssetId";
 
 pub(crate) fn has_private_sequence_fields(payload: &JsonObject) -> bool {
     [

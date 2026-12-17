@@ -6615,6 +6615,12 @@ impl JobsStore {
             update.result.as_ref(),
         )
         .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::h3_sequence::validate_ltx_sequence_output(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         crate::project_store::validate_long_video_progress(
             &current,
             &update.status,

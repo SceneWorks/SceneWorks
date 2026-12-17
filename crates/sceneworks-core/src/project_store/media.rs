@@ -182,6 +182,32 @@ pub(super) fn generated_movie_path(fact: &Value, set_id: &str) -> ProjectStoreRe
     Ok(media.to_owned())
 }
 
+pub(crate) fn linked_render_movie_path(fact: &Value) -> ProjectStoreResult<String> {
+    let invalid =
+        || ProjectStoreError::BadRequest("Invalid linked sequence render path.".to_owned());
+    let asset_id = fact
+        .get("assetId")
+        .and_then(Value::as_str)
+        .filter(|id| is_safe_id(id))
+        .ok_or_else(&invalid)?;
+    let target = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let [assets, renders, filename] = target.split('/').collect::<Vec<_>>()[..] else {
+        return Err(invalid());
+    };
+    let asset_suffix = &asset_id[asset_id.len().saturating_sub(8)..];
+    if assets != "assets"
+        || renders != "renders"
+        || !filename.ends_with(&format!("_linked-ltx-{asset_suffix}.mp4"))
+        || crate::safe_path::portable_relative_path_parts(target).is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(target.to_owned())
+}
+
 impl ProjectStore {
     /// Reclaim a permanently incomplete movie. The winner's generation-set path and asset ID
     /// own this footprint, even before indexing. Native workspaces remain available for retry.
@@ -197,7 +223,11 @@ impl ProjectStore {
             cleanup_attempt_staging, staged_relative_path, AttemptStagingError,
         };
         let (root, _guard) = self.lock_project(project_id)?;
-        let media = generated_movie_path(fact, set_id)?;
+        let media = if fact.get("type").and_then(Value::as_str) == Some("render") {
+            linked_render_movie_path(fact)?
+        } else {
+            generated_movie_path(fact, set_id)?
+        };
         let asset_id = fact.get("assetId").and_then(Value::as_str).ok_or_else(|| {
             ProjectStoreError::BadRequest("Generated movie has no asset ID".to_owned())
         })?;
@@ -212,7 +242,11 @@ impl ProjectStore {
         match sidecar {
             Ok(asset)
                 if asset.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
-                    && asset.get("generationSetId").and_then(Value::as_str) == Some(set_id) =>
+                    && asset
+                        .get("generationSetId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        == set_id =>
             {
                 self.purge_asset(project_id, asset_id, true)?;
             }

@@ -505,7 +505,11 @@ pub fn preflight_carry_staging(
                 Err(error) if error.kind() == io::ErrorKind::NotFound => false,
                 Err(error) => return Err(error.into()),
             };
-            if !media_is_staged || target.try_exists()? {
+            if !media_is_staged
+                || target.try_exists()?
+                || attachment.ltx_attachment.is_some()
+                    && !staged_media_size_matches(root, job_id, Some(attempt_id), fact)?
+            {
                 return Err(invalid_carry(
                     attachment.family,
                     "could not be published from this attempt",
@@ -670,13 +674,17 @@ pub fn staged_media_size_matches(
     };
     let poster = Path::new(target).with_extension("poster.jpg");
     let companions = staged_companion_files(fact)?;
-    if companions.len() > 1 {
+    let carry = continuity_companion(fact, job_id, Some(&attempt), &companions)?;
+    if companions.len() > 1 + usize::from(carry.is_some()) {
         return Err(AttemptStagingError::InvalidPath(
             "Continuous video can attach one poster beside its movie".to_owned(),
         ));
     }
     for companion in companions {
-        if Path::new(&companion.target_path) != poster
+        if (Path::new(&companion.target_path) != poster
+            && !carry
+                .as_ref()
+                .is_some_and(|state| state.target == companion.target_path))
             || companion.staged_path
                 != staged_relative_path(job_id, &attempt, &companion.target_path)?
         {
