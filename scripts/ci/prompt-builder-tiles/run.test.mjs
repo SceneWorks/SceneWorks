@@ -618,9 +618,12 @@ test("the API builds into the checkout's dev-host build slot, else cargo's defau
     assert.equal(options.env.CARGO_TARGET_DIR, undefined);
     return JSON.stringify({ target_directory: path.join(plainRoot, "target") }); // dev-host: allow-path test fixture
   };
-  const plain = apiBuild(plainRoot, { env: { CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }, exec: metadata, platform: "win32" }); // dev-host: allow-path test fixture
+  const plain = apiBuild(plainRoot, { env: { CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }, exec: metadata, platform: "linux" }); // dev-host: allow-path test fixture
   assert.equal(plain.env.CARGO_TARGET_DIR, undefined);
-  assert.equal(plain.binary, path.join(plainRoot, "target", "release", "sceneworks-rust-api.exe")); // dev-host: allow-path test fixture
+  assert.equal(plain.binary, path.join(plainRoot, "target", "release", "sceneworks-rust-api")); // dev-host: allow-path test fixture
+  // Windows keeps the job's folder until SW-7254 moves its builds to D:\dev-host slots.
+  const windows = apiBuild(plainRoot, { env: { DEV_HOST_ROOT: "D:\\dev-host", CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }, exec: () => assert.fail("no dev-host or cargo call"), platform: "win32" }); // dev-host: allow-path test fixture
+  assert.equal(windows.binary, path.join("/r/t/pb-tiles-target", "release", "sceneworks-rust-api.exe")); // dev-host: allow-path test fixture
 });
 
 test("the mlx route keeps its Mac, its plain build and its 80 GiB cap", () => {

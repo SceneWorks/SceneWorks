@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { open, readFile, writeFile, mkdir, realpath } from 'node:fs/promises';
 import { authorized, runProcess, executedTests, hashFile } from './h3-finetune-terminal.mjs';
 import { stripVerbatim } from './lib/windows-verbatim-path.mjs';
-import { cargoBuildEnv } from './lib/cargo-target-dir.mjs';
 /** This checkout's root: the repository the verify-time staging binding must stay outside of. */
 const SCENEWORKS_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 /**
@@ -252,10 +251,7 @@ export async function executeActualArtifactProbe(p,c,swRoot,inferenceRoot,dir,de
     const specBytes=await bounded(spec,8*1024*1024);assert.equal(digest(specBytes),contract.spec.sha256);await writeFile(working,specBytes,{flag:'wx'});await writeFile(path.join(dir,'producer-spec.json'),specBytes,{flag:'wx'});
     const producerCommand=[python,'-I','-B',path.join(inferenceRoot,'scripts/h3_actual_checkpoint_oracle.py'),'--spec',working,'--selected-tensors',mini,'--output',oraclePath,'--receipt',producerPath];
     if(c.actualArtifactProbe.referenceDir){const referenceRoot=await outside(contract.referenceDir,swRoot,inferenceRoot);const references=c.inputs.filter(i=>i.role==='reference'&&below(referenceRoot,path.resolve(i.path)));assert.ok(references.length,'local pinned reference sources must be input-bound');for(const input of references){const file=await outside(input.path,swRoot,inferenceRoot,{root:referenceRoot});sha(input.sha256);assert.equal(digest(await bounded(file,8*1024*1024)),input.sha256,'local pinned reference source digest mismatch');}producerCommand.push('--reference-dir',contract.referenceDir);}
-    // The inference checkout's dev-host build slot, else cargo's default build folder (deps.env /
-    // deps.cargoExec: test seams for what dev-host reads and the dev-host call).
-    const slot=cargoBuildEnv(inferenceRoot,{project:'inference',env:deps.env??process.env,exec:deps.cargoExec}).CARGO_TARGET_DIR;
-    const env={...process.env,CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0',...(c.backend==='cuda'?{RUSTC_WRAPPER:''}:{})};delete env.CARGO_TARGET_DIR;if(slot)env.CARGO_TARGET_DIR=slot; // dev-host: allow-path slot read from dev-host env by cargoBuildEnv
+    const env={...process.env,CARGO_TARGET_DIR:path.join(p.output,`native-target-${p.nativeEvidence.sha}-${c.backend}`),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0',...(c.backend==='cuda'?{RUSTC_WRAPPER:''}:{})}; // dev-host: allow-path campaign-owned build folder: receipts re-hash this binary on resume
     await runner(producerCommand,{cwd:inferenceRoot,env,logPath:path.join(dir,'producer.log'),timeoutSeconds:remaining()});
     const producer=await json(producerPath),oracleBytes=await bounded(oraclePath,256*1024*1024),oracle=JSON.parse(oracleBytes.toString('utf8'));assert.equal(producer.spec_sha256,digest(await bounded(working,8*1024*1024)));provenance(oracle.producer_provenance,expected);
     assert.equal(producer.status,'ok','producer did not succeed');provenance(producer.producer_provenance,expected);assert.equal(producer.selected_tensors_sha256,await hashFile(mini),'producer did not bind exact selected mini');

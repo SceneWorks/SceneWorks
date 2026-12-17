@@ -63,21 +63,27 @@ test("--github-env appends the folder to GITHUB_ENV under the given name", (t) =
 
 test("cargoBuildEnv drops a caller's folder and takes the dev-host slot", () => {
   const calls = [];
-  const exec = (bin, args) => { calls.push([bin, args]); return "CARGO_TARGET_DIR=/root/hosts/h/build/inference/k/slot-0\nTMPDIR=/root/hosts/h/t/abcd1234\n"; }; // dev-host: allow-path test fixture
+  const exec = (bin, args, options) => { calls.push([bin, args, options.env.CARGO_TARGET_DIR]); return "CARGO_TARGET_DIR=/root/hosts/h/build/inference/k/slot-0\nTMPDIR=/root/hosts/h/t/abcd1234\n"; }; // dev-host: allow-path test fixture
   const env = { DEV_HOST_ROOT: "/root", DEV_HOST_BIN: "/bin/dev-host", CARGO_TARGET_DIR: "/private/run/target", KEEP: "1" }; // dev-host: allow-path test fixture
-  const out = cargoBuildEnv("/checkouts/inference", { project: "inference", env, exec });
+  const out = cargoBuildEnv("/checkouts/inference", { project: "inference", env, exec, platform: "linux" });
   assert.equal(out.CARGO_TARGET_DIR, "/root/hosts/h/build/inference/k/slot-0");
   assert.equal(out.KEEP, "1");
-  assert.deepEqual(calls, [["/bin/dev-host", ["env", "--format", "github", "--project", "inference", "--worktree", path.resolve("/checkouts/inference")]]]);
+  assert.deepEqual(calls, [["/bin/dev-host", ["env", "--format", "github", "--project", "inference", "--worktree", path.resolve("/checkouts/inference")], undefined]], "dev-host keeps an inherited folder, so it must not see one");
+});
+
+test("cargoBuildEnv on Windows keeps the caller's folder until SW-7254 and never calls dev-host", () => {
+  const env = { DEV_HOST_ROOT: "D:\\dev-host", CARGO_TARGET_DIR: "D:\\job\\target" }; // dev-host: allow-path test fixture
+  assert.equal(cargoBuildEnv("C:\\ws", { env, exec: noExec, platform: "win32" }).CARGO_TARGET_DIR, "D:\\job\\target"); // dev-host: allow-path test fixture
+  assert.equal(cargoBuildEnv("C:\\ws", { env, exec: noExec, platform: "win32", windowsTarget: "D:\\run\\target" }).CARGO_TARGET_DIR, "D:\\run\\target"); // dev-host: allow-path test fixture
 });
 
 test("cargoBuildEnv without DEV_HOST_ROOT leaves cargo its default folder", () => {
-  const out = cargoBuildEnv("/ws", { env: { CARGO_TARGET_DIR: "/private/run/target" }, exec: noExec }); // dev-host: allow-path test fixture
+  const out = cargoBuildEnv("/ws", { env: { CARGO_TARGET_DIR: "/private/run/target" }, exec: noExec, platform: "linux" }); // dev-host: allow-path test fixture
   assert.equal("CARGO_TARGET_DIR" in out, false);
 });
 
 test("cargoBuildEnv names the worktree when dev-host refuses", () => {
   const exec = () => { throw Object.assign(new Error("exit 1"), { stderr: "DEV_HOST_ROOT has no .dev-host-root marker\n" }); };
-  assert.throws(() => cargoBuildEnv("/ws", { env: { DEV_HOST_ROOT: "/root", DEV_HOST_BIN: "x" }, exec }),
+  assert.throws(() => cargoBuildEnv("/ws", { env: { DEV_HOST_ROOT: "/root", DEV_HOST_BIN: "x" }, exec, platform: "linux" }),
     /dev-host env failed for \/ws, so its build slot is unknown: DEV_HOST_ROOT has no \.dev-host-root marker/);
 });

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, cp, access, stat, realpath } from 'node:fs/promises';
-import { spawnOwned,campaignCargoEnv,executeNativeComparison,executeFixture,validateComparisonProof,OwnedService,ProcessObservations,loadIdentity,bindCompletedMedia,renderedKeyframes,executeAPICase,verifyAPIBindings,privateEnvironment,authorized,hardware,verifyGenerationSourcePrepCancel,SOURCE_PREP_CHUNK_BYTES,verifyOwnershipEquivalence,verifyIdentificationCoverage,bindsStagedFixture,verifyCacheCoverage,observedSourceBytes,verifyDenseSourceDtypes,assertControlledConfiguration,requestedAdapterBindings,ownedExitBoundMs,advertisedStallBudget,cancelDrainBoundMs,postDrainShutdownMs,STALL_BUDGET_EVENT,WORKER_VIDEO_STALL_GRACE_SECONDS,DEFAULT_CANCEL_DRAIN_SECONDS,serviceBuildLayout,assertOwnedServiceBinary,SERVICE_SHUTDOWN_GRACE_SECONDS,API_CONNECTION_DRAIN_SECONDS,stripVerbatim,canonicalWindowsPath,productComponentClosureDigests,tracedJobId } from './h3-finetune-terminal-runtime.mjs';
+import { spawnOwned,cargoTarget,executeNativeComparison,executeFixture,validateComparisonProof,OwnedService,ProcessObservations,loadIdentity,bindCompletedMedia,renderedKeyframes,executeAPICase,verifyAPIBindings,privateEnvironment,authorized,hardware,verifyGenerationSourcePrepCancel,SOURCE_PREP_CHUNK_BYTES,verifyOwnershipEquivalence,verifyIdentificationCoverage,bindsStagedFixture,verifyCacheCoverage,observedSourceBytes,verifyDenseSourceDtypes,assertControlledConfiguration,requestedAdapterBindings,ownedExitBoundMs,advertisedStallBudget,cancelDrainBoundMs,postDrainShutdownMs,STALL_BUDGET_EVENT,WORKER_VIDEO_STALL_GRACE_SECONDS,DEFAULT_CANCEL_DRAIN_SECONDS,serviceBuildLayout,assertOwnedServiceBinary,SERVICE_SHUTDOWN_GRACE_SECONDS,API_CONNECTION_DRAIN_SECONDS,stripVerbatim,canonicalWindowsPath,productComponentClosureDigests,tracedJobId } from './h3-finetune-terminal-runtime.mjs';
 import { CASE_SHUTDOWN_BOUND_FILE,assertOwnedNativeBinary,hashFile,verifyInputs,validateEvidence,validatePeakMetrics,requiredCases,SOURCE,validateBackendReadback,executionPlanDigest } from './h3-finetune-terminal.mjs';
 import { buildScenario,caseBook } from './h3-finetune-terminal-cases.mjs';
 import { liveOwnedProcesses,processInfo,portHolder,formatPortHolder,parseLsofListen,parseNetstatListen,parseEtimeSeconds,boundApiPort,recordedProcesses,sameProcess,campaignRunRoots,legacyWeightsRunParents,legacyWeightsRunRoots,isServicePort,isBindFailure } from './lib/h3-owned-processes.mjs';
@@ -19,12 +19,6 @@ function assertTestOwned(file,temporary){
   for(const real of REAL_HF_ROOTS)assert.ok(lower!==real&&!lower.startsWith(real+path.sep),`${resolved} is under the real HF cache ${real}`);
 }
 const sw='a'.repeat(40),inf='b'.repeat(40),semantic='c'.repeat(64);
-// A fake dev-host: each workspace's cargo launch gets its sticky slot under the test root, so a test
-// never reads the developer's DEV_HOST_ROOT and never runs dev-host or cargo.
-function devHost(root){
-  const slot=project=>path.join(root,'dev-host','build',project,'slot-0');
-  return {slot,env:{DEV_HOST_ROOT:path.join(root,'dev-host'),DEV_HOST_BIN:'/unit_fake/dev-host'},cargoExec:(bin,args)=>{assert.equal(bin,'/unit_fake/dev-host');assert.deepEqual(args.slice(0,4),['env','--format','github','--project']);return `CARGO_TARGET_DIR=${slot(args[4])}\nTMPDIR=${path.join(root,'tmp')}\n`;}}; // dev-host: allow-path test fixture
-}
 async function fixture(t,group='capability',check='image',backend='mlx') {
   const root=await mkdtemp(path.join(os.tmpdir(),'sc26691-runtime-unit-fake-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const dir=path.join(root,'case');await mkdir(dir);const native=path.join(root,'native');await mkdir(native);
@@ -62,8 +56,7 @@ function fakeRuntime(f,{wrongListener=false,backend='mlx',health=['ok'],signalWh
     if(kind==='api')child.append({event:'api_listening',level:'info',address:`127.0.0.1:${env.SCENEWORKS_API_PORT==='0'?++fakeEphemeralPort:env.SCENEWORKS_API_PORT}`,message:'SceneWorks API bootstrap health/access surface listening'});
     return child;
   };
-  const slots=devHost(f.root);
-  const deps={proof_kind:'unit_fake',platform:'darwin',env:slots.env,cargoExec:slots.cargoExec,sleep:pause,spawnOwned,requireFreePort:async port=>{calls.push(['free',port]);},listenerPid:async()=>wrongListener?99999:children.filter(c=>c.kind==='api'&&c.exitCode()===null).at(-1)?.pid,
+  const deps={proof_kind:'unit_fake',platform:'darwin',sleep:pause,spawnOwned,requireFreePort:async port=>{calls.push(['free',port]);},listenerPid:async()=>wrongListener?99999:children.filter(c=>c.kind==='api'&&c.exitCode()===null).at(-1)?.pid,
     runProcess:async(argv,options)=>{calls.push(['build',argv]);assert.ok(argv.includes('sceneworks-rust-api'));const binary=path.join(options.env.CARGO_TARGET_DIR,'release','sceneworks-rust-api');await mkdir(path.dirname(binary),{recursive:true});await writeFile(binary,'unit_fake binary, never executable');await writeFile(options.logPath,'unit_fake build log',{flag:'wx'});},
     hardware:async()=>({device:'unit_fake CPU fake, not native hardware',driver:'unit_fake'}),
     decode:async file=>({sha256:await hashFile(file),proof_kind:'unit_fake',streams:[{codec_type:'video',codec_name:'h264',width:576,height:320,avg_frame_rate:'24/1',r_frame_rate:'24/1',nb_read_frames:'124',nb_frames:'124',duration:String(124/24),start_time:'0'},{codec_type:'audio',codec_name:'aac',sample_rate:'32000',channels:2,nb_read_frames:'162',duration:String(124/24),start_time:'0',proof_kind:'unit_fake'}]}),
@@ -131,12 +124,11 @@ test('native adapter consumes actual named executed comparisons without inventin
   f.c.inputs.push({path:fixturePath,sha256:await hashFile(fixturePath),role:'numeric-fixture'},...refs);f.c.referenceRevision=caseBook.numeric.convrot.referenceRevision;
   const name=caseBook.numeric.convrot.selector;f.c.numericProof={kind:'native-pinned-fixture',package:'mlx-gen-minimax-h3',tests:[name]};
   const commands=[];const runProcess=async(argv,options)=>{commands.push(argv);let text;
-    if(argv[0]==='cargo'){assert.equal(options.env.CARGO_TARGET_DIR,devHost(f.root).slot('inference'),'the native build uses the inference checkout\'s dev-host slot');const binary=path.join(options.env.CARGO_TARGET_DIR,'integration-unit-fake');await mkdir(path.dirname(binary),{recursive:true});await writeFile(binary,'unit_fake binary NOT executable');text=JSON.stringify({reason:'compiler-artifact',target:{name:'integration'},profile:{test:true},executable:binary});}
+    if(argv[0]==='cargo'){assertTestOwned(options.env.CARGO_TARGET_DIR,f.root);const binary=path.join(options.env.CARGO_TARGET_DIR,'integration-unit-fake');await mkdir(path.dirname(binary),{recursive:true});await writeFile(binary,'unit_fake binary NOT executable');text=JSON.stringify({reason:'compiler-artifact',target:{name:'integration'},profile:{test:true},executable:binary});}
     else text=argv.includes('--list')?`${name}: test\nunrelated::case: test\n`:`running 1 test\ntest ${name} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n`;
     await writeFile(options.logPath,text,{flag:'wx'});
   };
-  const result=await executeNativeComparison(f.p,f.c,f.root,f.native,f.dir,{proof_kind:'unit_fake',...devHost(f.root),runProcess,hardware:async()=>({device:'unit_fake',driver:'unit_fake'})});
-  assert.equal(result.proof.binary.buildFolder,devHost(f.root).slot('inference'));assert.equal(assertOwnedNativeBinary(await realpath(result.proof.binary.buildFolder),await realpath(result.proof.binary.path)),await realpath(result.proof.binary.path));
+  const result=await executeNativeComparison(f.p,f.c,f.root,f.native,f.dir,{proof_kind:'unit_fake',runProcess,hardware:async()=>({device:'unit_fake',driver:'unit_fake'})});
   assert.equal(result.proof.proof_kind,'unit_fake');assert.equal(result.proof.fixtureCases.length,fx.cases.length);assert.ok(!result.evidence.numeric);assert.ok(commands.some(a=>a.includes('--no-run')));assert.ok(commands.some(a=>a.includes('--list')));
   assert.throws(()=>validateComparisonProof(f.c,result.proof,result.log),/unit_fake/);
   assert.equal(validateComparisonProof(f.c,result.proof,result.log,{allowUnitFake:true}).passed,1);
@@ -210,7 +202,7 @@ test('backend readbacks bind both source identities, canonical cases and input h
 });
 test('source-bound fixture adapter records actual assertions without fictional load/peak receipts',async t=>{
   const f=await fixture(t,'lifecycle','source-drift');f.c.command=['cargo','test','--manifest-path',path.join(f.root,'Cargo.toml'),'-p','sceneworks-core','--test','minimax_h3_import','--','unit_fake_assertion'];f.c.fixtureProof={kind:'source-bound-assertions'};
-  const r=await executeFixture(f.p,f.c,f.root,f.native,f.dir,{proof_kind:'unit_fake',...devHost(f.root),runProcess:async(argv,options)=>{assert.equal(options.env.CARGO_TARGET_DIR,devHost(f.root).slot('sceneworks'),'the fixture runs in the SceneWorks checkout\'s dev-host slot');await writeFile(options.logPath,'test unit_fake_assertion ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n');},hardware:async()=>({device:'unit_fake',driver:'unit_fake'})});
+  const r=await executeFixture(f.p,f.c,f.root,f.native,f.dir,{proof_kind:'unit_fake',runProcess:async(argv,options)=>{assertTestOwned(options.env.CARGO_TARGET_DIR,f.root);await writeFile(options.logPath,'test unit_fake_assertion ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n');},hardware:async()=>({device:'unit_fake',driver:'unit_fake'})});
   assert.equal(r.proof.passed,1);assert.equal(r.evidence.proof_kind,'unit_fake');assert.ok(!r.evidence.metrics&&!r.evidence.runtimeIdentity);
 });
 test('self-contained restart campaign scenario creates baseline, restarts owned state and replays captured job',async t=>{
@@ -229,25 +221,28 @@ test('owned API startup waits through the bootstrap `starting` health state and 
    assert.equal(api.env.SCENEWORKS_WORKER_ID,`${worker.env.SCENEWORKS_WORKER_ID}-utility`);await service.stop();}
   {const f=await fixture(t),fake=fakeRuntime(f,{health:['degraded']});await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,f.dir,fake.deps).initialize(),/starting or ok/);}
 });
-test('the owned service builds in the SceneWorks checkout\'s dev-host slot and a failed build keeps its log as evidence',async t=>{
-  // A failed build's log must land in the uploaded case directory, so a failed build leaves evidence.
-  const f=await fixture(t),fake=fakeRuntime(f);let target;
+test('Windows product build targets a short run-owned path and a failed build keeps its log as evidence',async t=>{
+  // The CUDA build's target sat ~200 characters deep under the bootstrap output root, and its
+  // log stayed outside the uploaded case directory, so a failed build left no evidence.
+  const f=await fixture(t),fake=fakeRuntime(f),saved={id:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT};
+  t.after(()=>{for(const [k,v] of [['GITHUB_RUN_ID',saved.id],['GITHUB_RUN_ATTEMPT',saved.attempt]])if(v===undefined)delete process.env[k];else process.env[k]=v;});
+  process.env.GITHUB_RUN_ID='40488447618';process.env.GITHUB_RUN_ATTEMPT='1';let target;
   const deps={...fake.deps,platform:'win32',runProcess:async(argv,options)=>{target=options.env.CARGO_TARGET_DIR;await writeFile(options.logPath,'error: nvcc failed\n',{flag:'wx'});throw new Error('case process failed');}};
   await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,f.dir,deps).build(),/case process failed/);
-  assert.equal(target,devHost(f.root).slot('sceneworks'),'SW-F366 E4: the build folder is the checkout\'s dev-host slot, never a run-private folder');
+  // sc-26691: the target lives under the work root (default D:\sc26691-campaign), never on E:.
+  assert.equal(target,'D:\\sc26691-campaign\\sc26691-private\\40488447618-1-target');
   assert.equal(await readFile(path.join(f.dir,'service-build.log'),'utf8'),'error: nvcc failed\n');
 });
-test('a campaign cargo launch takes the dev-host slot of the workspace it builds, else cargo\'s default, never a caller\'s folder',()=>{
-  const root=path.join(os.tmpdir(),'unit_fake-campaign-cargo'),slots=devHost(root),base={CARGO_TARGET_DIR:path.join(root,'private-target'),KEEP:'1'}; // dev-host: allow-path test fixture: a caller's folder the launch must drop
-  assert.deepEqual(campaignCargoEnv(base,path.join(root,'inference'),'inference',slots),{KEEP:'1',CARGO_TARGET_DIR:slots.slot('inference')}); // dev-host: allow-path test fixture
-  assert.deepEqual(campaignCargoEnv(base,path.join(root,'sw'),'sceneworks',slots),{KEEP:'1',CARGO_TARGET_DIR:slots.slot('sceneworks')}); // dev-host: allow-path test fixture
-  assert.deepEqual(campaignCargoEnv(base,path.join(root,'sw'),'sceneworks',{env:{},cargoExec:()=>assert.fail('no dev-host call without DEV_HOST_ROOT')}),{KEEP:'1'});
-});
-test('a native comparison binary is accepted only below the build folder its build recorded',()=>{
-  const slot=path.join(os.tmpdir(),'dev-host','build','inference','slot-0');
-  assert.equal(assertOwnedNativeBinary(slot,path.join(slot,'debug','deps','integration-x')),path.join(slot,'debug','deps','integration-x'));
-  for(const foreign of [path.join(os.tmpdir(),'dev-host','build','inference','slot-1','x'),path.join(slot,'..','x'),path.join(os.tmpdir(),'x')])assert.throws(()=>assertOwnedNativeBinary(slot,foreign),/escapes/);
-  for(const unrecorded of [undefined,'relative/slot'])assert.throws(()=>assertOwnedNativeBinary(unrecorded,path.join(slot,'x')),/build folder must be recorded/);
+test('every Windows cargo target is a short run-owned sibling, and only the native one is an accepted binary home',async t=>{
+  const saved={id:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT};
+  t.after(()=>{for(const [k,v] of [['GITHUB_RUN_ID',saved.id],['GITHUB_RUN_ATTEMPT',saved.attempt]])if(v===undefined)delete process.env[k];else process.env[k]=v;});
+  process.env.GITHUB_RUN_ID='7';process.env.GITHUB_RUN_ATTEMPT='2';const c={backend:'cuda'};
+  for(const kind of ['target','native','fixture'])assert.equal(cargoTarget(c,kind,'/deep/path','win32'),`D:\\sc26691-campaign\\sc26691-private\\7-2-${kind}`);
+  assert.equal(cargoTarget(c,'native','/deep/path','darwin'),'/deep/path');
+  const parent=path.join(os.tmpdir(),'sc26691-private'),output=path.join(parent,'7-2-bootstrap-'+'a'.repeat(40));
+  assert.equal(assertOwnedNativeBinary(output,path.join(output,'native-target','x')),path.join(output,'native-target','x'));
+  assert.equal(assertOwnedNativeBinary(output,path.join(parent,'7-2-native','debug','deps','x')),path.join(parent,'7-2-native','debug','deps','x'));
+  for(const foreign of [path.join(parent,'7-2-fixture','x'),path.join(parent,'other','x'),path.join(os.tmpdir(),'x')])assert.throws(()=>assertOwnedNativeBinary(output,foreign),/outside the run-owned output|escapes/);
 });
 test('a crashed owned API still gets its worker and guardian a graceful shutdown request',async t=>{
   // The MLX API aborted on a stack overflow mid-import. drain() could not reach it, stop() threw
@@ -430,32 +425,30 @@ test('private environment isolates cache/config/credentials while preserving dev
   const env=privateEnvironment('/unit_fake_owned',{port:43210,gpuId:'unit_fake',backend:'mlx'},'task-generated-token');
   assert.equal(env.HF_HOME,path.join('/unit_fake_owned','hf'));assert.equal(env.SCENEWORKS_RUN_UTILITY_INPROCESS,'1','the API utility pool is the only worker that claims imports');assert.equal(env.SCENEWORKS_MLX_REQUIRED,'1');assert.equal(env.SCENEWORKS_CANDLE_REQUIRED,undefined);assert.ok(!Object.hasOwn(env,'HF_TOKEN'));assert.equal(env.HF_HUB_OFFLINE,'1');assert.equal(env.SCENEWORKS_ACCESS_TOKEN,'task-generated-token');
 });
-test('the service binary is owned by the build folder its build recorded, not the output root (sc-26691)',()=>{
-  // CUDA run 40855384972: the release build landed outside the deep output root, and a readback that
-  // confined it to that root refused its own binary. The readback confines it to the recorded folder.
-  const w=path.win32,slot=w.join('D:\\','dev-host','hosts','unit_fake','build','sceneworks','k','slot-0'); // dev-host: allow-path test fixture
-  const p={output:w.join('D:\\','sc26691-campaign','sc26691-private','40855384972-1-bootstrap-ae69ef7b2928922370528f832c062c628f1a76b4'),sceneworks:sw,inference:inf},c={backend:'cuda'}; // dev-host: allow-path test fixture
-  const layout=serviceBuildLayout(p,c,'win32',slot);
-  assert.equal(layout.target,slot);
-  assert.equal(layout.binary,w.join(slot,'release','sceneworks-rust-api.exe'));
-  assert.ok(w.relative(p.output,layout.binary).startsWith('..'),'the binary is NOT below the output root, so that root cannot own it');
-  assert.equal(assertOwnedServiceBinary(p,c,layout.binary,'win32',slot).target,slot);
-  for(const foreign of [
-    w.join(slot,'debug','sceneworks-rust-api.exe'),
-    w.join(slot,'..','slot-1','release','sceneworks-rust-api.exe'),
-    `${slot}\\..\\elsewhere\\sceneworks-rust-api.exe`,
-    w.join(p.output,'sceneworks-rust-api.exe'),
-  ])assert.throws(()=>assertOwnedServiceBinary(p,c,foreign,'win32',slot),/owned build binary|below owned directory/,foreign);
-  // A receipt from before SW-7132 records no folder: only its legacy <buildRoot>\target binary is owned.
-  assert.throws(()=>assertOwnedServiceBinary(p,c,layout.binary,'win32',undefined),/owned build binary/,'a legacy receipt does not own a slot binary');
-  const legacy=serviceBuildLayout(p,c,'win32',undefined);
-  assert.equal(legacy.target,w.join(legacy.buildRoot,'target')); // dev-host: allow-path test fixture: legacy receipt layout
-  assert.equal(assertOwnedServiceBinary(p,c,legacy.binary,'win32',undefined).target,legacy.target);
-  assert.throws(()=>serviceBuildLayout(p,c,'win32','relative\\target'),/absolute service build folder required/); // dev-host: allow-path test fixture: legacy receipt layout
-  // POSIX (MLX lane / unit_fake): the same derivation, from the recorded folder.
-  const posix=serviceBuildLayout({...p,output:'/runs/out'},{backend:'mlx'},'darwin','/slots/sceneworks/slot-0');
-  assert.equal(posix.binary,path.join('/slots/sceneworks/slot-0','release','sceneworks-rust-api'));
-  assert.equal(posix.buildRoot,path.join('/runs/out',`service-build-${sw}-${inf}-mlx`));
+test('Windows release service binary is owned by the short run target it was built in, not the output root (sc-26691)',()=>{
+  // CUDA run 40855384972: the release build landed in the run root's short `<run>-<attempt>-target`
+  // sibling (cargoTarget), but the readback confined it to the deep output root a Windows build never
+  // writes into, so the first case to reach that check refused its own binary.
+  const previous={run:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT};
+  process.env.GITHUB_RUN_ID='40855384972';process.env.GITHUB_RUN_ATTEMPT='1';
+  try{
+    const w=path.win32,root=w.join('D:\\','sc26691-campaign','sc26691-private');
+    const p={output:w.join(root,'40855384972-1-bootstrap-ae69ef7b2928922370528f832c062c628f1a76b4'),sceneworks:sw,inference:inf},c={backend:'cuda'};
+    const layout=serviceBuildLayout(p,c,'win32');
+    assert.equal(layout.target,w.join(root,'40855384972-1-target'));
+    assert.equal(layout.binary,w.join(root,'40855384972-1-target','release','sceneworks-rust-api.exe'));
+    assert.ok(w.relative(p.output,layout.binary).startsWith('..'),'the Windows binary is NOT below the output root, so that root cannot own it');
+    assert.equal(assertOwnedServiceBinary(p,c,layout.binary,'win32').target,layout.target);
+    for(const foreign of [
+      w.join(root,'40855384972-1-target','debug','sceneworks-rust-api.exe'),
+      w.join(root,'1-1-target','release','sceneworks-rust-api.exe'),
+      `${w.join(root,'40855384972-1-target')}\\..\\elsewhere\\sceneworks-rust-api.exe`,
+      w.join(p.output,'sceneworks-rust-api.exe'),
+    ])assert.throws(()=>assertOwnedServiceBinary(p,c,foreign,'win32'),/owned build binary|below owned directory/,foreign);
+    // POSIX (MLX lane / unit_fake): the same derivation keeps the build under the output root.
+    const posix=serviceBuildLayout({...p,output:'/runs/out'},{backend:'mlx'},'darwin');
+    assert.equal(posix.binary,path.join('/runs/out',`service-build-${sw}-${inf}-mlx`,'target','release','sceneworks-rust-api')); // dev-host: allow-path test fixture
+  }finally{for(const [k,v] of [['GITHUB_RUN_ID',previous.run],['GITHUB_RUN_ATTEMPT',previous.attempt]]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
 test('the owned-exit bound strictly exceeds the service shutdown grace it hands the service (sc-26691)',()=>{
   // The API may spend its connection drain plus the whole utility-pool grace before exiting, and the

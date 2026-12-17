@@ -1553,7 +1553,7 @@ async function buildAdapters(env, cfg, info) {
     const started = Date.now();
     // Each checkout builds into its own dev-host build slot (else cargo's default build folder);
     // the binary and its native libraries are copied out below, before the next build.
-    const cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env) });
+    const cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env), windowsTarget: path.join(scratch, "target") }); // dev-host: allow-path Windows folder until SW-7254
     const target = cargoTargetDir(dir, { env: cargoEnv });
 
     if (label === "head" && built.base) {

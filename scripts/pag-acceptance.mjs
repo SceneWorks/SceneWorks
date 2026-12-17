@@ -1115,7 +1115,8 @@ async function buildRelease(env, cfg, report) {
   await mkdir(scratch, { recursive: true }); await mkdir(evidence, { recursive: true });
   // The checkout's dev-host build slot (else cargo's default build folder); the binary and its native
   // libraries are copied out below.
-  const cargoEnv = cargoBuildEnv(cfg.sourceDir, { env: scrubSecrets(env) }), target = cargoTargetDir(cfg.sourceDir, { env: cargoEnv });
+  const windowsTarget = cfg.suite === "nag-acceptance" && env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(scratch, "target"); // dev-host: allow-path Windows folder until SW-7254
+  const cargoEnv = cargoBuildEnv(cfg.sourceDir, { env: scrubSecrets(env), windowsTarget }), target = cargoTargetDir(cfg.sourceDir, { env: cargoEnv });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const args = [
     "build", "--release", "--locked", "-p", "sceneworks-rust-api",

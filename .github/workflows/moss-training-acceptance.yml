@@ -161,6 +161,7 @@ jobs:
       - name: Keep the Windows lane's build folder until SW-7254 moves it to a dev-host slot
         if: ${{ matrix.backend == 'cuda' }}
         shell: powershell
+        working-directory: ${{ github.workspace }}
         env:
           WINDOWS_CARGO_TARGET_DIR: ${{ github.workspace }}/../moss-training-target-${{ inputs.workflowSource }}-${{ matrix.backend }} # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
         run: Add-Content -Path $env:GITHUB_ENV -Value ('CARGO_TARGET_DIR=' + $env:WINDOWS_CARGO_TARGET_DIR) # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
@@ -319,6 +320,7 @@ jobs:
       - name: Keep the Windows lane's build folder until SW-7254 moves it to a dev-host slot
         if: ${{ matrix.backend == 'cuda' }}
         shell: powershell
+        working-directory: ${{ github.workspace }}
         env:
           WINDOWS_CARGO_TARGET_DIR: ${{ github.workspace }}/../moss-training-target-${{ inputs.workflowSource }}-${{ matrix.backend }} # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
         run: Add-Content -Path $env:GITHUB_ENV -Value ('CARGO_TARGET_DIR=' + $env:WINDOWS_CARGO_TARGET_DIR) # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot

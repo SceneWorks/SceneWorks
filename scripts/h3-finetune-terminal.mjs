@@ -3,7 +3,6 @@ import { fileSha256 as hashFile } from "./lib/file-sha256.mjs";
 // sc-26691: explicit, source-bound terminal execution. No ordinary CI/model execution.
 import assert from 'node:assert/strict';
 import { campaignProfileArgs } from './lib/h3-campaign-build-profile.mjs';
-import { cargoBuildEnv } from './lib/cargo-target-dir.mjs';
 import { stripVerbatim } from './lib/windows-verbatim-path.mjs';
 import { isServicePort } from './lib/h3-owned-processes.mjs';
 import { assertExpectedRunner, assertWritePathOffWeights } from './h3-finetune-terminal-stage.mjs';
@@ -530,11 +529,13 @@ export async function verifyRenderedContent(file, keyframes = [], command = exec
   for (const keyframe of keyframes) decoded.push({ position: keyframe.position, assetId: keyframe.assetId, frame: (await decodeContentFrames(keyframe.file, command, { single: true }))[0] });
   return assertRenderedContent(frames, decoded);
 }
-// The native comparison binary lies below the build folder its build used and recorded: the inference
-// checkout's dev-host build slot, else cargo's default folder (SW-F366 E4).
-export function assertOwnedNativeBinary(buildFolder, binary) {
-  assert.ok(typeof buildFolder === 'string' && path.isAbsolute(buildFolder), 'native binary build folder must be recorded');
-  return contained(buildFolder, binary);
+// The native comparison binary lives under the run's output root, or — on Windows, where that root
+// is too deep for cargo/nvcc — in the run root's short `<run>-<attempt>-native` sibling (cargoTarget).
+export function assertOwnedNativeBinary(output, binary) {
+  if (!path.relative(output, binary).startsWith('..')) return contained(output, binary);
+  const parent = path.dirname(output);
+  assert.match(path.relative(parent, contained(parent, binary)).split(path.sep)[0], /^\d+-\d+-native$/, 'native binary outside the run-owned output');
+  return binary;
 }
 const contained = (base, name) => {
   const p = path.resolve(base, name), rel = path.relative(base, p);
@@ -689,8 +690,7 @@ export async function validateEvidence(p, c, dir, log, decode = decodeAV, delta 
       const { validateComparisonProof } = await import('./h3-finetune-terminal-runtime.mjs');
       const proof = await json(contained(dir, e.nativeComparison));
       assert.equal(proof.sceneworks, p.sceneworks); assert.equal(proof.inference, p.inference);
-      // A proof from before SW-7132 records no build folder: its build used a folder under the output root.
-      assertOwnedNativeBinary(await realpath(proof.binary.buildFolder ?? p.output), await realpath(proof.binary.path));
+      assertOwnedNativeBinary(await realpath(p.output), await realpath(proof.binary.path));
       assert.equal(await hashFile(proof.binary.path), proof.binary.sha256, 'compiled native binary changed');
       for (const input of [...proof.fixtures, ...proof.referenceBlobs]) assert.equal(await hashFile(input.path), input.sha256);
       let nativeLog = '';
@@ -1389,7 +1389,7 @@ export async function ensureInlineNativeWitnesses(p,backend,swRoot,{run=runProce
   const receipt={schema:1,status:'running',sourceSha:native.sha,productPin:p.inference,nativeEvidence:native,backend,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT,configuration:{syntheticOnly:true,encodedSeamOnly:true,downloads:false,...(backend==='mlx'?{mlxTreeCapGiB:8}:{})},cases:[]};await save(receiptPath,receipt);
   try{
     for(const leaf of ['hf','data','tmp'])await mkdir(path.join(dir,leaf));
-    const env={...cargoBuildEnv(native.root,{project:'inference'}),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0',...(backend==='cuda'?{RUSTC_WRAPPER:''}:{}),HF_HOME:path.join(dir,'hf'),HF_HUB_CACHE:path.join(dir,'hf','hub'),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',SCENEWORKS_DATA_DIR:path.join(dir,'data'),TMPDIR:path.join(dir,'tmp')};
+    const env={...process.env,CARGO_TARGET_DIR:path.join(p.output,`native-target-${native.sha}-${backend}`),CARGO_PROFILE_TEST_DEBUG:'0',CARGO_PROFILE_DEV_DEBUG:'0',...(backend==='cuda'?{RUSTC_WRAPPER:''}:{}),HF_HOME:path.join(dir,'hf'),HF_HUB_CACHE:path.join(dir,'hf','hub'),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',SCENEWORKS_DATA_DIR:path.join(dir,'data'),TMPDIR:path.join(dir,'tmp')}; // dev-host: allow-path campaign-owned build folder: receipts re-hash this binary on resume
     const build=['cargo','test','--locked',...campaignProfileArgs(),'--manifest-path',path.join(native.root,'Cargo.toml'),'-p',backend==='mlx'?'mlx-gen-minimax-h3':'candle-gen-minimax-h3',...(backend==='cuda'?['--features','cuda']:[]),'--test','integration','--no-run','--message-format=json'];
     await run(build,{cwd:native.root,env,logPath:path.join(dir,'build.log'),timeoutSeconds:3600});
     const binaries=[];for(const line of(await readFile(path.join(dir,'build.log'),'utf8')).split('\n')){try{const v=JSON.parse(line);if(v.reason==='compiler-artifact'&&v.target?.name==='integration'&&v.profile?.test&&v.executable)binaries.push(v.executable);}catch{}}

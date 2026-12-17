@@ -22,7 +22,9 @@
   `scripts/lib/cargo-target-dir.mjs` (`cargoTargetDir()`, `cargoBinary()`, or the CLI
   from shell and workflow steps, `--github-env SCENEWORKS_TARGET_DIR`). A script that
   launches cargo takes `cargoBuildEnv(worktree, { project })` (the dev-host slot, or
-  cargo's default where no `DEV_HOST_ROOT` exists), never a private target folder.
+  cargo's default where no `DEV_HOST_ROOT` exists), never a private target folder. The
+  one exception is a campaign whose receipts re-hash the built binary when it resumes
+  (the H3 fine-tune scripts): it builds into its own output folder, marked `allow-path`.
 - CI: each self-hosted macOS job that builds Rust has a "Use the dev-host build slot"
   step after its toolchain step (`dev-host env --format github >> "$GITHUB_ENV"`).
   Windows jobs move to `D:\dev-host` slots with SW-F409.

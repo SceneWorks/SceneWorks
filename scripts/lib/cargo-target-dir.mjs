@@ -52,15 +52,19 @@ export function devHostBinary(env = process.env, platform = process.platform) {
  * The environment for a cargo launch in the workspace at `worktree`: its dev-host build slot
  * (`dev-host env`) on a host with DEV_HOST_ROOT, else no CARGO_TARGET_DIR so cargo uses the
  * workspace's own default. Never a private folder of the caller's choosing (SW-F366 E4).
+ * Windows keeps today's folders until SW-F409 moves its builds to D:\dev-host slots: the
+ * caller's `windowsTarget`, else the job's own CARGO_TARGET_DIR.
  */
-export function cargoBuildEnv(worktree, { project = "sceneworks", env = process.env, exec = execFileSync, platform = process.platform } = {}) {
+export function cargoBuildEnv(worktree, { project = "sceneworks", windowsTarget, env = process.env, exec = execFileSync, platform = process.platform } = {}) {
   const next = { ...env };
+  if (platform === "win32") return windowsTarget ? { ...next, CARGO_TARGET_DIR: windowsTarget } : next; // dev-host: allow-path Windows folder until SW-7254
   delete next.CARGO_TARGET_DIR;
   if (!env.DEV_HOST_ROOT) return next;
   let out;
   try {
+    // dev-host keeps an inherited CARGO_TARGET_DIR, so ask without it.
     out = exec(devHostBinary(env, platform), ["env", "--format", "github", "--project", project, "--worktree", path.resolve(worktree)], {
-      env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      env: next, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
     const detail = String(error.stderr ?? "").trim() || error.message;

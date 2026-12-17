@@ -98,6 +98,7 @@ jobs:
       LOAD_PROGRESS_MAC_RUNNER: ${{ inputs.mac_runner || 'cv-validation' }}
       LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == 'ltx25_catalog_training') && '400' || '170' }}
       LOAD_PROGRESS_OUTPUT: ${{ github.workspace }}/../load-progress-${{ github.run_id }}-${{ github.run_attempt }}
+      LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }} # dev-host: allow-path read on Windows only, until SW-7254
       HF_HUB_CACHE: ${{ inputs.hf_hub_cache }}
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"

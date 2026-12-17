@@ -1489,8 +1489,10 @@ jobs:
         run: |
           if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
           dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
-          "$dev_host" env --format github --project sceneworks --worktree "${{ env.VERIFICATION_CANDIDATE_PATH }}" \
-            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
+          # Keyed on the stable control checkout: the candidate's folder is new every run, and a slot
+          # keyed on it would start cold each time.
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE/control" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" --warm >> "$GITHUB_ENV"
       - name: Fetch exact prebuilt MLX or build its exact source
         working-directory: ${{ env.VERIFICATION_CANDIDATE_PATH }}
         run: |
