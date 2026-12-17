@@ -722,8 +722,8 @@ mod tests {
     #[tokio::test]
     async fn continuous_pause_releases_workspace_before_terminal_acknowledgment() {
         use axum::{routing::post, Json, Router};
-        use sceneworks_core::contracts::{CreateJob, JobType, ProgressRequest};
-        use sceneworks_core::jobs_store::JobsStore;
+        use sceneworks_core::contracts::{JobType, ProgressRequest};
+        use sceneworks_core::jobs_store::{CreateJob, JobsStore};
         use sceneworks_core::project_store::new_long_video_run_id;
 
         let root = tempfile::tempdir().unwrap();
