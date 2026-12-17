@@ -1002,7 +1002,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "vqa",
         "model",
         Shape::Text,
-        DefaultRule::Literal("\"sensenova_u1_8b\""),
+        DefaultRule::Literal(crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_LITERAL),
         IntentClass::WhatToMake,
         "VqaRequest.model",
     )
@@ -1129,7 +1129,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "interleave",
         "model",
         Shape::Text,
-        DefaultRule::Literal("\"sensenova_u1_8b\""),
+        DefaultRule::Literal(crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_LITERAL),
         IntentClass::WhatToMake,
         "InterleaveRequest.model",
     )

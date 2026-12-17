@@ -177,7 +177,6 @@ string_enum! {
         MinimaxH3Image => "minimax_h3_image",
         SenseNovaU1 => "sensenova_u1",
         FluxDiffusers => "flux_diffusers",
-        ChromaDiffusers => "chroma_diffusers",
         KolorsDiffusers => "kolors_diffusers",
         SdxlDiffusers => "sdxl_diffusers",
         ProceduralVideo => "procedural_video",
@@ -2275,14 +2274,16 @@ mod tests {
     }
 
     #[test]
-    fn chroma_diffusers_recipe_adapter_round_trips() {
-        assert_eq!(RecipeAdapter::ChromaDiffusers.as_str(), "chroma_diffusers");
+    fn retired_chroma_recipe_adapter_stamp_survives_as_recorded() {
+        // SW-F408 retired Chroma; a historical recipe keeps its recorded adapter stamp verbatim.
         let parsed: RecipeAdapter =
             serde_json::from_value(json!("chroma_diffusers")).expect("chroma adapter parses");
-        assert_eq!(parsed, RecipeAdapter::ChromaDiffusers);
         assert_eq!(
-            serde_json::to_value(RecipeAdapter::ChromaDiffusers)
-                .expect("chroma adapter serializes"),
+            parsed,
+            RecipeAdapter::Unknown("chroma_diffusers".to_owned())
+        );
+        assert_eq!(
+            serde_json::to_value(parsed).expect("chroma adapter serializes"),
             json!("chroma_diffusers")
         );
     }

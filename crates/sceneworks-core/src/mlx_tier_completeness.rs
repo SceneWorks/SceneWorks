@@ -283,20 +283,16 @@ pub fn sensenova_fast_tier_complete(dir: &Path) -> bool {
             || dir.join(SENSENOVA_DISTILL_LORA_FILE).is_file())
 }
 
-/// The SceneWorks ids served by the SenseNova-U1 turnkeys — base + Infographic-V2/V3, each with its
-/// distilled `_fast` twin. All six share the flat unified tier layout and the `sensenova-u1` manifest
-/// family.
+/// The SceneWorks ids served by the SenseNova-U1 turnkeys — Infographic V3 and its distilled `_fast`
+/// twin (SW-F408 retired the U1 8B and Infographic V2 ids). Both share the flat unified tier layout and
+/// the `sensenova-u1` manifest family.
 ///
 /// Listed exhaustively rather than prefix-matched so a future `sensenova_u1_*` id with a different
 /// on-disk shape cannot be silently mis-judged, and it lives HERE, beside the predicates, because both
 /// the worker's tier resolvers and rust-api's catalog gate on it — a per-crate copy is exactly the drift
 /// that leaves one of the two gates un-wired (sc-14432).
-pub const SENSENOVA_MODELS: [&str; 6] = [
-    "sensenova_u1_8b",
-    "sensenova_u1_8b_infographic_v2",
+pub const SENSENOVA_MODELS: [&str; 2] = [
     "sensenova_u1_8b_infographic_v3",
-    "sensenova_u1_8b_fast",
-    "sensenova_u1_8b_infographic_v2_fast",
     "sensenova_u1_8b_infographic_v3_fast",
 ];
 
@@ -981,30 +977,29 @@ mod tests {
         let dir = tmp.path().join("q4");
         seed_sensenova_packed(&dir);
 
-        for base in [
-            "sensenova_u1_8b",
-            "sensenova_u1_8b_infographic_v2",
-            "sensenova_u1_8b_infographic_v3",
-        ] {
-            let complete = sensenova_tier_predicate(base).expect("a known base id has a predicate");
-            assert!(complete(&dir), "{base} must take the BASE predicate");
-        }
-        for fast in [
-            "sensenova_u1_8b_fast",
-            "sensenova_u1_8b_infographic_v2_fast",
-            "sensenova_u1_8b_infographic_v3_fast",
-        ] {
-            let complete = sensenova_tier_predicate(fast).expect("a known fast id has a predicate");
-            assert!(
-                !complete(&dir),
-                "{fast} must take the DISTILL-aware predicate"
-            );
-        }
+        let base = "sensenova_u1_8b_infographic_v3";
+        let complete = sensenova_tier_predicate(base).expect("a known base id has a predicate");
+        assert!(complete(&dir), "{base} must take the BASE predicate");
+        let fast = "sensenova_u1_8b_infographic_v3_fast";
+        let complete = sensenova_tier_predicate(fast).expect("a known fast id has a predicate");
+        assert!(
+            !complete(&dir),
+            "{fast} must take the DISTILL-aware predicate"
+        );
 
         // An id outside the list gets no predicate at all, rather than a guessed one — so a future
         // `sensenova_u1_*` with a different on-disk shape is left alone in BOTH consumers, not
         // mis-tightened in one of them.
         assert!(sensenova_tier_predicate("sensenova_u1_30b_a3b").is_none());
+        // SW-F408: the retired U1 8B / Infographic V2 catalog ids are no longer served turnkeys.
+        for retired in [
+            "sensenova_u1_8b",
+            "sensenova_u1_8b_fast",
+            "sensenova_u1_8b_infographic_v2",
+            "sensenova_u1_8b_infographic_v2_fast",
+        ] {
+            assert!(sensenova_tier_predicate(retired).is_none(), "{retired}");
+        }
         assert!(sensenova_tier_predicate("sana_1600m").is_none());
     }
 

@@ -25,11 +25,6 @@ pub const IMAGE_MODEL_ALIASES: &[(&str, &str)] = &[
     ("qwen_image_edit_2511_lightning", "qwen_image_edit"),
     ("realvisxl", "sdxl"),
     ("realvisxl_lightning", "sdxl"),
-    ("sensenova_u1_8b_infographic_v2", "sensenova_u1_8b"),
-    (
-        "sensenova_u1_8b_infographic_v2_fast",
-        "sensenova_u1_8b_fast",
-    ),
     ("sensenova_u1_8b_infographic_v3", "sensenova_u1_8b"),
     (
         "sensenova_u1_8b_infographic_v3_fast",

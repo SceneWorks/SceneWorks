@@ -112,7 +112,7 @@ fn guidance_opt_out_and_phase_compatibility_preserve_existing_controls() {
 fn image_capabilities_enable_vqa_interleave_and_inpaint_requests() {
     use sceneworks_core::{options_context, registry::builtin_model_spec};
     let sense = options_context::for_model(
-        builtin_model_spec("sensenova_u1_8b").unwrap(),
+        builtin_model_spec("sensenova_u1_8b_infographic_v3").unwrap(),
         "mlx",
         "vqa",
         None,

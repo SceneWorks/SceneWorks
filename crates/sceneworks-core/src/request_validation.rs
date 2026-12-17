@@ -47,7 +47,7 @@ pub fn reject_retired_model_job(
     use crate::contracts::JobType::*;
     use serde_json::Value;
     let fields: &[&str] = match job_type {
-        ImageGenerate | ImageEdit | ImageDetail | ImageInterleave | PromptRefine => {
+        ImageGenerate | ImageEdit | ImageDetail | ImageInterleave | ImageVqa | PromptRefine => {
             &["model", "checkpointModelId"]
         }
         ImageUpscale | VideoUpscale => &["model", "engine"],
@@ -405,6 +405,116 @@ mod retirement_tests {
             .unwrap_err();
             assert_eq!(shape.code, "retired_model", "{mode}: {shape:?}");
             assert_eq!(shape.field, "mode");
+        }
+    }
+
+    /// SW-7546: Chroma (every variant and alias) and the SenseNova-U1 8B / Infographic V2 catalog ids
+    /// are refused on every job type that can name them — never remapped to V3 or to FLUX.1.
+    #[test]
+    fn retired_chroma_and_sensenova_v1_v2_are_refused_on_every_image_job_type() {
+        for model in [
+            "chroma1_hd",
+            "chroma1_base",
+            "chroma1_flash",
+            "chroma",
+            "mlx_chroma",
+            "candle_chroma",
+            "sensenova_u1_8b",
+            "sensenova_u1_8b_fast",
+            "sensenova_u1_8b_infographic_v2",
+            "sensenova_u1_8b_infographic_v2_fast",
+        ] {
+            for (job_type, payload) in [
+                (
+                    JobType::ImageGenerate,
+                    serde_json::json!({"model": model, "prompt": "p"}),
+                ),
+                (
+                    JobType::ImageEdit,
+                    serde_json::json!({"model": model, "prompt": "p"}),
+                ),
+                (
+                    JobType::ImageInterleave,
+                    serde_json::json!({"model": model, "prompt": "p"}),
+                ),
+                (
+                    JobType::ImageVqa,
+                    serde_json::json!({"model": model, "sourceAssetId": "a", "question": "?"}),
+                ),
+                (
+                    JobType::ModelDownload,
+                    serde_json::json!({"modelId": model}),
+                ),
+                (JobType::LoraImport, serde_json::json!({"baseModel": model})),
+            ] {
+                let refused = refusal(job_type.clone(), payload)
+                    .unwrap_or_else(|| panic!("{model} must be refused on {job_type:?}"));
+                assert_eq!(refused.code, "retired_model", "{model} {job_type:?}");
+                assert_eq!(refused.context["identity"], model, "no silent remap");
+            }
+        }
+        // A replayed manifest entry carrying the Chroma family or adapter is refused.
+        for entry in [
+            serde_json::json!({"id": "custom", "family": "chroma"}),
+            serde_json::json!({"id": "custom", "adapter": "chroma_diffusers"}),
+            serde_json::json!({"id": "sensenova_u1_8b_infographic_v2", "family": "sensenova-u1"}),
+        ] {
+            let refused = refusal(
+                JobType::ImageGenerate,
+                serde_json::json!({"model": "custom", "prompt": "p", "modelManifestEntry": entry}),
+            )
+            .unwrap_or_else(|| panic!("{entry} must be refused"));
+            assert_eq!(refused.code, "retired_model");
+        }
+    }
+
+    /// SW-7546: Infographic V3 / V3 fast ride the retained `sensenova_u1_8b` / `sensenova_u1_8b_fast`
+    /// ENGINE ids, family `sensenova-u1` and adapter `sensenova_u1`; none of those identities may trip
+    /// the exact-catalog-id SenseNova retirement.
+    #[test]
+    fn sensenova_infographic_v3_and_its_engine_identities_are_admitted() {
+        for (model, engine) in [
+            ("sensenova_u1_8b_infographic_v3", "sensenova_u1_8b"),
+            (
+                "sensenova_u1_8b_infographic_v3_fast",
+                "sensenova_u1_8b_fast",
+            ),
+        ] {
+            let entry = serde_json::json!({
+                "id": model,
+                "family": "sensenova-u1",
+                "adapter": "sensenova_u1",
+                "engineModel": engine,
+                "providerModel": engine,
+            });
+            for (job_type, payload) in [
+                (
+                    JobType::ImageGenerate,
+                    serde_json::json!({"model": model, "prompt": "p", "modelManifestEntry": entry}),
+                ),
+                (
+                    JobType::ImageEdit,
+                    serde_json::json!({"model": model, "prompt": "p", "modelManifestEntry": entry}),
+                ),
+                (
+                    JobType::ImageInterleave,
+                    serde_json::json!({"model": model, "prompt": "p", "modelManifestEntry": entry}),
+                ),
+                (
+                    JobType::ImageVqa,
+                    serde_json::json!({"model": model, "sourceAssetId": "a", "question": "?"}),
+                ),
+                (
+                    JobType::ModelDownload,
+                    serde_json::json!({"modelId": model, "family": "sensenova-u1"}),
+                ),
+            ] {
+                assert!(
+                    refusal(job_type.clone(), payload).is_none(),
+                    "{model} must not be refused on {job_type:?}"
+                );
+            }
+            assert!(reject_retired_model_entry(entry.as_object().unwrap()).is_ok());
         }
     }
 

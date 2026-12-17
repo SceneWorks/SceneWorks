@@ -33,15 +33,17 @@ fn ltx_extend_fixture_asserts_the_public_mode_refusal() {
 fn sensenova_full_resolver_preserves_legacy_values_and_authored_omission() {
     let corpus: Value =
         serde_json::from_str(include_str!("fixtures/validation_corpus.json")).unwrap();
-    let facts = corpus["modelFacts"]["sensenova_u1_8b"].as_object().unwrap();
-    let authored = json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}});
+    let facts = corpus["modelFacts"]["sensenova_u1_8b_infographic_v3"]
+        .as_object()
+        .unwrap();
+    let authored = json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}});
     let resolved = resolve("interleave", authored.as_object().unwrap(), facts).unwrap();
     assert_eq!(resolved["width"], 4096);
     assert_eq!(resolved["height"], 256);
     assert_eq!(resolved["advanced"]["timestepShift"], 1.5);
     assert_eq!(resolved["advanced"]["schedulerShift"], 9.0);
     assert_eq!(authored["width"], "9999");
-    let omitted = json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree"});
+    let omitted = json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree"});
     let resolved = resolve("interleave", omitted.as_object().unwrap(), facts).unwrap();
     assert_eq!(resolved["width"], 2048);
     assert_eq!(resolved["height"], 1152);

@@ -762,7 +762,7 @@ fn candle_image_dispatch_reports_named_lane_and_preserves_precedence() {
 
 #[test]
 fn conditioned_routes_fail_closed_on_conflicts_malformed_references_and_cfg() {
-    for model in ["qwen_image_edit_2511", "sensenova_u1_8b"] {
+    for model in ["qwen_image_edit_2511", "sensenova_u1_8b_infographic_v3"] {
         assert!(image_job_is_candle_eligible(&image_generate_job(json!({
             "model": model, "mode": "character_image",
             "referenceAssetIds": ["a", "b"], "advanced": { "trueCfgScale": "2.5" }
@@ -1214,7 +1214,7 @@ fn non_candle_families_and_variants_are_never_candle_eligible() {
     // The still-unwired weight/shape variants of wired families (edit ids) plus a genuinely
     // unsupported plain-txt2img image id (`pulid_flux_dev` — its only candle lane is the bespoke
     // character-reference path, so a PLAIN txt2img prompt has no native route) all remain queued.
-    // (chroma / kolors / sensenova ARE candle-routed now — sc-5484 / sc-5576 — for
+    // (kolors / sensenova ARE candle-routed now — sc-5484 / sc-5576 — for
     // txt2img; the FLUX.2-klein `_kv` / `_true_v2` weight variants are too — sc-7459 — see the
     // dedicated test below. Base `sana_1600m` AND the Sprint distill `sana_sprint_1600m` are candle-routed off-Mac too —
     // sc-11780 / sc-11781 — see `sana_candle_txt2img_routes_to_candle` below.)
@@ -1522,7 +1522,7 @@ fn new_candle_families_conditioning_shapes_fall_back_to_torch() {
         // These assertions exercise only the generic T2I gate. Kolors and SenseNova conditioning is
         // intentionally rejected here and claimed by their dedicated routes at the full scheduler.
         (
-            "chroma1_hd",
+            "flux_schnell",
             json!({ "mode": "edit_image", "sourceAssetId": "a" }),
         ),
         (
@@ -1535,10 +1535,13 @@ fn new_candle_families_conditioning_shapes_fall_back_to_torch() {
             json!({ "advanced": { "poses": [{ "id": "pose_1" }] } }),
         ),
         (
-            "sensenova_u1_8b",
+            "sensenova_u1_8b_infographic_v3",
             json!({ "mode": "edit_image", "sourceAssetId": "a" }),
         ),
-        ("sensenova_u1_8b_fast", json!({ "referenceAssetId": "a" })),
+        (
+            "sensenova_u1_8b_infographic_v3_fast",
+            json!({ "referenceAssetId": "a" }),
+        ),
     ];
     for (model, payload) in cases {
         assert!(
@@ -1781,16 +1784,7 @@ fn ideogram_img2img_routes_to_candle() {
 #[test]
 fn explicit_quantization_routes_only_to_advertised_candle_tiers() {
     // sc-5099: a candle provider that advertises NO quant (supported_quants: &[]) must route an
-    // explicit `advanced.mlxQuantize > 0` request away rather than silently running dense. Chroma's
-    // exact published q4/q8 packages are the reviewed product exception: each routes to Candle.
-    for model in ["chroma1_base", "chroma1_flash", "chroma1_hd"] {
-        for bits in [4, 8] {
-            assert!(image_request_candle_eligible(
-                model,
-                &object(json!({ "advanced": { "mlxQuantize": bits } }))
-            ));
-        }
-    }
+    // explicit `advanced.mlxQuantize > 0` request away rather than silently running dense.
     // NOTE: qwen_image USED to be a dense-only counter-example here; sc-11020 moved it to
     // CANDLE_QUANT_MODELS (its turnkey q4/q8 packed tiers load off-Mac), so its quant tier-select now
     // STAYS on candle — covered by `qwen_image_quant_and_lora_stay_on_candle`.
@@ -1806,76 +1800,13 @@ fn explicit_quantization_routes_only_to_advertised_candle_tiers() {
     ));
     // Dense (<= 0) or absent quant leaves a dense candle family on its native path → still eligible.
     assert!(image_request_candle_eligible(
-        "chroma1_hd",
+        "kolors",
         &object(json!({ "advanced": { "mlxQuantize": 0 } }))
     ));
     assert!(image_request_candle_eligible(
-        "chroma1_hd",
+        "kolors",
         &object(json!({ "advanced": { "steps": 30 } }))
     ));
-}
-
-#[test]
-fn chroma_packed_tiers_admit_exact_product_routes_while_adapters_stay_closed() {
-    // sc-20969 admits exactly Chroma's q4/q8 product packages. Their existing dense LoRA/LoKr
-    // route remains available, but adapter-on-packed remains a distinct rejected composition.
-    for model in ["chroma1_base", "chroma1_flash", "chroma1_hd"] {
-        for bits in [4, 8] {
-            assert!(
-                image_request_candle_eligible(
-                    model,
-                    &object(json!({ "prompt": "a red fox", "advanced": { "mlxQuantize": bits } }))
-                ),
-                "{model} q{bits} terminal product package must route to Candle"
-            );
-            assert!(image_job_is_candle_eligible(&image_generate_job(json!({
-                "model": model,
-                "prompt": "a red fox",
-                "advanced": { "mlxQuantize": bits }
-            }))));
-        }
-
-        assert!(
-            !image_request_candle_eligible(
-                model,
-                &object(json!({ "prompt": "a red fox", "advanced": { "mlxQuantize": 6 } }))
-            ),
-            "{model} must refuse an unpublished q6 tier instead of silently remapping it"
-        );
-
-        for network_type in ["lora", "lokr"] {
-            assert!(
-                image_request_candle_eligible(
-                    model,
-                    &object(json!({
-                        "prompt": "a red fox",
-                        "loras": [{ "name": "dense-adapter", "networkType": network_type }]
-                    }))
-                ),
-                "{model} dense {network_type} must preserve the existing Candle adapter lane"
-            );
-        }
-
-        // Adding an adapter must not launder an admitted packed tier into the dense adapter lane.
-        for bits in [4, 8] {
-            for network_type in ["lora", "lokr"] {
-                assert!(
-                    !image_request_candle_eligible(
-                        model,
-                        &object(json!({
-                            "advanced": { "mlxQuantize": bits },
-                            "loras": [{
-                                "name": "unverified",
-                                "networkType": network_type,
-                                "path": "/tmp/unverified.safetensors"
-                            }]
-                        }))
-                    ),
-                    "{model} must keep staged q{bits}+{network_type} fail-closed"
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -2414,10 +2345,6 @@ fn sensenova_family_quant_tier_select_stays_on_candle() {
     // turnkey's q4/q8 tiers load natively and a tier-select must reach the worker instead of
     // enforce-failing `candle_unsupported` at routing.
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast",
     ] {
@@ -2767,10 +2694,9 @@ fn candle_worker_claims_txt2img_but_refuses_unsupported_shapes() {
         // candle lanes too now — covered by the dedicated assertions below.
         "flux2_dev",
         "qwen_image",
-        "chroma1_hd",
         "kolors",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
         // sc-11780 (epic 8485): base `sana_1600m` plain txt2img rides the candle lane now (the
         // `candle-gen-sana` provider, candle-gen #495). It also accepts one singular img2img reference;
         // its unsupported adapter/quant/control refusal is asserted elsewhere.
@@ -4316,40 +4242,17 @@ fn candle_worker_claims_sensenova_understanding_but_refuses_other_models() {
         }))
         .expect("valid JobSnapshot")
     };
-    // Claims SenseNova-U1 VQA + interleave (base + `_fast` ids).
-    assert!(worker_supports_job(
-        &candle,
-        &understanding_job(
-            "image_vqa",
-            json!({ "model": "sensenova_u1_8b", "question": "what is this?", "sourceAssetId": "a1" })
-        )
-    ));
+    // Claims SenseNova-U1 Infographic V3 VQA + interleave (base + `_fast` ids). SW-F408 retired the
+    // U1 8B and Infographic V2 catalog ids; V3 rides the same engines.
     assert!(worker_supports_job(
         &candle,
         &understanding_job(
             "image_interleave",
-            json!({ "model": "sensenova_u1_8b_fast", "prompt": "a short illustrated story" })
+            json!({ "model": "sensenova_u1_8b_infographic_v3_fast", "prompt": "a short illustrated story" })
         )
     ));
-    // Infographic-V2 base advertises the SAME understanding surface (epic 9959): the eligibility
-    // list must include its id, else V2 VQA / Document-Studio jobs never route to the in-process
-    // worker (regression guard for the sc-9963 fix).
-    assert!(worker_supports_job(
-        &candle,
-        &understanding_job(
-            "image_vqa",
-            json!({ "model": "sensenova_u1_8b_infographic_v2", "question": "what is this?", "sourceAssetId": "a1" })
-        )
-    ));
-    assert!(worker_supports_job(
-        &candle,
-        &understanding_job(
-            "image_interleave",
-            json!({ "model": "sensenova_u1_8b_infographic_v2", "prompt": "an illustrated explainer" })
-        )
-    ));
-    // Infographic-V3 base advertises the SAME understanding surface (epic 13095) — same regression
-    // guard: its id must be in the eligibility list or V3 VQA / Document-Studio jobs never route.
+    // Infographic-V3 base advertises the SAME understanding surface (epic 13095): its id must be in
+    // the eligibility list or V3 VQA / Document-Studio jobs never route.
     assert!(worker_supports_job(
         &candle,
         &understanding_job(
@@ -4965,18 +4868,12 @@ fn flux1_exact_packed_product_tiers_have_no_candle_gap() {
     }
 }
 
-/// AC-4 mutation guard: all five families with the quant override REMOVED still route to candle.
-/// Chroma also keeps treating `mlxQuantize: 0` as its ordinary dense encoding; FLUX.1 deliberately
-/// refuses that explicit BF16 request because its exact packed resolver has no BF16 artifact.
+/// AC-4 mutation guard: the FLUX.1 families with the quant override REMOVED still route to candle.
+/// FLUX.1 deliberately refuses an explicit BF16 (`mlxQuantize: 0`) request because its exact packed
+/// resolver has no BF16 artifact. (SW-F408 retired Chroma, the dense-encoding half of this guard.)
 #[test]
 fn quant_message_split_did_not_move_the_routing_decision() {
-    for model in [
-        "chroma1_base",
-        "chroma1_flash",
-        "chroma1_hd",
-        "flux_dev",
-        "flux_schnell",
-    ] {
+    for model in ["flux_dev", "flux_schnell"] {
         let dense = image_generate_job(json!({
             "projectId": "project_1",
             "model": model,
@@ -5001,19 +4898,12 @@ fn quant_message_split_did_not_move_the_routing_decision() {
             "mode": "text_to_image",
             "advanced": { "mlxQuantize": 0 }
         }));
-        if matches!(model, "flux_dev" | "flux_schnell") {
-            assert!(!image_job_is_candle_eligible(&zero));
-            assert_eq!(
-                candle_image_first_refusal(model, &zero.payload),
-                Some(CandleImageRefusal::Flux1PackedTier),
-                "{model} must fail closed for an explicit BF16 selection"
-            );
-        } else {
-            assert!(
-                image_job_is_candle_eligible(&zero) && candle_supported(&zero).is_ok(),
-                "{model} mlxQuantize:0 is dense and must still route"
-            );
-        }
+        assert!(!image_job_is_candle_eligible(&zero));
+        assert_eq!(
+            candle_image_first_refusal(model, &zero.payload),
+            Some(CandleImageRefusal::Flux1PackedTier),
+            "{model} must fail closed for an explicit BF16 selection"
+        );
     }
 }
 
@@ -5023,7 +4913,7 @@ fn quant_message_split_did_not_move_the_routing_decision() {
 fn lora_on_a_candle_family_with_no_adapter_lane_is_named_separately() {
     let job = image_generate_job(json!({
         "projectId": "project_1",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "a red fox",
         "mode": "text_to_image",
         "loras": [{ "id": "lora_1", "scale": 0.8 }]
@@ -5082,14 +4972,14 @@ fn retired_image_models_have_no_backend_port_recommendation() {
 fn edit_carrier_on_a_family_without_an_edit_lane_names_the_carrier() {
     let job = image_edit_job(json!({
         "projectId": "project_1",
-        "model": "chroma1_base",
+        "model": "flux_schnell",
         "prompt": "a red fox",
         "mode": "edit_image",
         "sourceAssetId": "asset_1"
     }));
     assert!(
         !image_job_is_candle_eligible(&job),
-        "routing is unchanged: chroma has no candle edit lane"
+        "routing is unchanged: FLUX.1 Schnell has no candle edit lane"
     );
     let reason = candle_supported(&job).expect_err("an edit gap must stay named");
     let message = reason.candle_error_message();
@@ -5112,7 +5002,7 @@ fn catch_all_does_not_claim_a_conditioned_shape_for_an_unconditioned_payload() {
     use crate::jobs_store::routing::gaps::classify_candle_image_gap;
 
     let reason = classify_candle_image_gap(&object(json!({
-        "model": "chroma1_base",
+        "model": "flux_schnell",
         "prompt": "a red fox",
         "mode": "text_to_image",
         "referenceAssetId": null,
@@ -5155,7 +5045,7 @@ fn catch_all_does_not_claim_a_conditioned_shape_for_an_unconditioned_payload() {
 //   * `advanced.phases` refuses BEFORE quant, so a payload carrying both was told to drop
 //     `mlxQuantize` — advice that does not route the request;
 //   * the reference-only modes refuse only on the families that RESERVE them, so a
-//     `style_variations` chroma request was told it was missing a conditioning image when the mode
+//     `style_variations` request on a non-reserving family was told it was missing a conditioning image when the mode
 //     was not what refused at all.
 // ---------------------------------------------------------------------------------------------
 
@@ -5269,8 +5159,8 @@ fn a_reference_mode_is_blamed_only_on_the_families_that_reserve_it() {
         "qwen_image_edit_2509",
         "qwen_image_edit_2511",
         "qwen_image_edit_2511_lightning",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
     ] {
         let routed = CANDLE_ROUTED_MODELS.contains(&model);
         for mode in [
@@ -5372,7 +5262,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
     // SenseNova-U1 is quant-capable and has no adapter lane. It pins the LoRA check between the
     // carrier and pose checks.
     let (feature, _) = candle_gap(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
@@ -5383,7 +5273,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
     );
     assert!(feature.contains("conditioning carrier"), "{feature}");
     let (feature, _) = candle_gap(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
@@ -5393,7 +5283,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
     );
     assert!(feature.contains("LoRA"), "{feature}");
     let (feature, _) = candle_gap(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
