@@ -28,6 +28,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { deflateSync, inflateSync } from "node:zlib";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import { lockedInferenceRevision } from "./select-windows-cargo-cache.mjs";
 import { boundApiUrl, ownedApiController, redactSensitiveText } from "./flux3-image-klein-app-lifecycle.mjs";
@@ -1110,9 +1111,12 @@ async function tailText(file, bytes = 64_000) {
 }
 
 async function buildRelease(env, cfg, report) {
-  const scratch = path.join(cfg.work, "scratch"), target = cfg.suite === "nag-acceptance" && env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
-  await mkdir(scratch, { recursive: true });
-  await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
+  const scratch = path.join(cfg.work, "scratch"), evidence = path.join(cfg.work, "evidence");
+  await mkdir(scratch, { recursive: true }); await mkdir(evidence, { recursive: true });
+  // The checkout's dev-host build slot (else cargo's default build folder); the binary and its native
+  // libraries are copied out below.
+  const windowsTarget = cfg.suite === "nag-acceptance" && env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(scratch, "target"); // dev-host: allow-path Windows folder until SW-7254
+  const cargoEnv = cargoBuildEnv(cfg.sourceDir, { env: scrubSecrets(env), windowsTarget }), target = cargoTargetDir(cfg.sourceDir, { env: cargoEnv });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const args = [
     "build", "--release", "--locked", "-p", "sceneworks-rust-api",
@@ -1120,7 +1124,7 @@ async function buildRelease(env, cfg, report) {
     ...(cfg.backend === "cuda" ? ["--features", "backend-candle", "--bin", "sceneworks-rust-api"] : []),
   ];
   const log = path.join(scratch, "build.jsonl"), started = Date.now();
-  const result = await runLogged("cargo", args, { cwd: cfg.sourceDir, env: { ...scrubSecrets(env), CARGO_TARGET_DIR: target }, log });
+  const result = await runLogged("cargo", args, { cwd: cfg.sourceDir, env: cargoEnv, log });
   if (result.code !== 0) {
     await writeFile(path.join(evidence, "build.tail.log"), await tailText(log, 64_000));
     throw new Error(`release build failed (${JSON.stringify(result)}); see build.tail.log`);

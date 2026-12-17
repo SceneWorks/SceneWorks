@@ -101,7 +101,7 @@ test("every manifest and lock dependency must resolve the exact final inference 
   const actual = /SceneWorks\/inference", rev = "([0-9a-f]{40})"/.exec(manifests[0])[1]; assertPins(manifests, read("Cargo.lock"), actual);
 });
 
-test("public synthetic image pairs have valid PNG payloads and distinct source/target pixels", () => {
+test("public synthetic image pairs have valid PNG payloads and distinct source/target pixels", () => { // dev-host: allow-path test fixture
   const source = syntheticPng(), target = syntheticPng(true);
   assert.equal(source.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   assert.equal(source.readUInt32BE(16), 768); assert.equal(source.readUInt32BE(20), 768);
@@ -247,7 +247,7 @@ test("frozen dense snapshot uses processor tokenizer files and rejects the older
 test("runner route admits only the selected exact target/name pair", () => {
   assertRunnerIdentity("primary", "nax-macos");
   assertRunnerIdentity("secondary", "nax-macos-2");
-  for (const pair of [["unknown", "nax-macos"], ["primary", "nax-macos-2"], ["secondary", "nax-macos"], ["secondary", "unrelated-runner"]]) assert.throws(() => assertRunnerIdentity(...pair), /target\/name mismatch/);
+  for (const pair of [["unknown", "nax-macos"], ["primary", "nax-macos-2"], ["secondary", "nax-macos"], ["secondary", "unrelated-runner"]]) assert.throws(() => assertRunnerIdentity(...pair), /target\/name mismatch/); // dev-host: allow-path test fixture
   assertImmutableRevisions(sha, "b".repeat(40));
   assert.throws(() => assertImmutableRevisions("main", "b".repeat(40)), /immutable source/);
   assertHardwareIdentity([{ chip_type: "Apple M5 Max", physical_memory: "128 GB", machine_model: "Mac" }]);
@@ -264,8 +264,8 @@ test("route and hardware failures record actual identity before build", async ()
   const temporary = await mkdtemp(path.join(tmpdir(), "qwen-app-guard-")), output = path.join(temporary, "attempt");
   try {
     const cases = [
-      { name: "wrong target", target: "unknown", runner: "nax-macos", devices: m5, error: /target\/name mismatch/ },
-      { name: "wrong name", target: "secondary", runner: "nax-macos", devices: m5, error: /target\/name mismatch/ },
+      { name: "wrong target", target: "unknown", runner: "nax-macos", devices: m5, error: /target\/name mismatch/ }, // dev-host: allow-path test fixture
+      { name: "wrong name", target: "secondary", runner: "nax-macos", devices: m5, error: /target\/name mismatch/ }, // dev-host: allow-path test fixture
       { name: "wrong chip", target: "secondary", runner: "nax-macos-2", devices: [{ chip_type: "Apple M4 Max", physical_memory: "128 GB", machine_model: "Mac" }], error: /128 GB M5 Max/ },
       { name: "wrong memory", target: "secondary", runner: "nax-macos-2", devices: [{ chip_type: "Apple M5 Max", physical_memory: "64 GB", machine_model: "Mac" }], error: /128 GB M5 Max/ },
     ];

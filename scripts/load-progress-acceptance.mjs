@@ -8,6 +8,7 @@ import { readFile, readdir, rm, writeFile, appendFile, mkdir, mkdtemp, open, sta
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripJsoncComments } from './lib/jsonc.mjs';
+import { cargoBuildEnv, cargoTargetDir } from './lib/cargo-target-dir.mjs';
 import { assertPins } from './qwen-image-2-1-app-lifecycle.mjs';
 import { enterMacMetalExecution, metalChildOptions } from './lib/apple-metal-execution-lock.mjs';
 const execFile = promisify(execFileCb);
@@ -145,14 +146,14 @@ export function workflowEnvironment(env, platform = process.platform) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   assert.equal(env.DISPATCH_SHA, env.LOAD_PROGRESS_SOURCE_SHA, 'dispatch must match selected source');
   const selected = { ...env };
-  for (const key of ['LOAD_PROGRESS_OUTPUT', 'LOAD_PROGRESS_TARGET_DIR']) {
+  for (const key of ['LOAD_PROGRESS_OUTPUT']) {
     assert(env[key] && paths.isAbsolute(env[key]) && !/[\r\n]/.test(env[key]), `${key} must be absolute`);
     selected[key] = paths.normalize(env[key]);
   }
   assert(['cpu','cuda','mlx'].includes(selected.LOAD_PROGRESS_BACKEND),'explicit workflow backend required');
   admission(selected, platform, { execute: env.BUILD_ONLY !== 'true' });
   return {
-    environment: ['LOAD_PROGRESS_OUTPUT', 'LOAD_PROGRESS_TARGET_DIR'].map(key => `${key}=${selected[key]}\n`).join(''),
+    environment: `LOAD_PROGRESS_OUTPUT=${selected.LOAD_PROGRESS_OUTPUT}\n`,
     // Artifact v7 forbids literal dot/dotdot segments, even in absolute paths.
     output: `directory=${selected.LOAD_PROGRESS_OUTPUT.replaceAll('\\', '/')}\n`,
   };
@@ -441,10 +442,17 @@ export async function freshOutput(requested, checkout = root) {
   const evidence = path.join(output,'evidence'); await mkdir(evidence);
   return {output,evidence};
 }
-// One CUDA build target, three existing bounded jobs; no matrix or additional model settings.
-export async function runCudaAll(env, options = {}, runCase = run) {
+// Windows keeps its build folder outside the checkout until SW-7254 (SW-F409) moves it to a slot.
+function windowsTarget(env,output){
+  const target=path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output),`sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-win32`)); // dev-host: allow-path Windows folder until SW-7254
+  assert(path.relative(root,target).startsWith(`..${path.sep}`),'build target must be outside checkout');
+  return target;
+}
+// One CUDA build folder (the checkout's dev-host build slot, else cargo's default), three existing
+// bounded jobs; no matrix or additional model settings.
+export async function runCudaAll(env, options = {}, runCase = run, { exec } = {}) {
   const {output,evidence}=await freshOutput(env.LOAD_PROGRESS_OUTPUT);
-  const target=path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output),`sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-win32`));
+  const target=cargoTargetDir(root,{env:cargoBuildEnv(root,{env,exec,...(process.platform==='win32'?{windowsTarget:windowsTarget(env,output)}:{})}),exec});
   const receipt={schemaVersion:1,case:'cuda_all',status:'running',sourceSha:env.LOAD_PROGRESS_SOURCE_SHA,inferenceSha:env.LOAD_PROGRESS_INFERENCE_SHA,startedAt:new Date().toISOString(),requiredCases:CUDA_CASES,target,cases:[]};
   const persist=()=>writeFile(path.join(evidence,'controller.json'),JSON.stringify(receipt,null,2)+'\n');
   await persist();
@@ -453,7 +461,7 @@ export async function runCudaAll(env, options = {}, runCase = run) {
     const selected=options.checkOnly||options.buildOnly?['image_cuda']:CUDA_CASES;
     for(const selectedCase of selected) {
       const caseOutput=path.join(output,selectedCase);
-      const child=await runCase({...env,LOAD_PROGRESS_CASE:selectedCase,LOAD_PROGRESS_OUTPUT:caseOutput,LOAD_PROGRESS_TARGET_DIR:target},options);
+      const child=await runCase({...env,LOAD_PROGRESS_CASE:selectedCase,LOAD_PROGRESS_OUTPUT:caseOutput,...(process.platform==='win32'?{LOAD_PROGRESS_TARGET_DIR:target}:{})},options);
       assert.equal(child.case,selectedCase); assert.equal(child.status,expected);
       assert.equal(child.sourceSha,env.LOAD_PROGRESS_SOURCE_SHA); assert.equal(child.inferenceSha,env.LOAD_PROGRESS_INFERENCE_SHA);
       receipt.cases.push({case:selectedCase,status:child.status,receipt:path.relative(output,path.join(caseOutput,'evidence/controller.json'))});
@@ -471,9 +479,8 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
   const {output,evidence}=await freshOutput(env.LOAD_PROGRESS_OUTPUT);
   const receipt = { schemaVersion:1, case:env.LOAD_PROGRESS_CASE, status:'preflight', sourceSha:env.LOAD_PROGRESS_SOURCE_SHA, inferenceSha:env.LOAD_PROGRESS_INFERENCE_SHA, startedAt:new Date().toISOString(), platform:process.platform, architecture:process.arch, runner:env.RUNNER_NAME ?? null, executionBackend:cpu?'cpu':process.platform==='darwin'?'mlx':'cuda', libtestStackBytes:NATIVE_TEST_STACK_BYTES, test:filter };
   const persist = () => writeFile(path.join(evidence,'controller.json'), JSON.stringify(receipt,null,2)+'\n');
-  const childEnv = childEnvironment(env,path.join(output,'state'),path.join(evidence,'case'));
-  childEnv.CARGO_TARGET_DIR = path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output), `sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-${process.platform}`));
-  assert(path.relative(root,childEnv.CARGO_TARGET_DIR).startsWith(`..${path.sep}`),'build target must be outside checkout');
+  // Cargo builds into the checkout's dev-host build slot, else its default build folder.
+  const childEnv = cargoBuildEnv(root,{env:childEnvironment(env,path.join(output,'state'),path.join(evidence,'case')),...(process.platform==='win32'?{windowsTarget:windowsTarget(env,output)}:{})});
   const git = async (...args) => (await execFile('git',args,{cwd:root})).stdout.trim();
   try {
     assert.equal(await git('rev-parse','HEAD'),env.LOAD_PROGRESS_SOURCE_SHA);

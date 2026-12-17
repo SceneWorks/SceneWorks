@@ -243,8 +243,8 @@ preflight() {
   local cargo_bin=""
   if command -v cargo >/dev/null 2>&1; then
     cargo_bin="$(command -v cargo)"
-  elif [[ -x "${HOME}/.cargo/bin/cargo" ]]; then
-    cargo_bin="${HOME}/.cargo/bin/cargo"
+  elif [[ -x "${HOME}/.cargo/bin/cargo" ]]; then # dev-host: allow-path runner provisioning probes rustup's install folder before the runner's PATH exists; builds nothing
+    cargo_bin="${HOME}/.cargo/bin/cargo" # dev-host: allow-path runner provisioning probes rustup's install folder before the runner's PATH exists; builds nothing
   fi
   if [[ -n "$cargo_bin" ]]; then
     ok "Rust $("${cargo_bin%/cargo}/rustc" --version 2>/dev/null | awk '{print $2}') at ${cargo_bin}"

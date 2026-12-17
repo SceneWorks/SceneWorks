@@ -3,6 +3,7 @@ import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 // The production API submits/resumes both jobs and registers their final adapters.
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
+import { cargoBinary, cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -239,14 +240,16 @@ export async function runLifecycle(env = process.env, runtime = {}) {
     assertOwnedCacheEnv(childEnv, { weights, hub, xet });
     Object.assign(receipt.identity, { base_revision: BASE_REVISION, base_snapshot: base, worker_id: workerId, hf_home: weights, hf_hub_cache: hub, hf_xet_cache: xet });
     await save();
-    await checkedCommand("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics"], { ...env, CARGO_TARGET_DIR: path.join(root, "target") }, "build");
+    // The checkout's dev-host build slot, else cargo's default build folder.
+    const buildEnv = cargoBuildEnv(root, { env });
+    await checkedCommand("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics"], buildEnv, "build");
     const native = await bindMetallib({ messages: path.join(evidence, "build.log"), lockFile: path.join(root, "Cargo.lock"),
-      targetRoot: path.join(root, "target"), temporaryRoot: env.RUNNER_TEMP, consumer: "app",
+      targetRoot: cargoTargetDir(root, { env: buildEnv }), temporaryRoot: env.RUNNER_TEMP, consumer: "app",
       explicitOverride: env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: env.PMETAL_MLX_PREBUILT_DIR ?? "" });
     await copyFile(native.receipt, path.join(evidence, "native-metallib-binding.json"));
     childEnv.PMETAL_METALLIB_PATH = native.path;
     requireFact(await git("status", "--porcelain") === "", "build changed the pinned checkout");
-    const binary = path.join(root, "target", "release", "sceneworks-rust-api"); receipt.identity.binary_sha256 = await hash(binary);
+    const binary = cargoBinary("sceneworks-rust-api", { root, env: buildEnv }); receipt.identity.binary_sha256 = await hash(binary);
     await checkedCommand(binary, [], { ...childEnv, SCENEWORKS_GPU_CHECK: "1" }, "metal-preflight");
     await launch(binary, [], childEnv, "api", true);
     await launch(binary, [], { ...childEnv, SCENEWORKS_WORKER_ONLY: "1" }, "worker", true);

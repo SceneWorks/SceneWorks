@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileSha256 } from "./lib/file-sha256.mjs";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { legacyUtf16Json as stableCompactJson } from "./lib/canonical-json.mjs";
 
 import { withMacMetalExecutionLease, scopedMetalChildOptions } from "./lib/apple-metal-lease.mjs";
@@ -2734,7 +2735,7 @@ export async function repositoryToolchain() {
   return channels[0];
 }
 
-export async function exactToolchain(scratch, signal) {
+export async function exactToolchain(scratch, signal, { env = process.env, exec } = {}) {
   const home = process.env.HOME ?? fail("HOME is required to resolve the pinned rustup toolchain");
   const resolvedRustupHome = path.resolve(process.env.RUSTUP_HOME ?? path.join(home, ".rustup"));
   const resolutionEnv = Object.fromEntries([
@@ -2768,12 +2769,12 @@ export async function exactToolchain(scratch, signal) {
   const privateHome = path.join(scratch, "home");
   const privateTemp = path.join(scratch, "tmp");
   const privateCargoHome = path.join(scratch, "cargo-home");
-  const privateTarget = path.join(scratch, "target");
+  // The build folder is this checkout's dev-host build slot, else cargo's default; never a private one.
+  const buildSlot = cargoBuildEnv(ROOT, { env, exec }).CARGO_TARGET_DIR;
   await Promise.all([
     mkdir(privateHome, { recursive: true, mode: 0o700 }),
     mkdir(privateTemp, { recursive: true, mode: 0o700 }),
     mkdir(privateCargoHome, { recursive: true, mode: 0o700 }),
-    mkdir(privateTarget, { recursive: true, mode: 0o700 }),
   ]);
   await exactMetadata(privateHome, "directory", 0o700);
   await exactEntries(privateHome, []);
@@ -2786,7 +2787,7 @@ export async function exactToolchain(scratch, signal) {
       PATH: systemPath,
       CARGO_BUILD_JOBS: "2",
       CARGO_HOME: privateCargoHome,
-      CARGO_TARGET_DIR: privateTarget,
+      ...(buildSlot ? { CARGO_TARGET_DIR: buildSlot } : {}), // dev-host: allow-path slot read from dev-host env by cargoBuildEnv
       CARGO_TERM_COLOR: "never",
       RUSTC: rustc,
       RUSTUP_TOOLCHAIN: channel,
@@ -3327,11 +3328,22 @@ async function assertRuntimeAssetIdentities(adapter, metallib, signal) {
   ]);
 }
 
-export async function locateBuiltMetallib(target) {
+// The build folder is a reused dev-host build slot, so other builds' pmetal-mlx-sys outputs can sit
+// beside this one: only the build-script outputs this build's Cargo messages report are candidates.
+export async function locateBuiltMetallib(target, cargoMessages) {
   const buildDirectory = path.join(target, "release", "build");
+  const reported = new Set();
+  for (const line of cargoMessages.split(/\r?\n/)) {
+    if (!line.startsWith("{")) continue;
+    const message = JSON.parse(line);
+    if (message.reason === "build-script-executed" && /#pmetal-mlx-sys@[^#\s]+$/.test(message.package_id ?? "")) {
+      reported.add(path.resolve(message.out_dir));
+    }
+  }
   const metallibs = [];
   for (const entry of await readdir(buildDirectory, { withFileTypes: true })) {
     if (!entry.name.startsWith("pmetal-mlx-sys-") || !entry.isDirectory()) continue;
+    if (!reported.has(path.join(buildDirectory, entry.name, "out"))) continue;
     const candidate = path.join(buildDirectory, entry.name, "out", "build", "lib", "mlx.metallib");
     const metadata = await lstat(candidate).catch((error) => {
       if (error.code === "ENOENT") return null;
@@ -3356,18 +3368,21 @@ async function buildExactAdapter(
   const toolchain = await exactToolchain(buildRoot, signal);
   const { cargo } = toolchain;
   const cargoEnv = toolchain.env;
-  const target = cargoEnv.CARGO_TARGET_DIR;
   const cargoSource = await inferenceCargoSource(
     cargo, cargoEnv, inferenceRepo, inferenceRevision, signal,
   );
-  await runOwnedCommand(cargo, [
+  // Read the build folder with the pinned toolchain's cargo first on PATH.
+  const target = cargoTargetDir(ROOT, {
+    env: { ...cargoEnv, PATH: [path.dirname(cargo), cargoEnv.PATH].join(":") },
+  });
+  const { stdout: cargoMessages } = await runOwnedCommand(cargo, [
     "build", "--locked", "--release", "-p", "sceneworks-memory-adapter",
-    "--bin", "memory-mlx-adapter", "--features", "mlx",
+    "--bin", "memory-mlx-adapter", "--features", "mlx", "--message-format=json-render-diagnostics",
   ], {
     cwd: ROOT,
     env: cargoEnv,
     timeout: 30 * 60 * 1000,
-    maxBuffer: 10 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
     signal,
   });
   if (await cleanHead(ROOT, "SceneWorks", signal) !== sceneWorksRevision) {
@@ -3381,7 +3396,7 @@ async function buildExactAdapter(
   }
   await inferenceCargoSource(cargo, cargoEnv, inferenceRepo, inferenceRevision, signal);
   const built = path.join(target, "release/memory-mlx-adapter");
-  const builtMetallib = await locateBuiltMetallib(target);
+  const builtMetallib = await locateBuiltMetallib(target, cargoMessages);
   const adapterDirectory = path.join(preparationRoot, "adapter");
   const adapterPath = path.join(adapterDirectory, "memory-mlx-adapter");
   const metallibPath = path.join(adapterDirectory, "mlx.metallib");

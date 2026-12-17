@@ -134,7 +134,7 @@ function runDocker() {
     "-v",
     "sceneworks-neither-git:/usr/local/cargo/git",
     "-v",
-    `${TARGET_VOLUME}:/workspace/target`,
+    `${TARGET_VOLUME}:/workspace/target`, // dev-host: allow-path Docker volume mounted inside the Linux container, not a host build folder
     RUST_IMAGE,
     "bash",
     "-euc",

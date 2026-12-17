@@ -57,6 +57,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Fetch Release libmlx or use its source build
         run: |
           set +e

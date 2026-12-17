@@ -30,7 +30,7 @@ test("pruneStaleInferenceCache removes superseded inference deps, fingerprints, 
   const root = await mkdtemp(path.join(os.tmpdir(), "prune-stale-inf-"));
   try {
     const lockPath = path.join(root, "Cargo.lock");
-    const targetDir = path.join(root, "target");
+    const targetDir = path.join(root, "target"); // dev-host: allow-path test fixture
     const cargoHome = path.join(root, "cargo-home");
     const depsDir = path.join(targetDir, "debug", "deps");
     const fpDir = path.join(targetDir, "debug", ".fingerprint");

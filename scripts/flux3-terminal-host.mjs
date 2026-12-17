@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { MAC_RUNNERS } from './flux3-image-klein-terminal-session.mjs';
 import { parseSafePreparationFailure } from './flux3-image-klein-preparation.mjs';
+import { cargoBuildEnv, cargoTargetDir } from './lib/cargo-target-dir.mjs';
 const execFile = promisify(execFileCb);
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STEPS = Object.freeze(['prepare', 'self-test', 'run']);
@@ -136,9 +137,12 @@ async function build(root, dispatch, control, role, inference, tools) {
   if (await exists(resultFile)) return readJson(resultFile);
   const lock = await readFile(path.join(ROOT, 'Cargo.lock'));
   const outputRoot = path.join(root, 'builds', dispatch.sourceSha.slice(0, 12), role); await mkdir(outputRoot, { recursive: true });
+  // The warm build folder is this checkout's dev-host build slot (outside the checkout, as the build
+  // admission requires); without DEV_HOST_ROOT it is cargo's default folder, which that admission refuses.
+  const targetDir = cargoTargetDir(ROOT, { env: cargoBuildEnv(ROOT) });
   const admission = { actualBuild: true, userBuildApprovalId: control.userBuildApprovalId, resourceAdmissionId: control.resourceAdmissionId, binaryRole: role, backend: 'mlx',
     sourceSha: dispatch.sourceSha, inferenceMainSha: dispatch.inferenceMainSha, inferenceRepository: inference.repo, cargoExecutable: tools.cargo, cargoExecutableSha256: tools.cargoSha256,
-    rustcExecutable: tools.rustc, rustcExecutableSha256: tools.rustcSha256, targetDir: path.join(root, 'target'), buildOutputRoot: outputRoot, cargoLockSha256: digest(lock), rustflags: '', timeoutMs: 10_800_000 };
+    rustcExecutable: tools.rustc, rustcExecutableSha256: tools.rustcSha256, targetDir, buildOutputRoot: outputRoot, cargoLockSha256: digest(lock), rustflags: '', timeoutMs: 10_800_000 };
   const admissionFile = state(root, dispatch, `${role}-build-admission`); await writeFile(admissionFile, JSON.stringify(admission, null, 2) + '\n', { flag: 'wx' });
   const log = await child(root, `build-${role}`, node, [driver, 'produce-build', admissionFile], { env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1' } });
   const result = JSON.parse((await readFile(log, 'utf8')).trim().split('\n').at(-1));

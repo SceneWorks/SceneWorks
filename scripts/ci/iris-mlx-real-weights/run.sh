@@ -34,7 +34,6 @@ out="${IRIS_EVIDENCE_DIR:?}"
 mkdir -p "$out"
 filter="${IRIS_SMOKE_FILTER:-all}"
 sha="$(git rev-parse HEAD)"
-target="$HOME/sceneworks-iris-campaign-target/$sha"
 
 # ---- 1. the box -----------------------------------------------------------------------------------
 mem_bytes="$(sysctl -n hw.memsize)"
@@ -56,7 +55,7 @@ if (( mem_gib < 128 )); then
 fi
 
 if [[ "$filter" == "cleanup" ]]; then
-  # Only this lane's own build trees.
+  # Only this lane's own build trees (from before the job built into its dev-host slot).
   rm -rf "$HOME/sceneworks-iris-campaign-target"
   echo "removed $HOME/sceneworks-iris-campaign-target" | tee -a "$out/host.txt"
   exit 0
@@ -131,11 +130,9 @@ if find -L "$no_encoder" -maxdepth 1 -iname '*qwen*' | grep -q .; then
 fi
 find "$no_encoder" -maxdepth 1 -exec ls -ld {} + | tee "$out/no-encoder-hub.txt"
 
-# ---- 3. build (run-scoped per source SHA; unstripped, rust-lang/rust#157750) ---------------------
-# Keep the existing source-SHA cache layout. Never sweep other SHA trees: another owned
-# invocation may still be compiling or reading one. Only the explicit cleanup input is cleanup.
-mkdir -p "$target"
-export CARGO_TARGET_DIR="$target"
+# ---- 3. build (unstripped, rust-lang/rust#157750) -------------------------------------------------
+# Cargo builds into the job's CARGO_TARGET_DIR (its dev-host build slot), else the workspace default;
+# the selected executable and metallib are copied out below before any model starts.
 export CARGO_PROFILE_RELEASE_STRIP=none
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none
 build_start=$(date +%s)

@@ -447,7 +447,7 @@ test('Windows release service binary is owned by the short run target it was bui
     ])assert.throws(()=>assertOwnedServiceBinary(p,c,foreign,'win32'),/owned build binary|below owned directory/,foreign);
     // POSIX (MLX lane / unit_fake): the same derivation keeps the build under the output root.
     const posix=serviceBuildLayout({...p,output:'/runs/out'},{backend:'mlx'},'darwin');
-    assert.equal(posix.binary,path.join('/runs/out',`service-build-${sw}-${inf}-mlx`,'target','release','sceneworks-rust-api'));
+    assert.equal(posix.binary,path.join('/runs/out',`service-build-${sw}-${inf}-mlx`,'target','release','sceneworks-rust-api')); // dev-host: allow-path test fixture
   }finally{for(const [k,v] of [['GITHUB_RUN_ID',previous.run],['GITHUB_RUN_ATTEMPT',previous.attempt]]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
 test('the owned-exit bound strictly exceeds the service shutdown grace it hands the service (sc-26691)',()=>{
@@ -789,10 +789,10 @@ test('validators accept OS-assigned and archived fixed ports, never require 4321
 test('a legacy fixed-port bind conflict names the listener in startup-failure.json',async t=>{
   const f=await fixture(t);f.c.runtime.port=43210;f.scenario.baseUrl='http://127.0.0.1:43210';await writeFile(f.c.runtime.scenario,JSON.stringify(f.scenario));f.c.inputs.find(v=>v.role==='scenario').sha256=await hashFile(f.c.runtime.scenario);
   const fake=fakeRuntime(f);fake.deps.requireFreePort=async()=>{const e=new Error('listen EADDRINUSE: address already in use 127.0.0.1:43210');e.code='EADDRINUSE';throw e;};
-  fake.deps.portHolder=async(port,{platform})=>portHolder(port,{platform,exec:async()=>({code:0,stdout:'COMMAND   PID    USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\nsceneworks 4242 michael 9u IPv4 0x1 0t0 TCP 127.0.0.1:43210 (LISTEN)\n',stderr:''}),info:async pid=>({pid,command:'/Users/michael/run/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-29T22:10:00Z')})});
-  await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,f.dir,fake.deps).initialize(),/EADDRINUSE.*held by pid 4242 \(\/Users\/michael\/run\/target\/release\/sceneworks-rust-api\)/);
+  fake.deps.portHolder=async(port,{platform})=>portHolder(port,{platform,exec:async()=>({code:0,stdout:'COMMAND   PID    USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\nsceneworks 4242 michael 9u IPv4 0x1 0t0 TCP 127.0.0.1:43210 (LISTEN)\n',stderr:''}),info:async pid=>({pid,command:'/Users/michael/run/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-29T22:10:00Z')})}); // dev-host: allow-path test fixture
+  await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,f.dir,fake.deps).initialize(),/EADDRINUSE.*held by pid 4242 \(\/Users\/michael\/run\/target\/release\/sceneworks-rust-api\)/); // dev-host: allow-path test fixture
   const failure=JSON.parse(await readFile(path.join(f.dir,'startup-failure.json'),'utf8'));
-  assert.equal(failure.requestedPort,43210);assert.equal(failure.portHolder.tool,'lsof -nP -iTCP:43210 -sTCP:LISTEN');assert.deepEqual(failure.portHolder.holders,[{pid:4242,command:'/Users/michael/run/target/release/sceneworks-rust-api',startedAt:'2026-10-29T22:10:00.000Z'}]);
+  assert.equal(failure.requestedPort,43210);assert.equal(failure.portHolder.tool,'lsof -nP -iTCP:43210 -sTCP:LISTEN');assert.deepEqual(failure.portHolder.holders,[{pid:4242,command:'/Users/michael/run/target/release/sceneworks-rust-api',startedAt:'2026-10-29T22:10:00.000Z'}]); // dev-host: allow-path test fixture
   assert.match(failure.portHolder.output,/4242/);assert.equal(fake.children.length,0,'nothing spawned against a held port');
 });
 test('a foreign listener on the bound port is named, never contacted',async t=>{
@@ -814,8 +814,8 @@ test('holder diagnostics parse lsof and netstat and format the holder',async()=>
 test('process identity reads ps/CIM start time and command',async()=>{
   assert.equal(parseEtimeSeconds('05:07'),307);assert.equal(parseEtimeSeconds('2-03:04:05'),183845);assert.equal(parseEtimeSeconds('bogus'),null);
   const now=()=>Date.parse('2026-10-30T12:00:00Z');
-  const ps=await processInfo(321,{platform:'darwin',now,exec:async(file,args)=>{assert.equal(file,'ps');assert.deepEqual(args,['-ww','-o','etime=','-o','command=','-p','321']);return {code:0,stdout:'   01:00:00 /x/target/release/sceneworks-rust-api\n',stderr:''};}});
-  assert.deepEqual(ps,{pid:321,command:'/x/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-30T11:00:00Z')});
+  const ps=await processInfo(321,{platform:'darwin',now,exec:async(file,args)=>{assert.equal(file,'ps');assert.deepEqual(args,['-ww','-o','etime=','-o','command=','-p','321']);return {code:0,stdout:'   01:00:00 /x/target/release/sceneworks-rust-api\n',stderr:''};}}); // dev-host: allow-path test fixture
+  assert.deepEqual(ps,{pid:321,command:'/x/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-30T11:00:00Z')}); // dev-host: allow-path test fixture
   assert.equal(await processInfo(321,{platform:'darwin',exec:async()=>({code:1,stdout:'',stderr:''})}),null);
   const cim=await processInfo(77,{platform:'win32',exec:async file=>{assert.equal(file,'powershell.exe');return {code:0,stdout:'2026-10-30T10:00:00.0000000Z\r\n"C:\\r\\sceneworks-rust-api.exe"\r\n',stderr:''};}});
   assert.equal(cim.startedAt,Date.parse('2026-10-30T10:00:00Z'));assert.match(cim.command,/sceneworks-rust-api\.exe/);
@@ -830,14 +830,14 @@ test('a live owned process from an older run root refuses the case with run, cas
   // Legacy record shape (no processes[]): the cancelled run's API is still alive as itself.
   const started='2026-10-29T22:50:00.000Z';await writeOwnership(old,'mlx.reduced.artifact-0-ordered-mixed-baseline-ref-turbo',{epoch:1,started,apiPid:5101,workerPid:5102,guardianPid:5100,listenerPid:5101,runDirectory:'/x'});
   await writeFile(path.join(old,'not-a-case.json'),'{}');await mkdir(path.join(parent,'40903116430-1'));await mkdir(path.join(parent,'stray-dir'));
-  const live=new Map([[5101,{pid:5101,command:'/Users/michael/actions-runner-sceneworks/_work/target/release/sceneworks-rust-api',startedAt:Date.parse(started)-200}],[5100,{pid:5100,command:'/opt/node/bin/node -e process.stdin.resume();',startedAt:Date.parse('2026-10-30T09:00:00Z')}]]);
+  const live=new Map([[5101,{pid:5101,command:'/Users/michael/actions-runner-sceneworks/_work/target/release/sceneworks-rust-api',startedAt:Date.parse(started)-200}],[5100,{pid:5100,command:'/opt/node/bin/node -e process.stdin.resume();',startedAt:Date.parse('2026-10-30T09:00:00Z')}]]); // dev-host: allow-path test fixture
   const info=async pid=>live.get(pid)??null;
   assert.deepEqual((await campaignRunRoots(current)).map(v=>path.basename(v)).sort(),[path.basename(old),path.basename(current)].sort());
   const found=await liveOwnedProcesses({roots:await campaignRunRoots(current),info});
   assert.deepEqual(found.map(v=>[v.runId,v.runAttempt,v.caseId,v.role,v.pid]),[['40903116430','1','mlx.reduced.artifact-0-ordered-mixed-baseline-ref-turbo','api',5101]],'the guardian PID was reused by a later node process: not attributed');
   // The case refuses before any build/spawn and writes the finding beside its evidence.
   const f=await fixture(t);f.p.output=current;const dir=path.join(current,f.c.id);await mkdir(dir,{recursive:true});const fake=fakeRuntime(f);fake.deps.processInfo=info;
-  await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,dir,fake.deps).initialize(),/H3_LEFTOVER_OWNED_PROCESSES: refusing .*run 40903116430-1 case mlx\.reduced\.artifact-0-ordered-mixed-baseline-ref-turbo epoch 1 api pid 5101 \(\/Users\/michael\/actions-runner-sceneworks\/_work\/target\/release\/sceneworks-rust-api/);
+  await assert.rejects(new OwnedService(f.p,f.c,f.root,f.native,dir,fake.deps).initialize(),/H3_LEFTOVER_OWNED_PROCESSES: refusing .*run 40903116430-1 case mlx\.reduced\.artifact-0-ordered-mixed-baseline-ref-turbo epoch 1 api pid 5101 \(\/Users\/michael\/actions-runner-sceneworks\/_work\/target\/release\/sceneworks-rust-api/); // dev-host: allow-path test fixture
   const record=JSON.parse(await readFile(path.join(dir,'leftover-processes.json'),'utf8'));assert.equal(record.found[0].pid,5101);assert.match(record.meaning,/nothing was signalled/);
   assert.equal(fake.children.length,0);assert.equal(fake.calls.filter(c=>c[0]==='build'||c[0]==='signal').length,0);
 });
@@ -853,7 +853,7 @@ test('legacy weights-volume run roots are scanned read-only: a live service ther
   assert.deepEqual(await legacyWeightsRunRoots({parents:[path.join(temp,'absent'),legacyParent]}),[legacy],'a missing parent is none; only bootstrap run roots are inspected');
   const snapshot=async()=>{const out=[];const walk=async dir=>{for(const name of (await (await import('node:fs/promises')).readdir(dir)).sort()){const p=path.join(dir,name),st=await stat(p);out.push([path.relative(temp,p),st.isDirectory()?'d':(await readFile(p,'utf8')),st.mtimeMs]);if(st.isDirectory())await walk(p);}};await walk(path.join(temp,'weights'));return out;};
   const before=await snapshot();
-  const live=new Map([[8101,{pid:8101,command:'D:\\actions-runner-2\\_work\\target\\release\\sceneworks-rust-api.exe',startedAt:Date.parse(started)+100}]]),info=async pid=>live.get(pid)??null;
+  const live=new Map([[8101,{pid:8101,command:'D:\\actions-runner-2\\_work\\target\\release\\sceneworks-rust-api.exe',startedAt:Date.parse(started)+100}]]),info=async pid=>live.get(pid)??null; // dev-host: allow-path test fixture
   const found=await liveOwnedProcesses({roots:await legacyWeightsRunRoots({parents:[legacyParent]}),info});
   assert.deepEqual(found.map(v=>[v.runId,v.caseId,v.role,v.pid]),[['40000000001','cuda.reduced.real-drop-audio','api',8101]]);
   // The per-case check reads the legacy parents too, refuses, and writes its finding only beside its own case.
@@ -871,17 +871,17 @@ test('legacy weights-volume run roots are scanned read-only: a live service ther
 test('dead PIDs, reused PIDs and this case\'s own records never refuse',async t=>{
   const parent=await campaignParent(t),old=path.join(parent,'40797515762-1-bootstrap-'+'c'.repeat(40)),current=path.join(parent,'41044021373-2-bootstrap-'+'d'.repeat(40));
   const from='2026-10-29T10:00:00.000Z',to='2026-10-29T10:00:00.050Z';
-  await writeOwnership(old,'mlx.reduced.case-a',{epoch:1,started:to,requestedPort:0,port:50111,apiPid:6001,workerPid:6002,guardianPid:6000,processes:[{role:'guardian',pid:6000,executable:'/usr/bin/node',spawnedFrom:from,spawnedTo:to},{role:'api',pid:6001,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:from,spawnedTo:to},{role:'worker',pid:6002,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:'2026-10-29T10:00:20.000Z',spawnedTo:'2026-10-29T10:00:20.010Z'}]});
+  await writeOwnership(old,'mlx.reduced.case-a',{epoch:1,started:to,requestedPort:0,port:50111,apiPid:6001,workerPid:6002,guardianPid:6000,processes:[{role:'guardian',pid:6000,executable:'/usr/bin/node',spawnedFrom:from,spawnedTo:to},{role:'api',pid:6001,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:from,spawnedTo:to},{role:'worker',pid:6002,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:'2026-10-29T10:00:20.000Z',spawnedTo:'2026-10-29T10:00:20.010Z'}]}); // dev-host: allow-path test fixture
   const ownDir=await writeOwnership(current,'mlx.reduced.case-b',{epoch:1,started:new Date().toISOString(),apiPid:7001});
   const live=new Map([
-    [6001,{pid:6001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-30T08:00:00Z')}], // same command, started a day later: PID reused
+    [6001,{pid:6001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.parse('2026-10-30T08:00:00Z')}], // same command, started a day later: PID reused // dev-host: allow-path test fixture
     [6002,{pid:6002,command:'/usr/sbin/mDNSResponder',startedAt:Date.parse('2026-10-29T10:00:20Z')}],               // same start window, different command
-    [7001,{pid:7001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.now()}]]);                         // this case's own record is excluded
+    [7001,{pid:7001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.now()}]]);                         // this case's own record is excluded // dev-host: allow-path test fixture
   const found=await liveOwnedProcesses({roots:await campaignRunRoots(current),exclude:[ownDir],info:async pid=>live.get(pid)??null});
   assert.deepEqual(found,[]);
   // The new record shape matches its own live process within the spawn window.
-  const [api]=recordedProcesses({processes:[{role:'api',pid:6001,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:from,spawnedTo:to}]});
-  assert.ok(sameProcess(api,{pid:6001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.parse(from)+1000}));
+  const [api]=recordedProcesses({processes:[{role:'api',pid:6001,executable:'/w/target/release/sceneworks-rust-api',spawnedFrom:from,spawnedTo:to}]}); // dev-host: allow-path test fixture
+  assert.ok(sameProcess(api,{pid:6001,command:'/w/target/release/sceneworks-rust-api',startedAt:Date.parse(from)+1000})); // dev-host: allow-path test fixture
   assert.ok(!sameProcess(api,{pid:6001,command:'/elsewhere/sceneworks-rust-api-other',startedAt:Date.parse(from)}));
   // A unit_fake output outside sc26691-private never scans its OS-temp siblings.
   assert.deepEqual(await campaignRunRoots(path.join(os.tmpdir(),'some-unit-fake-root')),[path.resolve(path.join(os.tmpdir(),'some-unit-fake-root'))]);

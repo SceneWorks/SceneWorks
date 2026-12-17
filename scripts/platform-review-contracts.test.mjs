@@ -680,7 +680,7 @@ test("Windows FlashAttention objects persist in the listener cache, outside the 
     const selected = selectWindowsCargoCache({ runnerName, cargoHome: `D:\\cargo-home-${i}`, runnerToolCache: "C:\\tools" });
     const directory = flashAttentionBuildDirectory(selected.cache);
     assert.equal(directory, `${selected.cache}\\candle-flash-attn`);
-    assert.doesNotMatch(directory, /\\_work\\|\\target(\\|$)/i);
+    assert.doesNotMatch(directory, /\\_work\\|\\target(\\|$)/i); // dev-host: allow-path test asserts the path is not a build folder
     directories.add(directory);
   }
   assert.equal(directories.size, 4);
@@ -1673,7 +1673,8 @@ test("macos-mlx browser fixture artifact is hosted, exclusive, and non-gating", 
   assert.match(job, /node-version: "20"/);
   assert.match(job, /Validate browser fixture producer selection contracts/);
   assert.match(job, /node --test --test-reporter=spec scripts\/platform-review-contracts\.test\.mjs scripts\/remote-macos-verification\.test\.mjs/);
-  assert.match(job, /CARGO_TARGET_DIR=\$root\/target/);
+  assert.doesNotMatch(job, /CARGO_TARGET_DIR/);
+  assert.match(job, /cargo_target="\$\(node scripts\/lib\/cargo-target-dir\.mjs\)"/);
   assert.match(job, /BROWSER_FIXTURE_OUTPUT=\$root\/output/);
   for (const entry of [
     'CARGO_PROFILE_DEV_DEBUG: "0"',
@@ -1766,7 +1767,7 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   const nativeUpload = workflowStep(standaloneJob, "Retain bounded generated outputs, receipts and physical resource evidence");
   assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}"));
   assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}-h3/cuda.reduced.real-independent-fl2va"));
-  assert.doesNotMatch(nativeUpload, /-h3\/(?:inputs|services)|target\/|huggingface\/hub/);
+  assert.doesNotMatch(nativeUpload, /-h3\/(?:inputs|services)|target\/|huggingface\/hub/); // dev-host: allow-path test asserts the path is not a build folder
   const reject = workflowStep(bridge, "Refuse combined imported NVFP4 proof profiles");
   assert.match(reject, /if \(\$otherProfiles -contains 'true'\) \{ throw/);
   assert.ok(bridge.indexOf(reject) < bridge.indexOf("python -I scripts/ci/imported-nvfp4-cuda-guard.py"));
@@ -2524,8 +2525,8 @@ test("desktop builds run independently and publish signed assets after all succe
   const publisher = workflowJob(workflow, "publish-desktop");
   assert.match(publisher, /^    needs: \[macos, windows, linux\]$/m);
   assert.doesNotMatch(publisher, /always\(\)|secrets\.(TAURI_SIGNING|APPLE_|AZURE_)/);
-  assert.match(publisher, /tar -xf release-artifacts\/windows\/release-windows.tar -C target\/release\/bundle/);
-  assert.match(publisher, /tar -xf release-artifacts\/linux\/release-linux.tar -C target\/release\/bundle/);
+  assert.match(publisher, /tar -xf release-artifacts\/windows\/release-windows.tar -C publish\/bundle/);
+  assert.match(publisher, /tar -xf release-artifacts\/linux\/release-linux.tar -C publish\/bundle/);
   assert.ok(publisher.indexOf("--target windows-x86_64") < publisher.indexOf("--target linux-x86_64"));
   assert.equal((publisher.match(/gh release download "\$TAG" -p latest.json --clobber/g) ?? []).length, 2);
   assert.equal((publisher.match(/gh release upload "\$TAG" --clobber latest.json/g) ?? []).length, 2);

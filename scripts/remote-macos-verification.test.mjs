@@ -407,7 +407,7 @@ function fixtureNode(root, name) {
   return executable;
 }
 test("manual verifier overrides only host build strip and binds both profiles in the cache recipe", () => {
-  const original = { PATH: "/host/bin", SDKROOT: "/host/sdk", TMPDIR: "/host/tmp", CARGO_TARGET_DIR: "/dedicated/target", CARGO_INCREMENTAL: "1", CARGO_BUILD_TARGET: "foreign", CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: "foreign-runner" };
+  const original = { PATH: "/host/bin", SDKROOT: "/host/sdk", TMPDIR: "/host/tmp", CARGO_TARGET_DIR: "/dedicated/target", CARGO_INCREMENTAL: "1", CARGO_BUILD_TARGET: "foreign", CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: "foreign-runner" }; // dev-host: allow-path test fixture
   const env = policy.remoteBuildEnv(original);
   const expected = {
     CARGO_PROFILE_DEV_BUILD_OVERRIDE_STRIP: "none", CARGO_PROFILE_TEST_BUILD_OVERRIDE_STRIP: "none",
@@ -448,9 +448,9 @@ test("incremental compilation is scoped to the declared consumer profile and aut
   for (const profile of ["facts-and-projections", "consumer-assertions"]) {
     const expected = profile === "consumer-assertions" ? "1" : "0";
     for (const ambient of [undefined, "0", "1", "foreign-value"]) {
-      const env = policy.remoteBuildEnv({ CARGO_INCREMENTAL: ambient, VERIFICATION_PROFILE: "consumer-assertions", TMPDIR: "/tmp/unchanged", SDKROOT: "/sdk/unchanged", CARGO_TARGET_DIR: "/leased/target" }, profile);
+      const env = policy.remoteBuildEnv({ CARGO_INCREMENTAL: ambient, VERIFICATION_PROFILE: "consumer-assertions", TMPDIR: "/tmp/unchanged", SDKROOT: "/sdk/unchanged", CARGO_TARGET_DIR: "/leased/target" }, profile); // dev-host: allow-path test fixture
       assert.equal(env.CARGO_INCREMENTAL, expected, `${profile}/${ambient}`);
-      assert.equal(env.TMPDIR, "/tmp/unchanged"); assert.equal(env.SDKROOT, "/sdk/unchanged"); assert.equal(env.CARGO_TARGET_DIR, "/leased/target");
+      assert.equal(env.TMPDIR, "/tmp/unchanged"); assert.equal(env.SDKROOT, "/sdk/unchanged"); assert.equal(env.CARGO_TARGET_DIR, "/leased/target"); // dev-host: allow-path test fixture
       assert.equal(env.CARGO_BUILD_JOBS, "2"); assert.equal(env.CARGO_PROFILE_TEST_DEBUG, "0"); assert.equal(env.CARGO_PROFILE_TEST_BUILD_OVERRIDE_STRIP, "none");
     }
     assert.equal(policy.cacheFlags(profile).incremental, expected);
@@ -504,16 +504,16 @@ test("facts transport binds the exact authoritative target writer as generation 
 
 test("original proc macro invocation distinguishes rebuilt no-strip from stale or stripped evidence", () => {
   const command = "   Running `rustc --crate-name bytemuck_derive src/lib.rs --crate-type proc-macro -C prefer-dynamic";
-  const clean = policy.invocationEvidence(command + " --out-dir /target/debug/deps`", () => true).join("\n");
+  const clean = policy.invocationEvidence(command + " --out-dir /target/debug/deps`", () => true).join("\n"); // dev-host: allow-path test fixture
   assert.match(clean, /original proc-macro invocation: bytemuck_derive; strip=absent/); assert.doesNotMatch(clean, /NOT REBUILT/);
   for (const flag of ["-C strip=debuginfo", "-Cstrip=symbols"]) assert.match(policy.invocationEvidence(command + " " + flag + "`", () => true).join("\n"), /strip=(?:debuginfo|symbols)/);
   assert.match(policy.invocationEvidence("Fresh bytemuck_derive v1", () => true).join("\n"), /NOT REBUILT.*no strip hypothesis verdict/);
 });
 test("failed native build records fixed read-only toolchain diagnostics without changing the verdict", () => {
   const calls = [];
-  const text = policy.buildDiagnostics(ROOT, { SDKROOT: "/sdk", CARGO_TARGET_DIR: "/target" }, (cmd, args) => { calls.push([cmd, ...args].join(" ")); return { status: 0, stdout: `${cmd} ok`, stderr: "" }; });
+  const text = policy.buildDiagnostics(ROOT, { SDKROOT: "/sdk", CARGO_TARGET_DIR: "/target" }, (cmd, args) => { calls.push([cmd, ...args].join(" ")); return { status: 0, stdout: `${cmd} ok`, stderr: "" }; }); // dev-host: allow-path test fixture
   for (const expected of ["rustc -vV", "cargo -V", "xcrun --show-sdk-path", "xcrun --show-sdk-version", "ld -v", "xcode-select -p", "rustc --print sysroot"]) assert.ok(calls.includes(expected), expected);
-  const dylibProbe = calls.find(call => call.endsWith(path.join("/target", "debug", "deps")));
+  const dylibProbe = calls.find(call => call.endsWith(path.join("/target", "debug", "deps"))); // dev-host: allow-path test fixture
   assert.ok(dylibProbe);
   for (const expected of ["otool -hv", "LC_BUILD_VERSION", "otool -L", "-gt 12", "file \"$f\""]) assert.ok(dylibProbe.includes(expected), expected);
   // The library path is only ever an ARGUMENT to inspection tools, never a command to execute.

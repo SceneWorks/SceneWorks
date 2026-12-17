@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import {
   ANCHOR_PLAN_PATH,
@@ -1536,9 +1537,8 @@ export function adapterBuildArgs(workflowBackend) {
 
 async function buildAdapters(env, cfg, info) {
   const scratch = path.join(cfg.work, "scratch");
-  const target = path.join(scratch, "target");
   const evidence = path.join(cfg.work, "evidence");
-  await mkdir(target, { recursive: true });
+  await mkdir(scratch, { recursive: true });
   await mkdir(evidence, { recursive: true });
 
   const binName = cfg.backend === "mlx" ? "memory-mlx-adapter" : "memory-candle-adapter";
@@ -1551,7 +1551,10 @@ async function buildAdapters(env, cfg, info) {
     const sha = label === "head" ? cfg.headSha : cfg.baseSha;
     const log = path.join(scratch, `adapter-build-${label}.jsonl`);
     const started = Date.now();
-    const cargoEnv = { ...scrubSecrets(env), CARGO_TARGET_DIR: target };
+    // Each checkout builds into its own dev-host build slot (else cargo's default build folder);
+    // the binary and its native libraries are copied out below, before the next build.
+    const cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env), windowsTarget: path.join(scratch, "target") }); // dev-host: allow-path Windows folder until SW-7254
+    const target = cargoTargetDir(dir, { env: cargoEnv });
 
     if (label === "head" && built.base) {
       const { stdout } = await execFile(

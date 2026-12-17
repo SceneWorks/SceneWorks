@@ -55,7 +55,8 @@ test("NAX kernels execute only in the dedicated approved manual workflow", async
   assert.doesNotMatch(triggers, /\n  (?:push|pull_request|schedule|merge_group):/);
   assert.match(manual, /github\.event_name == 'workflow_dispatch'/);
   assert.match(manual, /runs-on: \[self-hosted, macOS, ARM64, nax\]/);
-  assert.match(manual, /CARGO_TARGET_DIR: \$\{\{ github\.workspace \}\}\/\.\.\/cargo-target/);
+  assert.match(manual, /name: Use the dev-host build slot[\s\S]*?env --format github --project sceneworks/);
+  assert.doesNotMatch(manual, /CARGO_TARGET_DIR/);
   assert.match(manual, /fetch-prebuilt-mlx\.sh --github-env/);
   assert.doesNotMatch(manual, /MACOSX_DEPLOYMENT_TARGET:|MACOSX_DEPLOYMENT_TARGET=/);
   assert.match(manual, /bind-metallib\.mjs .* --debug-worker/);

@@ -4,12 +4,14 @@
 // CARGO_TARGET_DIR wins over every cargo config, so it answers directly; otherwise `cargo metadata`
 // answers for .cargo/config.toml and the default alike.
 //
-//   import { cargoTargetDir } from "./lib/cargo-target-dir.mjs";
+//   import { cargoTargetDir, cargoBuildEnv } from "./lib/cargo-target-dir.mjs";
+//   cargo launches take cargoBuildEnv(worktree) and read outputs with the same env:
+//   cargoTargetDir(worktree, { env: buildEnv }).
 //   node scripts/lib/cargo-target-dir.mjs [--root DIR]            prints the folder
 //   node scripts/lib/cargo-target-dir.mjs --github-env NAME       appends NAME=<folder> to
 //                                                                 $GITHUB_ENV (any step shell)
 import { execFileSync } from "node:child_process";
-import { appendFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +37,43 @@ export function cargoTargetDir(root = repoRoot, { env = process.env, exec = exec
     answers.set(key, dir);
   }
   return answers.get(key);
+}
+
+/** The dev-host CLI: DEV_HOST_BIN, else its install folder, else `dev-host` on PATH. */
+export function devHostBinary(env = process.env, platform = process.platform) {
+  if (env.DEV_HOST_BIN) return env.DEV_HOST_BIN;
+  const installed = platform === "win32"
+    ? env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "dev-host", "bin", "dev-host.exe")
+    : env.HOME && path.posix.join(env.HOME, ".local", "bin", "dev-host"); // dev-host: allow-path documented install folder
+  return installed && existsSync(installed) ? installed : "dev-host";
+}
+
+/**
+ * The environment for a cargo launch in the workspace at `worktree`: its dev-host build slot
+ * (`dev-host env`) on a host with DEV_HOST_ROOT, else no CARGO_TARGET_DIR so cargo uses the
+ * workspace's own default. Never a private folder of the caller's choosing (SW-F366 E4).
+ * Windows keeps today's folders until SW-F409 moves its builds to D:\dev-host slots: the
+ * caller's `windowsTarget`, else the job's own CARGO_TARGET_DIR.
+ */
+export function cargoBuildEnv(worktree, { project = "sceneworks", windowsTarget, env = process.env, exec = execFileSync, platform = process.platform } = {}) {
+  const next = { ...env };
+  if (platform === "win32") return windowsTarget ? { ...next, CARGO_TARGET_DIR: windowsTarget } : next; // dev-host: allow-path Windows folder until SW-7254
+  delete next.CARGO_TARGET_DIR;
+  if (!env.DEV_HOST_ROOT) return next;
+  let out;
+  try {
+    // dev-host keeps an inherited CARGO_TARGET_DIR, so ask without it.
+    out = exec(devHostBinary(env, platform), ["env", "--format", "github", "--project", project, "--worktree", path.resolve(worktree)], {
+      env: next, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    const detail = String(error.stderr ?? "").trim() || error.message;
+    throw new Error(`dev-host env failed for ${worktree}, so its build slot is unknown: ${detail}`);
+  }
+  const slot = /^CARGO_TARGET_DIR=(.+)$/m.exec(out)?.[1]?.trim(); // dev-host: allow-path value read from dev-host env
+  if (!slot) throw new Error(`dev-host env gave no CARGO_TARGET_DIR for ${worktree}`);
+  next.CARGO_TARGET_DIR = slot; // dev-host: allow-path value read from dev-host env
+  return next;
 }
 
 /** `<build folder>/<profile>/<name>` with the platform's executable suffix. */

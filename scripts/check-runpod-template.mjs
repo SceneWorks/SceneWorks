@@ -183,7 +183,7 @@ for (const contract of [
   );
 }
 assert.ok(
-  !dockerfile.includes("find target/release/build"),
+  !dockerfile.includes("find target/release/build"), // dev-host: allow-path asserts a Dockerfile string is absent; the image build runs in its own container
   "RunPod image build must inspect the shipped worker, not a cached Cargo archive candidate",
 );
 
