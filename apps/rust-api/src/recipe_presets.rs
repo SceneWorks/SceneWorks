@@ -1108,7 +1108,12 @@ fn validate_recipe_preset_nag(
             .unwrap_or(&empty);
         let payload = json!({
             "model": model_id,
-            "mode": preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),
+            // A video preset validates against its own mode's declared capability (`nagModes`).
+            "mode": preset
+                .get("workflow")
+                .and_then(Value::as_str)
+                .or_else(|| defaults.get("mode").and_then(Value::as_str))
+                .unwrap_or("text_to_image"),
             "loras": attached_loras
         });
         sceneworks_core::options::nag::requested_nag(

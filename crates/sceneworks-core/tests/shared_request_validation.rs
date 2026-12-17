@@ -126,6 +126,188 @@ fn video_limits_apply_before_tolerant_worker_parsing() {
     }
 }
 
+/// SW-7523: video NAG is admitted from the model's declared per-mode capability, refused with the
+/// typed reason elsewhere, and keeps CFG off.
+#[test]
+fn video_nag_follows_each_modes_declared_capability() {
+    let nag = json!({"negativePrompt":"flicker, warped hands","phi":4,"tau":2.5,"alpha":0.25});
+    // LTX-2.5 (distilled on Candle, base on MLX): CFG is off by default, so NAG runs as authored.
+    let entry = facts("ltx_2_5", "text_to_video");
+    assert!(entry["nagModes"]["text_to_video"].is_object());
+    let ltx = json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"a tree",
+                     "advanced":{"nag":nag}});
+    compare("video", ltx.clone(), entry.clone()).unwrap();
+    let resolved = options::request_validation::resolve(
+        "video",
+        ltx.as_object().unwrap(),
+        entry.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolved["advanced"]["nag"], nag);
+
+    // Wan 2.2 TI2V-5B defaults to CFG 5: NAG needs the CFG-off guidance 1.
+    let entry = facts("wan_2_2", "text_to_video");
+    let mut wan = json!({"projectId":"p","model":"wan_2_2","mode":"text_to_video","prompt":"a tree",
+                         "advanced":{"nag":nag}});
+    let refusal = compare("video", wan.clone(), entry.clone()).unwrap_err();
+    assert_eq!(refusal.field, "advanced.nag");
+    assert!(refusal.detail.contains("CFG off"), "{}", refusal.detail);
+    wan["advanced"]["guidanceScale"] = json!(1);
+    compare("video", wan.clone(), entry.clone()).unwrap();
+    // The ordinary CFG negative prompt has no effect at CFG off and is refused beside NAG.
+    wan["negativePrompt"] = json!("blurry");
+    assert_eq!(
+        compare("video", wan.clone(), entry.clone())
+            .unwrap_err()
+            .field,
+        "negativePrompt"
+    );
+    // An inactive config is NAG off, even beside CFG on.
+    let off = json!({"projectId":"p","model":"wan_2_2","mode":"text_to_video","prompt":"a tree",
+                     "advanced":{"nag":{"phi":0},"guidanceScale":5}});
+    compare("video", off, entry).unwrap();
+
+    // A selected checkpoint variant whose engines declare no NAG (LTX-2.5 dev): refused with the
+    // typed reason, never ignored. Every shipped video model declares NAG on its default variant
+    // since SW-F407 retired SVD.
+    let entry = facts("ltx_2_5", "text_to_video");
+    assert_eq!(entry["nagVariants"]["variants"]["dev"], json!({}));
+    let dev = json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"a tree",
+                     "advanced":{"transformerVariant":"dev","useDistillLora":true,"nag":nag}});
+    let refusal = compare("video", dev, entry).unwrap_err();
+    assert_eq!(refusal.field, "advanced.nag");
+    assert!(refusal.detail.contains("unsupported"), "{}", refusal.detail);
+}
+
+/// SW-7523 AC2: the Krea accelerator regime (Raw + an accelerator-role LoRA, plain text-to-image)
+/// still runs NAG without an authored guidance, derived from declared data rather than the id.
+#[test]
+fn krea_raw_accelerator_regime_is_derived_from_declared_facts() {
+    let entry = facts("krea_2_raw", "text_to_image");
+    let nag = json!({"negativePrompt":"eyeglasses"});
+    let accelerated = json!({"projectId":"p","model":"krea_2_raw","prompt":"a portrait",
+        "loras":[{"id":"krea2_turbo_accel","family":"krea_2","role":"accelerator","weight":1.0}],
+        "advanced":{"nag":nag}});
+    compare("image", accelerated.clone(), entry.clone()).unwrap();
+    // Without the accelerator Raw runs its true-CFG default, so NAG needs CFG off.
+    let mut plain = accelerated.clone();
+    plain.as_object_mut().unwrap().remove("loras");
+    let refusal = compare("image", plain.clone(), entry.clone()).unwrap_err();
+    assert!(refusal.detail.contains("CFG off"), "{}", refusal.detail);
+    plain["advanced"]["guidanceScale"] = json!(0);
+    compare("image", plain, entry).unwrap();
+    // Krea 2 Turbo's own route defaults to CFG off.
+    let turbo = json!({"projectId":"p","model":"krea_2_turbo","prompt":"a portrait",
+                       "advanced":{"nag":nag}});
+    compare("image", turbo, facts("krea_2_turbo", "text_to_image")).unwrap();
+}
+
+/// SW-7523: image NAG on the real exported facts. Strict control (the Kolors / FLUX.1 / FLUX.2
+/// control lanes) is refused before enqueue naming the carrier; the identity lanes whose models
+/// declare no NAG (InstantID, PuLID-FLUX) are refused by that missing capability; the Detail lane
+/// refuses by kind; text-to-image, plain edit, img2img and IP-Adapter reference shapes on models
+/// declaring NAG are admitted (their worker lanes forward it).
+#[test]
+fn image_nag_refuses_strict_control_and_undeclared_routes_before_enqueue() {
+    let nag = json!({"negativePrompt":"watermark"});
+    let pose = json!([{"keypoints":[[0.5,0.2,1.0]]}]);
+    for (model, payload, carrier) in [
+        (
+            "kolors",
+            json!({"mode":"text_to_image","advanced":{"poses":pose,"guidanceScale":1}}),
+            "advanced.poses",
+        ),
+        (
+            "flux_dev",
+            json!({"mode":"text_to_image","advanced":{"poses":pose}}),
+            "advanced.poses",
+        ),
+        (
+            "flux_dev",
+            json!({"mode":"text_to_image","sourceAssetId":"photo","advanced":{"controlMode":"canny"}}),
+            "advanced.controlMode",
+        ),
+        (
+            "flux2_dev",
+            json!({"mode":"text_to_image","advanced":{"poses":pose}}),
+            "advanced.poses",
+        ),
+        (
+            "flux2_dev",
+            json!({"mode":"text_to_image","advanced":{"controlImage":"pose_map"}}),
+            "advanced.controlImage",
+        ),
+    ] {
+        let entry = facts(model, "text_to_image");
+        assert!(entry["nag"].is_object(), "{model} declares NAG");
+        let mut request = payload.clone();
+        request["projectId"] = json!("p");
+        request["model"] = json!(model);
+        request["prompt"] = json!("a portrait");
+        request["advanced"]["nag"] = nag.clone();
+        let refusal = compare("image", request, entry).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag", "{model} {carrier}");
+        assert_eq!(
+            refusal.context["blockingConditioning"], carrier,
+            "{model}: {}",
+            refusal.detail
+        );
+        assert!(refusal.detail.starts_with(model), "{}", refusal.detail);
+    }
+
+    for model in ["instantid_realvisxl", "pulid_flux_dev"] {
+        let entry = facts(model, "character_image");
+        assert!(entry.get("nag").is_none(), "{model} declares no NAG");
+        let request = json!({"projectId":"p","model":model,"mode":"character_image",
+            "prompt":"a portrait","referenceAssetId":"face","advanced":{"nag":nag,"guidanceScale":1}});
+        let refusal = compare("image", request, entry).unwrap_err();
+        assert_eq!(refusal.field, "advanced.nag", "{model}");
+        assert!(refusal.detail.contains("unsupported"), "{}", refusal.detail);
+    }
+
+    let detail = json!({"projectId":"p","model":"flux_dev","sourceAssetId":"source",
+        "advanced":{"nag":nag}});
+    let refusal = compare("imageDetail", detail, facts("flux_dev", "text_to_image")).unwrap_err();
+    assert_eq!(refusal.field, "advanced.nag");
+    assert!(
+        refusal.detail.ends_with("for imageDetail requests"),
+        "{}",
+        refusal.detail
+    );
+
+    for (model, payload) in [
+        ("flux_dev", json!({"mode":"text_to_image"})),
+        (
+            "sdxl",
+            json!({"mode":"edit_image","sourceAssetId":"source","advanced":{"guidanceScale":1}}),
+        ),
+        (
+            "z_image_turbo",
+            json!({"mode":"text_to_image","referenceAssetId":"start","advanced":{"strength":0.6}}),
+        ),
+        (
+            "sdxl",
+            json!({"mode":"character_image","referenceAssetId":"face","advanced":{"guidanceScale":1}}),
+        ),
+        (
+            "kolors",
+            json!({"mode":"character_image","referenceAssetId":"face","advanced":{"guidanceScale":1}}),
+        ),
+    ] {
+        let mode = payload["mode"].as_str().unwrap().to_owned();
+        let mut request = payload.clone();
+        request["projectId"] = json!("p");
+        request["model"] = json!(model);
+        request["prompt"] = json!("a portrait");
+        if request.get("advanced").is_none() {
+            request["advanced"] = json!({});
+        }
+        request["advanced"]["nag"] = nag.clone();
+        compare("image", request, facts(model, &mode))
+            .unwrap_or_else(|refusal| panic!("{model} {mode}: {refusal:?}"));
+    }
+}
+
 #[test]
 fn independent_pose_budget_and_moss_positive_embeddings_remain_supported() {
     let mut request = json!({"projectId":"p","model":"flux_dev","prompt":"poses","advanced":{"poses":vec![json!({"keypoints":vec![json!([0.123456789,0.987654321,1.0]);128]});64]}});

@@ -556,6 +556,8 @@ fn flux2_edit_memory_run_context<'a>(
 /// Provider execution receipts collected from a single FLUX.2 edit or control render.
 pub(super) struct Flux2RenderReports {
     pub(super) pag: Option<gen_core::PagExecutionReport>,
+    /// The provider's NAG execution receipt (SW-7523); `None` when NAG did not run.
+    pub(super) nag: Option<gen_core::NagExecutionReport>,
     pub(super) step_cache: Option<gen_core::StepCacheTelemetry>,
 }
 
@@ -623,6 +625,8 @@ pub(super) fn flux2_edit_generate_one(
         request.features.pid = Some(gen_core::PidParams::enabled());
     }
     request.features.pag = sampling.features.pag.clone();
+    // SW-7523: the NAG config the edit lane resolved against the model's declared capability.
+    request.features.nag = sampling.features.nag.clone();
     enhance.apply(&mut request, prompt_enhancement);
     let provider_memory_context = if use_provider_memory_safety {
         let contract = generator.memory_strategy_contract().ok_or_else(|| {
@@ -660,6 +664,7 @@ pub(super) fn flux2_edit_generate_one(
     })?;
     let reports = Flux2RenderReports {
         pag: report.pag,
+        nag: report.nag,
         step_cache: report.step_cache,
     };
     match report.output {
@@ -697,11 +702,18 @@ pub(super) async fn generate_flux2_edit_stream(
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let _ = super::sampling::resolve_bespoke_step_cache(request)?;
-    let sampling = super::sampling::explicit_sampling_request(request);
+    let mut sampling = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let engine_id = flux2_edit_engine_id(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not a FLUX.2 edit model".to_owned()))?;
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the text
+    // guidance this lane sends, before any weights resolve; the twin of the Candle FLUX.2 edit
+    // lane. CFG left on, or a model without NAG, is the shared policy's typed refusal.
+    sampling.features.nag = super::lane_controls::resolve_declared_lane_nag(
+        request,
+        flux2_edit_text_guidance(request, &model),
+    )?;
     // Claiming the bespoke route is independent of cardinality so malformed Klein edit requests
     // cannot fall through to generic MLX. Reject the exact 1..=8 contract before resolving weights,
     // adapters, PiD, or any reference bytes.
@@ -934,6 +946,7 @@ pub(super) async fn generate_flux2_edit_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        // SW-7523: an active NAG's workspace rides on top of the NAG-off peak exactly once.
         pag_workspace_bytes: crate::execution_planner::pag_workspace_bytes(
             width,
             height,
@@ -941,7 +954,10 @@ pub(super) async fn generate_flux2_edit_stream(
             steps,
             model.descriptor.capabilities.pag.as_ref(),
             sampling.features.pag.as_ref(),
-        ),
+        )
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request, width, height, 1,
+        )),
     };
     let (spec, memory_plan) = release_declared_sequential_for_request(
         engine_id,
@@ -1104,6 +1120,10 @@ pub(super) async fn generate_flux2_edit_stream(
                     super::lane_controls::record_pag_execution_report(
                         &mut facts,
                         reports.pag.as_ref(),
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        reports.nag.as_ref(),
                     );
                     super::lane_controls::record_step_cache_execution_report(
                         &mut facts,
@@ -1363,6 +1383,7 @@ pub(super) fn flux2_control_generate_one_scoped(
     })?;
     let reports = Flux2RenderReports {
         pag: report.pag,
+        nag: report.nag,
         step_cache: report.step_cache,
     };
     match report.output {

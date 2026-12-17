@@ -10,6 +10,8 @@ The **Sampler** menu keeps the adapter's first sampling method as **Original 8-s
 
 In both 8-step methods CFG, negative prompts, skip layers, SLG and schedule shift are disabled. Switching OFF restores ordinary controls.
 
+**Normalized Attention Guidance (NAG)** in **Sampling** steers away from a separate **NAG negative prompt** inside the model's attention, such as `blurry text, extra fingers, watermark`. It replaces CFG and the ordinary negative prompt: set CFG to **1** first, and the negative prompt is not sent while NAG is on. **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided one (initial **0.25**) and **Tau** caps how far a step can be pushed (initial **2.5**); Phi or Alpha at **0** turns NAG off. Keep PAG off while NAG is on.
+
 In **Edit** mode both models edit through the MOSS edit adapter: install it once, add one to four reference images in order, and describe the change. Neither model supports masks, poses, character conditioning or general style LoRAs. Install and memory errors identify the selected components; the worker never silently substitutes ordinary SFT for an acceleration request.
 
 Ordinary SFT also offers ER-SDE alongside Euler, with Simple, Beta, Normal and SGM Uniform schedules. Euler with the MOSS training grid remains the default. Choose an output preset up to 2048x2048 (4MP).

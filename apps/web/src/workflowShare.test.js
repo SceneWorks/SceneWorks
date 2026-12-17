@@ -754,7 +754,6 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "mossImageExecutionReport",
       "mossImageSampleIndex",
       "motionAnchorFrames",
-      "nag",
       "nagExecutionReport",
       "pagExecutionReport",
       "stepCacheExecutionReport",

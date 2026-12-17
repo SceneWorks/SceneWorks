@@ -262,6 +262,62 @@
       }
     },
     {
+      "id": "advanced.nag.negativePrompt",
+      "shape": "text",
+      "default": {
+        "literal": "\"\""
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "negativePrompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.nag.phi",
+      "shape": "number",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "phi",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.nag.tau",
+      "shape": "number",
+      "default": {
+        "literal": "2.5"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "tau",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.nag.alpha",
+      "shape": "number",
+      "default": {
+        "literal": "0.25"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "alpha",
+        "renderer": "number"
+      }
+    },
+    {
       "id": "advanced.resolution",
       "shape": "text",
       "default": {
@@ -353,6 +409,20 @@
         "min": "0",
         "step": "any",
         "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "advanced.nag",
+      "shape": {
+        "object": "Normalized Attention Guidance controls"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "Normalized Attention Guidance",
+        "renderer": "nag",
+        "group": "sampling"
       }
     },
     {

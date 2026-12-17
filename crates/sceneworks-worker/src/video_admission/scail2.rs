@@ -458,12 +458,18 @@ mod plural {
             self.prices[*price].price.with_execution(generate)
         }
 
+        /// `request_workspace_bytes` is the request-scoped live memory the measured, NAG-off
+        /// witness price does not carry: the loaded provider's
+        /// `Generator::request_nag_workspace_bytes` for an active NAG (SW-7523), `0` otherwise.
+        /// It is charged once on the accelerator, and on the physical pool too where that pool
+        /// is the same unified memory.
         pub(crate) fn check_live(
             &self,
             spec: &LoadSpec,
             cache: MemoryCacheState,
             stage: &str,
             resident: u64,
+            request_workspace_bytes: u64,
         ) -> crate::WorkerResult<()> {
             self.profile.validate_load(spec).map_err(|e| {
                 crate::WorkerError::InvalidPayload(format!("SCAIL-2 fit source changed: {e}"))
@@ -491,6 +497,12 @@ mod plural {
                     self.host_buffers,
                     credit,
                 )?;
+                let accelerator = accelerator.saturating_add(request_workspace_bytes);
+                let host = if LANE == VideoLane::Mlx {
+                    host.saturating_add(request_workspace_bytes)
+                } else {
+                    host
+                };
                 let result = check_available(accelerator, host, Some(free), physical);
                 tracing::info!(event="scail2_plural_fit", jobId=%self.job, stage, backend=LANE.as_key(),
                     tier=%self.profile.axes().effective_tier, artifactTier=%self.profile.axes().artifact_tier,

@@ -356,6 +356,7 @@ fn moss_render(
             .as_ref()
             .or(completed.generation.pag.as_ref()),
     );
+    lane_controls::record_nag_execution_report(&mut facts, completed.generation.nag.as_ref());
     facts.insert(
         "workerExecutionReport".into(),
         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
@@ -453,6 +454,76 @@ fn moss_edit_peak(
             WorkerError::Engine("MOSS edit provider does not support request memory peak".into())
         })
 }
+/// The NAG capability every MOSS route declares, on both backends (SW-7523): the provider's own
+/// declaration, which the registry entry's `nag` is projected from.
+fn moss_nag_capability() -> gen_core::NagCapability {
+    gen_core_moss_image::moss_image::moss_image_nag_capability()
+}
+
+/// Resolve `advanced.nag` for the MOSS stream against the provider's DECLARED capability at the
+/// guidance the stream actually runs (SW-7523). Refuses the combinations the provider refuses
+/// (skip-layer guidance, supplied negative embeddings or prompts) before any load, so an admitted
+/// NAG job is never failed by the provider after its weights are resident.
+fn moss_resolved_nag(
+    request: &ImageRequest,
+    resolved: &gen_core::moss_image::MossImageResolved,
+    advanced: gen_core::moss_image::MossImageAdvancedInputs<'_>,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    let nag = request
+        .resolved_nag_with_capability(Some(&moss_nag_capability()), Some(resolved.guidance))
+        .map_err(WorkerError::InvalidPayload)?;
+    if nag.is_some()
+        && (resolved.slg.is_some()
+            || advanced.negative.is_some()
+            || advanced.negative_prompts.is_some())
+    {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{}: MOSS NAG runs without skip-layer guidance and takes its negative caption from \
+             the NAG settings, not supplied negative embeddings or prompts",
+            request.model
+        )));
+    }
+    Ok(nag)
+}
+
+/// The NAG bytes a MOSS render of `images` outputs adds above its NAG-off peak (SW-7523), priced by
+/// the MOSS provider's own pricing (`moss_image_edit::request_nag_workspace_bytes`, the function
+/// the loaded generator's `Generator::request_nag_workspace_bytes` forwards to). An edit carries
+/// its references in `extensions.moss_image.edit`, so they are attached before pricing. `0`
+/// without active NAG; the caller adds it exactly once to the NAG-off peak it admits.
+fn moss_nag_workspace_bytes(
+    variant: gen_core::moss_image::MossImageVariant,
+    native: &GenerationRequest,
+    images: u32,
+    edit: Option<gen_core::moss_image_edit::MossImageEditInputs<'_>>,
+) -> WorkerResult<u64> {
+    if native.active_nag().is_none() {
+        return Ok(0);
+    }
+    let mut priced = native.clone();
+    priced.count = images.max(1);
+    priced.prompt_batch.clear();
+    if let Some(edit) = edit {
+        priced.extensions.moss_image_mut().edit =
+            Some(gen_core::moss_image_edit::MossImageEditRequest::from_inputs(edit));
+    }
+    // The guidance was validated by `moss_resolved_nag`; price at CFG off so an omitted guidance is
+    // read as the CFG-off default the provider's selected-default resolution gives it.
+    let mut capability = moss_nag_capability();
+    capability.default_guidance = capability.cfg_off_guidance;
+    let capabilities = gen_core::Capabilities {
+        nag: Some(capability),
+        ..Default::default()
+    };
+    gen_core_moss_image::moss_image_edit::request_nag_workspace_bytes(
+        variant,
+        &capabilities,
+        &priced,
+    )
+    .map(|bytes| bytes.unwrap_or(0))
+    .map_err(|e| crate::classify_engine_error("MOSS NAG admission", e))
+}
+
 fn moss_edit_render(
     generator: &dyn Generator,
     request: &GenerationRequest,
@@ -558,6 +629,7 @@ fn moss_edit_render(
         &mut facts,
         report.pag.as_ref().or(report.base.data().pag.as_ref()),
     );
+    lane_controls::record_nag_execution_report(&mut facts, completed.generation.nag.as_ref());
     facts.insert(
         "workerExecutionReport".into(),
         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
@@ -1288,6 +1360,10 @@ pub(super) async fn generate_moss_stream_with_runtime(
             .validate(&native, &resolved)
             .map_err(WorkerError::InvalidPayload)?;
     }
+    // SW-7523: `advanced.nag` resolved against the MOSS provider's declared capability at the
+    // guidance this stream runs, forwarded on the native request and priced below on top of the
+    // NAG-off peak. Refused here, before any source preparation, when the provider would refuse it.
+    native.features.nag = moss_resolved_nag(request, &resolved, advanced.inputs())?;
     let moss_options = native
         .extensions
         .moss_image
@@ -1312,20 +1388,35 @@ pub(super) async fn generate_moss_stream_with_runtime(
         &mut |_, _| {},
     );
     let spec = prepared?;
+    let guided_images = if edit {
+        native.count.max(1)
+    } else if native.prompt_batch.is_empty() {
+        1
+    } else {
+        request.image_count()
+    };
+    let edit_inputs = edit.then(|| gen_core::moss_image_edit::MossImageEditInputs {
+        references: &references,
+        reference_max_edge: edit_options.reference_max_edge,
+        use_kv_cache: edit_options.use_kv_cache,
+        advanced: advanced.inputs(),
+    });
+    // The request-scoped guidance workspace above the NAG-off peak: PAG plus an active NAG
+    // (SW-7523), each charged exactly once.
     let moss_pag_workspace_bytes = crate::execution_planner::pag_workspace_bytes(
         native.width,
         native.height,
-        if edit {
-            native.count.max(1)
-        } else if native.prompt_batch.is_empty() {
-            1
-        } else {
-            request.image_count()
-        },
+        guided_images,
         resolved.steps,
         Some(&gen_core::moss_image::moss_image_pag_capability()),
         native.features.pag.as_ref(),
-    );
+    )
+    .saturating_add(moss_nag_workspace_bytes(
+        variant,
+        &native,
+        guided_images,
+        edit_inputs,
+    )?);
     let peaks = if edit {
         vec![runtime
             .cold_peak(MossColdRequest {
@@ -1351,14 +1442,17 @@ pub(super) async fn generate_moss_stream_with_runtime(
             .into_iter()
             .enumerate()
             .map(|(index, peak)| {
+                let images = (index + 1) as u32;
+                let nag = moss_nag_workspace_bytes(variant, &native, images, None)?;
                 peak.checked_add(crate::execution_planner::pag_workspace_bytes(
                     native.width,
                     native.height,
-                    (index + 1) as u32,
+                    images,
                     resolved.steps,
                     Some(&gen_core::moss_image::moss_image_pag_capability()),
                     native.features.pag.as_ref(),
                 ))
+                .and_then(|value| value.checked_add(nag))
                 .ok_or_else(|| WorkerError::InvalidPayload("MOSS batch admission overflow".into()))
             })
             .collect::<WorkerResult<Vec<_>>>()?

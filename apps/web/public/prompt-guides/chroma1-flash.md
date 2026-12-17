@@ -64,9 +64,23 @@ Chroma renders legible text — quote the exact words and describe the medium:
 
 `a chalkboard reading "TODAY'S SPECIAL" in looping white script`
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry, plastic skin, watermark`.
+
+- Flash bakes CFG at Guidance 1.0, so NAG is the way to push something away on this model. Keep
+  Guidance at **1**.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Tips
 
-- Keep the prompt descriptive and positive; at guidance 1.0 there is no negative prompt.
+- Keep the prompt descriptive and positive; at guidance 1.0 there is no CFG negative prompt (NAG, above, is the exception).
 - 768x768 at 12 Heun steps is the default quality/speed balance; 1024x1024 or 16-20 steps can improve some images at a higher render cost.
 - Use Flash to explore composition quickly, then re-render the keeper on Chroma1-HD for maximum quality.
 

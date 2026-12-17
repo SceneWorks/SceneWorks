@@ -2088,6 +2088,73 @@
                   },
                   "version": 1
                 },
+                "nag": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "nag",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "alpha": {
+                      "default": 0.25,
+                      "inclusive": true,
+                      "max": 1.0,
+                      "min": 0.0,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "negative_prompt": {
+                      "required": true,
+                      "type": "nonblank_text"
+                    },
+                    "phi": {
+                      "default": 4.0,
+                      "inclusive": true,
+                      "max": 20.0,
+                      "min": 0.0,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "tau": {
+                      "default": 2.5,
+                      "inclusive": true,
+                      "max": 20.0,
+                      "min": 0.01,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "hires_fix",
+                      "low_res_start"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [
+                      "pag",
+                      "cfg_zero_star"
+                    ],
+                    "requires_capabilities": [
+                      "nag"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "trajectory_observer": {
                   "applicable": true,
                   "class": "diagnostic",
@@ -2140,6 +2207,7 @@
                 "head_chunked_attention": true,
                 "inert_phase_split": true,
                 "low_res_start": true,
+                "nag": true,
                 "trajectory_observer": true
               },
               "gated": false,
@@ -2212,6 +2280,19 @@
                 "memoryStrategyContract": "<registry-evidence>",
                 "quantize": 4,
                 "standardTierLayout": true
+              },
+              "nag": {
+                "cfgOffGuidance": 1.0,
+                "defaultGuidance": 7.0,
+                "workspace": {
+                  "activationElementBytes": 4,
+                  "hiddenSize": 1280,
+                  "imagePatchEdge": 16,
+                  "intermediateSize": 5120,
+                  "maxEditTextTokens": 77,
+                  "maxTextTokens": 77,
+                  "textEmbeddingWidth": 2048
+                }
               },
               "name": "RealVisXL (photoreal SDXL)",
               "paths": {
@@ -3621,6 +3702,147 @@
               },
               "version": 1
             },
+            "nag": {
+              "applicable": true,
+              "class": "recipe",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": false,
+                  "class": "recipe",
+                  "feature_id": "nag",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "alpha": {
+                      "default": 0.25,
+                      "inclusive": true,
+                      "max": 1.0,
+                      "min": 0.0,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "negative_prompt": {
+                      "required": true,
+                      "type": "nonblank_text"
+                    },
+                    "phi": {
+                      "default": 4.0,
+                      "inclusive": true,
+                      "max": 20.0,
+                      "min": 0.0,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "tau": {
+                      "default": 2.5,
+                      "inclusive": true,
+                      "max": 20.0,
+                      "min": 0.01,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [
+                    {
+                      "code": "missing_nag_capability",
+                      "message": "route 'z_image_turbo_control' does not advertise Normalized Attention Guidance (NAG)"
+                    }
+                  ],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "hires_fix",
+                      "low_res_start"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [
+                      "pag",
+                      "cfg_zero_star"
+                    ],
+                    "requires_capabilities": [
+                      "nag"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
             "pag": {
               "applicable": true,
               "class": "recipe",
@@ -3808,6 +4030,7 @@
             "hires_fix": true,
             "inert_phase_split": true,
             "low_res_start": true,
+            "nag": true,
             "pag": true,
             "trajectory_observer": true
           },
@@ -5431,6 +5654,147 @@
           },
           "version": 1
         },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": false,
+              "class": "recipe",
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [
+                {
+                  "code": "missing_nag_capability",
+                  "message": "route 'z_image_turbo_control' does not advertise Normalized Attention Guidance (NAG)"
+                }
+              ],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "pag": {
           "applicable": true,
           "class": "recipe",
@@ -5618,6 +5982,7 @@
         "hires_fix": true,
         "inert_phase_split": true,
         "low_res_start": true,
+        "nag": true,
         "pag": true,
         "trajectory_observer": true
       },
@@ -6764,13 +7129,81 @@
               "requires_features": []
             },
             "version": 1
+          },
+          "nag": {
+            "applicable": true,
+            "class": "recipe",
+            "feature_id": "nag",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "alpha": {
+                "default": 0.25,
+                "inclusive": true,
+                "max": 1.0,
+                "min": 0.0,
+                "required": false,
+                "type": "float_range"
+              },
+              "negative_prompt": {
+                "required": true,
+                "type": "nonblank_text"
+              },
+              "phi": {
+                "default": 4.0,
+                "inclusive": true,
+                "max": 20.0,
+                "min": 0.0,
+                "required": false,
+                "type": "float_range"
+              },
+              "tau": {
+                "default": 2.5,
+                "inclusive": true,
+                "max": 20.0,
+                "min": 0.01,
+                "required": false,
+                "type": "float_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "chained_denoise_passes",
+                "hires_fix",
+                "low_res_start"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [
+                "pag",
+                "cfg_zero_star"
+              ],
+              "requires_capabilities": [
+                "nag"
+              ],
+              "requires_features": []
+            },
+            "version": 1
           }
         },
         "features": {
           "block_residency": true,
           "bounded_attention": true,
           "bounded_decode": true,
-          "head_chunked_attention": true
+          "head_chunked_attention": true,
+          "nag": true
         },
         "id": "wan_2_2",
         "limits": {
@@ -6845,6 +7278,127 @@
           },
           "minMemoryGb": "<registry-evidence>",
           "repo": "SceneWorks/wan2.2-ti2v-5b-mlx"
+        },
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 5.0,
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          },
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 5120,
+            "imagePatchEdge": 16,
+            "intermediateSize": 14336,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 418816
+          }
+        },
+        "nagModes": {
+          "extend_clip": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 5120,
+              "imagePatchEdge": 16,
+              "intermediateSize": 14336,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 418816
+            }
+          },
+          "first_last_frame": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 3072,
+              "imagePatchEdge": 32,
+              "intermediateSize": 14336,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 191488
+            }
+          },
+          "image_to_video": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 3072,
+              "imagePatchEdge": 32,
+              "intermediateSize": 14336,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 191488
+            }
+          },
+          "replace_person": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 5120,
+              "imagePatchEdge": 16,
+              "intermediateSize": 13824,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 418816
+            }
+          },
+          "text_to_video": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 3072,
+              "imagePatchEdge": 32,
+              "intermediateSize": 14336,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 191488
+            }
+          },
+          "video_bridge": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 5.0,
+            "video": {
+              "frameStride": 4,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 5120,
+              "imagePatchEdge": 16,
+              "intermediateSize": 14336,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 418816
+            }
+          }
         },
         "name": "Wan2.2",
         "optionRouteFacts": {

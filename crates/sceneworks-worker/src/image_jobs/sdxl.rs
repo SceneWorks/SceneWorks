@@ -163,6 +163,16 @@ fn sdxl_advanced_spec(
     )
 }
 
+/// One finished SDXL advanced image: its pixels, the provider's execution identity, and its NAG
+/// execution receipt (SW-7523; `None` when NAG did not run).
+struct SdxlAdvancedImage {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    execution: gen_core::generator::ExecutionIdentity,
+    nag: Option<gen_core::NagExecutionReport>,
+}
+
 /// Generate one SDXL image conditioned on `conditioning` (Reference[/Mask]). SDXL is true-CFG
 /// (negative prompt + guidance honoured). The img2img strength / IP scale ride the Reference
 /// `strength` field, so no separate `req.strength` is needed.
@@ -181,7 +191,9 @@ fn sdxl_advanced_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, gen_core::generator::ExecutionIdentity)> {
+) -> WorkerResult<SdxlAdvancedImage> {
+    // `sampling_controls.features.nag` is the config the lane resolved against the model's
+    // declared capability (SW-7523), never the raw wire block.
     let request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -199,12 +211,19 @@ fn sdxl_advanced_generate_one(
     let completed = generator
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("sdxl advanced generation failed", error))?;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images
                 .pop()
                 .ok_or_else(|| WorkerError::Engine("sdxl advanced produced no image".to_owned()))?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
+            Ok(SdxlAdvancedImage {
+                width: image.width,
+                height: image.height,
+                pixels: image.pixels,
+                execution: completed.execution,
+                nag,
+            })
         }
         _ => Err(WorkerError::Engine(
             "sdxl advanced returned non-image output".to_owned(),
@@ -246,16 +265,21 @@ pub(super) async fn generate_sdxl_advanced_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
     let model = sdxl_engine_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an SDXL engine model".to_owned()))?;
     let sub_mode = sdxl_sub_mode(request)
         .ok_or_else(|| WorkerError::InvalidPayload("not an SDXL advanced job".to_owned()))?;
+    let guidance = resolve_guidance(request, &model);
+    // SW-7523: replace the raw wire NAG block with the config resolved against the model's
+    // declared capability at the true-CFG guidance this lane sends; the twin of the Candle SDXL
+    // edit lane. CFG left on, or a model without NAG, is a typed refusal before any load.
+    sampling_controls.features.nag =
+        super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
     let weights_dir = resolve_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SDXL weights not found".to_owned()))?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);
-    let guidance = resolve_guidance(request, &model);
     let negative_prompt = resolve_negative_prompt(request, &model);
     let adapters = resolve_adapters(request, settings)?;
     let repo = model_repo(request, &model);
@@ -508,7 +532,13 @@ pub(super) async fn generate_sdxl_advanced_stream(
                 tx.clone(),
                 seeds,
                 move |index, seed, preview, on_progress| {
-                    let (out_w, out_h, pixels, execution) = sdxl_advanced_generate_one(
+                    let SdxlAdvancedImage {
+                        width: out_w,
+                        height: out_h,
+                        pixels,
+                        execution,
+                        nag,
+                    } = sdxl_advanced_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,
@@ -528,6 +558,7 @@ pub(super) async fn generate_sdxl_advanced_stream(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
+                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Clone paid
                     // ONLY when a scorer exists (an IP character_image job); non-frontal → honest

@@ -987,6 +987,11 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
     };
     let reserve_gb = budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
     let exact_replay_pin = request.exact_replay_memory_pin();
+    // SW-7523: an active NAG's guided working set above the NAG-off peak, priced from the model's
+    // declared capability and charged exactly once (0 when NAG is off). A lane that does not
+    // forward NAG has already refused an active request before reaching this admission.
+    let nag_workspace_bytes =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,
@@ -996,7 +1001,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         height,
         1,
         reference_count,
-        runtime_overlay_bytes,
+        runtime_overlay_bytes.saturating_add(nag_workspace_bytes),
         request_mode,
         exact_replay_pin.is_some(),
     );
@@ -1016,7 +1021,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         free_b.saturating_sub(res)
     });
     let evaluation =
-        match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+        match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag_and_minimum(
             "sdxl",
             &request.model,
             &spec,
@@ -1037,6 +1042,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
             gen_core::MemoryCacheState::Cold,
             contract.clone(),
             crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
+            nag_workspace_bytes,
             cell_minimum.as_ref(),
         )? {
             Some(evaluation) => evaluation,

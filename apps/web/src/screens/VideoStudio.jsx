@@ -92,6 +92,8 @@ import { pickClosestResolution } from "../resolutionMatch.js";
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
+import { nagCapabilityForModel, nagDefaults, nagGuidanceOff, resolveNag } from "../nagControls.js";
+import { declaresNagVariantField, nagVariantBlock, nagVariantSelection, nagVariantUnavailableReason } from "../nagVariants.js";
 import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 
@@ -181,6 +183,9 @@ export function VideoStudio() {
   // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
   // Off by default; never auto-enabled.
   const [stepCache, setStepCache] = useState(stepCacheDefaults);
+  // SW-7523: Normalized Attention Guidance, offered from the selected model's declared capability
+  // (`model.nag`). The draft persists with the workspace snapshot like the Image Studio's.
+  const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
   // Memoize the per-type catalog splits (sc-8939): both feed a dozen pickers/trays and
   // re-filtering the full catalog on every render (including unrelated state churn) is
   // needless. Recompute only when the catalog changes; stable identities also keep the
@@ -504,10 +509,50 @@ export function VideoStudio() {
     ? rawSchedulerShift ?? selectedModel?.defaults?.schedulerShift ?? "" : "";
   const isLtx25 = isLtx25VideoModel(selectedModel);
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
+  // SW-7523: NAG runs with classifier-free guidance off, from the model's declared capability. A
+  // blank Guidance takes the route default, except under Lightning, whose 4-step recipe runs CFG off.
+  // The capability is the selected mode's (`model.nagModes[mode]`), the one the server validates
+  // against; a mode the model does not declare NAG on offers no control. On a model that declares NAG
+  // per checkpoint variant (`model.nagVariants`), it is the selected variant's: the checkpoint-variant
+  // options this request sends select it (`nagVariantSelection` reads the field the model declares
+  // from `outgoingCheckpointVariants`, the same object the submission spreads into `advanced`), and a
+  // variant declaring no NAG shows the control disabled with that reason. The variant picker's value
+  // is sent on an LTX-2.5 entry (whose picker it is) and on any entry that declares it as its NAG
+  // variant axis, so a declared axis is never dropped from the request the offer was judged on.
+  const outgoingCheckpointVariants = isLtx25 || declaresNagVariantField(selectedModel, "transformerVariant")
+    ? { transformerVariant }
+    : {};
+  const nagSelectedVariants = nagVariantSelection(selectedModel, outgoingCheckpointVariants);
+  const nagCapability = nagCapabilityForModel(selectedModel, mode, nagSelectedVariants);
+  const nagBlockedVariant = nagVariantBlock(selectedModel, nagSelectedVariants);
+  const nagCfgOff = nagGuidanceOff(nagCapability, supportsGuidance ? guidanceOverride : "",
+    lightningActive ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance);
+  // The server judges a blank Guidance by the mode's declared default, which knows nothing of the
+  // Lightning recipe, so an active NAG request whose CFG-off regime comes from that recipe sends the
+  // CFG-off value explicitly (the Lightning sampler honors an explicit guidance).
+  const nagGuidanceScale =
+    supportsGuidance &&
+    nagCapability &&
+    (guidanceOverride === "" || guidanceOverride == null) &&
+    nagCapability.defaultGuidance !== nagCapability.cfgOffGuidance
+      ? nagCapability.cfgOffGuidance
+      : null;
+  const { block: outgoingNag, preset: presetNag, error: nagBlockMessage } = resolveNag({
+    options: nag,
+    capability: nagCapability,
+    supported: true,
+    blockedVariant: nagBlockedVariant,
+    cfgOff: nagCfgOff,
+    pagActive: false,
+  });
+  // While NAG is on with CFG off, the ordinary CFG negative prompt is inert, so it is neither shown
+  // nor sent (the server refuses both together); its draft returns with CFG or with NAG off.
+  const nagEngaged = Boolean(outgoingNag || (nagBlockMessage && nagCfgOff));
   const supportsNegativePrompt =
-    isLtx25
+    !nagEngaged &&
+    (isLtx25
       ? ltx25Dev
-      : selectedModel?.video?.supportsNegativePrompt !== false;
+      : selectedModel?.video?.supportsNegativePrompt !== false);
   // `limits.steps` — the exact set of step counts the model can render (sc-19502). Distilled models
   // bake their sigma waypoints into training: LTX-2.3 runs 8 and nothing else, and BOTH backends now
   // refuse anything off the menu, so an unpinned Steps box here would let the user type a number the
@@ -744,6 +789,7 @@ export function VideoStudio() {
   setFlashAttn,
   setLossyAttention,
   setStepCache,
+  setNag,
   setTextEncoderModel,
   model,
   setLightning,
@@ -823,6 +869,11 @@ export function VideoStudio() {
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
+  setNag,
+  nag,
+  presetNag,
+  nagError: nagBlockMessage,
+  nagGuidanceScale: outgoingNag ? nagGuidanceScale : null,
   prompt,
   negativePrompt,
   resolution,
@@ -1229,6 +1280,7 @@ export function VideoStudio() {
       vedaBlockMessage,
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
+      nagBlockMessage,
       refModBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
@@ -1250,6 +1302,7 @@ export function VideoStudio() {
       vedaBlockMessage,
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
+      nagBlockMessage,
       refModBlockMessage,
       selectedModel,
       presetValidationResult,
@@ -1280,6 +1333,8 @@ export function VideoStudio() {
     flashAttn,
     lossyAttention: outgoingLossyAttention,
     stepCache: outgoingStepCache,
+    nag: outgoingNag,
+    nagGuidanceScale: outgoingNag ? nagGuidanceScale : null,
   executionTierBlockMessage,
   setSubmitting,
   stackActive,
@@ -1335,7 +1390,7 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  transformerVariant,
+  checkpointVariants: outgoingCheckpointVariants,
   vaeDecoder,
   autoDuration,
   autoDurationMinSeconds,
@@ -1472,10 +1527,12 @@ export function VideoStudio() {
     samplingOverrides.length ? samplingOverrides.join(" · ") : "Model defaults",
     showLightning ? (lightning ? "Lightning on" : "Lightning off") : null,
     showTurbo && activeTurboVariant ? "Turbo" : null,
+    outgoingNag ? "NAG" : null,
   ].filter(Boolean).join(" · ");
   const samplingChanged =
     samplingOverrides.length > 0 ||
     schedulerShiftExplicit ||
+    nag.enabled ||
     (supportsNegativePrompt && Boolean(negativePrompt?.trim()));
 
   const panelValidationIssues = portableRefusal
@@ -1845,6 +1902,11 @@ export function VideoStudio() {
                     stepCache={stepCache}
                     setStepCache={setStepCache}
                     stepCacheError={stepCacheBlockMessage}
+                    showNag={Boolean(nagCapability || nagBlockedVariant) || nag.enabled}
+                    nag={nag}
+                    setNag={setNag}
+                    nagCapability={nagCapability}
+                    nagUnavailableReason={nagVariantUnavailableReason(nagBlockedVariant)}
                     validationSummary={panelValidationSummary}
                   />
                 ),

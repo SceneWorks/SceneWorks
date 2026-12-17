@@ -534,6 +534,8 @@ impl AdmittedCandleStrictControl for ZImageStrictControl {
             memory: self.memory,
             preview: preview.clone(),
             cancel: cancel.clone(),
+            // This lane does not thread PAG yet; `None` runs no extra pass (the pre-pin behaviour).
+            pag: None,
         };
         let completed = model
             .generate_with_execution_report(&req, control, on_progress)
