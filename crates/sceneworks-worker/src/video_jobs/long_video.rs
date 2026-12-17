@@ -121,7 +121,8 @@ impl WindowExecution {
             )));
         }
         self.native.checkpoint_byte_limit = Some(cap);
-        self.cache_read_budget = checkpoint_sweep_budget(known, allowance, plan.slot_generations);
+        self.cache_read_budget =
+            checkpoint_sweep_budget(known, plan.cached_bytes_between_checkpoints);
         Ok((plan, allowance))
     }
 
@@ -259,22 +260,14 @@ fn verify_native_result(
     Ok(())
 }
 
-fn checkpoint_sweep_budget(
-    retained_bytes: u64,
-    allowance: WindowAllowance,
-    slot_generations: usize,
-) -> Duration {
-    // Each cached late barrier verifies at most its predictions and blended slots.
-    // Native allowance reserves at least one initial, all early, and both late slot
-    // generations for every window. Use a conservative local read+hash throughput.
+fn checkpoint_sweep_budget(retained_bytes: u64, span_bytes: u64) -> Duration {
+    // Clamp theoretical cache reads to retained bytes. One scene bootstrap read is
+    // reused again at its first successor, so allow a second pass over those bytes.
     const CACHE_READ_BYTES_PER_SECOND: u64 = 8 * 1024 * 1024;
-    let sweep_bytes = allowance
-        .checkpoint_bytes
-        .div_ceil(slot_generations as u64)
-        .saturating_mul(2);
     Duration::from_secs(
         retained_bytes
-            .min(sweep_bytes)
+            .saturating_mul(2)
+            .min(span_bytes)
             .div_ceil(CACHE_READ_BYTES_PER_SECOND),
     )
     .min(Duration::from_secs(12 * 60 * 60))

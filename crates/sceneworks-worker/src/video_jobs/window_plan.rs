@@ -57,7 +57,7 @@ pub(super) struct WindowPlan {
     pub largest_window: usize,
     pub window_count: usize,
     pub late_steps: usize,
-    pub slot_generations: usize,
+    pub cached_bytes_between_checkpoints: u64,
 }
 
 enum NativePlan {
@@ -100,7 +100,10 @@ impl WindowPlan {
                         largest_window,
                         window_count: plan.windows().len(),
                         late_steps,
-                        slot_generations: 1 + handoff + 2 * late_steps,
+                        cached_bytes_between_checkpoints: allowance
+                            .checkpoint_bytes
+                            .div_ceil((1 + handoff + 2 * late_steps) as u64)
+                            .saturating_mul(2),
                         native: NativePlan::H3(plan),
                     },
                     WindowAllowance {
@@ -123,6 +126,25 @@ impl WindowPlan {
                 let late_steps = (gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS
                     + gen_core_ltx::LTX_STAGE2_STEPS) as usize
                     - early_steps;
+                let stage2_plane = geometry
+                    .video_plane_values(gen_core::ltx_continuity::LtxCarryStage::Stage2)
+                    .map_err(invalid)?;
+                let stage2_sweep_bytes = plan
+                    .windows()
+                    .iter()
+                    .try_fold(0u64, |sum, window| {
+                        gen_core::window_checkpoint::file_bytes([
+                            stage2_plane * window.video_latents.len(),
+                            gen_core::ltx_continuity::LtxCarryGeometry::AUDIO_ROW_VALUES
+                                * window.audio_latents.len(),
+                        ])
+                        .map(|bytes| sum.saturating_add(bytes))
+                    })
+                    .map_err(invalid)?;
+                // A cache-only Stage2 early pass has no individual checkpoint callbacks.
+                // Bound that whole pass, clean context reads and its first late sweep at full resolution.
+                let cached_bytes_between_checkpoints =
+                    stage2_sweep_bytes.saturating_mul((5 + handoff.min(2)) as u64);
                 Ok((
                     Self {
                         canvas: (geometry.width, geometry.height),
@@ -134,7 +156,7 @@ impl WindowPlan {
                         largest_window: geometry.frames,
                         window_count: plan.windows().len(),
                         late_steps,
-                        slot_generations: 2 + early_steps + 2 * late_steps,
+                        cached_bytes_between_checkpoints,
                         native: NativePlan::Ltx(plan),
                     },
                     WindowAllowance {
