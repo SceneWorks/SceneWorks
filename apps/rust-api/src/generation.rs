@@ -40,6 +40,12 @@ pub(crate) async fn create_generation_job_with_binding(
             None,
         )
         .await?;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(
+            &state,
+            project_id.as_deref(),
+            &mut payload,
+        )
+        .await?;
     }
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job

@@ -4,8 +4,6 @@ use super::prelude::*;
 use super::run_ffmpeg_with_stdin_chunks;
 use super::write_wav_pcm16;
 
-/// Movie clock divisible by both H3's 24 fps and 32 kHz PCM sample clocks.
-
 /// 96 kHz is exact for both native soundtracks and blends with any requested picture rate.
 pub(crate) fn linked_movie_timescale(fps: u32) -> u64 {
     let mut a = 96_000;
