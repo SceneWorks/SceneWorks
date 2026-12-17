@@ -703,6 +703,9 @@ pub(crate) async fn run_video_generate_job(
             WorkerError::InvalidPayload(format!("invalid resolved video option: {error:?}"))
         })?;
     request.portable_aux = portable_aux.clone();
+    let video_windows = request
+        .video_windows()
+        .map_err(WorkerError::InvalidPayload)?;
     video_preflight(&request)?;
     let linked_h3 = request
         .h3_continuity(request.frame_count())
@@ -712,6 +715,12 @@ pub(crate) async fn run_video_generate_job(
     if linked_h3 {
         return Err(WorkerError::InvalidPayload(
             "Linked MiniMax-H3 takes require the native MLX or CUDA worker.".to_owned(),
+        ));
+    }
+    #[cfg(not(native_lane))]
+    if video_windows.is_some() {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous MiniMax-H3 video requires the native MLX or CUDA worker.".to_owned(),
         ));
     }
     // MLX route discovery may fetch the fallback snapshot. Reject missing physical
@@ -883,6 +892,38 @@ pub(crate) async fn run_video_generate_job(
         &crate::generation_lane::modality_resolvers::DataDrivenVideoRouteResolver::for_runtime(),
         crate::generation_lane::WatchdogPolicy::for_settings(settings),
     )?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    crate::attention_path::apply_video_request(&request);
+    #[cfg(native_lane)]
+    if let Some(options) = video_windows {
+        #[cfg(target_os = "macos")]
+        let VideoRoute::MiniMaxH3(engine_id) = resolved_mlx_route
+        else {
+            return Err(WorkerError::InvalidPayload(
+                long_video::ROUTE_REQUIRED.into(),
+            ));
+        };
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let CandleVideoRoute::MiniMaxH3(engine_id) = resolved_candle_route
+        else {
+            return Err(WorkerError::InvalidPayload(
+                long_video::ROUTE_REQUIRED.into(),
+            ));
+        };
+        return long_video::run(
+            api,
+            settings,
+            job,
+            &plan,
+            &project_path,
+            backend,
+            lane_plan,
+            preload_heartbeat,
+            engine_id,
+            options,
+        )
+        .await;
+    }
     // `replacementStatus` the asset sidecar folds in (project_store::build_video_sidecar_parts).
     #[cfg(target_os = "macos")]
     let outcome = dispatch::execute_mlx_video_route(
@@ -903,8 +944,6 @@ pub(crate) async fn run_video_generate_job(
     // `video_job_is_candle_eligible` confines the candle worker to txt2video.
     // SW-7276: the shared candle FlashAttention-2 toggle, set once per job from `advanced.flashAttn`
     // (default on) for EVERY candle video lane and model family, before the route loads.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    crate::attention_path::apply_video_request(&request);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let outcome = dispatch::execute_candle_video_route(
         resolved_candle_route,
@@ -1701,6 +1740,8 @@ pub(crate) mod seedvr2;
 pub(crate) mod wan;
 // MiniMax-H3's packed-sequence stall budget (sc-26691): the watchdog arithmetic `wan`'s shared
 // `generate_video` funnel applies to an H3 request.
+#[cfg(native_lane)]
+mod long_video;
 #[cfg(native_lane)]
 mod minimax_h3_sequence;
 #[cfg(target_os = "macos")]
