@@ -66,6 +66,23 @@ function ltxAudioLatentBoundary(frame, fps) {
   return lower + Number(remainder * 2 > fps || (remainder * 2 === fps && lower % 2 === 1));
 }
 
+// A continuous guide keeps its decoded frame count when placed inside a physical window.
+export function ltxContinuousGuideError(guides, windowFrames) {
+  for (const asset of guides) {
+    const frames = asset?.file?.frameCount;
+    if (!Number.isInteger(frames) || frames <= 0) continue;
+    const name = asset.displayName ?? asset.name ?? "A decoded guide";
+    if (frames > windowFrames) {
+      return `${name} has ${frames} frames. Trim it to ${windowFrames} frames, choose a shorter guide, or increase the window length.`;
+    }
+    if (frames % 8 !== 1) {
+      const shorter = frames - (frames - 1) % 8;
+      return `${name} has ${frames} frames. Trim it to ${shorter} frames or choose a guide with ${shorter + 8} frames for continuous video.`;
+    }
+  }
+  return null;
+}
+
 export function ltxContinuityError({
   source, linked, settings, frames, fps, noAudio, compatibleAssets, videoAssets, hasFirstFrame, hasLastFrame,
 }) {

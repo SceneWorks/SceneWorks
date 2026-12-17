@@ -449,7 +449,8 @@ weights. Choose ordinary Extend if the saved state or required model is unavaila
   groups of eight frames plus the opening frame.
 - An **End anchor take** uses a saved opening from another take. Keep **Save opening for
   future end anchors** enabled when you want to use the new take this way. LTX-2.3
-  **Mute generated audio** is under **Model & output**.
+  **Mute generated audio** is under **Model & output** for saved takes and continuous
+  video, and for ordinary clips on MLX.
 
 In **Linked takes**, choose a **Final take** to review the exact path leading to it. Use
 **Review from here** to visit an earlier take and see the takes that follow it. **Continue
@@ -467,7 +468,8 @@ generation model. Set the exact number of frames for the output. Studio shows it
 at the selected frame rate, the audio sample count and the number of native windows.
 Use **Window length** and **Window overlap** to plan how much each window renders and
 shares with the next one. LTX-2.3 offers 24, 25 or 30 fps and renders audio at 48 kHz.
-MiniMax-H3 uses 24 fps and 32 kHz audio.
+MiniMax-H3 uses 24 fps and 32 kHz audio. LTX-2.3 decoded guides must fit a window
+and have an opening frame plus groups of eight frames, such as 65 frames.
 
 The main prompt directs the entire video. Under **Window direction**, choose a window number
 to give it its own prompt or seed. **Handoff and blending** sets when windows start sharing

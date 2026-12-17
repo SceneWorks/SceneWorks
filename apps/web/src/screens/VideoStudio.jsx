@@ -99,10 +99,10 @@ import {
   minimaxH3SavedContinuity,
 } from "../minimaxH3Composition.js";
 import {
-  authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowsAvailable,
+  authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowAt, videoWindowsAvailable,
 } from "../videoWindows.js";
 import {
-  LTX23_CONTINUITY_MODEL, ltx23GenerationMode, ltxContinuityError, ltxFrameCount,
+  LTX23_CONTINUITY_MODEL, ltx23GenerationMode, ltxContinuityError, ltxContinuousGuideError, ltxFrameCount,
   ltxInitialCapture, ltxInitialLinkedSettings, ltxLinkedTier, ltxSavedContinuity,
 } from "../ltxContinuity.js";
 import { linkedContinuationModel, savedLinkedContinuity } from "../linkedVideo.js";
@@ -1094,15 +1094,9 @@ export function VideoStudio() {
   const ltxNative = Boolean(outgoingLtxContinuity || ltxWindowsActive);
   const fixedLtxSampler = ltxWindowsActive || linkedLtx ||
     Boolean(outgoingLtxContinuity?.endAnchor || outgoingLtxContinuity?.scene?.strength > 0);
-  const outgoingLtxNoAudio = ltxNoAudio && ltxCatalog;
+  const ltxMuteAvailable = ltxCatalog && (ltxNative || activeBackend === "mlx");
+  const outgoingLtxNoAudio = ltxNoAudio && ltxMuteAvailable;
   const showLtxGuides = ltxNative;
-  const ltxGuideError = showLtxGuides && ltxGuideAssetIds.length > 0 && (
-    ltxGuideAssetIds.length > refCaps.clips
-      ? `LTX-2.3 takes up to ${refCaps.clips} decoded clip guides. Remove the extras.`
-      : !renderLoras.some((lora) => loraLooksLikeIcLora(lora) && Number(renderLoraWeight(lora)) !== 0)
-        ? "Decoded clip guides need a compatible IC-LoRA in Character & LoRAs. Remove the guides to continue without them."
-        : null
-  );
   const showDecodedClipStrength = showLtxGuides ? ltxGuideAssetIds.length > 0 : showClipStrength && !linkedLtx;
   const h3UnavailableMessage = activeH3Continuity && (
     recipeModelNotice ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.` :
@@ -1184,6 +1178,18 @@ export function VideoStudio() {
   const windowPlanning = currentVideoWindows ? planVideoWindows(currentVideoWindows, {
     model, steps: windowSteps, fps: Number(renderFps), noAudio: outgoingLtxNoAudio,
   }) : null;
+  const ltxGuideShapeIssue = ltxWindowsActive && windowPlanning?.plan && ltxContinuousGuideError(
+    ltxGuideAssetIds.map((id) => videoAssets.find((asset) => asset.id === id)),
+    videoWindowAt(windowPlanning.plan, 0).physicalFrames,
+  );
+  const ltxGuideError = showLtxGuides && ltxGuideAssetIds.length > 0 && (
+    ltxGuideAssetIds.length > refCaps.clips
+      ? `LTX-2.3 takes up to ${refCaps.clips} decoded clip guides. Remove the extras.`
+      : ltxGuideShapeIssue ||
+        (!renderLoras.some((lora) => loraLooksLikeIcLora(lora) && Number(renderLoraWeight(lora)) !== 0)
+          ? "Decoded clip guides need a compatible IC-LoRA in Character & LoRAs. Remove the guides to continue without them."
+          : null)
+  );
   const videoWindowsBlockMessage = videoWindowsDraft && (
     activeContinuity ? "Turn off saved continuity before rendering continuous video." :
     !windowModelMatches ? "Restore the model used for this continuous video draft, or turn off continuous video." :
@@ -2036,7 +2042,7 @@ export function VideoStudio() {
                     setFps={setFps}
                     fpsOptions={linkedLtx ? [renderFps] : fpsOptions}
                     fpsLocked={linkedLtx}
-                    showAudioToggle={ltxCatalog}
+                    showAudioToggle={ltxMuteAvailable}
                     noAudio={ltxNoAudio}
                     setNoAudio={setLtxMuted}
                     showTierPicker={showTierPicker && !linkedTake}

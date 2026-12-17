@@ -1093,6 +1093,10 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(request.advanced).not.toHaveProperty("h3Continuity");
       expect(request.advanced).not.toHaveProperty("noAudio");
 
+      expect(check("Mute generated audio")).toBeTruthy();
+      await click(check("Mute generated audio"));
+      expect((await renderRequest(context)).advanced).toMatchObject({ noAudio: true, ltxContinuity: { audioHoldFrames: 0 } });
+
       await click(check("Use linked continuation"));
       const ordinary = await renderRequest(context);
       expect(ordinary.fps).toBe(25);
@@ -1187,24 +1191,58 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(await renderRequest(context)).toMatchObject({ sourceClipAssetId: parent.id });
     });
 
-    it("captures standalone motion and keeps the mute choice in ordinary LTX replay", async () => {
-      const context = baseContext({ videoModels: [model] });
+    it.each(["macos", "linux"])("offers mute only for effective %s routes, including recipe replay", async (platform) => {
+      const mlx = platform === "macos";
+      const context = baseContext({ videoModels: [model],
+        macCapabilities: { platform, macGatingActive: mlx, candleGatingActive: !mlx },
+        studioLaunch: {
+          id: "replay-muted-portable", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "A light breeze", rawAdapterSettings: { noAudio: true } },
+        },
+      });
+
       await render(context, { openTab: false });
-      expect((await renderRequest(context)).advanced).not.toHaveProperty("ltxContinuity");
+      expect(Boolean(check("Mute generated audio"))).toBe(mlx);
+      const ordinary = await renderRequest(context);
+      expect(ordinary.advanced.noAudio).toBe(mlx ? true : undefined);
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+
       await click(check("Save continuity for linked clips"));
-      await click(check("Mute generated audio"));
+      expect(check("Mute generated audio")?.checked).toBe(true);
       expect(await renderRequest(context)).toMatchObject({
         model: model.id, mode: "text_to_video", sourceClipAssetId: null,
         advanced: { ltxContinuity: { captureHeadFrames: 25 }, noAudio: true },
       });
-      await render({ ...context, studioLaunch: {
-        id: "replay-muted-portable", view: "Video",
-        recipe: { model: model.id, mode: "text_to_video", prompt: "A light breeze",
-          rawAdapterSettings: { noAudio: true } },
-      } }, { openTab: false });
-      const portable = await renderRequest(context);
-      expect(portable.advanced.noAudio).toBe(true);
-      expect(portable.advanced).not.toHaveProperty("ltxContinuity");
+
+      await click(check("Save continuity for linked clips"));
+      await click(check("Continuous video"));
+      expect(check("Mute generated audio")?.checked).toBe(true);
+      const windows = await renderRequest(context, generateContinuous());
+      expect(windows.advanced.noAudio).toBe(true);
+      expect(windows.advanced.videoWindows).toBeTruthy();
+    });
+
+    it("explains a 64-frame continuous guide and accepts the same guide with 65 measured frames", async () => {
+      const adapter = { ...installedAdapter("guide-lora", "Installed guide LoRA"), conditioningRole: "ic_lora" };
+      const guide = take("Motion guide");
+      const guideWithFrames = (frameCount) => ({ ...guide, file: { ...guide.file, frameCount } });
+      const context = baseContext({
+        videoModels: [model], assets: [guideWithFrames(64)], loras: [adapter],
+        studioLaunch: {
+          id: "continuous-guide", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "Follow the movement",
+            loras: [{ id: adapter.id, weight: 1 }],
+            normalizedSettings: { sourceClipAssetIds: [guide.id], fps: 25,
+              videoWindows: { totalFrames: 1027, windowFrames: 361, overlapFrames: 25 } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generateContinuous().disabled).toBe(true);
+      expect(container.textContent).toContain("Motion guide has 64 frames. Trim it to 57 frames or choose a guide with 65 frames");
+      await render({ ...context, assets: [guideWithFrames(65)] }, { openTab: false });
+      expect(await renderRequest(context, generateContinuous())).toMatchObject({
+        sourceClipAssetIds: [guide.id], advanced: { videoWindows: { totalFrames: 1027 } },
+      });
     });
 
     it("replays and regenerates a branch with saved scene and end inputs, then resets appearance independently", async () => {
