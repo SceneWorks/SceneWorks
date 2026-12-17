@@ -19,6 +19,10 @@ function guardAction(requestPageExit, action) {
   };
 }
 
+function recipeForAsset(asset) {
+  return asset?.generationSet?.recipe ?? asset?.recipe ?? null;
+}
+
 // F-189: extracted from App along its existing concern boundary.
 export function useSendToStudio({
   setSelectedAssetId, setStudioLaunch, setActiveView, imageModels, setEditorLaunch, uiMode, uiModeLocked, setUiModeOverride, activeProjectRef, stableHydrateLaunchDomains, closePreview, token, requestedGpu, models, assets, confirmWorkflowEmbeddingBeforeGeneration, setJobs, requestPageExit
@@ -70,24 +74,17 @@ export function useSendToStudio({
   // and back into the Image Editor without a fresh launch doesn't re-open a stale asset.
   const clearEditorLaunch = useCallback(() => setEditorLaunch(null), [setEditorLaunch]);
 
-  function recipeForAsset(asset) {
-    return asset?.generationSet?.recipe ?? asset?.recipe ?? null;
-  }
-
   // Replay, re-run and regenerate read the asset's COMPLETE recipe (shared generation-set
   // recipe, LoRAs, adapter settings), which a catalog summary leaves out. Resolve the full
   // envelope first; a full asset runs the action synchronously exactly as before. A project
   // switch while the asset loads drops the action.
-  function withFullAsset(action) {
-    return (asset, ...rest) => {
-      if (!isSummaryAsset(asset)) return action(asset, ...rest);
-      const projectId = activeProjectRef.current?.id;
-      return ensureFullAsset(asset, (assetProjectId, id) => assetsApi.item(assetProjectId, id, token))
-        .then((full) => (activeProjectRef.current?.id === projectId ? action(full, ...rest) : null));
-    };
-  }
+  const withFullAsset = useCallback((action) => (asset, ...rest) => {
+    if (!isSummaryAsset(asset)) return action(asset, ...rest);
+    const projectId = activeProjectRef.current?.id;
+    return ensureFullAsset(asset, (assetProjectId, id) => assetsApi.item(assetProjectId, id, token))
+      .then((full) => (activeProjectRef.current?.id === projectId ? action(full, ...rest) : null));
+  }, [activeProjectRef, token]);
   const sendAssetRecipeToImage = withFullAsset(sendAssetRecipeToImageWithAsset);
-  const sendAssetRecipeToVideo = withFullAsset(sendAssetRecipeToVideoWithAsset);
   const sendAssetRecipeToStudio = withFullAsset(sendAssetRecipeToStudioWithAsset);
   const sendAssetRecipeToQueue = withFullAsset(sendAssetRecipeToQueueWithAsset);
 
@@ -177,8 +174,9 @@ export function useSendToStudio({
   // sc-12324: the video twin of sendAssetRecipeToImage — re-run a generated clip from its own
   // recorded recipe, with or without its seed. Distinct from `sendAssetToVideo` below, which
   // sends an asset as a source clip/frame and replays no settings.
-  async function sendAssetRecipeToVideoWithAsset(asset, options = {}) {
-    const recipe = recipeForAsset(asset);
+  const sendAssetRecipeToVideoWithAsset = useCallback(async (asset, options = {}) => {
+    const linkedTake = Boolean(asset?.h3Continuity);
+    const recipe = linkedTake ? asset.recipe : recipeForAsset(asset);
     if (!asset || !recipe) {
       return;
     }
@@ -198,8 +196,17 @@ export function useSendToStudio({
       assetId: asset.id,
       recipe,
       replaySeed,
+      ...(linkedTake ? {
+        h3RecipeAssetId: asset.id,
+        replaceH3Take: options.replaceH3Take === true,
+      } : {}),
     });
-  }
+    return { ok: true };
+  }, [activeProjectRef, closePreview, setActiveView, setSelectedAssetId, setStudioLaunch, stableHydrateLaunchDomains]);
+  const sendAssetRecipeToVideo = useMemo(
+    () => withFullAsset(sendAssetRecipeToVideoWithAsset),
+    [withFullAsset, sendAssetRecipeToVideoWithAsset],
+  );
 
   // Route the viewer's "Use this recipe" to the studio that can actually run the asset's recipe.
   // The two studios own different forms, so a video's recipe must not land in the Image Studio.
@@ -374,6 +381,7 @@ export function useSendToStudio({
     sendPresetToStudio,
     sendPromptBatchToImage,
     sendAssetToVideo,
+    sendAssetRecipeToVideo,
     sendCharacterToImage,
     sendCharacterToVideo,
     sendRefModToVideo,

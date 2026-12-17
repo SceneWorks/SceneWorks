@@ -9,6 +9,7 @@ appliesTo:
   - advanced:Video
   - advanced:Video/dialog=guide#prompt-guide
   - advanced:Video/panel=refine#refine
+  - advanced:Video/results=linked#linked-takes
   - advanced:Video/results=upscale#upscale-video
   - advanced:Video/tab=model#model--output
   - advanced:Video/tab=loras#character--loras
@@ -47,8 +48,8 @@ your [Assets](help:assets), and you can assemble them into a longer piece in the
 
 The page has two columns. On the left are the mode picker, the prompt box, the inputs for the
 chosen mode and a row of settings tabs. On the right is the results area. The help icon opens
-the section for what you are working on: the open **Refine** card, the **Upscale video** view,
-the open settings tab, the Replace person comparison, or else the current mode.
+the section for what you are working on, such as the open **Refine** card, the **Linked takes**
+or **Upscale video** view, the open settings tab, the Replace person comparison, or the current mode.
 
 ## Make a clip
 
@@ -132,7 +133,8 @@ Continues a **Source clip** with new footage after its last frame.
   guide the motion. **Trim the overlap from the result (video
   and audio)** removes those guide frames from the result so it follows the source without a
   repeat. An optional **Last frame** sets where the continuation ends, and the reference model
-  also takes **Reference images**.
+  also takes **Reference images**. Use [Linked takes](#linked-takes) to carry saved video and audio
+  latents into the next render.
 - On other models, **Clip strength** under [Sampling](#sampling) sets how closely the new part
   follows the source.
 
@@ -390,7 +392,8 @@ what it does, its range and default, and which models offer it.
 
 ## Results
 
-The switch at the top of the results area has two views: **Latest batch** and **Upscale video**.
+The switch at the top of the results area opens **Latest batch**, **Upscale video**, and
+**Linked takes** when the project has a saved MiniMax-H3 take.
 Beside it, a summary shows the length, size and frame rate the next clip will have.
 
 ### Latest batch
@@ -414,6 +417,35 @@ under the batch.
 - **Side by Side** shows the **Original** next to the **Replacement**.
 - **A/B** shows one at a time; switch between **A** (original) and **B** (replacement) to spot
   differences in the same place.
+
+### Linked takes
+
+Enable **Save continuity for linked clips** before rendering a new MiniMax-H3 clip. Studio
+saves the scene reference and recent motion with the take in the project. Choose **Continue
+linked clip** from the result, or select the take in **Extend** and enable **Use linked
+continuation**. Studio uses the source take’s model, tier and exact resolution. Choose
+ordinary Extend if the saved state or required model is unavailable.
+
+- **Motion overlap** sets the shared span. **Regenerate overlap** redraws the end of that
+  span. **Audio hold** sets the amount of source audio to keep independently. Set it to
+  zero for a silent source.
+- **Gentle** applies a front scene anchor halfway through sampling. Use it to preserve
+  appearance while allowing changes in motion or framing. **Strong** also applies a trailing
+  anchor and can hold the original framing when the prompt asks for a turn.
+- Use **Scene reference** to inherit the scene, replace it with a compatible saved take, or
+  reset appearance while retaining motion. **Advanced continuity** lets you change the
+  anchor frames and start steps, context noise and attention. An **End anchor take** uses
+  a saved opening from another take. Keep **Save opening for future end anchors** enabled
+  when you want to use the new take this way.
+
+In **Linked takes**, choose a **Final take** to review the exact path leading to it. Use
+**Review from here** to visit an earlier take and see the takes that follow it. **Continue
+from this take** starts another branch. **Regenerate take as a branch** opens its saved
+recipe with the same parent. Original takes and their descendants stay available.
+
+The path preview shows the picture trims, retained audio and final duration. Set **Audio
+feather** to blend sound at joins, then choose **Export this path**. When the job finishes,
+use **Download sequence** to save the assembled movie.
 
 ### Upscale video
 

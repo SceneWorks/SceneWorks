@@ -1,8 +1,10 @@
 import React from "react";
+import { H3SceneControls } from "./H3SceneControls.jsx";
 import { tierLabel } from "../../quantTier.js";
 import {
   MINIMAX_H3_DEFAULT_OVERLAP,
   MINIMAX_H3_FPS,
+  MINIMAX_H3_NEW_CAPTURE,
   minimaxH3CarryLengths,
   minimaxH3ContinuitySummary,
   minimaxH3InitialLinkedSettings,
@@ -17,7 +19,10 @@ function FrameOptions({ values, format = h3FrameDuration }) {
   return values.map((frames) => <option key={frames} value={frames}>{format(frames)}</option>);
 }
 
-export function H3ContinuityControls({ kind, settings, setSettings, frames, source, sceneOrigin, linkedTier, ready, onStartNewScene }) {
+export function H3ContinuityControls({
+  kind, settings, setSettings, frames, source, sceneOrigin, linkedTier, ready, onStartNewScene,
+  anchorAssets = [], effectiveSteps = 50, replacementAsset,
+}) {
   const linked = kind === "linked";
   const saved = minimaxH3SavedContinuity(source);
   const hasAudio = saved?.hasAudio === true;
@@ -30,17 +35,23 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
     ? Array.from({ length: Math.ceil(overlap / 17) }, (_, index) => index * 17)
     : [0];
   const setNumber = (key, value) => setSettings({ ...settings, [key]: value === "" ? undefined : Number(value) });
-  const sceneName = saved?.sceneOriginAssetId === source?.id
+  const replacedScene = anchorAssets.find((asset) => asset.id === settings?.protection?.sceneAssetId);
+  const inheritedSceneName = saved?.sceneOriginAssetId === source?.id
     ? "Source clip"
     : sceneOrigin?.displayName ?? sceneOrigin?.name ?? "Original scene saved with this take";
+  const sceneName = settings?.protection?.scene === "reset"
+    ? "New scene from this take"
+    : settings?.protection?.scene === "replace"
+      ? replacedScene?.displayName ?? replacedScene?.name ?? "Choose a replacement take"
+      : inheritedSceneName;
   return (
     <div className="studio-field span-2 video-checkline-field">
       <label className="checkline">
         <input
           checked={Boolean(settings)}
-          disabled={linked && !hasAudio && !settings}
+          disabled={linked && !saved && !settings}
           onChange={(event) => setSettings(event.target.checked
-            ? linked ? minimaxH3InitialLinkedSettings(saved) : {}
+            ? linked ? minimaxH3InitialLinkedSettings(saved) : { ...MINIMAX_H3_NEW_CAPTURE }
             : null)}
           type="checkbox"
         />
@@ -48,9 +59,6 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
       </label>
       {linked && !saved && !settings && source ? (
         <p className="field-hint">This clip has no saved continuity. Use ordinary Extend or render a clip with continuity enabled.</p>
-      ) : null}
-      {linked && saved && !hasAudio && !settings ? (
-        <p className="field-hint">This clip has no saved native audio. Use ordinary Extend.</p>
       ) : null}
       {linked && settings && saved ? (
         <>
@@ -78,6 +86,7 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
               <FrameOptions values={redrawLengths} format={(value) => value === 0 ? "None" : h3FrameDuration(value)} />
             </select>
           </label>
+          {!hasAudio ? <p className="field-hint">The source has no saved audio. The joined source span stays silent.</p> : null}
           {hasAudio || summary.audioHold > 0 ? (
             <label>
               Audio hold (frames)
@@ -120,13 +129,37 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
           </select>
         </label>
       ) : null}
+      {settings ? (
+        <>
+          <label>
+            Save opening for future end anchors
+            <select value={settings.captureHeadFrames ?? ""} onChange={(event) => setNumber("captureHeadFrames", event.target.value)}>
+              <option value="">Off</option>
+              {settings.captureHeadFrames != null && !captureLengths.includes(settings.captureHeadFrames) ? (
+                <option value={settings.captureHeadFrames} disabled>{settings.captureHeadFrames} frames (unavailable)</option>
+              ) : null}
+              <FrameOptions values={captureLengths} />
+            </select>
+          </label>
+          <H3SceneControls assets={anchorAssets} settings={settings} setSettings={setSettings} frames={frames}
+            linked={linked} effectiveSteps={effectiveSteps} retained={linked ? summary.retained : 0} />
+        </>
+      ) : null}
+      {settings?.replacesAssetId ? (
+        <p className="field-hint">
+          Regenerating {replacementAsset?.displayName ?? replacementAsset?.name ?? "a saved take"} as a new branch.
+          {" "}<button className="secondary-action" type="button" onClick={() => setSettings({ ...settings, replacesAssetId: undefined })}>
+            Clear replacement
+          </button>
+        </p>
+      ) : null}
       {linked && settings && onStartNewScene ? (
         <button className="secondary-action" onClick={onStartNewScene} type="button">
           Start a new scene
         </button>
       ) : null}
       {!linked && settings ? (
-        <p className="field-hint">This clip starts a new scene. Future linked takes can reuse its scene origin and recent motion.</p>
+        <p className="field-hint">Future linked takes can use this take’s saved scene reference and motion.</p>
       ) : null}
     </div>
   );

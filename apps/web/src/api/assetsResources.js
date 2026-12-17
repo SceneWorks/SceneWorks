@@ -1,5 +1,8 @@
 import { apiFetch } from "../api.js";
 
+const h3SequencePath = (projectId, tipId) =>
+  `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(tipId)}/h3-sequence`;
+
 // assets route ownership. Dynamic path identifiers are encoded as single segments;
 // serialized query suffixes and RequestInit (including multipart and abort) stay intact.
 export const assetsApi = {
@@ -23,6 +26,13 @@ export const assetsApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-library`, token, options),
   moveToCharacter: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-character`, token, options),
+  h3Sequence: (projectId, tipId, audioFeatherSamples, token, options = {}) =>
+    apiFetch(`${h3SequencePath(projectId, tipId)}?audioFeatherSamples=${encodeURIComponent(audioFeatherSamples)}`, token, options),
+  exportH3Sequence: (projectId, tipId, audioFeatherSamples, token) =>
+    apiFetch(h3SequencePath(projectId, tipId), token, {
+      method: "POST",
+      body: JSON.stringify({ audioFeatherSamples }),
+    }),
   item: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, token, options),
   purge: (projectId, assetId, token, options = {}) =>

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import React, { act } from "react";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const REF_MODS = [
   { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 8192, baseModel: "minimax_h3_ref" },
@@ -711,6 +711,70 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(request.advanced.h3Continuity).toEqual(linkedRecipe.normalizedSettings.h3Continuity);
       expect(request.advanced).not.toHaveProperty("trimOverlap");
       expect(request.advanced).not.toHaveProperty("motionAnchorFrames");
+    });
+
+    it("opts in to gentle protection, then resets the scene while keeping linked motion", async () => {
+      const parent = linkedAsset("parent_take");
+      const context = baseContext({
+        videoModels: [tieredH3], assets: [parent], recentVideoAssets: [parent],
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Continue linked clip"));
+      const select = (name) => [...container.querySelectorAll("label")].find(
+        (label) => label.firstChild?.textContent === name,
+      )?.querySelector("select");
+      expect(select("Scene preservation").value).toBe("");
+      await act(async () => setSelect(select("Scene preservation"), "gentle"));
+      expect(container.textContent).toContain("Recommended when the shot should turn or reframe");
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: parent.id,
+        advanced: { h3Continuity: { captureHeadFrames: 56, protection: { preset: "gentle", scene: "inherit" } } },
+      });
+      await act(async () => setSelect(select("Scene reference"), "reset"));
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.h3Continuity.protection).toMatchObject({
+        scene: "reset", front: null, trailing: null,
+      });
+    });
+
+    it("replays protected and end-anchor settings with the recorded asset identity when regenerating a take", async () => {
+      const parent = linkedAsset("parent_take");
+      const scene = {
+        ...linkedAsset("scene_take"),
+        h3Continuity: { ...parent.h3Continuity, version: 2, sceneOriginAssetId: "scene_take", hasSceneTail: true, headFrames: 22 },
+      };
+      const original = {
+        ...linkedAsset("old_take"),
+        h3Continuity: { ...parent.h3Continuity, parentAssetId: parent.id },
+      };
+      const protection = {
+        preset: "strong", scene: "replace", sceneAssetId: scene.id,
+        front: { frame: "origin", startStep: 2 }, trailing: null, contextNoise: 0.25, attention: null,
+      };
+      const endAnchor = { assetId: scene.id, frames: 22, audioHoldFrames: 5 };
+      const context = baseContext({
+        videoModels: [tieredH3], assets: [parent, scene, original],
+        studioLaunch: {
+          id: "protected-replacement", view: "Video", assetId: original.id,
+          h3RecipeAssetId: original.id, replaceH3Take: true,
+          recipe: {
+            ...linkedRecipe,
+            normalizedSettings: {
+              ...linkedRecipe.normalizedSettings,
+              h3Continuity: { ...linkedRecipe.normalizedSettings.h3Continuity, captureHeadFrames: 56, protection, endAnchor },
+            },
+          },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(container.textContent).toContain("Regenerating old_take as a new branch.");
+      expect(generate().disabled).toBe(false);
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: parent.id, h3RecipeAssetId: original.id,
+        advanced: { h3Continuity: { replacesAssetId: original.id, captureHeadFrames: 56, protection, endAnchor } },
+      });
     });
 
     it("keeps a missing-state replay blocked until the user explicitly chooses ordinary Extend", async () => {
