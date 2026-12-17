@@ -3216,11 +3216,63 @@ pub(super) async fn generate_video_using(
         &sceneworks_core::video_request::VideoOptions,
         &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
     ),
-    mut input: VideoGenInput,
+    input: VideoGenInput,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
         + 'static,
 ) -> WorkerResult<DecodedVideo> {
+    match generate_video_with_windows_using(
+        api,
+        settings,
+        job,
+        backend,
+        resolved,
+        input,
+        None,
+        load_generator,
+    )
+    .await?
+    {
+        VideoLaneOutput::Clip(clip) => Ok(*clip),
+        VideoLaneOutput::Windows(_) => Err(WorkerError::Engine(
+            "Native video returned an unexpected window result.".into(),
+        )),
+    }
+}
+
+#[cfg(native_lane)]
+pub(super) enum VideoLaneOutput {
+    Clip(Box<DecodedVideo>),
+    Windows(Box<super::long_video::WindowOutput>),
+}
+
+#[cfg(native_lane)]
+impl VideoLaneOutput {
+    fn memory_decision_mut(&mut self) -> &mut Option<super::VideoMemoryDecisionStamp> {
+        match self {
+            Self::Clip(output) => &mut output.memory_decision,
+            Self::Windows(output) => &mut output.memory_decision,
+        }
+    }
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn generate_video_with_windows_using(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    backend: &str,
+    resolved: (
+        &sceneworks_core::video_request::VideoOptions,
+        &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
+    ),
+    mut input: VideoGenInput,
+    mut windows: Option<super::long_video::WindowExecution>,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+) -> WorkerResult<VideoLaneOutput> {
     let (options, portable_aux) = resolved;
     if input.veda.as_ref().is_some_and(|veda| veda.enabled) {
         if portable_aux.has_paths() {
@@ -3334,6 +3386,7 @@ pub(super) async fn generate_video_using(
     // No closure lookup here (sc-22738): a packaged curve or anchor matches this request on its
     // identity alone, whether or not the provider's compile closure has moved since capture.
 
+    let window_run = windows.is_some();
     let cancel = CancelFlag::new();
     let stall_policy = video_stall_timeout(&input)?;
     let stall_timeout = stall_policy.timeout;
@@ -3357,7 +3410,7 @@ pub(super) async fn generate_video_using(
     let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
     let chunk_collector =
         std::sync::Arc::new(std::sync::Mutex::new(gen_core::TerminalChunkCollector::<
-            DecodedVideo,
+            VideoLaneOutput,
         >::new(cancel.clone())));
     let measured_facts_slot = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
         sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
@@ -3535,13 +3588,21 @@ pub(super) async fn generate_video_using(
                 } else {
                     None
                 };
-                let plan = prepare_video_reservation(
-                    &spec,
-                    &input,
-                    &request,
-                    &prepare_model,
-                    &prepare_mode,
-                )?;
+                // Native windows have their own timeline-aware plan. The ordinary clip
+                // planner cannot interpret an absolute logical keyframe on a physical window.
+                let (plan, window_plan) = match windows.as_mut() {
+                    Some(windows) => (None, Some(windows.prepare(&request)?)),
+                    None => (
+                        prepare_video_reservation(
+                            &spec,
+                            &input,
+                            &request,
+                            &prepare_model,
+                            &prepare_mode,
+                        )?,
+                        None,
+                    ),
+                };
                 let plural_fit = match evidence {
                     Some((probe, rows)) => {
                         let p = plan.as_ref().ok_or_else(|| {
@@ -3558,7 +3619,7 @@ pub(super) async fn generate_video_using(
                     }
                     None => None,
                 };
-                Ok::<_, WorkerError>((input, request, plan, spec, plural_fit))
+                Ok::<_, WorkerError>((input, request, plan, spec, plural_fit, windows, window_plan))
             })
             .await
             .map_err(|error| WorkerError::Engine(error.to_string()))?;
@@ -3567,7 +3628,7 @@ pub(super) async fn generate_video_using(
                     "Video generation canceled during reservation preparation.".into(),
                 ));
             }
-            let (input, mut request, plan, spec, plural_fit) = prepared?;
+            let (input, mut request, plan, spec, plural_fit, windows, window_plan) = prepared?;
             let is_plural = plural_fit.is_some();
             let cold_fit = plural_fit.clone();
             let fit_cancel = cancel.clone();
@@ -3698,13 +3759,23 @@ pub(super) async fn generate_video_using(
                         "Imported H3 acquired a generator with its sealed file closure; not an executed-tensor or peak-memory receipt"
                     );
                 }
-                let sparse_bound = query_video_workspace_bound(
-                    generator,
-                    &mut request,
-                    input.width,
-                    input.height,
-                    input.frames,
-                )?;
+                let sparse_bound = if windows.is_some() {
+                    if !generator.supports_video_windows() {
+                        return Err(WorkerError::InvalidPayload(
+                            super::long_video::ROUTE_REQUIRED.into(),
+                        ));
+                    }
+                    // The window provider computes the workspace for each local request.
+                    None
+                } else {
+                    query_video_workspace_bound(
+                        generator,
+                        &mut request,
+                        input.width,
+                        input.height,
+                        input.frames,
+                    )?
+                };
                 let planned = plan
                     .as_ref()
                     .map(|reservation| {
@@ -3778,11 +3849,19 @@ pub(super) async fn generate_video_using(
                 .map_err(|error| {
                     crate::classify_engine_error("H3 continuity memory planning failed", error)
                 })?;
-                let continuity_bytes =
-                    carry_allowance.map_or(0, |carry| match crate::video_admission::LANE {
+                let window_allowance = window_plan.as_ref().map(|(_, allowance)| *allowance);
+                let continuity_bytes = match (window_allowance, crate::video_admission::LANE) {
+                    (Some(windows), sceneworks_core::video_request::VideoLane::Mlx) => {
+                        windows.combined_bytes()
+                    }
+                    (Some(windows), sceneworks_core::video_request::VideoLane::Candle) => {
+                        windows.device_bytes
+                    }
+                    (None, lane) => carry_allowance.map_or(0, |carry| match lane {
                         sceneworks_core::video_request::VideoLane::Mlx => carry.combined_bytes(),
                         sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
-                    });
+                    }),
+                };
                 let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {
                     planned,
                     continuity_bytes,
@@ -3914,7 +3993,9 @@ pub(super) async fn generate_video_using(
                         crate::classify_engine_error("H3 continuity host planning failed", error)
                     })?;
                     crate::video_admission::admit_h3_host_bytes(
-                        host_bytes.saturating_add(carry_bytes),
+                        host_bytes.saturating_add(carry_bytes).saturating_add(
+                            window_allowance.map_or(0, |windows| windows.host_bytes),
+                        ),
                         host_probe_runtime
                             .block_on(crate::admission::budget::probe_host_available_bytes()),
                     )?;
@@ -4004,6 +4085,41 @@ pub(super) async fn generate_video_using(
                 }
                 let receipt_scope = comfyui_receipts.as_ref().map(|receipts| &receipts.scope);
                 let mut generate = || {
+                    if let (Some(windows), Some((window_plan, allowance))) =
+                        (&windows, &window_plan)
+                    {
+                        let native_workspace_bytes = match crate::video_admission::LANE {
+                            sceneworks_core::video_request::VideoLane::Mlx => 0,
+                            sceneworks_core::video_request::VideoLane::Candle => {
+                                allowance.device_bytes
+                            }
+                        };
+                        let mut output = windows.render(
+                            generator,
+                            &mut request,
+                            context.as_ref(),
+                            native_workspace_bytes,
+                            window_plan,
+                            &host_probe_runtime,
+                            &mut on_progress,
+                            (&tx, stall_policy.basis != "operator_override"),
+                        )?;
+                        output.memory_decision =
+                            context
+                                .as_ref()
+                                .map(|context| super::VideoMemoryDecisionStamp {
+                                    strategy: context.selection.strategy,
+                                    backend: if cfg!(target_os = "macos") {
+                                        "mlx"
+                                    } else {
+                                        "candle"
+                                    },
+                                    predicted_peak_bytes: context.predicted_peak_bytes,
+                                    minimum_bytes: None,
+                                    minimum_basis: None,
+                                });
+                        return Ok(VideoLaneOutput::Windows(Box::new(output)));
+                    }
                     run_prepared_video_generation_with_receipts(
                         generator,
                         &mut request,
@@ -4014,19 +4130,21 @@ pub(super) async fn generate_video_using(
                         receipt_scope,
                         continuity_bytes,
                     )
+                    .map(|decoded| VideoLaneOutput::Clip(Box::new(decoded)))
                 };
                 let mut result = match &plural_fit {
                     Some(fit) => fit.with_execution(generate),
                     None => generate(),
                 };
-                if let (Ok(ref mut decoded), Some(ref min)) = (&mut result, &resolved_minimum) {
-                    match &mut decoded.memory_decision {
+                if let (Ok(ref mut output), Some(ref min)) = (&mut result, &resolved_minimum) {
+                    let decision = output.memory_decision_mut();
+                    match decision {
                         Some(stamp) => {
                             stamp.minimum_bytes = Some(min.minimum_bytes);
                             stamp.minimum_basis = Some(min.basis);
                         }
                         None => {
-                            decoded.memory_decision = Some(super::VideoMemoryDecisionStamp {
+                            *decision = Some(super::VideoMemoryDecisionStamp {
                                 strategy: gen_core::MemoryStrategy::Resident,
                                 backend: if cfg!(target_os = "macos") {
                                     "mlx"
@@ -4270,6 +4388,7 @@ pub(super) async fn generate_video_using(
     // (`SW-7062` / `LANE-4` / `PIPE-16`), guaranteeing producer cancellation + bounded join on
     // every exit path while preserving the dynamic load-vs-step stall watchdog and video metrics.
     struct VideoStreamSink<'a> {
+        window_run: bool,
         api: &'a ApiClient,
         job: &'a JobSnapshot,
         backend: &'a str,
@@ -4277,7 +4396,7 @@ pub(super) async fn generate_video_using(
         video_settings: &'a VideoSettingsSnapshot,
         manifest_entry: &'a JsonObject,
         chunk_collector:
-            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<DecodedVideo>>>,
+            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<VideoLaneOutput>>>,
         measured_facts: std::sync::Arc<
             std::sync::Mutex<
                 Vec<sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1>,
@@ -4292,6 +4411,9 @@ pub(super) async fn generate_video_using(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
+                if self.window_run {
+                    return Ok(());
+                }
                 update_job(
                     self.api,
                     &self.job.id,
@@ -4408,10 +4530,9 @@ pub(super) async fn generate_video_using(
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
                     if let Some(chunk) = collector_guard.chunk() {
-                        record_video_veda_metrics(
-                            &mut metrics,
-                            chunk.payload.veda_execution.as_ref(),
-                        );
+                        if let VideoLaneOutput::Clip(clip) = &chunk.payload {
+                            record_video_veda_metrics(&mut metrics, clip.veda_execution.as_ref());
+                        }
                     }
                 }
                 crate::job_metrics::post_generation_metrics(self.api, &self.job.id, &metrics).await;
@@ -4440,6 +4561,7 @@ pub(super) async fn generate_video_using(
     );
     let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
     let mut sink = VideoStreamSink {
+        window_run,
         api,
         job,
         backend,

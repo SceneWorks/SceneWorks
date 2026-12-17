@@ -217,6 +217,12 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    crate::long_video::reject_private_options(&payload.payload)?;
+    if sceneworks_core::options::video_windows::video_windows_authored(&payload.payload) {
+        return Err(ApiError::bad_request(
+            "Submit Continuous video through Video Studio.",
+        ));
+    }
     if payload
         .payload
         .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
@@ -1812,6 +1818,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
     ),
     ApiError,
 > {
+    crate::long_video::reject_private_options(payload_changes)?;
     let job_id = job_id.to_owned();
     let (job, download_binding, mut frozen_portable_binding, unverified) =
         store_call(state.clone(), move |store, _timeout| {
@@ -2228,6 +2235,8 @@ async fn validate_and_canonicalize_merged_generation_payload(
             payload_changes,
         )
         .map_err(ApiError::bad_request)?;
+        crate::long_video::bind_workspace(state, &job_type, project_id.as_deref(), &mut merged)
+            .await?;
         crate::generation::bind_h3_continuity_source(
             state,
             project_id.as_deref(),
@@ -2235,6 +2244,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
             Some(&persisted),
         )
         .await?;
+    }
+    if job_type != JobType::VideoGenerate
+        && sceneworks_core::options::video_windows::video_windows_authored(&merged)
+    {
+        return Err(ApiError::bad_request(
+            "Submit Continuous video through Video Studio.",
+        ));
     }
     if matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
         if let Some(advanced) = merged.get("advanced").and_then(Value::as_object) {
@@ -3995,6 +4011,7 @@ pub(crate) async fn update_job_progress(
 }
 
 const INVALID_H3_CARRY_OUTPUT: &str = "invalid_h3_carry_output";
+const MISSING_LONG_VIDEO_OUTPUT: &str = "missing_long_video_output";
 
 fn project_staging_error(
     error: sceneworks_core::attempt_staging::AttemptStagingError,
@@ -4015,6 +4032,25 @@ fn project_staging_error(
             format!("Staged output '{staged_path}' missing and '{target_path}' not promoted"),
         )),
         Io(error) => ProjectStoreError::Io(error),
+    }
+}
+
+fn lost_long_video_output() -> ProjectStoreError {
+    ProjectStoreError::FieldInvalid {
+        detail: "The staged movie could not be recovered. Retry to resume from the saved windows."
+            .to_owned(),
+        code: MISSING_LONG_VIDEO_OUTPUT,
+        field: "assetWrites",
+    }
+}
+
+fn long_video_staging_error(
+    error: sceneworks_core::attempt_staging::AttemptStagingError,
+) -> ProjectStoreError {
+    use sceneworks_core::attempt_staging::AttemptStagingError::*;
+    match error {
+        MissingStagedFile { .. } | InvalidPath(_) => lost_long_video_output(),
+        other => project_staging_error(other),
     }
 }
 
@@ -4090,7 +4126,7 @@ async fn preflight_reported_h3_carry(
     verified
 }
 
-async fn fail_unpublished_h3_take(
+async fn fail_unpublished_movie(
     state: &AppState,
     job: JobSnapshot,
     detail: String,
@@ -4117,12 +4153,12 @@ async fn fail_unpublished_h3_take(
         (project_id, attempt_id, set_id, fact)
     {
         project_call(state.clone(), move |store| {
-            store.discard_unpublished_h3_take(&project, &job_id, &attempt, &set_id, &fact)
+            store.discard_unpublished_movie(&project, &job_id, &attempt, &set_id, &fact)
         })
         .await?;
     }
     store_call(state.clone(), move |store, _| {
-        store.fail_h3_carry_publication(&job, &detail)
+        store.fail_movie_publication(&job, &detail)
     })
     .await
 }
@@ -4495,8 +4531,13 @@ async fn apply_progress_side_effects(
             || sceneworks_core::h3_sequence::is_h3_sequence_export(&job);
     if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
-            if clear_terminal_side_effects && error.code == Some(INVALID_H3_CARRY_OUTPUT) {
-                return fail_unpublished_h3_take(state, job, error.detail).await;
+            if clear_terminal_side_effects
+                && matches!(
+                    error.code,
+                    Some(INVALID_H3_CARRY_OUTPUT | MISSING_LONG_VIDEO_OUTPUT)
+                )
+            {
+                return fail_unpublished_movie(state, job, error.detail).await;
             }
             return Err(error);
         }
@@ -4549,6 +4590,7 @@ async fn publish_pending_completion_event(
     .await?;
     if let Some(job) = published {
         publish(state, "job.updated", &public_job_snapshot(job.clone()));
+        crate::long_video::reclaim_completed_workspace(state, &job);
         request_queue_publish(state);
         return Ok(Some(job));
     }
@@ -4815,6 +4857,9 @@ pub(crate) async fn persist_reported_assets(
         return Ok(());
     };
     let job_id_owned = job_id.to_owned();
+    let is_long_video = job
+        .payload
+        .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
         let project = store.get_project(&project_id)?;
@@ -4831,7 +4876,23 @@ pub(crate) async fn persist_reported_assets(
         )
         .map_err(project_staging_error)?;
         let mut promoted_attempts = std::collections::BTreeSet::new();
+        let staging_error = if is_long_video {
+            long_video_staging_error
+        } else {
+            project_staging_error
+        };
         for fact in &mut asset_writes {
+            if is_long_video
+                && !sceneworks_core::attempt_staging::staged_media_size_matches(
+                    &project_path,
+                    &job_id_owned,
+                    expected_attempt_id.as_deref(),
+                    fact,
+                )
+                .map_err(staging_error)?
+            {
+                return Err(lost_long_video_output());
+            }
             if let Some(attempt_id) =
                 sceneworks_core::attempt_staging::promote_asset_write_staged_files(
                     &project_path,
@@ -4839,7 +4900,7 @@ pub(crate) async fn persist_reported_assets(
                     expected_attempt_id.as_deref(),
                     fact,
                 )
-                .map_err(project_staging_error)?
+                .map_err(staging_error)?
             {
                 promoted_attempts.insert(attempt_id);
             }

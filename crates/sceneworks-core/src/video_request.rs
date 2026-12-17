@@ -112,6 +112,7 @@ video_option_fields! {
     // SW-6060: whether an H3 continuation trims its guided overlap from the output.
     trim_overlap: bool => boolean("trimOverlap"),
     h3_continuity: JsonObject => structured("h3Continuity"),
+    video_windows: JsonObject => structured("videoWindows"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -660,6 +661,30 @@ impl VideoRequest {
         .map(Some)
     }
 
+    pub fn video_windows(&self) -> Result<Option<VideoWindowOptions>, String> {
+        use sceneworks_options::video_windows::{effective_h3_window_steps, resolve_video_windows};
+        let options = self.options();
+        let Some(bound) = options.video_windows.as_ref() else {
+            return Ok(None);
+        };
+        let steps = options
+            .steps
+            .as_ref()
+            .and_then(|bound| u32::try_from(bound.value).ok());
+        let authored = options
+            .steps
+            .as_ref()
+            .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
+            .and(steps);
+        let steps = effective_h3_window_steps(&self.model, &self.loras, authored, steps)?;
+        resolve_video_windows(
+            &Value::Object(bound.value.clone()),
+            steps,
+            self.seed.and_then(|seed| u64::try_from(seed).ok()),
+        )
+        .map(Some)
+    }
+
     /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.
     pub fn minimax_h3_continuation(
         &self,
@@ -670,6 +695,63 @@ impl VideoRequest {
             composition.trim_overlap.as_ref(),
         )
     }
+}
+
+pub use sceneworks_options::video_windows::VideoWindowOptions;
+
+/// Bind a portable plan to the job's authorized storage. The strict native resume assertion
+/// belongs to the caller's durable recovery, never to authored options.
+pub fn native_video_window_request(
+    options: &VideoWindowOptions,
+    workspace: std::path::PathBuf,
+    checkpoint_byte_limit: Option<u64>,
+) -> gen_core::video_windows::VideoWindowRequest {
+    use gen_core::video_windows::{VideoWindowBlend, VideoWindowOverride, VideoWindowRequest};
+    use sceneworks_options::video_windows::VideoWindowBlend as PortableBlend;
+    VideoWindowRequest {
+        total_frames: options.total_frames as usize,
+        window_frames: options.window_frames as usize,
+        overlap_frames: options.overlap_frames as usize,
+        handoff_step: options.handoff_step as usize,
+        blend: match options.blend {
+            PortableBlend::Uniform => VideoWindowBlend::Uniform,
+            PortableBlend::Linear => VideoWindowBlend::Linear,
+            PortableBlend::Cosine => VideoWindowBlend::Cosine,
+        },
+        blend_strength: options.blend_strength,
+        seed: options.seed,
+        windows: options
+            .windows
+            .iter()
+            .map(|window| VideoWindowOverride {
+                window: window.window as usize,
+                prompt: window.prompt.clone(),
+                seed: window.seed,
+            })
+            .collect(),
+        workspace,
+        checkpoint_byte_limit,
+        pause_after_window: options.pause_after_window.map(|window| window as usize),
+        pause_after_blend_step: options.pause_after_blend_step.map(|step| step as usize),
+        require_resume_after_blend_step: None,
+        preview_on_pause: options.preview_on_pause,
+    }
+}
+
+/// Continuous scene protection uses the logical timeline's own clean origin at the handoff.
+pub fn h3_video_window_protection(
+    options: &VideoWindowOptions,
+) -> Option<Box<gen_core::h3_protection::H3Protection>> {
+    use gen_core::h3_protection::{H3Protection, H3SceneAnchor, H3SceneFrame};
+    options.preserve_scene.then(|| {
+        Box::new(H3Protection {
+            front: Some(H3SceneAnchor {
+                frame: H3SceneFrame::Origin,
+                start_step: options.handoff_step as usize,
+            }),
+            ..H3Protection::default()
+        })
+    })
 }
 
 /// The catalog model id a payload renders under — the value [`VideoRequest::model`] resolves to,

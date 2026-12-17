@@ -38,6 +38,12 @@ pub(crate) type PromptEnhancementReports = HashMap<usize, (String, PromptEnhance
 /// Events produced by a generation stream and consumed by [`consume_stream_events`] (`LANE-4`).
 #[allow(dead_code)] // Modality-general variants (StageProgress/Warning/TypedOutput) serve video/audio/tests.
 pub(crate) enum StreamEvent {
+    /// Completed native work that resets the stall watchdog without changing UI progress.
+    Activity,
+    /// A durable boundary after which verified cache I/O may remain quiet for this interval.
+    CheckpointActivity {
+        cache_read_budget: std::time::Duration,
+    },
     AssetWritten {
         index: usize,
         fact: JsonObject,
@@ -511,6 +517,7 @@ where
     let mut stalled = false;
     let mut first_step_seen = false;
     let mut last_activity = tokio::time::Instant::now();
+    let mut cache_read_budget = std::time::Duration::ZERO;
     let mut started: HashSet<usize> = HashSet::new();
     let mut phase_timer = crate::job_metrics::PhaseTimer::new(Instant::now());
     let mut effective_steps: Option<u32> = None;
@@ -540,7 +547,8 @@ where
                     .or(config.watchdog.stall_timeout)
             } else {
                 config.watchdog.stall_timeout
-            };
+            }
+            .map(|limit| limit.max(cache_read_budget));
             let signal = if let (Some(limit), false) = (active_stall_limit, canceled) {
                 let deadline = last_activity + limit;
                 match tokio::time::timeout_at(
@@ -600,6 +608,10 @@ where
                 }
                 StreamSignal::Event(event) => {
                     last_activity = tokio::time::Instant::now();
+                    cache_read_budget = match &event {
+                        StreamEvent::CheckpointActivity { cache_read_budget } => *cache_read_budget,
+                        _ => std::time::Duration::ZERO,
+                    };
                     event
                 }
             };
@@ -610,6 +622,7 @@ where
             }
 
             match event {
+                StreamEvent::Activity | StreamEvent::CheckpointActivity { .. } => {}
                 StreamEvent::Step {
                     index,
                     current,

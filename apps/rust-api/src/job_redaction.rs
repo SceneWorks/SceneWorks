@@ -22,7 +22,10 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
-    if sceneworks_core::h3_sequence::is_h3_sequence_export(&job)
+    if (sceneworks_core::h3_sequence::is_h3_sequence_export(&job)
+        || job
+            .payload
+            .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY))
         && job.result.contains_key("assetWrites")
     {
         job = crate::jobs::present_pending_side_effects(job, true);
@@ -70,6 +73,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         }
     }
     for map in [&mut job.payload, &mut job.result] {
+        map.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
         for key in crate::h3_sources::INPUT_KEYS {
@@ -102,6 +106,7 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
 pub(super) fn redact_private_binding_markers(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            fields.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
             fields.remove("portableModelBinding");
             fields.remove("portableJobBinding");
             fields.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);

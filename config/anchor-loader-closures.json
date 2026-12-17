@@ -1,15 +1,15 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "c9327372a73c115879116b290c5ec3e3ae0dce71",
+  "inferenceRevision": "ccf4d873857da6ec3a52624262f8f04774d4acb7",
   "models": {
     "bernini:candle": {
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-bernini/src/bernini.rs",
         "crates/media/candle-gen/candle-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "953697feaeef98f22a84f204c31d5b37361ce905ca29c66956037cc5442c7388",
-      "closureFileCount": 872,
+      "digest": "aa838ad434290e55a2a4dbc2a66f0025ad936ef4155a17f552f3afaa0d93a638",
+      "closureFileCount": 873,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -290,6 +290,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -890,8 +891,8 @@
         "crates/media/mlx-gen/mlx-gen-bernini/src/bernini.rs",
         "crates/media/mlx-gen/mlx-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "e771248ba8dd15740a774d698253983f4bf62d0de314e25e7600a5228d9e645f",
-      "closureFileCount": 721,
+      "digest": "ed085a02ac03b81d6fa82bdf0996e464889d20b21b086b80345b22afb350e7f8",
+      "closureFileCount": 722,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -1191,6 +1192,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -1622,8 +1624,8 @@
         "crates/media/candle-gen/candle-gen-bernini/src/bernini.rs",
         "crates/media/candle-gen/candle-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "874c073a9c11b31bcb557089676925c397eefa67c3c730ec2d452278c3d335a0",
-      "closureFileCount": 872,
+      "digest": "a52cc000a8749b4acba2581e512f6747241d41188dc13e8e79cdc2c97676b24a",
+      "closureFileCount": 873,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -1904,6 +1906,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -2505,8 +2508,8 @@
         "crates/media/mlx-gen/mlx-gen-bernini/src/bernini.rs",
         "crates/media/mlx-gen/mlx-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "e971a02a28b7e954af8781727b1c04c5c8778249fde9d700d4ec86a7bbbe11a0",
-      "closureFileCount": 721,
+      "digest": "0f772febffb4c415b876bf2895d23c64284eecabc027d99d6f77d312a231cd00",
+      "closureFileCount": 722,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -2806,6 +2809,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -3237,8 +3241,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "e46e44231941624d5890183f4e6f5c4a17c90935c000e60f12ed8e2ce141ec0a",
-      "closureFileCount": 816,
+      "digest": "8766d0de6d2c5db38e345ed14f48da8ed7c0790cc1d23d3bf80293f0861f9feb",
+      "closureFileCount": 817,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -3503,6 +3507,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -4065,8 +4070,8 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "c45d6b5e8fc10776a195c3c1fd11ad190e3d39045cbf9ecd623b1e512aba84c7",
-      "closureFileCount": 800,
+      "digest": "a5a1403ba893d4ffa0ed9ca9ac845bcff3a30f4da6aa39eb79a510354ecef611",
+      "closureFileCount": 801,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -4359,6 +4364,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -4876,8 +4882,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "ea138f3b2f3429f4bf3c2ac3c50bcb293f50e2342228794fbf9d1c8607eb9da4",
-      "closureFileCount": 816,
+      "digest": "173c5fd275f3d769d6b415652181144f99cb666819544fc273e8d6e7c62fc690",
+      "closureFileCount": 817,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -5142,6 +5148,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -5704,8 +5711,8 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "19397580055c75bb21aef2fef4d6d66a2607593493fd8d835441d013788559c8",
-      "closureFileCount": 800,
+      "digest": "b35a118870ad38658ded27e12e1877360ca73c3f3ca5d5c264ef3333ef47144c",
+      "closureFileCount": 801,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -5998,6 +6005,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -6515,8 +6523,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "665347eb6a96c9d11bdfe2717bb0616162ea4f13595c13184b018f7d7816743e",
-      "closureFileCount": 816,
+      "digest": "840f416e257e9c59aacabb3ed7fac7e9828a5cf82c73559173182044fb23039d",
+      "closureFileCount": 817,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -6781,6 +6789,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -7343,8 +7352,8 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "c681c442804c624dbc80b037f1d27a2cbe147df5a22c05c7367fb2771a8fafa9",
-      "closureFileCount": 800,
+      "digest": "3edec56d5e4a6ec1edefe707fc5243f78a832f76dc954b7f51cafb6957846562",
+      "closureFileCount": 801,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -7637,6 +7646,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -8154,8 +8164,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "44bd2358c59c8d6607847da631eb13119270b0e7b24bad0daaa1ce49f29725d8",
-      "closureFileCount": 820,
+      "digest": "77daf5b1a9559b7259052d57437b0f068bc79a361bb0044493fb0552b058b83f",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -8420,6 +8430,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -8985,8 +8996,8 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "7c288d85cf412e0764bd579fbb77cb93c868b5e1817dd23ff783c47647427004",
-      "closureFileCount": 618,
+      "digest": "dd8c2f581456689e503abbfca0343ca901005dfb0aef6ac5ab28704de530fe21",
+      "closureFileCount": 619,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -9240,6 +9251,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -9614,8 +9626,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "d6fd63fcd3949f6381552a60cd3dc9d8815052cf55a4c2f3b568d8eb747f5dc8",
-      "closureFileCount": 820,
+      "digest": "33bf06195df0c99792d952325d73d1beff93d5085015c7399b5f54da9d3b643a",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -9880,6 +9892,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -10446,8 +10459,8 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "911b59b06124daad669debbeac667d2552fba3d81734eaed2f1175c03233c7f7",
-      "closureFileCount": 618,
+      "digest": "89b4d5951c009e5c8960bd2d0049cafe40f0e0a7ab579d47fb79fa8c0194954c",
+      "closureFileCount": 619,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -10701,6 +10714,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -11076,8 +11090,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "3f647fd34d3b8b805d1ac591b788d422e5e2dabf7e07af3173054e2b7a023626",
-      "closureFileCount": 820,
+      "digest": "7ae2193393373b13fa9072a5d92183e5d177579f323104f2c7d3ddf9e9968eed",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -11342,6 +11356,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -11909,8 +11924,8 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "fddb94f7879dd16a41127e344807a26604b5998a526ad1d927c1dfdbd901f9fd",
-      "closureFileCount": 618,
+      "digest": "3354e92037f061d69cf4e5730ea6def94d26c3b4604c7199f3dfd8d960b27bd9",
+      "closureFileCount": 619,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -12164,6 +12179,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -12538,8 +12554,8 @@
         "crates/media/candle-gen/candle-gen-flux3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-flux3/src/model.rs"
       ],
-      "digest": "5a65c2a0f77091ad8a8ae1f326a4cfa1aedc7eb4b7688f39c513792530de435d",
-      "closureFileCount": 823,
+      "digest": "7ad1a1e305fe9201968e39871125dba9e143fde9f61122547536486ba0791783",
+      "closureFileCount": 824,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -12829,6 +12845,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -13372,8 +13389,8 @@
         "crates/media/mlx-gen/mlx-gen-flux3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux3/src/model.rs"
       ],
-      "digest": "52c60c40d71357592c2a0ba4397b03536cbaebf193c51ebe77165cd2f93dc96a",
-      "closureFileCount": 650,
+      "digest": "b7b09c82fc0ac475793f15ec76b299262eabbab2b30f5f186f188ca131814ca0",
+      "closureFileCount": 651,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -13681,6 +13698,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -14033,8 +14051,8 @@
         "crates/media/candle-gen/candle-gen-flux3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-flux3/src/model.rs"
       ],
-      "digest": "bd9f970e7f6235d119cac4ba1ef35123f89de6ae97eede0c21d325881bfafd92",
-      "closureFileCount": 823,
+      "digest": "cc7a69f34c8db96bf7f46a382f0ddf00120f38414fa21c96c0e5021598f033ef",
+      "closureFileCount": 824,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -14324,6 +14342,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -14867,8 +14886,8 @@
         "crates/media/mlx-gen/mlx-gen-flux3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux3/src/model.rs"
       ],
-      "digest": "cddcd5306ab112481927237ad8cf7405d24ebca8c21298a3d4a2fd2accc72c21",
-      "closureFileCount": 650,
+      "digest": "1dcb56afdcfc0ca68dfe0ee3d08781985b33d6722d7339bac6c26944a23f247c",
+      "closureFileCount": 651,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -15176,6 +15195,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -15528,8 +15548,8 @@
         "crates/media/candle-gen/candle-gen-flux/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs"
       ],
-      "digest": "f6ba841a7754e2c4c35e219e1891e2b03a263cb4f4aa875fccf128098be5b87a",
-      "closureFileCount": 892,
+      "digest": "51d7d4d5670d6f4e9bb9548cf76b17a59ba0aeb226fa76f87de4dde6d058bc67",
+      "closureFileCount": 893,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -15809,6 +15829,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -16432,8 +16453,8 @@
         "crates/media/mlx-gen/mlx-gen-flux/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux/src/model.rs"
       ],
-      "digest": "4370617405f63270f344d59a7749caff7cc9716419ccb012f112659c7a8dc1df",
-      "closureFileCount": 787,
+      "digest": "2305be5fe2c7b5f93a69124d6c66cac0cee8e41e2f86d8fced9a722ba38f54b8",
+      "closureFileCount": 788,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -16726,6 +16747,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -17230,8 +17252,8 @@
         "crates/media/candle-gen/candle-gen-flux/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs"
       ],
-      "digest": "1e22693204f022542e7fcfbda418584cc5eab08c4b69b5ff6f8a332a6ce7d766",
-      "closureFileCount": 892,
+      "digest": "c7a9645f623568e30dff660929dc18f0b86b32c8c76658ebce338893a7f0b9c0",
+      "closureFileCount": 893,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -17511,6 +17533,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -18134,8 +18157,8 @@
         "crates/media/mlx-gen/mlx-gen-flux/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux/src/model.rs"
       ],
-      "digest": "eb8c438206e7027ed042f6c7dd965e3df6d4c7bcbec3b3fb1b9cf04e4f9ccbce",
-      "closureFileCount": 787,
+      "digest": "02e5b84e226011924fe61af1c8df33ad5391e46f8b36e49f6cb2185fb2c43026",
+      "closureFileCount": 788,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -18428,6 +18451,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -18931,8 +18955,8 @@
         "crates/media/candle-gen/candle-gen-ideogram/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ideogram/src/memory_strategy.rs"
       ],
-      "digest": "a7ac6c0e83a50a75c673678d4a68765b1a5e2d06cf236a44505084909ce1e0d8",
-      "closureFileCount": 838,
+      "digest": "29a5243972ed91bc9a0124c09bb8e973e505bd0eedefd2758583c4b575413d36",
+      "closureFileCount": 839,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -19216,6 +19240,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -19779,8 +19804,8 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "bf7a7700b281da7975e5b45cda86233e184c1db958ad7c4dcb421517d1f9007e",
-      "closureFileCount": 695,
+      "digest": "2ebc9f405746e1003c3094032d20b15e290ab180b83a073d407fd7473705a2ea",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -20069,6 +20094,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -20487,8 +20513,8 @@
         "crates/media/candle-gen/candle-gen-ideogram/src/memory_strategy/dev_weights.rs",
         "crates/media/candle-gen/candle-gen-ideogram/src/pipeline/dev.rs"
       ],
-      "digest": "b6a19e99a7ee37774c72a1c1b384d10bd544dcf8f136fbba86c78f9b6cf90574",
-      "closureFileCount": 838,
+      "digest": "b5e1b45e58c652ba4393272d342ed3ffe3b42e6a3b07835b1a6da619e88f530b",
+      "closureFileCount": 839,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -20772,6 +20798,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -21338,8 +21365,8 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/loader.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/memory_strategy/dev_assets.rs"
       ],
-      "digest": "84459ea7d11da6140b9f180197d941a6608ae6579caf217ca215114691df3e1b",
-      "closureFileCount": 695,
+      "digest": "05166b6a2f687d50353b57744997d7da3870a57fc66e4b9378a0fff6f57cdef6",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -21628,6 +21655,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -22043,8 +22071,8 @@
         "crates/media/candle-gen/candle-gen-ideogram/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ideogram/src/memory_strategy.rs"
       ],
-      "digest": "e29c98efab348b5e48e282979c948e80402bf42338226725710102bc7f912054",
-      "closureFileCount": 838,
+      "digest": "9f173452c9f255079480ccb2770bfebacb853d2e9b423d26560670176f7cdf04",
+      "closureFileCount": 839,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -22328,6 +22356,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -22891,8 +22920,8 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "b81e7443ce9f9c0c884d4b59da32bc4430b9a99c8ee863b25a2200c7c892c9e4",
-      "closureFileCount": 695,
+      "digest": "88522eddb4017d445f350c5473bf7ef3fea729ede155c8f282be13ebdb6278dc",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -23181,6 +23210,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -23597,8 +23627,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "57f94295cd5919c29400570d86dae10d4b306890c33b228e9cc3499a10027174",
-      "closureFileCount": 863,
+      "digest": "bb754ce90a2efc9ee55aab7d38bef2f10836cb865fd010999b986962e1c6d505",
+      "closureFileCount": 864,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -23869,6 +23899,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -24471,8 +24502,8 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "30bbedb3166ba5a7d3568d7f75d5172df1210dc443a329457a1e4c651d2fbf5c",
-      "closureFileCount": 713,
+      "digest": "ac24d627b5338108df994de46e24681a9a2f1854b40b0e0f526558dfbd543f5f",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -24764,6 +24795,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -25195,8 +25227,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "7044ff8a339c0ba2a990d041d6fa7e9a9ca5be306cad14a3e0966abcde2ef66c",
-      "closureFileCount": 863,
+      "digest": "1cc85233009e1d1f60829fa2658aba2dd7a9e29e6aaf343fa03690296eff7f83",
+      "closureFileCount": 864,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -25467,6 +25499,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -26069,8 +26102,8 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "80c4e4f793c71fb13a466b899fd97533896453fc57ac2102d6548c257094b1c1",
-      "closureFileCount": 713,
+      "digest": "140594b298304d6b6f448061b1c6b2497a378d057b2cdf581b522594e651f14c",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -26362,6 +26395,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -26793,8 +26827,8 @@
         "crates/media/candle-gen/candle-gen-instantid/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-instantid/src/model.rs"
       ],
-      "digest": "366358bb165eb9079b27d889d3a089877c37ec973a29b57fc00b82361860821a",
-      "closureFileCount": 873,
+      "digest": "eeeaa7f79c3ba06efbedb5bdc35409cf3234fc595c455d8b6272f3fc41d48d5d",
+      "closureFileCount": 874,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -27066,6 +27100,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -27677,8 +27712,8 @@
         "crates/media/mlx-gen/mlx-gen-instantid/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-instantid/src/model.rs"
       ],
-      "digest": "60f978063417bfde1cbadb455715d563d0b151485b9583d421fc93d093b11ece",
-      "closureFileCount": 723,
+      "digest": "dcb35677ebbcbddbd634646b6911557702ceb41c22c9fb6e8602fb038cc660d6",
+      "closureFileCount": 724,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -27971,6 +28006,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -28411,8 +28447,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-iris/src/model.rs"
       ],
-      "digest": "333bba97674c2398f4be85365168543c315b2a6ae09b85b00865483da0534a3d",
-      "closureFileCount": 811,
+      "digest": "65a043b83edc7af37602a94a4900a04f3040789fadd03ddc5d6b0a21ebc8ab1d",
+      "closureFileCount": 812,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -28700,6 +28736,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -29233,8 +29270,8 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/model.rs"
       ],
-      "digest": "de8d7fa63521aacfc99131487bb94c6740d40a2bf88b5470c6d11d4233b931b6",
-      "closureFileCount": 598,
+      "digest": "5f83745fe61e4a7d5546b7207a795b8636c774157c20756e662912acc58fcc3a",
+      "closureFileCount": 599,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -29518,6 +29555,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -29842,8 +29880,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/depth.rs",
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs"
       ],
-      "digest": "59983c4210a9d329b4a2ecfd04088c22a918a001c12fd970c31ece93f6be59c2",
-      "closureFileCount": 811,
+      "digest": "209c7f09c020541c3b383033caabfb57ec3fad961cc49c8dbf5d23bd8df90cb3",
+      "closureFileCount": 812,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -30131,6 +30169,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -30664,8 +30703,8 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/depth.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs"
       ],
-      "digest": "9cbcc81c71abe17209c903d0f88d43e156c182a48019489443a747174fd093c7",
-      "closureFileCount": 598,
+      "digest": "9e54ee944589c5421b1249b45b0c01971eee6da2f19b1e192ee71133af4e225b",
+      "closureFileCount": 599,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -30949,6 +30988,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -31273,8 +31313,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-iris/src/restoration.rs"
       ],
-      "digest": "6a75eca68b082feb3c88800e7245fc97b0fdac2dea9d64644466bf8d7b7b7858",
-      "closureFileCount": 810,
+      "digest": "a0725d046bd8d6fd2b491e7e0645ff69e914a41d6002d5f138f54ac065fca64a",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -31561,6 +31601,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -32094,8 +32135,8 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/restoration.rs"
       ],
-      "digest": "3c90128fbe99f6b5339f552a8226d90a293c98e52c64fd4260581a5c9547c5f0",
-      "closureFileCount": 595,
+      "digest": "1274a6fb79527acaf05c7ceee84717d622ad34479aab41e4480d4f5ac66cb5a9",
+      "closureFileCount": 596,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -32376,6 +32417,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -32699,8 +32741,8 @@
         "crates/media/candle-gen/candle-gen-kolors/src/lib.rs",
         "crates/media/candle-gen/candle-gen-kolors/src/memory_strategy.rs"
       ],
-      "digest": "5b7a7adac35a6d996ba68fcf5fa160e0d54ec53ffb7bbda0962d1f1fae78dfb7",
-      "closureFileCount": 879,
+      "digest": "b700546d5da4ff72fc10fccd6dc689590b026cba57a5cb63f13b3ceaeafcf271",
+      "closureFileCount": 880,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -32971,6 +33013,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -33588,8 +33631,8 @@
         "crates/media/mlx-gen/mlx-gen-kolors/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-kolors/src/registry.rs"
       ],
-      "digest": "84881f62d68e71701a8d1f08798fe4e5f2da4464e1ce48d6140dfd341bf4ca20",
-      "closureFileCount": 725,
+      "digest": "39d67fbff7d3d63a5dfa050cb553a5d051300f5b4909624f4305f3a8f606e9ea",
+      "closureFileCount": 726,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -33881,6 +33924,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -34322,8 +34366,8 @@
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-krea/src/lib.rs"
       ],
-      "digest": "e8e6895500d9c8d428aa2547cef6ff124f30c30da64da22f487c184113bb00fd",
-      "closureFileCount": 877,
+      "digest": "25c34127748c9fd4b45297c0c559994799d492adfb50d6d2a27ef3e4525a9d25",
+      "closureFileCount": 878,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -34595,6 +34639,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -35209,8 +35254,8 @@
         "crates/media/mlx-gen/mlx-gen-krea/src/block_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea/src/model.rs"
       ],
-      "digest": "87ceac4d1c2edbcceab1c5259918b6c1edda54c4042d8762be197cfb2693ad2a",
-      "closureFileCount": 776,
+      "digest": "deb097ef2526e6f9c3d8d5992055f21ef5de1d8b56d57fdf1b88d45f7bbdf2c3",
+      "closureFileCount": 777,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -35512,6 +35557,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -35994,8 +36040,8 @@
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-krea/src/lib.rs"
       ],
-      "digest": "77a61040e3bfa177c7611b94f5af7f402d138b6e6c06ea76a714792994b17f4d",
-      "closureFileCount": 877,
+      "digest": "375ec7f5b092d4b292f823f08a6cd40c67fd55343dd7ab0baa9bafe8f8c4cc0b",
+      "closureFileCount": 878,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -36267,6 +36313,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -36881,8 +36928,8 @@
         "crates/media/mlx-gen/mlx-gen-krea/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea/src/model.rs"
       ],
-      "digest": "607714d697ad033fb50f17bd60a86da1ace25c528a2835528e3224a6a038d72f",
-      "closureFileCount": 776,
+      "digest": "3fb026abfd83920f23db7223aef9f03218afe7e81b999ef6d77b2c1b8eaa252d",
+      "closureFileCount": 777,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -37184,6 +37231,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -37668,8 +37716,8 @@
         "crates/media/mlx-gen/mlx-gen-krea-realtime/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea-realtime/src/pipeline.rs"
       ],
-      "digest": "618c555fe44c448c468e37bbad54d442568c50099f726d02ba093c694a0829bd",
-      "closureFileCount": 711,
+      "digest": "5fb6b4c9bbd10b6efd8d93533007e05e5a6051394a9438d2c830b8ed40fbc11f",
+      "closureFileCount": 712,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -37968,6 +38016,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -38390,8 +38439,8 @@
         "crates/media/candle-gen/candle-gen-ltx/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ltx/src/memory_strategy.rs"
       ],
-      "digest": "7d1666099e4aa111e1cb7bddf6d2a17e199b2022d78da1c257cb5df58239cab5",
-      "closureFileCount": 868,
+      "digest": "975e7f0045ce03ac1f50b59d3b97f6b2dfeb51f435411a4f3d5b6b0000d24088",
+      "closureFileCount": 869,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -38680,6 +38729,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -39268,8 +39318,8 @@
         "crates/media/mlx-gen/mlx-gen-ltx/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-ltx/src/model.rs"
       ],
-      "digest": "85fdf124c8076d8cd35b78e6838f4da50aa6de9b322f2ab5d2aa3d444abe0412",
-      "closureFileCount": 723,
+      "digest": "b21755f0dbce27812f5abd648db3375b21339655c6b0cd790c4a4fb16ed0a261",
+      "closureFileCount": 724,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -39568,6 +39618,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -40002,8 +40053,8 @@
         "crates/media/candle-gen/candle-gen-ltx/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ltx/src/memory_strategy_2_5.rs"
       ],
-      "digest": "a98f8610112ad433b0c26944b937455b3f1aa6f64a668c5b31b162688b15cd4b",
-      "closureFileCount": 868,
+      "digest": "60793395a9453de59d25c1ffe73a7d394fa78d8c0072aad512d2ef0501abf3bf",
+      "closureFileCount": 869,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -40292,6 +40343,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -40880,8 +40932,8 @@
         "crates/media/mlx-gen/mlx-gen-ltx/src/memory_strategy_2_5.rs",
         "crates/media/mlx-gen/mlx-gen-ltx/src/model.rs"
       ],
-      "digest": "676e952286244e3efab394a4376084f689ff6ecc07123871b28ea7a7f4dca9c3",
-      "closureFileCount": 723,
+      "digest": "ac6afd652677808a429ec9eb5afc334bb853da968fdf09dad1f3c2b592664b2f",
+      "closureFileCount": 724,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -41180,6 +41232,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -41613,8 +41666,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "45b3c5b5980aca82bff42ef359b702fbe3b2319baf1385e6d1b6d0116ef0000b",
-      "closureFileCount": 1195,
+      "digest": "865b571022e97ffb635592192638855c587e7501d32ad1428721d0d24b633f7a",
+      "closureFileCount": 1201,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -41719,6 +41772,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -41935,6 +41991,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -42313,6 +42370,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/streaming.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/warm_estimate.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs",
+        "crates/media/candle-gen/candle-gen-minimax-h3/src/model/windows.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/nn.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/pipeline.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/protection.rs",
@@ -42596,6 +42654,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -42818,8 +42877,8 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "0a58930a2d18f047e8d6424c3bd9713b9357b288ddb1c1ec1074562b858a4e02",
-      "closureFileCount": 721,
+      "digest": "3cd9f46db9c9c1a93b057ebb1c32aa5462842825b22094b06da2ec163d7a2ac1",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -42912,6 +42971,7 @@
         "crates/contracts/gen-core-h3/src/h3_adapter_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_audio_config.rs",
         "crates/contracts/gen-core-h3/src/h3_chunking.rs",
+        "crates/contracts/gen-core-h3/src/h3_conditioning_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_continuity.rs",
         "crates/contracts/gen-core-h3/src/h3_image_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_image_tier.rs",
@@ -42923,6 +42983,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -43129,6 +43192,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -43327,6 +43391,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -43549,8 +43614,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_model.rs"
       ],
-      "digest": "2b1dafcacdea89b5b4390abc9281b599148a8bf467643840505df987e0483091",
-      "closureFileCount": 1195,
+      "digest": "de0d2ec1971aa9314c0d7a4928be008151a3688ad43889ff399f90aa014fa6b3",
+      "closureFileCount": 1201,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -43655,6 +43720,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -43871,6 +43939,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -44249,6 +44318,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/streaming.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/warm_estimate.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs",
+        "crates/media/candle-gen/candle-gen-minimax-h3/src/model/windows.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/nn.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/pipeline.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/protection.rs",
@@ -44532,6 +44602,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -44754,8 +44825,8 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/memory.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/model.rs"
       ],
-      "digest": "701699878ae1d21960c787dcc744ca1d3cf00ab6692a908f3d6d77ab2a8f7ee8",
-      "closureFileCount": 721,
+      "digest": "6b1e8efdf3a1b0e4d9a968d80cf6787c40f1fab6e2598921f83297a7a01190ab",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -44848,6 +44919,7 @@
         "crates/contracts/gen-core-h3/src/h3_adapter_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_audio_config.rs",
         "crates/contracts/gen-core-h3/src/h3_chunking.rs",
+        "crates/contracts/gen-core-h3/src/h3_conditioning_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_continuity.rs",
         "crates/contracts/gen-core-h3/src/h3_image_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_image_tier.rs",
@@ -44859,6 +44931,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -45065,6 +45140,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -45263,6 +45339,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -45486,8 +45563,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "05872d1a44f17901feec83b5fd8e4b2d2392d8028a9388d2ac860c79b7802e66",
-      "closureFileCount": 1195,
+      "digest": "093a5c4ae2316495b5b4c803d2dfdb7389727d621700993d1d58d747a4c076c1",
+      "closureFileCount": 1201,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -45592,6 +45669,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -45808,6 +45888,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -46186,6 +46267,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/streaming.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy/warm_estimate.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs",
+        "crates/media/candle-gen/candle-gen-minimax-h3/src/model/windows.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/nn.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/pipeline.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/protection.rs",
@@ -46469,6 +46551,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -46692,8 +46775,8 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "3198ab4d17180a29361f0eca2628d9155c119e7f2d6cf8bab6b0cf2aa829006e",
-      "closureFileCount": 721,
+      "digest": "892616f311e1dbc34e019f50a1b297a1fc70fbc70a189eb5ad3f1492d5111d54",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -46786,6 +46869,7 @@
         "crates/contracts/gen-core-h3/src/h3_adapter_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_audio_config.rs",
         "crates/contracts/gen-core-h3/src/h3_chunking.rs",
+        "crates/contracts/gen-core-h3/src/h3_conditioning_memory.rs",
         "crates/contracts/gen-core-h3/src/h3_continuity.rs",
         "crates/contracts/gen-core-h3/src/h3_image_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_image_tier.rs",
@@ -46797,6 +46881,9 @@
         "crates/contracts/gen-core-h3/src/h3_refmod.rs",
         "crates/contracts/gen-core-h3/src/h3_schedule.rs",
         "crates/contracts/gen-core-h3/src/h3_task.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/runtime.rs",
+        "crates/contracts/gen-core-h3/src/h3_windows/store.rs",
         "crates/contracts/gen-core-h3/src/lib.rs",
         "crates/contracts/gen-core-h3/src/pruned_adaln.rs",
         "crates/contracts/gen-core-h3/src/veda.rs",
@@ -47003,6 +47090,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -47201,6 +47289,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/ref2va.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/request.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/tests.rs",
+        "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model/windows.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model_inference_device.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/pipeline.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/quant.rs",
@@ -47424,8 +47513,8 @@
         "crates/media/candle-gen/candle-gen-pulid/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-pulid/src/pulid_flux.rs"
       ],
-      "digest": "3d7caaadbd60e25898c3336d8570affc53736979a42e73ed24f7b02eea44eb97",
-      "closureFileCount": 908,
+      "digest": "014eeb00ff7f48df41b466008bcb6aab3a9de592c09c760e1ef9e9c627970f44",
+      "closureFileCount": 909,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -47705,6 +47794,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -48343,8 +48433,8 @@
         "crates/media/mlx-gen/mlx-gen-pulid/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-pulid/src/pulid_flux.rs"
       ],
-      "digest": "18bf5bc32b0f2421ae5a02797833402ccce4e292beffa947ac8d0f1711bd4fd1",
-      "closureFileCount": 800,
+      "digest": "02074bb87e65b7ffc83aae272a51e60d8ce649fc70ccc30df2847817c25ae373",
+      "closureFileCount": 801,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -48637,6 +48727,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -49153,8 +49244,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "edaa24604777bdeeb250648a5fa5b8ce69091ad63a723c3b8385ab9002d290eb",
-      "closureFileCount": 820,
+      "digest": "33f6ee98aefef541601c0ac7eeef719b6e2f541da452cc66a6235b88c24aaae5",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -49419,6 +49510,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -49983,8 +50075,8 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model.rs"
       ],
-      "digest": "badb130cb2c82ce8c38a14dfd7133c957cb312b7843f689c4f2616ff907de244",
-      "closureFileCount": 747,
+      "digest": "cbbe6dc150ddce84fe85bd2c5e5086667469bb6fe8de80c9f8a35e31028d05e5",
+      "closureFileCount": 748,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -50283,6 +50375,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -50740,8 +50833,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
       ],
-      "digest": "a000c041d1765fc6bf9795c6b97c1437f27b52da44cfd3d457ee4480710a6aa5",
-      "closureFileCount": 824,
+      "digest": "55c26cd2bd8b28f970b26fe4dde7ce11b5623c04bffed702297a3dbb5b2f0b17",
+      "closureFileCount": 825,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -51015,6 +51108,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -51574,8 +51668,8 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/model.rs"
       ],
-      "digest": "98cb6cf712fff363c8ba07454e0fcc81082a8e76cf8e37b8e1d0c7c7b9a37983",
-      "closureFileCount": 661,
+      "digest": "32b937bd9cdc2c1bc22edf3fbcf173f62d92302b48f6d31c093bc5891cfcc060",
+      "closureFileCount": 662,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -51870,6 +51964,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -52245,8 +52340,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
       ],
-      "digest": "021dfc2338b4a64cbbdce9a31fa67d5574cf563394e8f94709d5ddc2324db28d",
-      "closureFileCount": 824,
+      "digest": "60c41165f47f8376d0fe44a250606a8826855ddc32b7ef110b7831b9e18194da",
+      "closureFileCount": 825,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -52520,6 +52615,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -53079,8 +53175,8 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/model.rs"
       ],
-      "digest": "0d4242a7cc2a75227eb5da693f35d48f3dffea44986185001362f3b43b7a8044",
-      "closureFileCount": 661,
+      "digest": "1283bdd1eeb2396799cfc2ad18474e33d836a6b7d14db75a3db4517551ea25b9",
+      "closureFileCount": 662,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -53375,6 +53471,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -53751,8 +53848,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/edit.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "0db7bbe215c958c795f0ca03ba2efa76b10dcdc11a7d1077e5435529b4dd5e0d",
-      "closureFileCount": 820,
+      "digest": "311cee314d14b66199e5010039d3334e516f399e24962dcb4dd4d6d794d88c22",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -54017,6 +54114,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -54582,8 +54680,8 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model_edit.rs"
       ],
-      "digest": "4be2cab2b7d3c1459c078f8cc5897c61df7a1285c2e90f69063275b76112ac74",
-      "closureFileCount": 747,
+      "digest": "1b744ee707adb60881e2e82e824815e54b2028220f2088a7d504ff15d39df5c8",
+      "closureFileCount": 748,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -54882,6 +54980,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -55340,8 +55439,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/edit.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "8fc8fe743e2d04540ba7ef5e061b9de829cd4b401269bdd0d54f884a588fc1fa",
-      "closureFileCount": 820,
+      "digest": "17e79bdd9ba0dc86338b75d80b274f6185f19ce3e256b7f9a90d1e49d706a642",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -55606,6 +55705,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -56171,8 +56271,8 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model_edit.rs"
       ],
-      "digest": "7ae82151608fe487f681103e2d6979cd9471e6ddf6527cb9a31dee16d636b77d",
-      "closureFileCount": 747,
+      "digest": "4a8b5c75583c16cb19c0719fec847729bb09891582fad81b9c4d7547c8233fba",
+      "closureFileCount": 748,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -56471,6 +56571,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -56929,8 +57030,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "5c54ca1cd56684104ffad8daf6a199be540bb18077d01ff1fb60d90f538f82dd",
-      "closureFileCount": 863,
+      "digest": "1a560f9513e3834b4a09e138895a02cdfe45dd00900fd02a12e1dc2e728065be",
+      "closureFileCount": 864,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -57201,6 +57302,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -57803,8 +57905,8 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "7884dea80f919d3192f540035735df324113523d9afd6046641bba6b0baf0a9b",
-      "closureFileCount": 713,
+      "digest": "97fe9c9b9fcdb31124f869d943ee44b533554443c8f93fb725b9afb1a043813b",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -58096,6 +58198,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -58527,8 +58630,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "03bdda42a6bee0216cf6f00f407098474f4c2399bb7c11dd186311f77f2bcf66",
-      "closureFileCount": 863,
+      "digest": "52e4ba3c8cd8b814369b569de2f9a67a4410452531461f85abe037131d661e3d",
+      "closureFileCount": 864,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -58799,6 +58902,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -59401,8 +59505,8 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "d4057dbac531f23a4e1092124db948dfb342b1fc975e15c28195810fa22623cd",
-      "closureFileCount": 713,
+      "digest": "16cb8bbe285bb2af1108f28f138b11986e8b42a1dda5539db56ceced28f5d6cf",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -59694,6 +59798,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -60124,8 +60229,8 @@
         "crates/media/candle-gen/candle-gen-sana/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-sana/src/model.rs"
       ],
-      "digest": "540e2cb847ecab55090acb68291b7a437d86aa7e7fdbaff99639cfb20ecafb86",
-      "closureFileCount": 790,
+      "digest": "b7a5f3e33cb9b422b3d83f1b7605756cfcb4d3e42e191952a44714b6c6cfbccd",
+      "closureFileCount": 791,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -60391,6 +60496,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -60925,8 +61031,8 @@
         "crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sana/src/model.rs"
       ],
-      "digest": "7e4dea667c21a337bc28cbae23abf4addc4ab43e6068ce05c5a5498bf68b091a",
-      "closureFileCount": 612,
+      "digest": "fc0c81b96e7d875849e6a3a020be3aff99377f83dd14d41c9284be105ab71617",
+      "closureFileCount": 613,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -61183,6 +61289,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -61547,8 +61654,8 @@
         "crates/media/candle-gen/candle-gen-sana/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-sana/src/model.rs"
       ],
-      "digest": "3eed49b411df117cea9bf452f52b678d2ca9dfb2513bf9b9367e71df0c7c9515",
-      "closureFileCount": 790,
+      "digest": "3ba5f0b40ec2cfb18f7a58b3d1cecd6665b02b956eebd599db665b8bd24e931e",
+      "closureFileCount": 791,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -61814,6 +61921,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -62348,8 +62456,8 @@
         "crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sana/src/model.rs"
       ],
-      "digest": "d0215472f720925612c79f2f41b7fb130ae5dac4fb941f8f376d8d8c46bb3512",
-      "closureFileCount": 612,
+      "digest": "25196798e2a0774a8c778063b359a72920ac14e4f25315a2045bd18ba69bd8b5",
+      "closureFileCount": 613,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -62606,6 +62714,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -62970,8 +63079,8 @@
         "crates/media/candle-gen/candle-gen-scail2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "1c74d7a89085dc75b2333e04496dc7169678d8b0ea982d3a9ad7d76719af5a3c",
-      "closureFileCount": 751,
+      "digest": "a45b4495834cda01556b45876796f443166a5b6c1bed3b131d65da717c9120bb",
+      "closureFileCount": 752,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -63240,6 +63349,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -63731,8 +63841,8 @@
         "crates/media/mlx-gen/mlx-gen-scail2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "b924c6a34e816b8ea90dd8f224fe84b5aa905d30b3d99197ed936f68f16ef3ea",
-      "closureFileCount": 713,
+      "digest": "f196816676222c54b8a4edb3780110592d1d12df97a6576aded384792e452563",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -64033,6 +64143,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -64454,8 +64565,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "4c166fb3ec973eeda451a6a2635f15b6dfdde0ff401bf5646d4bb86b27bd1a48",
-      "closureFileCount": 714,
+      "digest": "f91e97536a18037e88bd62a4c7c60bd79b71477d476b19cf230cbe79f66ce7e2",
+      "closureFileCount": 715,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -64715,6 +64826,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -65180,8 +65292,8 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "465636ccdf77d8086805a7d6b279d51ba885f2f2454c0f3ae6497a2deae5fa65",
-      "closureFileCount": 788,
+      "digest": "15dee8c46fad177b9cf14f3ecae2a4719a1f33c5f5b6c5a77211f810534a9150",
+      "closureFileCount": 789,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -65476,6 +65588,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -65978,8 +66091,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "16e6237007d4ece9abf09ec2467d6a13fb7f94b83285452a99b46541b1d68862",
-      "closureFileCount": 714,
+      "digest": "f7f2cdcea59685226de37c0c12892337b6af363a5c04a760a48ead32e27a8860",
+      "closureFileCount": 715,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -66239,6 +66352,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -66704,8 +66818,8 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "eeb2052a5e931e21188c2d501d35acdf6514aa860476221aa283803b3e5d68b6",
-      "closureFileCount": 788,
+      "digest": "bef157f6a1cd95ed56f2909aa35fb87422969f18a8461db6f8155dd7949670ee",
+      "closureFileCount": 789,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -67000,6 +67114,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -67502,8 +67617,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "b16b9ebb91522e7e51edc1c0a6d6d0c8eba18f99ae1eaba098c58ecea60409c4",
-      "closureFileCount": 714,
+      "digest": "ee9c29856a17d6cf9f3a5caf2cbd7cf7b4a0f13e40f3eaff58d35cfef42558fc",
+      "closureFileCount": 715,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -67763,6 +67878,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -68228,8 +68344,8 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "79521400f0bf13b0cc5150d8402f5563c7250d387fbafa2ca51b32d9e1aca1da",
-      "closureFileCount": 788,
+      "digest": "fdefdff20cc279ecaf72042ad014669a016af992c6aec03cde37f103d0ee1a18",
+      "closureFileCount": 789,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -68524,6 +68640,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -69026,8 +69143,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "ca0704e8c60642bc79e3c93335604f1522895444c65e60f86e4d58cff12e68ee",
-      "closureFileCount": 863,
+      "digest": "5a3e0e4f78aac2df9f54309cfee65bbad224e1948f284bb6adfb5da61090d0d4",
+      "closureFileCount": 864,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -69298,6 +69415,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -69899,8 +70017,8 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "f338708d4abc1551bf06ac839bc889a391948fdc22b207f56366415f35aa02cc",
-      "closureFileCount": 713,
+      "digest": "da0b861c0e0424cf16f71f0f2d71ef614ff95b48836d9b296348a5956181f03a",
+      "closureFileCount": 714,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -70192,6 +70310,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -70622,8 +70741,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "8aaf03be9e338bd2e2ba2aa9f0a2233d5b6588f3ba524b75595efdd9b46418ad",
-      "closureFileCount": 780,
+      "digest": "7a6e34cd9d2978f1cf0b05f7490f9271da08945901aa45f6bb4a7736d5827109",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -70896,6 +71015,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -71412,8 +71532,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "7c31bed737227d17f754615c0b87b7351d6d89a1f25674e5b26700932b6bfcbd",
-      "closureFileCount": 562,
+      "digest": "7e2e67dcb8fe3f5c7544b009b4abf8315390737e1f3b3765ef5540a25f56d83b",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -71667,6 +71787,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -71984,8 +72105,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "59c4d72dad2f85b71336e0c01794f1f68806805b1538f83275016ff6977c40f8",
-      "closureFileCount": 780,
+      "digest": "ba0bed53dd0229da150cd4f58253e570728310a389dda5a8acdc07dd9100996a",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -72258,6 +72379,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -72774,8 +72896,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "3a83ea2bae822ca3564e1bc9b9cd3d0336ae001b08811999c9521d5b52550acd",
-      "closureFileCount": 562,
+      "digest": "6a16807e3fde1ce9fb2732e85d5ec8124e036cef433c7730462d8f70ba1e8f69",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -73029,6 +73151,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -73347,8 +73470,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "43fb9f1b605cc3da123addb2c22f4a9f890db917b84235dfa1ae3ccb199d54b1",
-      "closureFileCount": 780,
+      "digest": "35c18e5c5d5ed219a7350ad0ff3b5274c3b589a6fd1e3f835b2b681078b69062",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -73621,6 +73744,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -74138,8 +74262,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "8b1a9209a8309f6238c7ccf8c0501b0dd7976409860cc98ab8d023e9a9436f31",
-      "closureFileCount": 562,
+      "digest": "d6d0a929b608f592243ab94ff47706ec7998ba29ce41173b3f70326144540ad8",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -74393,6 +74517,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -74711,8 +74836,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "963edb7fd0e651343dd65b119d095f01917b7512561e2b6273f7f70b6d93be61",
-      "closureFileCount": 780,
+      "digest": "62b17027d6e084eeaaec5c2dd4b16ff843497f3903887e83af895780f56c4b5d",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -74985,6 +75110,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -75502,8 +75628,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "8d9898a6c3b8de273c9ca9dff34582c47d85354e1f14669b9c84eeb226abfba4",
-      "closureFileCount": 562,
+      "digest": "d01e1da43e66ae3f84ed5393166b6ec3a1b7e9f538896d3ced939f20fabeca6b",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -75757,6 +75883,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -76075,8 +76202,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "e9ec41e76077a448230f9332ba725afa13c4d40e2fc1a82db9c82b3f5500317b",
-      "closureFileCount": 780,
+      "digest": "7685cd555cbf91af126431089eb9294e5383d26f5370232afb5ef0764fe1246e",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -76349,6 +76476,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -76866,8 +76994,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "a8824dfa8b8c0ba2f4c49a7d73650e14bb6dfc4540ebc095498c9872f0e00b6d",
-      "closureFileCount": 562,
+      "digest": "9c360cf2537a837203208451c0c28b26f098ef03b2d475c2385b43e0697db524",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -77121,6 +77249,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -77439,8 +77568,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "b9e8d8c1ed7ad5bee2ab36bb3960a73fa78638023dffe482eba7e9d80d9c4e4a",
-      "closureFileCount": 780,
+      "digest": "ba009b0583ed1da12feb4dc7cccf7660ba793fbc6952c29312f2b75779bd4b3c",
+      "closureFileCount": 781,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -77713,6 +77842,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -78230,8 +78360,8 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "f4b7aee5a1b8af99454a5b956e1eff650253e0bf784d673bf1a2a61370fc9b13",
-      "closureFileCount": 562,
+      "digest": "084630a97061f5e79bb4c5252048f19c159461b2a7d8f3ace7859ddd779602b2",
+      "closureFileCount": 563,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -78485,6 +78615,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -78804,8 +78935,8 @@
         "crates/media/candle-gen/candle-gen-supra2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-supra2/src/model.rs"
       ],
-      "digest": "1ccdb5294333969c0852dae04f1cee62eda521755edd9728ec5fab9742ef5553",
-      "closureFileCount": 880,
+      "digest": "cc3dc2d7856779861037729193df8a7842fe4b75c1cf3e0ed775278ebc03bd24",
+      "closureFileCount": 881,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -79084,6 +79215,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -79696,8 +79828,8 @@
         "crates/media/mlx-gen/mlx-gen-supra2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-supra2/src/model.rs"
       ],
-      "digest": "0ea4c9f0feb3945e8aec1e00655c6216339fc97fd7d8d113c10aa3f7634fa55e",
-      "closureFileCount": 729,
+      "digest": "28a70be8087c2ad4e2cd58eef3ab44cda6a091272756e7b5e51c88210c212ebb",
+      "closureFileCount": 730,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -79996,6 +80128,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -80436,8 +80569,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/memory_strategy.rs"
       ],
-      "digest": "777271786fe5efbc8c231006e4842067548300c24d70e15ef6064fea65956fa1",
-      "closureFileCount": 737,
+      "digest": "cb7276cd4494fe23c2783a95897cb3124b9dad9c7e6257b99bc8f4869ec1c753",
+      "closureFileCount": 738,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -80705,6 +80838,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -81184,8 +81318,8 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "ac5b84b55c4b0eda3ae9ef85b29da36309516493cc79625d94f94105e55a5013",
-      "closureFileCount": 698,
+      "digest": "1e3a7a0e57d406310231cdc58160e69eeed6ee9f621906dd4659e5afe9a1945c",
+      "closureFileCount": 699,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -81484,6 +81618,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -81893,8 +82028,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "165be2da300485bf38c7db0519b1aa95a16761bcb533b142f286547fdfb3dc02",
-      "closureFileCount": 737,
+      "digest": "be12760e86539268fd24a2b53836a9f27410ccae2dcca281ec6be8ecd2713ae2",
+      "closureFileCount": 738,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -82162,6 +82297,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -82641,8 +82777,8 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "8354170d173ced8cd54a528775eba60ac077a3b4f6667141ee28fe8d3214b1c1",
-      "closureFileCount": 698,
+      "digest": "c66cf2f886ede840d8d0a81dc30c9f8a583052e61afc73ea6414b73ab2463b9b",
+      "closureFileCount": 699,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -82941,6 +83077,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -83350,8 +83487,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "10f7901ee53b0d154a21f737f7e3077a6e0912745da92d70bcaacfb7ecc8e7f4",
-      "closureFileCount": 737,
+      "digest": "f15f005c41d32dd68fc22b18f541f8f46dd8f92f14401d74fb430b3d25f0ec31",
+      "closureFileCount": 738,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -83619,6 +83756,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -84098,8 +84236,8 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "91a57ebf7e527d87f7f684e6c4db4f38d6422a0f7a684754bb0162cecbb89ad8",
-      "closureFileCount": 698,
+      "digest": "982ca3390762c09b52809adaafbb77995636086c193ad2a0382c770ce5264907",
+      "closureFileCount": 699,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -84398,6 +84536,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -84806,8 +84945,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/base.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "556e9bb97f1d552241396de74bf3fe33df23319ed234e77874a8397f9a18cd59",
-      "closureFileCount": 840,
+      "digest": "2a8d6e3a47a3936326b846e2d9522a9a1ce36ebfbf867a2dd34cb9d7c69306e9",
+      "closureFileCount": 841,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -85077,6 +85216,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -85656,8 +85796,8 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model_base.rs"
       ],
-      "digest": "e7c91c6298ab76035ee43a84e8fe17d32d13d32121020e11003543d8f4d9bdf4",
-      "closureFileCount": 720,
+      "digest": "172f55ca6ab31a14f80c805417e7fdb8535c55fa6768fa13245348d3656e712e",
+      "closureFileCount": 721,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -85949,6 +86089,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -86387,8 +86528,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "9433da1dc7ad68795b830a740cd44dbd9ec35fd4b61e19da491feb0fbcdc6b62",
-      "closureFileCount": 842,
+      "digest": "0b9c0c1780ce4650d6f05be3cb9a4eab876cf27e35890b90c53cd91c9298019c",
+      "closureFileCount": 843,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -86658,6 +86799,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -87240,8 +87382,8 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model.rs"
       ],
-      "digest": "68a6eac5c7b493790f35bc022c4d34f670de5ad83b79563b12719af40f19e27d",
-      "closureFileCount": 720,
+      "digest": "346d272053ef87511821a28a8f649de56a4ade53d43c4df7ce7ff05eac2f99e8",
+      "closureFileCount": 721,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -87533,6 +87675,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -87970,8 +88113,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "d0d93bc1d9355d1b968c135204e329001df3e19f5b21e7e94b8d92ef2a4906ab",
-      "closureFileCount": 842,
+      "digest": "4a7ac00fec8c8ace761be8e40296af977b1541ff28f6cda78f0c81464e73e3c9",
+      "closureFileCount": 843,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -88241,6 +88384,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",
@@ -88822,8 +88966,8 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model.rs"
       ],
-      "digest": "45e7dae3e1f609648c482dc502e161de8c734c17b56f77c99af194799cfba869",
-      "closureFileCount": 720,
+      "digest": "d8ebc6224670441f36b82dbdfe6c042ef76a314f8accec4727e36b9f5ff88da5",
+      "closureFileCount": 721,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/adapter/qwen4.rs",
@@ -89115,6 +89259,7 @@
         "crates/contracts/gen-core/src/veda.rs",
         "crates/contracts/gen-core/src/veda/contract.rs",
         "crates/contracts/gen-core/src/veda/workspace.rs",
+        "crates/contracts/gen-core/src/video_windows.rs",
         "crates/contracts/gen-core/src/vision_encoder_contract.rs",
         "crates/contracts/gen-core/src/voice_embed.rs",
         "crates/contracts/gen-core/src/w4a8_int8.rs",

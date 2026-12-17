@@ -941,6 +941,72 @@ async fn consumer_enforces_stall_watchdog_timeout_and_joins_producer() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn continuous_window_activity_extends_watchdog_until_real_stall() {
+    let gap = Duration::from_millis(40);
+    let stall_limit = Duration::from_millis(60);
+    let cached_sweep = Duration::from_millis(120);
+    for stall in [false, true] {
+        let start = tokio::time::Instant::now();
+        let config = StreamConsumerConfig::for_video(
+            fast_watchdog().with_stall_timeout(stall_limit),
+            "Continuous video canceled.",
+            None,
+        );
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let cancel = CancelFlag::new();
+        let producer_cancel = cancel.clone();
+        let producer = tokio::spawn(async move {
+            for window in 0..5 {
+                tokio::time::sleep(gap).await;
+                tx.send(StreamEvent::Activity).await.unwrap();
+                if window == 2 {
+                    tx.send(StreamEvent::CheckpointActivity {
+                        cache_read_budget: cached_sweep + gap,
+                    })
+                    .await
+                    .unwrap();
+                    tokio::time::sleep(cached_sweep).await;
+                    tx.send(StreamEvent::Activity).await.unwrap();
+                }
+            }
+            if stall {
+                while !producer_cancel.is_cancelled() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            Ok(())
+        });
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let result = consume_stream_events(
+            config,
+            rx,
+            cancel.clone(),
+            producer,
+            &mut control,
+            &mut sink,
+            &MlxWorkerRecovery::new(),
+        )
+        .await;
+        assert!(sink.progress_updates.is_empty());
+        assert!(start.elapsed() >= gap * 5 + cached_sweep);
+        if stall {
+            assert!(start.elapsed() >= gap * 5 + cached_sweep + stall_limit);
+            assert!(
+                matches!(result, Err(WorkerError::Engine(ref message)) if message.contains("stalled"))
+            );
+            assert!(cancel.is_cancelled());
+        } else {
+            assert!(matches!(
+                result.unwrap(),
+                StreamConsumeOutcome::Completed(_)
+            ));
+            assert!(!cancel.is_cancelled());
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn consumer_propagates_producer_error_and_prefers_process_poisoned_on_teardown() {
     let config =

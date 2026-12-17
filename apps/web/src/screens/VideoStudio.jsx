@@ -10,6 +10,9 @@ import { VideoModePicker } from "./videoStudio/VideoModePicker.jsx";
 import { H3SequencePanel } from "./videoStudio/H3SequencePanel.jsx";
 import { VideoReviewPanel } from "./videoStudio/VideoReviewPanel.jsx";
 import { VideoResultsArea } from "./videoStudio/VideoResultsArea.jsx";
+import { LongVideoSettings } from "./videoStudio/LongVideoSettings.jsx";
+import { useLongVideoHistory } from "./videoStudio/useLongVideoHistory.js";
+import { LongVideoReviewPanel } from "./videoStudio/LongVideoReviewPanel.jsx";
 import { VideoModelOutputSettings } from "./videoStudio/VideoModelOutputSettings.jsx";
 import { VideoCharacterLoraSettings } from "./videoStudio/VideoCharacterLoraSettings.jsx";
 import { VideoStyleSettings } from "./videoStudio/VideoStyleSettings.jsx";
@@ -94,6 +97,9 @@ import {
   minimaxH3LinkedTier,
   minimaxH3SavedContinuity,
 } from "../minimaxH3Composition.js";
+import {
+  authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowsAvailable,
+} from "../videoWindows.js";
 import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
@@ -471,7 +477,9 @@ export function VideoStudio() {
   const [h3Continuity, setH3Continuity] = useState(saved.h3Continuity ?? null);
   const [h3SequenceTipId, setH3SequenceTipId] = useState(saved.h3SequenceTipId ?? "");
   const [h3AudioFeatherMs, setH3AudioFeatherMs] = useState(saved.h3AudioFeatherMs ?? 30);
-  const [resultsView, setResultsView] = useState(saved.h3SequenceTipId ? "linked" : "batch");
+  const [videoWindowsDraft, setVideoWindowsDraft] = useState(saved.videoWindowsDraft ?? null);
+  const [videoWindowsJobId, setVideoWindowsJobId] = useState(saved.videoWindowsJobId ?? "");
+  const [resultsView, setResultsView] = useState(saved.videoWindowsJobId ? "continuous" : saved.h3SequenceTipId ? "linked" : "batch");
   // SW-6060 review: the geometry "Continue clip" picked to match the source clip, shown beside the
   // continuation controls so the change is the user's to see (and to override).
   const [h3ContinuationNotice, setH3ContinuationNotice] = useState("");
@@ -769,6 +777,7 @@ export function VideoStudio() {
   setSeed,
   setResolution,
   setDuration,
+  setVideoWindowsDraft,
   setFps,
   setQuality,
   setSelectedLoraIds,
@@ -925,6 +934,8 @@ export function VideoStudio() {
   h3Continuity,
   h3SequenceTipId,
   h3AudioFeatherMs,
+  videoWindowsDraft,
+  videoWindowsJobId,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -1024,7 +1035,9 @@ export function VideoStudio() {
   const h3ReferenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
   const takesReferences = mode === "reference_to_video" || (h3ReferenceEntry && mode === "extend_clip");
   const h3Keyframes = h3ReferenceEntry && mode === "reference_to_video";
-  const outgoingH3Continuity = h3Catalog ? activeH3Continuity : null;
+  const canUseVideoWindows = videoWindowsAvailable(model, mode);
+  const currentVideoWindows = canUseVideoWindows ? videoWindowsDraft : null;
+  const outgoingH3Continuity = h3Catalog && !currentVideoWindows ? activeH3Continuity : null;
   const h3UnavailableMessage = recipeModelNotice && activeH3Continuity
     ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.`
     : null;
@@ -1088,6 +1101,14 @@ export function VideoStudio() {
   // the worker apply (the engine cover-crops the guide, so a mismatch would reframe at the seam).
   const h3RenderFrames = minimaxH3FramesForDuration(duration);
   const effectiveSteps = finiteNumberOrUndefined(stepsOverride) ?? activeTurboVariant?.sampling?.steps ?? selectedModel?.defaults?.steps ?? 50;
+  const windowSteps = stepsPinned || stepsOffMenu ? activeTurboVariant?.sampling?.steps ?? selectedModel?.defaults?.steps ?? 50 : effectiveSteps;
+  const windowPlanning = currentVideoWindows ? planVideoWindows(currentVideoWindows, { steps: windowSteps, fps: Number(fps) }) : null;
+  const videoWindowsBlockMessage = videoWindowsDraft && (
+    !canUseVideoWindows ? "Continuous video requires a catalog MiniMax-H3 generation mode. Choose a compatible model and mode, or turn off continuous video." :
+    veda?.enabled && activeBackend === "candle" ? "Turn off Veda to render continuous video on Candle/CUDA." :
+    windowPlanning.error
+  );
+  const outgoingVideoWindows = currentVideoWindows ? authoredVideoWindows(currentVideoWindows) : null;
   const recipeIdentity = h3Continuity?.recipeIdentity;
   const h3RecipeAssetId = outgoingH3Continuity && recipeIdentity &&
     recipeIdentity.sourceClipAssetId === (linkedH3 ? sourceClipAssetId : null) &&
@@ -1156,6 +1177,7 @@ export function VideoStudio() {
     }
     setUserModel(continuationModel);
     setMode("extend_clip");
+    setVideoWindowsDraft(null);
     setSourceClipAssetId(asset.id);
     const state = minimaxH3SavedContinuity(asset);
     setH3Continuity(linked && state
@@ -1338,6 +1360,7 @@ export function VideoStudio() {
       stepCacheBlockMessage,
       refModBlockMessage,
       h3LinkedSourceMessage: h3ContinuitySourceMessage,
+      videoWindowsBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -1358,6 +1381,7 @@ export function VideoStudio() {
       stepCacheBlockMessage,
       refModBlockMessage,
       h3ContinuitySourceMessage,
+      videoWindowsBlockMessage,
       selectedModel,
       presetValidationResult,
       selectedLoraValidationResult,
@@ -1428,7 +1452,9 @@ export function VideoStudio() {
   h3ContinuationAdvanced,
   h3Continuity: outgoingH3Continuity,
   h3RecipeAssetId,
-  h3ContinuityBlocked: Boolean(activeH3Continuity && (h3ContinuitySourceMessage || h3CompositionMessage)),
+  h3ContinuityBlocked: Boolean(outgoingH3Continuity && (h3ContinuitySourceMessage || h3CompositionMessage)),
+  videoWindows: outgoingVideoWindows,
+  videoWindowsBlocked: Boolean(videoWindowsBlockMessage),
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -1472,7 +1498,13 @@ export function VideoStudio() {
   showClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
-  onLocalJobCreated
+  onLocalJobCreated: (job) => {
+    onLocalJobCreated(job);
+    if (outgoingVideoWindows && job?.id) {
+      setVideoWindowsJobId(job.id);
+      setResultsView("continuous");
+    }
+  }
   });
 
   // SW-7479 (E18): Batch Roulette. One video job per returned prompt with the studio's current
@@ -1538,7 +1570,11 @@ export function VideoStudio() {
   }, [refModCompositionPreview.status, refModCompositionPreview.error]);
 
   const generateDisabled = submitting || !videoValidity.ready || portableFeedbackBlocks(portableFeedback);
-  const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
+  const renderLabel = currentVideoWindows
+    ? (outgoingVideoWindows.pauseAfterWindow != null ? "Render window preview" : "Render continuous video")
+    : mode === "replace_person" ? "Replace person" : "Render clip";
+  const durationSummary = windowPlanning?.plan ? formatVideoWindowDuration(windowPlanning.plan.totalFrames)
+    : ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration);
 
   // One-line value summaries on the settings tabs, so the closed panels still say what will run.
   const ordinaryQuantSummary = sourcePrecisionLabel(selectedModel) ??
@@ -1551,7 +1587,7 @@ export function VideoStudio() {
   const modelTabSummary = [
     selectedModel?.ui?.label ?? selectedModel?.name,
     resolutionSummary,
-    ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration),
+    durationSummary,
     quantSummary,
   ].filter(Boolean).join(" · ");
   const selectedCharacter = characters.find((character) => character.id === characterId);
@@ -1610,6 +1646,13 @@ export function VideoStudio() {
       onCancel={onCancelJob}
       onOpenQueue={onOpenQueue}
     />
+  ) : null;
+  const continuousHistory = useLongVideoHistory(activeProject?.id, token, jobs);
+  const continuousVideoPanel = activeProject?.id &&
+    (currentVideoWindows || continuousHistory.jobs.length || videoWindowsJobId || continuousHistory.error) ? (
+    <LongVideoReviewPanel projectId={activeProject.id} jobs={continuousHistory.jobs} assets={assets}
+      selectedJobId={videoWindowsJobId} onSelectJob={setVideoWindowsJobId} history={continuousHistory}
+      jobAction={jobAction} onPreview={onPreview} onOpenQueue={onOpenQueue} />
   ) : null;
   return (
     <>
@@ -1719,7 +1762,7 @@ export function VideoStudio() {
             h3EndFrame={h3Continuing}
             showReferenceImages={takesReferences}
             h3Continuity={
-              h3Catalog || linkedH3 || h3UnavailableMessage
+              !currentVideoWindows && (h3Catalog || linkedH3 || h3UnavailableMessage)
                 ? {
                     kind: h3ContinuityKind,
                     settings: activeH3Continuity,
@@ -1809,6 +1852,11 @@ export function VideoStudio() {
                     resolution={renderResolution}
                     resolutionOptions={linkedResolution ? [linkedResolution] : resolutionOptions}
                     resolutionLocked={linkedH3}
+                    continuousVideoEnabled={Boolean(currentVideoWindows)}
+                    continuousVideoSettings={canUseVideoWindows || videoWindowsDraft ? (
+                      <LongVideoSettings settings={videoWindowsDraft} eligible={canUseVideoWindows} onChange={setVideoWindowsDraft}
+                        plan={windowPlanning?.plan} steps={windowSteps} />
+                    ) : null}
                     setDuration={setDuration}
                     setAutoDuration={setAutoDuration}
                     duration={duration}
@@ -2021,7 +2069,8 @@ export function VideoStudio() {
           selectedView={resultsView}
           onSelectView={setResultsView}
           linked={linkedSequencePanel}
-          summary={`${ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration)} · ${renderResolution.replace("x", " × ")} · ${fps} fps`}
+          continuous={continuousVideoPanel}
+          summary={`${durationSummary} · ${renderResolution.replace("x", " × ")} · ${fps} fps`}
           batch={(
             <VideoReviewPanel
               onContinueClip={continueH3Clip}
@@ -2069,7 +2118,9 @@ export function VideoStudio() {
       <StudioPromptGuide open={guideOpen} guide={promptGuide} modelName={selectedModel?.name} onClose={closeGuide} />
     </section>
     </ModelAvailabilityGate>
-    {!modelReady && linkedSequencePanel ? <section className="page-frame video-studio">{linkedSequencePanel}</section> : null}
+    {!modelReady && (linkedSequencePanel || continuousVideoPanel) ? (
+      <section className="page-frame video-studio">{linkedSequencePanel}{continuousVideoPanel}</section>
+    ) : null}
     </>
   );
 }

@@ -162,6 +162,7 @@ use catalogs::{
 mod assets;
 mod h3_sequences;
 mod h3_sources;
+mod long_video;
 use assets::{
     delete_asset, get_asset, get_asset_poster, import_asset, list_assets, move_asset_to_character,
     move_asset_to_library, purge_asset, purge_assets, sweep_stale_asset_uploads,

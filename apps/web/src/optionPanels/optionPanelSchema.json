@@ -5668,6 +5668,26 @@
       }
     },
     {
+      "id": "advanced.videoWindows",
+      "shape": {
+        "object": "Continuous video timing, denoising and window direction"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "modality": "video"
+          },
+          {
+            "family": "minimax-h3"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Continuous video",
+        "renderer": "object"
+      }
+    },
+    {
       "id": "advanced.veda",
       "shape": {
         "object": "H3VedaSettings"

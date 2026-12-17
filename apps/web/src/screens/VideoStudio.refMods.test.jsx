@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import React, { act } from "react";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setSelect, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const REF_MODS = [
   { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 8192, baseModel: "minimax_h3_ref" },
@@ -30,6 +30,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 }));
 
 import { assetsApi } from "../api/assetsResources.js";
+import { projectsApi } from "../api/projectsResources.js";
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
@@ -773,6 +774,127 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
         expect(context.setPreviewAsset).toHaveBeenCalledWith(output, [output]);
       } finally {
         preview.mockRestore();
+      }
+    });
+
+    it("authors a continuous timeline without changing the ordinary duration menu", async () => {
+      const context = baseContext({
+        videoModels: [tieredH3],
+        createVideoJob: vi.fn(async () => ({ id: "long_new" })),
+      });
+      await render(context, { openTab: false });
+      const panel = () => container.querySelector('[aria-label="Continuous video settings"]');
+      expect(panel()).toBeTruthy();
+      await click(panel().querySelector('input[type="checkbox"]'));
+      const totalFrames = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Total duration (frames)",
+      ).querySelector("input");
+      await act(async () => setInput(totalFrames, "482"));
+      expect(panel().textContent).toContain("482 frames · 20.083 s at 24 fps · 3 windows");
+      const number = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Window number",
+      ).querySelector("input");
+      await act(async () => setInput(number, "3"));
+      const stage = [...panel().querySelectorAll("label")].find(
+        (label) => label.firstChild.textContent === "Render through",
+      ).querySelector("select");
+      await act(async () => setSelect(stage, "window"));
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render window preview")));
+      const request = context.createVideoJob.mock.calls.at(-1)[0];
+      expect(request.duration).toBeUndefined();
+      expect(request.advanced.videoWindows).toMatchObject({ totalFrames: 482, pauseAfterWindow: 2, previewOnPause: true });
+      expect(request.advanced.h3Continuity).toBeUndefined();
+      expect(container.querySelector('[aria-label="Continuous video review"]')).toBeTruthy();
+
+      await click(panel().querySelector('input[type="checkbox"]'));
+      await click(generate());
+      const ordinary = context.createVideoJob.mock.calls.at(-1)[0];
+      expect(ordinary.duration).toBe(tieredH3.defaults.duration);
+      expect(ordinary.advanced.videoWindows).toBeUndefined();
+    });
+
+    it("restores the exact window directions and seeds from a long-video recipe", async () => {
+      const videoWindows = {
+        totalFrames: 482, windowFrames: 192, overlapFrames: 39, handoffStep: 2, blend: "cosine",
+        blendStrength: 0.8, preserveScene: false, seed: "18446744073709551615",
+        windows: [{ window: 1, prompt: "The camera turns left", seed: "9007199254740993" }],
+      };
+      const context = baseContext({
+        videoModels: [tieredH3],
+        studioLaunch: {
+          id: "video-window-replay", view: "Video", keepSeed: true,
+          recipe: { mode: "text_to_video", model: MINIMAX.id, prompt: "A rider in the desert",
+            normalizedSettings: { videoWindows, fps: 24 }, rawAdapterSettings: { steps: 4 } },
+        },
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render continuous video")));
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.videoWindows).toEqual(videoWindows);
+
+      const random = vi.spyOn(crypto, "getRandomValues").mockImplementation((values) => {
+        values.set([0x40000000, 1]);
+        return values;
+      });
+      try {
+        await render({
+          ...context,
+          studioLaunch: {
+            ...context.studioLaunch,
+            id: "video-window-variation", keepSeed: false,
+            recipe: {
+              ...context.studioLaunch.recipe,
+              normalizedSettings: { videoWindows: { ...videoWindows, windows: [
+                ...videoWindows.windows, { window: 2, seed: "4" },
+              ] } },
+            },
+          },
+        }, { openTab: false });
+        await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render continuous video")));
+        expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.videoWindows).toEqual({
+          ...videoWindows,
+          seed: "4611686018427387905",
+          windows: [{ window: 1, prompt: "The camera turns left" }],
+        });
+      } finally {
+        random.mockRestore();
+      }
+    });
+
+    it("reopens and resumes a durable paused attempt after Queue history is cleared", async () => {
+      const paused = {
+        id: "saved-long-attempt", type: "video_generate", projectId: "project_1", status: "interrupted",
+        createdAt: "2026-12-17T05:00:00Z", updatedAt: "2026-12-17T05:02:00Z",
+        payload: { model: MINIMAX.id, prompt: "Ice drifting", longVideoRevision: 1, advanced: {
+          steps: 4, videoWindows: { totalFrames: 482, pauseAfterWindow: 1, previewOnPause: true },
+        } },
+        result: { longVideo: { status: "paused", windowCount: 3, previewWindow: 1 } },
+      };
+      const history = vi.spyOn(projectsApi, "longVideoHistory").mockResolvedValue({ jobs: [paused] });
+      const context = baseContext({ videoModels: [tieredH3], jobs: [paused] });
+      try {
+        await render(context, { openTab: false });
+        const openReview = () => click([...container.querySelectorAll('[role="tab"]')].find(
+          (button) => button.textContent === "Continuous video",
+        ));
+        await openReview();
+        const preview = () => container.querySelector('video[aria-label="Window 2 preview"]');
+        expect(preview()).toBeTruthy();
+
+        await render({ ...context, jobs: [] }, { openTab: false });
+        expect(preview()).toBeTruthy();
+        await unmountRoot(root, container);
+        ({ container, root } = mountRoot());
+        await render({ ...context, jobs: [] }, { openTab: false });
+        await openReview();
+        expect(history).toHaveBeenCalledWith("project_1", "test-token", expect.objectContaining({ signal: expect.anything() }));
+        expect(preview().getAttribute("src")).toContain("/api/v1/projects/project_1/long-video/saved-long-attempt/preview");
+        const resume = [...container.querySelectorAll("button")].find((button) => button.textContent === "Resume final render");
+        await click(resume);
+        expect(context.jobAction).toHaveBeenCalledWith(paused, "retry", {
+          body: { payloadChanges: { advanced: { steps: 4, videoWindows: { totalFrames: 482 } } } },
+        });
+      } finally {
+        history.mockRestore();
       }
     });
 

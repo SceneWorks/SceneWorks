@@ -15,6 +15,11 @@ mod film_drafts;
 mod film_runs;
 mod h3_continuity;
 mod h3_video_sequence;
+mod long_video;
+pub(crate) use long_video::validate_long_video_progress;
+pub use long_video::{
+    new_long_video_run_id, LongVideoWorkspace, LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY,
+};
 mod indexing;
 mod keypoints;
 mod media;
@@ -90,7 +95,7 @@ use indexing::ORPHANED_SIDECAR_DIR;
 pub use keypoints::GLOBAL_KEYPOINTS_PROJECT_ID;
 pub use keypoints::GLOBAL_KEYPOINTS_PROJECT_NAME;
 pub use keypoints::KEYPOINT_UPLOADS_CACHE_DIR;
-use media::confined_deletion_target;
+pub(crate) use media::confined_deletion_target;
 use media::remove_sibling_poster_no_symlinks;
 pub use poses::GLOBAL_POSES_PROJECT_ID;
 pub use poses::GLOBAL_POSES_PROJECT_NAME;

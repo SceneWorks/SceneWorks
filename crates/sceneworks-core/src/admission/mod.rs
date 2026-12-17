@@ -22,6 +22,7 @@ mod minimum;
 mod pipeline;
 mod posture;
 mod pricing;
+pub mod video_windows;
 
 pub use budget::{
     BackendBudget, BudgetDomain, BudgetDomainDto, BudgetUnavailable, DomainBudget, EvictionCredit,

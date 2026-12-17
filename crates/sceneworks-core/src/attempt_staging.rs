@@ -566,6 +566,70 @@ fn resolve_promotion_paths(
     Ok((staged, target))
 }
 
+/// Compare the worker's verified encoded size before publishing a streamed movie. When
+/// recovering after a rename, the already-promoted file must still have the same length.
+pub fn staged_media_size_matches(
+    project_path: &Path,
+    job_id: &str,
+    expected_attempt_id: Option<&str>,
+    fact: &Value,
+) -> Result<bool, AttemptStagingError> {
+    let field = |key| {
+        fact.get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| AttemptStagingError::InvalidPath(format!("staged movie requires {key}")))
+    };
+    let staged = field(STAGED_MEDIA_PATH_KEY)?;
+    let target = field("mediaPath")?;
+    let attempt = validate_staged_relative_path(staged, job_id, expected_attempt_id)?;
+    validate_generated_output_target_rel(target)?;
+    let strict_path = |relative: &str| {
+        crate::project_store::confined_deletion_target(project_path, relative, "Staged movie")
+            .map_err(|error| match error {
+                crate::project_store::ProjectStoreError::Io(error) => {
+                    AttemptStagingError::Io(error)
+                }
+                other => AttemptStagingError::InvalidPath(other.to_string()),
+            })
+    };
+    let poster = Path::new(target).with_extension("poster.jpg");
+    let companions = staged_companion_files(fact)?;
+    if companions.len() > 1 {
+        return Err(AttemptStagingError::InvalidPath(
+            "Continuous video can attach one poster beside its movie".to_owned(),
+        ));
+    }
+    for companion in companions {
+        if Path::new(&companion.target_path) != poster
+            || companion.staged_path
+                != staged_relative_path(job_id, &attempt, &companion.target_path)?
+        {
+            return Err(AttemptStagingError::InvalidPath(
+                "Continuous video can attach one poster beside its movie".to_owned(),
+            ));
+        }
+        strict_path(&companion.staged_path)?;
+        strict_path(&companion.target_path)?;
+    }
+    if staged != staged_relative_path(job_id, &attempt, target)? {
+        return Err(AttemptStagingError::InvalidPath(
+            "Staged movie path does not match its publication target".to_owned(),
+        ));
+    }
+    let staged = strict_path(staged)?;
+    let target = strict_path(target)?;
+    let metadata = match fs::metadata(staged) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::metadata(target),
+        other => other,
+    };
+    match metadata {
+        Ok(metadata) => Ok(metadata.is_file()
+            && fact.get("byteSize").and_then(Value::as_u64) == Some(metadata.len())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Idempotently promote one staged file into its public `target_rel` inside `project_path`.
 ///
 /// Returns `Ok(true)` if the file was moved from staging to target on this call, or `Ok(false)` if

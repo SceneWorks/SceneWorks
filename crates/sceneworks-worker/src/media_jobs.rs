@@ -1,6 +1,8 @@
 use super::*;
 
 mod linked_h3_export;
+#[cfg(any(native_lane, test))]
+pub(crate) mod window_movie;
 
 use sceneworks_core::media_process::ffmpeg_execution_timeout;
 #[cfg(test)]

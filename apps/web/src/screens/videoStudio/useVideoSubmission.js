@@ -55,6 +55,8 @@ export function useVideoSubmission({
   h3Continuity = null,
   h3RecipeAssetId = null,
   h3ContinuityBlocked = false,
+  videoWindows = null,
+  videoWindowsBlocked = false,
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -134,7 +136,7 @@ export function useVideoSubmission({
       // The duration head chooses a legal duration only when the user explicitly opts in. Do not
       // send the visible manual-picker value alongside it: provider precedence is intentionally
       // represented by absence, so an explicit duration always wins by switching this toggle off.
-      ...(ltx25AutoDurationEnabled ? {} : { duration: Number(duration) }),
+      ...(ltx25AutoDurationEnabled || videoWindows ? {} : { duration: Number(duration) }),
       fps: Number(fps),
       width: stackResolution?.width ?? width,
       height: stackResolution?.height ?? height,
@@ -222,6 +224,7 @@ export function useVideoSubmission({
         // its emitted key from the source scanner; this is the same enabled-only wire shape.
         ...(veda?.enabled ? { veda } : {}),
         ...(h3Continuity ? { h3Continuity } : {}),
+        ...(videoWindows ? { videoWindows } : {}),
         // SW-6060: the MiniMax-H3 continuation guide (`motionAnchorFrames`, `trimOverlap`).
         ...(h3ContinuationAdvanced
           ? {
@@ -333,7 +336,7 @@ export function useVideoSubmission({
   async function submit(event) {
     event.preventDefault();
     // Also gate direct form submission on the native tier and linked source checks.
-    if (submitting || executionTierBlockMessage || h3ContinuityBlocked) {
+    if (submitting || executionTierBlockMessage || h3ContinuityBlocked || videoWindowsBlocked) {
       return;
     }
     setSubmitting(true);

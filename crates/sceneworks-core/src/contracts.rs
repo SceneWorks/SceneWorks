@@ -514,6 +514,7 @@ string_enum! {
         VectorImageToSvg => "vector_image_to_svg",
         VectorTextToSvg => "vector_text_to_svg",
         VideoGenerate => "video_generate",
+        VideoWindows => "video_windows",
         VideoExtend => "video_extend",
         VideoBridge => "video_bridge",
         PersonDetect => "person_detect",

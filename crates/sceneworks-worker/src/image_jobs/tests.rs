@@ -24843,6 +24843,8 @@ mod preview_stream_tests {
             GenEvent::Warning { .. } => "Warning",
             GenEvent::TypedOutput { .. } => "TypedOutput",
             GenEvent::PostProcessing { .. } => "PostProcessing",
+            GenEvent::Activity => "Activity",
+            GenEvent::CheckpointActivity { .. } => "CheckpointActivity",
             GenEvent::OutputChunk { .. } => "OutputChunk",
         }
     }

@@ -584,6 +584,9 @@ pub enum AdvancedKeySource {
     /// `VideoStudio.submit` — the Video Studio's own ~20-knob builder, and the video lane's
     /// equivalent of [`Self::StudioBuilder`] (sc-15956).
     VideoStudioBuilder,
+    /// `LongVideoReviewPanel.queueAttempt` — reuses classified video job settings and changes
+    /// the project-local window options for a new attempt.
+    LongVideoRetryBuilder,
     /// `useEditorGeneration.buildBasePayload` — the timeline editor's shared video payload, spread
     /// into all three [`Self::TimelineExtendBuilder`]-family actions (sc-15956).
     TimelineBaseBuilder,
@@ -632,6 +635,7 @@ impl AdvancedKeySource {
         Self::InterleaveBuilder,
         Self::UpscaleBuilder,
         Self::VideoStudioBuilder,
+        Self::LongVideoRetryBuilder,
         Self::TimelineBaseBuilder,
         Self::TimelineExtendBuilder,
         Self::TimelineReplaceBuilder,
@@ -1213,6 +1217,13 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedKeySource::VideoStudioBuilder,
         "MiniMax-H3 continuity is local to its project. Linked renders need the original take's \
          saved latents and model identity, which a portable recipe cannot resolve.",
+    ),
+    deny_from(
+        "videoWindows",
+        AdvancedKeySource::VideoStudioBuilder,
+        "Continuous-video window directions and review settings stay with the project recipe. \
+         The portable envelope carries the shared global prompt without window-specific prompts \
+         or checkpoint recovery settings.",
     ),
     allow_from(
         "veda",

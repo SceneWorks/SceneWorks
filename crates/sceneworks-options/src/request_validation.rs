@@ -351,6 +351,22 @@ pub fn resolve(
                 json!(options);
         }
     }
+    if kind == "video" && crate::video_windows::video_windows_authored(payload) {
+        let mut canonical = payload.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        if let Some(options) =
+            crate::video_windows::video_windows_options(&canonical, &request.model, &request.mode)
+                .map_err(|error| ValidationRefusal::new("advanced.videoWindows", error))?
+        {
+            resolved.insert("duration".into(), json!(options.window_duration()));
+            resolved.insert("fps".into(), json!(crate::video_request::MINIMAX_H3_FPS));
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::video_windows::VIDEO_WINDOWS_KEY] =
+                json!(options);
+        }
+    }
     if matches!(kind, "imageDetail" | "utility") {
         crate::effective_values::resolve_present_advanced(&mut resolved, entry);
     }
@@ -434,6 +450,12 @@ pub fn validate(
     payload: &JsonObject,
     entry: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
+    if kind != "video" && crate::video_windows::video_windows_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.videoWindows",
+            "Continuous windows are only available for video generation.",
+        ));
+    }
     if kind != "video" && crate::h3_continuity::h3_continuity_authored(payload) {
         return Err(ValidationRefusal::new(
             "advanced.h3Continuity",
@@ -613,7 +635,8 @@ pub fn validate(
                     &mut payload.clone(),
                     &Value::Object(entry.clone()),
                 )?;
-                if !auto {
+                let windowed = crate::video_windows::video_windows_authored(payload);
+                if !auto && !windowed {
                     check(
                         "duration",
                         crate::video_request::duration_limit_error(
@@ -665,6 +688,10 @@ pub fn validate(
                 canonical.insert("model".into(), json!(model));
                 canonical.insert("mode".into(), json!(request.mode));
                 canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+                let windows = crate::video_windows::video_windows_options(
+                    &canonical, model, &request.mode,
+                )
+                .map_err(|error| ValidationRefusal::new("advanced.videoWindows", error))?;
                 let frames = crate::h3_composition::minimax_h3_frames_for_duration(
                     crate::video_request::resolve_duration(payload.get("duration"), entry),
                 );
@@ -681,7 +708,7 @@ pub fn validate(
                         crate::h3_composition::minimax_h3_composition_error(
                             &crate::h3_composition::MinimaxH3Composition::from_payload(
                                 &canonical,
-                                Some(frames),
+                                Some(windows.as_ref().map_or(frames, |options| options.largest_window_frames())),
                             ),
                         ),
                     )?;

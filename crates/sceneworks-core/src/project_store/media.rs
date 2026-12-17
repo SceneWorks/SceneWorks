@@ -109,7 +109,7 @@ fn is_public_project_file(path: &Path) -> bool {
 /// be modified outside the application. A lexical `..` check is therefore not
 /// enough: an otherwise-normal component can be a symlink or Windows reparse
 /// point that redirects the later trash/remove operation outside the project.
-pub(super) fn confined_deletion_target(
+pub(crate) fn confined_deletion_target(
     project_path: &Path,
     relative_path: &str,
     label: &str,
@@ -159,6 +159,108 @@ pub(super) fn confined_deletion_target(
         }
     }
     Ok(target)
+}
+
+pub(super) fn generated_movie_path(fact: &Value, set_id: &str) -> ProjectStoreResult<String> {
+    let invalid = || ProjectStoreError::BadRequest("Invalid generated movie path".to_owned());
+    let media = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .ok_or_else(&invalid)?;
+    let [assets, videos, directory, file] = media.split('/').collect::<Vec<_>>()[..] else {
+        return Err(invalid());
+    };
+    if assets != "assets"
+        || videos != "videos"
+        || directory != set_id
+        || !is_safe_id(set_id)
+        || !file.ends_with(".mp4")
+        || crate::safe_path::portable_relative_path_parts(media).is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(media.to_owned())
+}
+
+impl ProjectStore {
+    /// Reclaim a permanently incomplete movie. The winner's generation-set path and asset ID
+    /// own this footprint, even before indexing. Native workspaces remain available for retry.
+    pub fn discard_unpublished_movie(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        attempt_id: &str,
+        set_id: &str,
+        fact: &Value,
+    ) -> ProjectStoreResult<()> {
+        use crate::attempt_staging::{
+            cleanup_attempt_staging, staged_relative_path, AttemptStagingError,
+        };
+        let (root, _guard) = self.lock_project(project_id)?;
+        let media = generated_movie_path(fact, set_id)?;
+        let asset_id = fact.get("assetId").and_then(Value::as_str).ok_or_else(|| {
+            ProjectStoreError::BadRequest("Generated movie has no asset ID".to_owned())
+        })?;
+        let carry = fact
+            .get(H3_CONTINUITY_ATTACHMENT_KEY)
+            .map(|_| h3_continuity_file_rel(asset_id))
+            .transpose()?;
+        let sidecar = self.get_asset(project_id, asset_id);
+        match sidecar {
+            Ok(asset)
+                if asset.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
+                    && asset.get("generationSetId").and_then(Value::as_str) == Some(set_id) =>
+            {
+                self.purge_asset(project_id, asset_id, true)?;
+            }
+            Ok(_) => {
+                return Err(ProjectStoreError::Conflict(
+                    "Generated movie belongs to another job".to_owned(),
+                ))
+            }
+            Err(ProjectStoreError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let poster = Path::new(&media)
+            .with_extension("poster.jpg")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for relative in [media, poster].into_iter().chain(carry) {
+            let staged = staged_relative_path(job_id, attempt_id, &relative)
+                .map_err(|error| ProjectStoreError::BadRequest(error.to_string()))?;
+            // If the staged file remains, the corresponding destination may belong to an
+            // unrelated older asset. In particular, leave pre-existing carry conflicts alone.
+            match confined_deletion_target(&root, &staged, "Movie staging") {
+                Ok(path) if path.is_file() => continue,
+                Ok(_) => {}
+                Err(ProjectStoreError::BadRequest(_)) => {
+                    tracing::warn!(
+                        job_id,
+                        "Refused to remove output from an aliased movie staging path"
+                    );
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            match confined_deletion_target(&root, &relative, "Generated movie") {
+                Ok(path) if path.is_file() => fs::remove_file(path)?,
+                Ok(_) => {}
+                Err(ProjectStoreError::BadRequest(_)) => {
+                    tracing::warn!(job_id, "Refused to remove an aliased movie output");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        match cleanup_attempt_staging(&root, job_id, attempt_id) {
+            Ok(_) => Ok(()),
+            Err(AttemptStagingError::InvalidPath(error)) => {
+                tracing::warn!(job_id, %error, "Refused to remove an aliased movie attempt directory");
+                Ok(())
+            }
+            Err(AttemptStagingError::Io(error)) => Err(error.into()),
+            Err(error) => Err(ProjectStoreError::BadRequest(error.to_string())),
+        }
+    }
 }
 
 #[cfg(windows)]

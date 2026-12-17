@@ -1147,21 +1147,60 @@ impl MinimumProvider for VideoMinimumProvider {
             });
         };
         let tier = extract_video_tier(ctx.payload, &model_id);
+        let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
+        let windows = match sceneworks_options::video_windows::video_windows_options(
+            ctx.payload,
+            &model_id,
+            &mode,
+        ) {
+            Ok(windows) => windows,
+            Err(reason) => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::Video),
+                    reason,
+                })
+            }
+        };
         let carry_authored = sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload);
-        let (width, height, frames) = if carry_authored {
+        let (width, height, frames) = if carry_authored || windows.is_some() {
             // Match the canvas and the full native window before the overlap is removed.
             let request = crate::video_request::VideoRequest::from_payload(ctx.payload);
-            (request.width, request.height, request.frame_count())
+            (
+                request.width,
+                request.height,
+                windows.as_ref().map_or_else(
+                    || request.frame_count(),
+                    |windows| windows.largest_window_frames(),
+                ),
+            )
         } else {
             let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
             let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
             (width, height, frames)
         };
-        let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
         let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
-        let carry_budget = if carry_authored {
+        let continuity_budget = if let Some(windows) = &windows {
+            match super::video_windows::estimate_h3_video_windows(
+                &model_id,
+                width,
+                height,
+                windows,
+                ctx.payload,
+            ) {
+                Ok(allowance) => match domain {
+                    BudgetDomain::UnifiedMemory => allowance.combined_bytes(),
+                    _ => allowance.device_bytes,
+                },
+                Err(reason) => {
+                    return Some(MinimumResolution::None {
+                        job_kind: Some(MinimumJobKind::Video),
+                        reason,
+                    })
+                }
+            }
+        } else if carry_authored {
             use sceneworks_options::h3_continuity::h3_continuity_options;
             let resolved = (|| {
                 let options = h3_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
@@ -1216,8 +1255,8 @@ impl MinimumProvider for VideoMinimumProvider {
                     tier,
                     backend: backend_key.to_owned(),
                     domain,
-                    minimum_bytes: resolved.minimum_bytes.saturating_add(carry_budget),
-                    basis: if carry_budget == 0 {
+                    minimum_bytes: resolved.minimum_bytes.saturating_add(continuity_budget),
+                    basis: if continuity_budget == 0 {
                         resolved.basis
                     } else {
                         EvidenceBasis::AnchorDerived

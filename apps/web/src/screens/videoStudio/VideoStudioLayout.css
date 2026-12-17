@@ -478,3 +478,37 @@
 .video-studio .h3-sequence-takes li > .h3-sequence-actions {
   margin-top: 4px;
 }
+
+.video-studio .video-long-settings,
+.video-studio .video-window-editor,
+.video-studio .video-window-preview {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.video-studio .video-long-settings {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.video-studio .video-window-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 12px;
+}
+
+.video-studio .video-window-editor {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.video-studio .video-window-preview video {
+  width: 100%;
+  max-height: 400px;
+  background: var(--surface);
+}
