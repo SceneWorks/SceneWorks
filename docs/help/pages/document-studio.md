@@ -29,9 +29,12 @@ The page remembers your brief and settings for each [workspace](help:workspaces)
 
 ## Models you need
 
-The page needs a model that can interleave text and images, such as SenseNova-U1. When none is
-installed, it shows **Document Studio needs an interleave-capable model** with a
-[download offer](help:models-and-downloads#when-a-studio-has-no-model); once the download finishes, the page unlocks. See [Models](help:models).
+The page needs a model that can interleave text and images. **SenseNova-U1 8B Infographic V3** is
+the default: the page picks it whenever it is installed, and a saved brief that names a model that
+is no longer installed or no longer offered falls back to it. When none is installed, it shows
+**Document Studio needs an interleave-capable model** with a
+[download offer](help:models-and-downloads#when-a-studio-has-no-model) that lists Infographic V3
+first; once the download finishes, the page unlocks. See [Models](help:models).
 
 ## Start from an example
 

@@ -227,29 +227,6 @@
         }
       }
     },
-    "15520": {
-      "name": "Chroma1",
-      "backends": {
-        "mlx": {
-          "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-          "additionalPrerequisites": [
-            {
-              "kind": "rung",
-              "rung": "staged_residency",
-              "scope": "engaged_in_same_request",
-              "source": "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
-              "conditional": true
-            }
-          ],
-          "stagedResidencySupport": "implemented"
-        },
-        "candle": {
-          "crate": "crates/media/candle-gen/candle-gen-chroma",
-          "additionalPrerequisites": [],
-          "stagedResidencySupport": "implemented"
-        }
-      }
-    },
     "15521": {
       "name": "Kolors",
       "backends": {

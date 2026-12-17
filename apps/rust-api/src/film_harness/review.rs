@@ -80,8 +80,10 @@ pub const REVIEWS_DIR: &str = "reviews";
 /// Default review document name, looked for beside the plan.
 pub const REVIEW_PLAN_FILE: &str = "review.jsonc";
 
-/// The catalog id the `image_vqa` route resolves for the understanding path.
-pub const VQA_MODEL_ID: &str = "sensenova_u1_8b";
+/// The catalog id the `image_vqa` route resolves for the understanding path: the shared portable
+/// SenseNova default (SenseNova-U1 8B Infographic V3 since SW-F408 retired U1 8B and V2).
+pub const VQA_MODEL_ID: &str =
+    sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID;
 
 /// The route one question goes through.
 pub const VQA_ROUTE: &str = "POST /api/v1/image/vqa/jobs";

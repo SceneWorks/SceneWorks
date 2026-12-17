@@ -2672,6 +2672,16 @@ fn replay_tool_error(error: ApiClientError) -> Result<CallToolResult, ErrorData>
 /// deliberately defaults to 1 (see [`GenerateImageArgs`]). The tool-facing
 /// `"generate"` mode maps to the API's `"text_to_image"`.
 pub(crate) fn image_job_body(args: &GenerateImageArgs) -> Result<Value, String> {
+    // SW-F408: a retired image model (Chroma by any alias, or an exact retired SenseNova-U1 8B /
+    // Infographic V2 catalog id) fails fast with the same retired-model detail the API returns —
+    // before any request — and is never remapped onto FLUX or Infographic V3.
+    if let Some(detail) = args
+        .model
+        .as_deref()
+        .and_then(|model| sceneworks_core::model_family::retired_model_detail(model.trim()))
+    {
+        return Err(detail);
+    }
     let mode = match args.mode.as_deref().map(str::trim).unwrap_or("generate") {
         "" | "generate" | "text_to_image" => "text_to_image",
         "edit_image" => "edit_image",
@@ -5434,6 +5444,38 @@ mod tests {
                 entry.get(key).is_none(),
                 "{key} must not be invented: {entry}"
             );
+        }
+    }
+
+    /// SW-F408: every retired Chroma id/alias and the exact retired SenseNova-U1 8B / V2 catalog
+    /// ids fail fast with the retired-model detail; Infographic V3 and V3 Fast pass through with
+    /// their requested identity (never remapped).
+    #[test]
+    fn image_job_body_refuses_retired_chroma_and_sensenova_but_admits_v3() {
+        for model in [
+            "chroma1_hd",
+            "chroma1_base",
+            "chroma1_flash",
+            "chroma",
+            "mlx_chroma",
+            "candle_chroma",
+            "sensenova_u1_8b",
+            "sensenova_u1_8b_fast",
+            "sensenova_u1_8b_infographic_v2",
+            "sensenova_u1_8b_infographic_v2_fast",
+        ] {
+            let args = args_from(json!({ "projectId": "p1", "prompt": "x", "model": model }));
+            let error = image_job_body(&args).expect_err("retired model refused");
+            assert!(error.contains("no longer supported"), "{model}: {error}");
+            assert!(error.contains(model), "{model}: {error}");
+        }
+        for model in [
+            "sensenova_u1_8b_infographic_v3",
+            "sensenova_u1_8b_infographic_v3_fast",
+        ] {
+            let args = args_from(json!({ "projectId": "p1", "prompt": "x", "model": model }));
+            let body = image_job_body(&args).expect("V3 is not retired");
+            assert_eq!(body["model"], model, "never remapped");
         }
     }
 

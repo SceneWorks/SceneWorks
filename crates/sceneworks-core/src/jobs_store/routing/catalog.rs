@@ -2294,8 +2294,6 @@ mod tests {
     #[test]
     fn infographic_and_lightning_edit_models_reach_the_native_mlx_predicate() {
         for id in [
-            "sensenova_u1_8b_infographic_v2",
-            "sensenova_u1_8b_infographic_v2_fast",
             "sensenova_u1_8b_infographic_v3",
             "sensenova_u1_8b_infographic_v3_fast",
         ] {

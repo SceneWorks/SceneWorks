@@ -590,9 +590,6 @@ fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
             | "flux2_klein_9b_edit"
             | "flux2_klein_9b_kv_edit"
             | "flux2_dev_control"
-            | "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
             | "anima"
             | "anima_base"
             | "anima_aesthetic"
@@ -2751,9 +2748,6 @@ mod hires_report_tests {
             "flux2_klein_9b_edit",
             "flux2_klein_9b_kv_edit",
             "flux2_dev_control",
-            "chroma1_hd",
-            "chroma1_base",
-            "chroma1_flash",
             "anima",
             "anima_base",
             "anima_aesthetic",
@@ -2861,9 +2855,6 @@ mod hires_report_tests {
             ("flux1_dev", None, None, Some(3.5), None),
             ("flux2_dev", None, None, Some(3.5), None),
             ("flux2_klein_9b", None, None, None, None),
-            ("chroma1_hd", None, None, None, Some(4.0)),
-            ("chroma1_base", None, None, None, Some(4.0)),
-            ("chroma1_flash", None, None, None, None),
             ("anima_base", None, None, Some(4.0), None),
             ("anima_aesthetic", None, None, Some(4.0), None),
             ("anima_turbo", None, None, None, None),
@@ -3119,7 +3110,7 @@ mod hires_report_tests {
             );
         }
 
-        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (chroma1_hd, lens, anima_base,
+        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (lens, anima_base,
         // qwen_image_2_1, qwen_image_2_1_turbo, base flux1_dev without IP-Adapter)
         // refuse two-pass Hires.fix with fractional denoising_strength before load with InvalidPayload.
         for qwen_model in ["qwen_image_2_1", "qwen_image_2_1_turbo"] {
@@ -3178,7 +3169,7 @@ mod hires_report_tests {
                 "{qwen_model}: compile_hires_multi_pass_plan must reject fractional denoising_strength pre-load"
             );
         }
-        for t2i_only_route in ["flux1_dev", "chroma1_hd", "anima_base"] {
+        for t2i_only_route in ["flux1_dev", "anima_base"] {
             let first = gen_core::GenerationRequest {
                 prompt: "a portrait".to_owned(),
                 width: 512,

@@ -114,7 +114,7 @@ SceneWorks ships a built-in catalog of models it can download and run natively;
 weights are downloaded on first use. The catalog includes these models and utilities.
 
 - **Image** — Z-Image / Z-Image-Edit, Qwen-Image (+ Edit), FLUX.1 [schnell/dev],
-  FLUX.2 [klein 9B / dev], Krea 2 (Raw/Turbo), Ideogram 4, SenseNova-U1, Anima 2B, Chroma1, Kolors,
+  FLUX.2 [klein 9B / dev], Krea 2 (Raw/Turbo), Ideogram 4, SenseNova-U1 Infographic V3, Anima 2B, Kolors,
   Stable Diffusion 3.5 (Large/Medium), SANA / SANA-Sprint, SDXL / RealVisXL /
   Illustrious-XL, plus identity models InstantID and PuLID-FLUX.
 - **Video** — LTX-2.3 (and 10Eros), Wan 2.2 (TI2V-5B, T2V/I2V-14B, VACE-Fun

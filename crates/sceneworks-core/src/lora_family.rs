@@ -334,12 +334,11 @@ pub fn reconcile_detected_family(
             let canonical_supplied = canonical_lora_family(&supplied);
             let canonical_detected = canonical_lora_family(&detected);
             // A detected *base architecture* family also satisfies a declared, more specific
-            // model family built on that architecture. A Chroma checkpoint (`chroma`) with no
-            // metadata detects as `flux`; FLUX.2 [klein] / [dev] (`flux2-klein` / `flux2-dev`)
-            // carry no variant signature and detect as the base `flux2`. Without this, every
-            // legitimate Chroma / klein / dev download or import fails as a false mismatch.
+            // model family built on that architecture. FLUX.2 [klein] / [dev] (`flux2-klein` /
+            // `flux2-dev`) carry no variant signature and detect as the base `flux2`. Without
+            // this, every legitimate klein / dev download or import fails as a false mismatch.
             // Keep the *declared* family — it is the model's true identity (a klein model must
-            // stay `flux2-klein`, a Chroma LoRA `chroma`), and the base is only what the
+            // stay `flux2-klein`), and the base is only what the
             // detector falls back to when the variant shares the base's tensor layout.
             if canonical_supplied == canonical_detected
                 || detected_base_architecture_satisfies_declared(
@@ -548,15 +547,11 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // builtin id `qwen_image_2_1` (`is_qwen_image_2_1_edit`), so a custom model on this family
         // has no edit route and its default must not claim one.
         ("image", "qwen-image-2-1") => vec!["text_to_image"],
-        // Qwen Image, Lens, Chroma, imported SDXL, and imported Mage-Flow have no distinct
-        // style-variation execution mode. Their builtin entries and imported-family defaults must
-        // agree where both exist so an imported checkpoint cannot restore the hidden no-op removed
-        // by sc-18481. Imported SDXL also has no model-specific edit route: only the exact builtin
-        // ids are admitted by the native SDXL edit/IP-Adapter route tables.
-        //
-        // Lens and Chroma have no distinct style-variation execution mode. Their builtin entries
-        // and imported-family defaults must agree so an imported checkpoint cannot restore the
-        // hidden no-op removed by sc-18481.
+        // Qwen Image and imported SDXL have no distinct style-variation execution mode. Their
+        // builtin entries and imported-family defaults must agree where both exist so an imported
+        // checkpoint cannot restore the hidden no-op removed by sc-18481. Imported SDXL also has no
+        // model-specific edit route: only the exact builtin ids are admitted by the native SDXL
+        // edit/IP-Adapter route tables.
         ("image", "sensenova-u1") => vec!["text_to_image", "edit_image", "vqa", "interleave"],
         ("image", "flux") => vec!["text_to_image"],
         // FLUX.2 (sc-11043, epic 11037): imported single-file Klein checkpoints, which reach a
@@ -569,7 +564,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // own `capabilities`.
         ("image", "flux2") => vec!["text_to_image"],
         ("image", "flux3") => vec!["text_to_image"],
-        ("image", "chroma") => vec!["text_to_image"],
         ("image", "kolors") => vec!["text_to_image", "character_image"],
         ("image", "sdxl") => vec!["text_to_image"],
         // SD3 / SD3.5 (epic 7841, native MLX and Candle). Text-to-image flow-matching MMDiT;
@@ -638,8 +632,6 @@ pub fn canonical_lora_family(family: &str) -> String {
 /// These are exactly the families that also load the base architecture's LoRAs, so this
 /// consults the same [`extra_compatible_lora_families`] registry to stay in lockstep:
 ///
-/// * Chroma (`chroma`) is FLUX.1-schnell-derived; a metadata-less Chroma checkpoint has
-///   byte-for-byte the same tensor keys as FLUX.1, so key detection reports `flux`.
 /// * FLUX.2 [klein] / [dev] (`flux2-klein` / `flux2-dev`) carry no klein/dev-specific
 ///   tensor signature, so detection reports the base `flux2`.
 ///
@@ -2693,6 +2685,8 @@ fn metadata_value_to_family(value: &str) -> Option<String> {
     // LoRA's metadata may name both. Only metadata can distinguish the two — by
     // tensor keys a Chroma LoRA is identical to a Flux LoRA (same double/single
     // transformer blocks), so the key-based detector classifies it as `flux`.
+    // Chroma is retired (SW-F408): this detection exists so a Chroma checkpoint or LoRA is
+    // refused as retired rather than imported as FLUX.1.
     if normalized.contains("chroma") {
         return Some(crate::model_family::CHROMA.to_owned());
     }
@@ -3621,8 +3615,7 @@ fn collect_tensor_keys(header: &Value) -> Vec<String> {
 pub use sceneworks_options::MAX_JOB_LORAS;
 
 /// Architecture families a model can load LoRAs from *in addition to* its own
-/// (Python `EXTRA_COMPATIBLE_LORA_FAMILIES`). Chroma is FLUX.1-derived and shares
-/// Flux's block layout, so Flux LoRAs load on Chroma (one-directional). FLUX.2
+/// (Python `EXTRA_COMPATIBLE_LORA_FAMILIES`). FLUX.2
 /// [klein]'s model family is `flux2-klein` but klein LoRAs are detected/declared
 /// as `flux2`, so a klein model must accept `flux2` LoRAs. FLUX.2-dev's family is
 /// `flux2-dev` (a separate model — Mistral3 TE + 48/48 DiT) but it shares the FLUX.2
@@ -3630,7 +3623,6 @@ pub use sceneworks_options::MAX_JOB_LORAS;
 /// dev LoRA application is validated in sc-5920).
 fn extra_compatible_lora_families(normalized_family: &str) -> &'static [&'static str] {
     match normalized_family {
-        "chroma" => &["flux"],
         "flux2-klein" | "flux2-dev" => &["flux2"],
         // SCAIL-2's DiT is Wan2.1-I2V-14B-derived and ships the raw I2V module names — the same
         // `blocks.{i}.self_attn.{q,k,v,o}` / `ffn` / qk-norm targets — so a Wan2.1-I2V LoRA's tensor
@@ -3925,19 +3917,25 @@ fn lora_display_id(lora: &Value, index: usize) -> String {
         .unwrap_or_else(|| format!("lora_{}", index + 1))
 }
 
-/// Validate every LoRA in `loras` against `model_family` before a job runs
-/// (Python `validate_lora_compatibility`). Errors on a declared family the model
-/// cannot load, or — for a base-model-gated family (Wan or LTX) — a recorded base model
-/// that differs from `model_id`. A LoRA that declares no family is skipped (the
-/// user vouches for it). Returns the user-facing message as `Err`.
+/// The first retired identity a LoRA declares.
+///
+/// Only whole retired families count here (SW-7546): a SenseNova LoRA recorded against the retired
+/// U1 8B / Infographic V2 catalog ids is still a `sensenova-u1` LoRA, compatible by family with the
+/// retained Infographic V3 it rides beside, so an existing install keeps working on V3 jobs. New
+/// imports naming a retired base are refused by the request guard's `baseModel` check instead.
 pub(crate) fn retired_lora_identity(lora: &Value) -> Option<String> {
     lora_declared_families(lora)
         .into_iter()
         .chain(lora_base_model(lora))
         .chain(lora_declared_model_ids(lora).into_iter().map(str::to_owned))
-        .find(|identity| crate::model_family::retired_model_family(identity).is_some())
+        .find(|identity| crate::model_family::retired_model_alias_family(identity).is_some())
 }
 
+/// Validate every LoRA in `loras` against `model_family` before a job runs
+/// (Python `validate_lora_compatibility`). Errors on a declared family the model
+/// cannot load, or — for a base-model-gated family (Wan or LTX) — a recorded base model
+/// that differs from `model_id`. A LoRA that declares no family is skipped (the
+/// user vouches for it). Returns the user-facing message as `Err`.
 pub fn validate_lora_compatibility(
     loras: &[Value],
     model_family: Option<&str>,
@@ -4876,12 +4874,12 @@ mod tests {
     }
 
     #[test]
-    fn chroma_family_maps_to_chroma_diffusers_adapter_and_image_capabilities() {
-        assert_eq!(model_adapter_for_family("chroma"), Some("chroma_diffusers"));
-        assert_eq!(
-            model_capabilities_for_type_and_family("image", "chroma"),
-            vec!["text_to_image"],
-        );
+    fn retired_chroma_family_has_no_import_adapter_or_capabilities() {
+        // SW-F408: Chroma is retired, so an imported Chroma checkpoint gets no adapter or
+        // capability defaults — it is refused as retired instead of being treated as FLUX.1.
+        assert_eq!(model_adapter_for_family("chroma"), None);
+        assert!(model_capabilities_for_type_and_family("image", "chroma").is_empty());
+        assert!(crate::model_family::retired_model_family("chroma").is_some());
     }
 
     #[test]
@@ -7510,10 +7508,8 @@ mod tests {
         // A declared model family whose weights legitimately detect only as a compatible
         // *base* architecture must reconcile (it previously failed every such download /
         // import as a false mismatch), keeping the declared family as the model's identity:
-        //   - Chroma (`chroma`) is FLUX.1-derived; metadata-less weights detect as `flux`.
         //   - FLUX.2 [klein] / [dev] carry no variant signature; weights detect as `flux2`.
         let cases = [
-            ("chroma", "flux"),
             ("flux2-klein", "flux2"),
             ("flux2_klein", "flux2"),
             ("flux2-dev", "flux2"),
@@ -7528,10 +7524,7 @@ mod tests {
             );
         }
         // Directional: the reverse is NOT a variant relationship, so it stays a mismatch —
-        // a plain `flux` weight is not a Chroma, and `flux2` is not FLUX.1 (`flux`).
-        assert!(
-            reconcile_detected_family(Some("flux".to_owned()), Some("chroma".to_owned())).is_err()
-        );
+        // `flux2` is not FLUX.1 (`flux`).
         assert!(
             reconcile_detected_family(Some("flux".to_owned()), Some("flux2".to_owned())).is_err()
         );
@@ -7762,11 +7755,7 @@ mod tests {
 
     #[test]
     fn imported_family_defaults_do_not_restore_unrouted_image_modes() {
-        for (family, adapter) in [
-            ("chroma", "chroma_diffusers"),
-            ("qwen-image", "qwen_image"),
-            ("sdxl", "sdxl_diffusers"),
-        ] {
+        for (family, adapter) in [("qwen-image", "qwen_image"), ("sdxl", "sdxl_diffusers")] {
             let mut entry = serde_json::Map::new();
             apply_model_manifest_defaults(&mut entry, "image", Some(family));
 
@@ -8082,11 +8071,8 @@ mod tests {
     #[test]
     fn accepted_lora_families_includes_extra_compatible() {
         assert_eq!(accepted_lora_families("flux"), vec!["flux".to_owned()]);
-        // chroma additionally accepts flux; flux2-klein accepts flux2.
-        assert_eq!(
-            accepted_lora_families("chroma"),
-            vec!["chroma".to_owned(), "flux".to_owned()]
-        );
+        // flux2-klein additionally accepts flux2; the retired chroma family no longer accepts flux.
+        assert_eq!(accepted_lora_families("chroma"), vec!["chroma".to_owned()]);
         assert_eq!(
             accepted_lora_families("flux2_klein"),
             vec!["flux2-klein".to_owned(), "flux2".to_owned()]

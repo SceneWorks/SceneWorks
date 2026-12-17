@@ -138,14 +138,13 @@ export function modelLoraFamilies(model) {
 // ⚠️ Keyed by the MODEL's family and read in ONE direction only, exactly like the backend:
 // `scail2` accepts `wan-video` LoRAs (SCAIL-2's DiT is Wan2.1-I2V-14B-derived), but a `wan-video`
 // model is NOT thereby given `scail2` LoRAs — there is no entry under `wan-video`, so the relation
-// cannot run backwards. Same shape for Chroma (FLUX.1-derived) and the FLUX.2 klein/dev variants,
+// cannot run backwards. Same shape for the FLUX.2 klein/dev variants,
 // whose LoRAs are detected and declared as the base `flux2`.
 //
 // Exported so `presetUtils.test.jsx` can parse the Rust registry's own match arms off disk and
 // assert the two tables are EQUAL — "keep in lockstep" as a gate, not a comment. Each entry's two
 // directions are pinned separately too, so a table copied blindly in both directions is also red.
 export const EXTRA_COMPATIBLE_LORA_FAMILIES = {
-  chroma: ["flux"],
   "flux2-klein": ["flux2"],
   "flux2-dev": ["flux2"],
   // sc-18200: SCAIL-2's DiT is Wan2.1-I2V-14B-derived and ships the raw I2V module names, so Wan
@@ -218,7 +217,7 @@ function isSensenovaU1Model(model) {
 }
 
 export function loraMatchesModel(lora, model) {
-  // SenseNova has no diffusion-LoRA merge path. Its six builtin manifests intentionally omit
+  // SenseNova has no diffusion-LoRA merge path. Its builtin manifests intentionally omit
   // `loraCompatibility` (an absent advertisement is the only schema-valid representation), while
   // the two pre-catalog fallback rows are identified by id. Fail closed before the generic
   // no-family permissive branch so startup/catalog loading cannot surface an adapter the worker

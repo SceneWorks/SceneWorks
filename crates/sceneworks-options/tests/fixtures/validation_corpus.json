@@ -6822,9 +6822,9 @@
         "candleVideoLora": false
       }
     },
-    "sensenova_u1_8b": {
-      "id": "sensenova_u1_8b",
-      "name": "SenseNova-U1 8B",
+    "sensenova_u1_8b_infographic_v3": {
+      "id": "sensenova_u1_8b_infographic_v3",
+      "name": "SenseNova-U1 8B Infographic V3",
       "family": "sensenova-u1",
       "type": "image",
       "adapter": "sensenova_u1",
@@ -6883,12 +6883,12 @@
       "downloads": [
         {
           "default": true,
-          "estimatedSizeBytes": 11824472971,
+          "estimatedSizeBytes": 11824378614,
           "files": [
             "q4/*"
           ],
           "footprint": {
-            "diskSizeBytes": 11824472971,
+            "diskSizeBytes": 11824378614,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -6896,35 +6896,35 @@
             "macos"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "q4"
         },
         {
           "default": true,
-          "estimatedSizeBytes": 12837241278,
+          "estimatedSizeBytes": 12837147007,
           "files": [
             "q4/*"
           ],
           "footprint": {
-            "diskSizeBytes": 12837241278
+            "diskSizeBytes": 12837147007
           },
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-candle",
-          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
           "variant": "q4"
         },
         {
-          "estimatedSizeBytes": 19927870461,
+          "estimatedSizeBytes": 19927776248,
           "files": [
             "q8/*"
           ],
           "footprint": {
-            "diskSizeBytes": 19927870461,
+            "diskSizeBytes": 19927776248,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -6932,47 +6932,46 @@
             "macos"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 19927712542,
+          "estimatedSizeBytes": 19927618271,
           "files": [
             "q8/*"
           ],
           "footprint": {
-            "diskSizeBytes": 19927712542
+            "diskSizeBytes": 19927618271
           },
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-candle",
-          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 35121691427,
+          "estimatedSizeBytes": 35121597119,
           "files": [
             "bf16/*"
           ],
           "footprint": {
-            "diskSizeBytes": 35121691427,
+            "diskSizeBytes": 35121597119,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "bf16"
         }
       ],
       "gated": false,
       "image": {
-        "supportsNegativePrompt": false,
-        "supportsSchedulerShift": true
+        "supportsNegativePrompt": false
       },
       "limits": {
         "count": [
@@ -7028,29 +7027,25 @@
         }
       },
       "paths": {
-        "model": "${HF_CACHE}/SceneWorks/sensenova-u1-8b-mlx"
+        "model": "${HF_CACHE}/SceneWorks/sensenova-u1-8b-infographic-v3-mlx"
       },
       "ui": {
-        "description": "Unified multimodal model (NEO-unify, ~16B). Native text-to-image and instruction-based editing with strong prompt following, dense text, and infographics. In Character Studio, drives a *wardrobe-preserving* reference flow: SenseNova carries the tank, jacket, props, tattoos, and hair color from the reference into new scenes very faithfully, but face geometry can drift — best when outfit consistency matters more than face identity (for face-locked identity, pick InstantID or PuLID-FLUX). Heavy: ~42GB bf16, ~50 steps; runs on large-VRAM GPUs and 96GB+ Apple Silicon (MPS).",
+        "description": "Infographic-specialized variant of SenseNova-U1 (NEO-unify, ~16B), the third-generation checkpoint. Tuned for information-dense visual content — posters, presentations, comics, resumes, knowledge illustrations — with dense small-text and stable-layout strengths, plus notably stronger image editing (localized text/content edits and global style/layout changes). Same unified surface: text-to-image, instruction editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image). Heavy: ~35GB bf16, ~50 steps; runs on large-VRAM GPUs and 96GB+ Apple Silicon (MPS).",
         "hideReferenceStrength": true,
-        "label": "SenseNova-U1 8B",
+        "label": "SenseNova-U1 8B Infographic V3",
         "promptGuide": {
-          "path": "/prompt-guides/sensenova-u1-8b.md",
+          "path": "/prompt-guides/sensenova-u1-8b-infographic-v3.md",
           "sources": [
             {
-              "label": "SenseNova-U1 model card",
-              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT"
+              "label": "SenseNova-U1 Infographic V3 model card",
+              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT-Infographic-V3"
             },
             {
               "label": "SenseNova-U1 prompt enhancement doc",
               "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT/blob/main/docs/prompt_enhancement.md"
-            },
-            {
-              "label": "SenseNova-U1 Infographic model card",
-              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT-Infographic"
             }
           ],
-          "title": "SenseNova-U1 8B Prompt Guide"
+          "title": "SenseNova-U1 8B Infographic V3 Prompt Guide"
         },
         "recommendedFor": [
           "text_to_image",
@@ -17041,10 +17036,10 @@
     {
       "name": "VQA source question",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What is shown?"
       },
@@ -17052,7 +17047,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What is shown?",
           "projectName": null,
@@ -17080,10 +17075,10 @@
     {
       "name": "VQA clamped tokens",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What is shown?",
         "maxNewTokens": 9999
@@ -17092,7 +17087,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What is shown?",
           "maxNewTokens": 2048,
@@ -17120,10 +17115,10 @@
     {
       "name": "VQA blank question refusal",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": " "
       },
@@ -17135,7 +17130,7 @@
           "detail": "question must be between 1 and 4000 characters",
           "context": {
             "kind": "vqa",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "mode": null,
             "field": "question"
           }
@@ -17145,17 +17140,17 @@
     {
       "name": "interleave prompt",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "a tree"
       },
       "expected": {
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "a tree",
           "projectName": null,
           "sourceAssetIds": [],
@@ -17187,10 +17182,10 @@
     {
       "name": "interleave clamped top-level budget",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "a tree",
         "maxImages": 99
       },
@@ -17198,7 +17193,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "a tree",
           "maxImages": 10,
           "projectName": null,
@@ -17230,10 +17225,10 @@
     {
       "name": "interleave blank prompt refusal",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": " "
       },
       "expected": {
@@ -17244,7 +17239,7 @@
           "detail": "prompt must be between 1 and 4000 characters",
           "context": {
             "kind": "interleave",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "mode": null,
             "field": "prompt"
           }
@@ -17254,10 +17249,10 @@
     {
       "name": "VQA legacy numeric controls",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What?",
         "maxNewTokens": "4096",
@@ -17267,7 +17262,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What?",
           "maxNewTokens": 2048,
@@ -17295,10 +17290,10 @@
     {
       "name": "VQA historical invalid integer fallback",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What?",
         "maxNewTokens": "bad"
@@ -17307,7 +17302,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What?",
           "maxNewTokens": 256,
@@ -17335,10 +17330,10 @@
     {
       "name": "interleave legacy numeric controls",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "9999",
         "height": 12.9,
@@ -17353,7 +17348,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 4096,
           "height": 256,
@@ -17385,10 +17380,10 @@
     {
       "name": "interleave historical invalid geometry fallback",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "bad"
       },
@@ -17396,7 +17391,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 2048,
           "projectName": null,
@@ -17428,10 +17423,10 @@
     {
       "name": "interleave historical integer string fallback 2.5",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "2.5"
       },
@@ -17439,7 +17434,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17471,10 +17466,10 @@
     {
       "name": "interleave historical integer string fallback 1e100",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "1e100"
       },
@@ -17482,7 +17477,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17514,10 +17509,10 @@
     {
       "name": "interleave historical integer string fallback bad",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "bad"
       },
@@ -17525,7 +17520,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17557,10 +17552,10 @@
     {
       "name": "interleave historical geometry strings",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "2.5",
         "height": "1e100",
@@ -17570,7 +17565,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 2048,
           "height": 1152,

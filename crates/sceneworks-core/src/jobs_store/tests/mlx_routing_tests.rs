@@ -841,7 +841,7 @@ fn flux2_txt2img_edit_and_lycoris_all_route_mlx() {
 
 #[test]
 fn conditioned_mlx_routes_reject_conflicting_malformed_and_silent_t2i_shapes() {
-    for model in ["qwen_image_edit_2511", "sensenova_u1_8b"] {
+    for model in ["qwen_image_edit_2511", "sensenova_u1_8b_infographic_v3"] {
         assert!(image_request_mlx_eligible(
             model,
             &object(json!({
@@ -870,15 +870,15 @@ fn conditioned_mlx_routes_reject_conflicting_malformed_and_silent_t2i_shapes() {
         }
     }
     assert!(!image_request_mlx_eligible(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &object(json!({ "mode": "text_to_image", "referenceAssetId": "ignored" }))
     ));
     assert!(image_request_mlx_eligible(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &object(json!({ "mode": "image_generation", "prompt": "a red fox" }))
     ));
     assert!(!image_request_mlx_eligible(
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &object(json!({ "mode": "image_generation", "referenceAssetId": "ignored" }))
     ));
     for model in ["krea_2_raw", "krea_2_turbo"] {
@@ -1982,13 +1982,6 @@ fn every_candle_twin_family_platform_splits_its_packed_tiers() {
         "ideogram_4_turbo",
         // SW-7285 wave 3.
         "flux2_klein_9b",
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast",
     ] {

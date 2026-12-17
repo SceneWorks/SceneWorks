@@ -351,7 +351,7 @@ async fn every_other_image_model_and_route_refuses_ref_mods() {
         (character_route.as_str(), json!({"prompt": "a fox"})),
         (
             "/api/v1/image/interleave/jobs",
-            json!({"projectId": fixture.project_id, "prompt": "a fox", "model": "sensenova_u1_8b"}),
+            json!({"projectId": fixture.project_id, "prompt": "a fox", "model": "sensenova_u1_8b_infographic_v3"}),
         ),
     ] {
         body["refModIds"] = json!([{"id": good}]);

@@ -3,12 +3,7 @@ use super::super::WeightsSource;
 use super::seal_recursive_receipt_load_spec;
 #[test]
 fn exact_inventory_is_carried_to_cache_load_and_mutation_fails_closed() {
-    for provider in [
-        "chroma1_base",
-        "sd3_5_large",
-        "sd3_5_large_turbo",
-        "sd3_5_medium",
-    ] {
+    for provider in ["sd3_5_large", "sd3_5_large_turbo", "sd3_5_medium"] {
         let temp = tempfile::tempdir().expect("temporary receipt artifact");
         let root = temp.path().join("q4");
         std::fs::create_dir_all(root.join("transformer")).expect("artifact directory");

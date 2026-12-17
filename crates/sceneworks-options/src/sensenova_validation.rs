@@ -7,6 +7,16 @@
 use crate::contracts::JsonObject;
 use serde_json::{json, Value};
 
+/// The catalog model an image VQA or interleave request uses when it names none, and the model
+/// Document Studio offers by default (SW-F408). SenseNova-U1 8B Infographic V3 is the only
+/// SenseNova-U1 base left in the catalog with the `vqa` and `interleave` capabilities. This is the
+/// one owner of that default: the native API DTOs, the option registry, the WASM validator, core
+/// admission and routing, and the film-harness review all read it from here.
+pub const DEFAULT_SENSENOVA_MODEL_ID: &str = "sensenova_u1_8b_infographic_v3";
+
+/// [`DEFAULT_SENSENOVA_MODEL_ID`] spelled as the JSON literal the option registry records.
+pub const DEFAULT_SENSENOVA_MODEL_LITERAL: &str = "\"sensenova_u1_8b_infographic_v3\"";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VqaControls {
     pub max_new_tokens: i64,
@@ -205,6 +215,15 @@ mod tests {
 
     fn object(value: Value) -> JsonObject {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn the_default_sensenova_model_is_infographic_v3_in_both_spellings() {
+        assert_eq!(DEFAULT_SENSENOVA_MODEL_ID, "sensenova_u1_8b_infographic_v3");
+        assert_eq!(
+            serde_json::to_string(DEFAULT_SENSENOVA_MODEL_ID).unwrap(),
+            DEFAULT_SENSENOVA_MODEL_LITERAL
+        );
     }
 
     #[test]

@@ -142,7 +142,6 @@ fn image_request_mlx_eligible_with_context(
         }
         "instantid_realvisxl" => instantid_mlx_eligible(payload),
         "pulid_flux_dev" => pulid_flux_mlx_eligible(payload),
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" => chroma_mlx_eligible(payload),
         model if SENSENOVA_MODEL_IDS.contains(&model) => {
             sensenova_mlx_eligible_with_facts(payload, context.options)
         }
@@ -228,17 +227,18 @@ pub(crate) fn understanding_job_is_mlx_eligible(job: &JobSnapshot) -> bool {
     if !matches!(job.job_type, JobType::ImageVqa | JobType::ImageInterleave) {
         return false;
     }
-    // The understanding job types are SenseNova-specific; a missing model defaults to the base id.
+    // The understanding job types are SenseNova-specific; a missing model defaults to the shared
+    // SenseNova default (Infographic V3), the same default the API DTOs apply.
     let model = job
         .payload
         .get("model")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("sensenova_u1_8b");
-    // All SenseNova-U1 ids (base + Infographic-V2/V3 + distilled) serve the understanding surface via
-    // the same in-process T2iModel. The V2/V3 bases advertise vqa/interleave; the `_fast` ids don't
-    // (their manifests omit those caps, so a VQA/interleave job is never created for them) but are
+        .unwrap_or(sceneworks_options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID);
+    // Every SenseNova-U1 catalog id (Infographic V3 and its distilled twin) serves the understanding
+    // surface via the same in-process T2iModel. V3 advertises vqa/interleave; the `_fast` id doesn't
+    // (its manifest omits those caps, so a VQA/interleave job is never created for it) but is
     // listed for parity with the base+fast pattern — harmless.
     SENSENOVA_MODEL_IDS.contains(&model)
 }
@@ -730,18 +730,6 @@ pub(crate) fn z_image_mlx_eligible(payload: &Map<String, Value>) -> bool {
 /// off MLX (defensive — the base UI never offers edit; base `z_image` has no `edit_image` capability).
 /// Third-party LyCORIS applies on the core MLX loader (epic 3641), so a LoRA never forces torch.
 pub(crate) fn z_image_base_mlx_eligible(payload: &Map<String, Value>) -> bool {
-    payload.get("mode").and_then(Value::as_str) != Some("edit_image")
-}
-
-/// Chroma (epic 3531, sc-3843) MLX-routing conditions. Chroma is **text-to-image only**; it has no
-/// edit / reference / ControlNet surface, so every non-edit `image_generate` job routes to the
-/// in-process Rust `mlx-gen-chroma` worker on Mac. The retired `style_variations` alias may still be
-/// admitted defensively for legacy API payloads, but it is no longer advertised by the catalog or
-/// UI. An `edit_image` mode — which Chroma has no path for on any platform — stays off MLX
-/// (defensive; the UI never offers edit for Chroma). All three variants (`chroma1_hd` /
-/// `chroma1_base` / `chroma1_flash`) share this gate. Third-party LyCORIS and peft LoKr apply on the
-/// core MLX loader (epic 3641 / sc-3842), so a LoRA never forces torch.
-pub(crate) fn chroma_mlx_eligible(payload: &Map<String, Value>) -> bool {
     payload.get("mode").and_then(Value::as_str) != Some("edit_image")
 }
 

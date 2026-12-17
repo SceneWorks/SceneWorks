@@ -659,9 +659,6 @@ fn shipped_decode_quality_corpus_is_exact_and_drives_the_physical_planner() {
     // however many coordinates a re-collection sweeps. `expected` stays exhaustive because the
     // final loop refuses P9 evidence on any route missing from it.
     let expected = [
-        ("chroma1_base", "chroma"),
-        ("chroma1_flash", "chroma"),
-        ("chroma1_hd", "chroma"),
         ("illustrious_xl_v1", "sdxl"),
         ("illustrious_xl_v2", "sdxl"),
         ("kolors", "kolors"),
@@ -4514,97 +4511,6 @@ fn krea_eager_provider_refusal_runs_only_when_the_resident_path_fits() {
     .to_string();
     assert!(error.contains("needs"), "{error}");
     assert!(error.contains("safely available"), "{error}");
-}
-
-#[test]
-fn uncalibrated_chroma_routes_authorize_exact_quality_backed_estimates() {
-    // sc-22667: the fixture's block count through the production facts seam.
-    let _facts = crate::video_admission::inject_architecture_facts(FULL_LADDER_FIXTURE_FACTS);
-    for route in ["chroma1_hd", "chroma1_flash"] {
-        let mut generator = full_ladder_generator();
-        generator.descriptor.id = route;
-        let contract = generator.contract.as_mut().unwrap();
-        contract.provider_id = route.to_owned();
-        contract.calibration = None;
-        let geometry = MemoryGeometry {
-            width: 1024,
-            height: 1024,
-            batch: 1,
-            frames: 1,
-            reference_count: 0,
-        };
-        let policy = MemoryDecodeGeometryPolicy {
-            quality_abi: gen_core::MEMORY_DECODE_QUALITY_ABI,
-            family: "chroma".to_owned(),
-            resolved_route: route.to_owned(),
-            backend: gen_core::MemoryBackend::Mlx,
-            tier: fixture_plan().tier,
-            load_shape: contract.load_shape,
-            artifact: MemoryDecodeArtifactIdentity {
-                repository: format!("SceneWorks/{route}-mlx"),
-                revision: "d".repeat(40),
-                variant: "q4".to_owned(),
-                fingerprint: format!("SceneWorks/{route}-mlx@{}:q4", "d".repeat(40)),
-            },
-            implementation_fingerprint: DECODE_QUALITY_TEST_STAMP.to_owned(),
-            mode: MemoryMode::TextToImage,
-            overlay: None,
-            geometry,
-            use_pid: false,
-            tile_edge: 512,
-            overlap: 128,
-            metric: "max_abs_rgb_u8".to_owned(),
-            maximum_error: 48,
-            fixtures: [(7, 'a', 'b', 'c'), (99, 'd', 'e', 'f')]
-                .into_iter()
-                .map(|(seed, latent, dense, tiled)| MemoryDecodeQualityFixture {
-                    seed,
-                    production_latent_provenance: format!("{route}@revision seed={seed}"),
-                    production_latent_sha256: latent.to_string().repeat(64),
-                    dense_output_sha256: dense.to_string().repeat(64),
-                    tiled_output_sha256: tiled.to_string().repeat(64),
-                    observed_error: 40,
-                })
-                .collect(),
-            production_evidence_sha256: String::new(),
-            disposition: MemoryDecodeQualityDisposition::Admitted,
-        }
-        .seal();
-        contract
-            .adopt_decode_geometry_policies("chroma", vec![policy])
-            .unwrap();
-        assert!(contract.conformance_errors().is_empty());
-
-        let mut plan = fixture_plan();
-        plan.engine_id = route;
-        plan.model_id = route.to_owned();
-        plan.calibration = MlxCalibrationConfig::Absent;
-        let evaluation = evaluate_request_with_budget(
-            &generator,
-            &plan,
-            &fixture_inputs(1024, 1024),
-            MemoryCacheState::Cold,
-            OffloadPolicy::Resident,
-            budget_admitting_only_the_deepest_estimate_rung(),
-            full_ladder_baseline_bytes(),
-            0,
-            &[],
-        )
-        .expect("uncalibrated Chroma must retain its estimate-backed optimized route");
-        assert!(evaluation.context.selection.strategy.is_optimized());
-        assert_eq!(
-            evaluation.context.optimization_authority,
-            MemoryOptimizationAuthority::Estimated
-        );
-        assert!(evaluation.memory.tile_vae_decode);
-        assert!(matches!(
-            gen_core::default_memory_strategy_safety_check(
-                generator.contract.as_ref().unwrap(),
-                &evaluation.context,
-            ),
-            gen_core::MemorySafetyDecision::Accept
-        ));
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -8555,14 +8461,8 @@ struct SourceBoundExcludedCell {
 /// manifest entries and tiers are deliberately not enumerated: the shipped manifest and
 /// production routers expand this family scope into the exact candidate inventory.
 #[cfg(target_os = "macos")]
-const RESIDENT_ONLY_AUDIT_FAMILIES: &[&str] = &[
-    "chroma",
-    "flux",
-    "flux2-dev",
-    "flux2-klein",
-    "ideogram",
-    "sd3",
-];
+const RESIDENT_ONLY_AUDIT_FAMILIES: &[&str] =
+    &["flux", "flux2-dev", "flux2-klein", "ideogram", "sd3"];
 
 #[cfg(target_os = "macos")]
 fn source_bound_manifest_classifications(
@@ -9184,7 +9084,7 @@ fn implemented_optimized_strategies(contract: &MemoryProviderContract) -> Vec<Me
 /// Provider contract construction may inspect the on-disk component tree, which this audit
 /// represents with sparse total-size files; use the manifest's explicit optimized-rung tier
 /// declaration to prevent that deliberately minimal filesystem fixture from turning an
-/// optimized clean route (Chroma/FLUX/Klein) into a fake Resident-only cell. A manifest may now
+/// optimized clean route (FLUX/Klein) into a fake Resident-only cell. A manifest may now
 /// also declare an exhaustive Resident-only contract (FLUX.2 q4/q8, SC-18218); that is evidence
 /// that the tier belongs in this audit, not a reason to exclude it.
 #[cfg(target_os = "macos")]
@@ -9341,14 +9241,14 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         source_bound_manifest_classifications(models).expect("source-bound classifications");
     assert_eq!(
         classifications.len(),
-        15,
+        12,
         "the source-derived generic-plus-excluded model inventory changed"
     );
     let generic_manifest_ids =
         source_bound_generic_manifest_ids(&classifications).collect::<Vec<_>>();
     assert_eq!(
         generic_manifest_ids.len(),
-        14,
+        11,
         "the generic-selector model inventory changed"
     );
     let surfaces = source_bound_audit_surfaces_from_manifest_ids(generic_manifest_ids)
@@ -9357,7 +9257,7 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         .expect("source-bound candidate inventory");
     assert_eq!(
         source_inventory.len(),
-        53,
+        44,
         "the source-derived candidate inventory changed; update the recorded audit result"
     );
     let excluded_inventory =
@@ -9370,7 +9270,7 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
     assert_eq!(pulid_excluded, 3, "PuLID must account for q4/q8/bf16");
     assert_eq!(
         source_inventory.len() + pulid_excluded,
-        56,
+        47,
         "every shipped candidate and PuLID route/tier cell must be classified"
     );
     let classified_excluded =
@@ -9597,7 +9497,7 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
 }
 
 /// Mutation proof for the source-truth failure found in the prior audit: no control checkpoint
-/// may be injected into Chroma, FLUX.1 Schnell, or FLUX.2 Klein, while the two real Dev routes
+/// may be injected into FLUX.1 Schnell or FLUX.2 Klein, while the two real Dev routes
 /// must resolve to their dedicated control providers and remain covered.
 #[cfg(target_os = "macos")]
 #[test]
@@ -9608,9 +9508,6 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
             .clone();
     let models = manifest["models"].as_array().expect("manifest models");
     for fake in [
-        "chroma1_base",
-        "chroma1_flash",
-        "chroma1_hd",
         "flux_schnell",
         "flux2_klein_9b",
         "flux2_klein_9b_kv",
@@ -9667,7 +9564,7 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
 
 /// Completeness mutation for the loophole found after the production-router rewrite. A
 /// zero-cell route is still part of the candidate inventory: replacing FLUX.1 Schnell with an
-/// already-declared Chroma entry must fail before deduplication, and simply deleting Schnell
+/// already-declared FLUX.1 Dev entry must fail before deduplication, and simply deleting Schnell
 /// must fail exact source-inventory equality even though the 32 Resident-only cells and 12
 /// flips are unchanged.
 #[cfg(target_os = "macos")]
@@ -9707,12 +9604,12 @@ fn resident_only_audit_inventory_rejects_duplicate_and_zero_cell_drop_mutations(
         .iter()
         .position(|manifest_id| *manifest_id == "flux_schnell")
         .expect("FLUX.1 Schnell source declaration");
-    duplicate_replacement[schnell] = "chroma1_base";
+    duplicate_replacement[schnell] = "flux_dev";
     let duplicate_error =
         source_bound_audit_surfaces_from_manifest_ids(duplicate_replacement.iter().copied())
             .expect_err("a duplicate replacement must fail before set conversion");
     assert!(
-        duplicate_error.contains("duplicate source-bound audit manifest declaration chroma1_base"),
+        duplicate_error.contains("duplicate source-bound audit manifest declaration flux_dev"),
         "duplicate replacement failed for the wrong reason: {duplicate_error}"
     );
 
@@ -10950,8 +10847,6 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
     let root = std::env::var_os("SENSENOVA_ROOT").expect("SENSENOVA_ROOT");
     let requested_route = std::env::var("SENSENOVA_ROUTE").expect("SENSENOVA_ROUTE");
     let route = [
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast",
     ]
@@ -13010,9 +12905,6 @@ fn engine_supports_sequential_is_derived_from_the_registered_capability() {
         "flux2_dev",
         "flux2_dev_control",
         "flux2_dev_edit",
-        "chroma1_base",
-        "chroma1_flash",
-        "chroma1_hd",
         "ideogram_4",
         "ideogram_4_turbo",
         "anima_base",
@@ -13134,9 +13026,6 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "flux2_dev",
         "flux2_dev_control",
         "flux2_dev_edit",
-        "chroma1_base",
-        "chroma1_flash",
-        "chroma1_hd",
         "ideogram_4",
         "ideogram_4_turbo",
         "ideogram_4_6_dev",
@@ -13256,7 +13145,7 @@ fn production_residency_policies_materialize_each_provider_under_its_bound_shape
         with_selected_sequential_shape("z_image_turbo", admitted_edit).load_shape,
         gen_core::LoadShape::DeferredMaterialization,
     );
-    for provider in ["anima_base", "chroma1_base", "kolors", "z_image"] {
+    for provider in ["anima_base", "kolors", "z_image"] {
         let refused = eager
             .clone()
             .with_resolved_route(provider)
@@ -14880,8 +14769,8 @@ mod adaln_exclusion_reaches_the_estimate_floor {
     /// `MemoryStrategy::engages` deliberately does not make rung 4 engage rung 1 — the shared
     /// prerequisite is `LoadShape::DeferredMaterialization`, which needs no residency policy —
     /// so `staged + rung 4` exists only where a provider appends the edge through
-    /// `additional_prerequisites`. Thirteen shipped MLX providers do (sana, flux, flux2, chroma,
-    /// kolors, krea ×2, lens, mage, qwen-image, sd3, sdxl, anima), each pushing exactly this
+    /// `additional_prerequisites`. Shipped MLX providers do (sana, flux, flux2, kolors, krea ×2,
+    /// lens, mage, qwen-image, sd3, sdxl, anima), each pushing exactly this
     /// pair. MiniMax-H3 itself declares `additional_prerequisites: Vec::new()`, which is why
     /// this composition moves no live admission TODAY and why the arithmetic it grades is one
     /// provider declaration away from mattering.

@@ -173,7 +173,7 @@ describe("SceneWorks app shell", () => {
                 result: { question: "What time of day is it?", answer: "It appears to be nighttime." },
               },
             ],
-            imageModels: [{ id: "sensenova_u1_8b", name: "SenseNova-U1 8B", type: "image", capabilities: ["text_to_image", "vqa"] }],
+            imageModels: [{ id: "sensenova_u1_8b_infographic_v3", name: "SenseNova-U1 8B Infographic V3", type: "image", capabilities: ["text_to_image", "vqa"] }],
             createVqaJob,
             deleteAsset: () => {},
             purgeAsset: () => {},
@@ -1194,8 +1194,8 @@ describe("SceneWorks app shell", () => {
             gpuOptions: ["auto"],
             imageModels: [
               {
-                id: "sensenova_u1_8b",
-                name: "SenseNova-U1 8B",
+                id: "sensenova_u1_8b_infographic_v3",
+                name: "SenseNova-U1 8B Infographic V3",
                 type: "image",
                 capabilities: ["text_to_image", "interleave"],
               },
@@ -1261,7 +1261,7 @@ describe("SceneWorks app shell", () => {
             documentLocalJobs: [completedJob],
             gpuOptions: ["auto"],
             imageModels: [
-              { id: "sensenova_u1_8b", name: "SenseNova-U1 8B", type: "image", capabilities: ["text_to_image", "interleave"] },
+              { id: "sensenova_u1_8b_infographic_v3", name: "SenseNova-U1 8B Infographic V3", type: "image", capabilities: ["text_to_image", "interleave"] },
               { id: "z_image_turbo", name: "Z-Image Turbo", type: "image", capabilities: ["text_to_image"] },
             ],
             jobAction: () => {},
@@ -1285,7 +1285,7 @@ describe("SceneWorks app shell", () => {
 
     // Only interleave-capable models are offered (Z-Image filtered out).
     const optionValues = [...document.body.querySelectorAll("select option")].map((option) => option.value);
-    expect(optionValues).toContain("sensenova_u1_8b");
+    expect(optionValues).toContain("sensenova_u1_8b_infographic_v3");
     expect(optionValues).not.toContain("z_image_turbo");
     // The size control offers the interleave buckets.
     expect(optionValues).toContain("2048x1152");
@@ -1307,7 +1307,7 @@ describe("SceneWorks app shell", () => {
     expect(createInterleaveJob).toHaveBeenCalledTimes(1);
     const payload = createInterleaveJob.mock.calls[0][0];
     expect(payload.prompt).toBe("An illustrated guide to brewing tea");
-    expect(payload.model).toBe("sensenova_u1_8b");
+    expect(payload.model).toBe("sensenova_u1_8b_infographic_v3");
     expect(payload.maxImages).toBe(10);
     expect(payload.width).toBe(2048);
     expect(payload.height).toBe(1152);
@@ -1350,7 +1350,7 @@ describe("SceneWorks app shell", () => {
             documentLocalJobs: [],
             gpuOptions: ["auto"],
             imageModels: [
-              { id: "sensenova_u1_8b", name: "SenseNova-U1 8B", type: "image", capabilities: ["text_to_image", "interleave"] },
+              { id: "sensenova_u1_8b_infographic_v3", name: "SenseNova-U1 8B Infographic V3", type: "image", capabilities: ["text_to_image", "interleave"] },
             ],
             jobAction: () => {},
             rememberLocalGenerationJob: () => {},
@@ -1440,7 +1440,7 @@ describe("SceneWorks app shell", () => {
             documentLocalJobs: [completedJob, queuedJob],
             gpuOptions: ["auto"],
             imageModels: [
-              { id: "sensenova_u1_8b", name: "SenseNova-U1 8B", type: "image", capabilities: ["text_to_image", "interleave"] },
+              { id: "sensenova_u1_8b_infographic_v3", name: "SenseNova-U1 8B Infographic V3", type: "image", capabilities: ["text_to_image", "interleave"] },
             ],
             jobAction: () => {},
             rememberLocalGenerationJob: () => {},

@@ -1,11 +1,6 @@
 //! candle_memory_strategy receipts owner.
 use super::*;
 
-pub(super) fn is_chroma(engine_id: &str) -> bool {
-    crate::memory_route_registry::gate_family(engine_id)
-        == Some(crate::memory_route_registry::MemoryGateFamily::Chroma)
-}
-
 pub(super) fn is_ideogram(engine_id: &str) -> bool {
     crate::memory_route_registry::gate_family(engine_id)
         == Some(crate::memory_route_registry::MemoryGateFamily::Ideogram)
@@ -36,8 +31,7 @@ pub(super) fn is_sealed_kolors_bespoke(engine_id: &str) -> bool {
 /// manifest estimate. The executed load policy of such a family must equal the policy its receipt
 /// admitted — see `image_jobs::base`'s cache-execution guard.
 pub(crate) fn is_receipt_priced(engine_id: &str) -> bool {
-    is_chroma(engine_id)
-        || is_ideogram(engine_id)
+    is_ideogram(engine_id)
         || is_sana(engine_id)
         || is_sd35(engine_id)
         || engine_id == "kolors"
@@ -129,53 +123,6 @@ pub(crate) fn sd35_physical_receipt_identity(
     validate_sd35_asset_facts(engine_id, contract)
 }
 
-/// Resolve the public `lora` cell to the exact ordered adapter load identity sealed by the
-/// provider. The public manifest intentionally groups LoRA and LoKr as one compatibility cell;
-/// the provider handshake does not — it binds kind, order, scale, target, digest, and materialized
-/// bytes into this receipt identity.
-pub(super) fn chroma_provider_overlay_identity(
-    contract: &gen_core::MemoryProviderContract,
-    declared_overlay: Option<&str>,
-) -> WorkerResult<Option<String>> {
-    let identities = contract
-        .resident_components()
-        .iter()
-        .filter(|component| component.id.starts_with(CHROMA_ADAPTER_OVERLAY_PREFIX))
-        .collect::<Vec<_>>();
-    if identities.iter().any(|component| {
-        component.kind != gen_core::MemoryComponentKind::AdapterStack
-            || component.resident_bytes == 0
-            || component.id.len() != CHROMA_ADAPTER_OVERLAY_PREFIX.len() + 64
-            || !component.id[CHROMA_ADAPTER_OVERLAY_PREFIX.len()..]
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-    }) {
-        return Err(WorkerError::InvalidPayload(
-            "Chroma provider returned a malformed materialized adapter receipt".to_owned(),
-        ));
-    }
-    match declared_overlay {
-        None => {
-            if identities.is_empty() {
-                Ok(None)
-            } else {
-                Err(WorkerError::InvalidPayload(
-                    "Chroma plain load crossed a provider adapter receipt".to_owned(),
-                ))
-            }
-        }
-        Some("lora") => match identities.as_slice() {
-            [component] => Ok(Some(component.id.clone())),
-            _ => Err(WorkerError::InvalidPayload(
-                "Chroma adapter load is missing its singular exact provider receipt".to_owned(),
-            )),
-        },
-        Some(other) => Err(WorkerError::InvalidPayload(format!(
-            "Chroma does not advertise provider overlay {other}"
-        ))),
-    }
-}
-
 pub(super) fn ideogram_provider_overlay_identity(
     engine_id: &str,
     contract: &gen_core::MemoryProviderContract,
@@ -231,34 +178,6 @@ pub(super) fn ideogram_provider_overlay_identity(
             "Ideogram does not advertise provider overlay {other}"
         ))),
     }
-}
-
-pub(super) fn validate_chroma_asset_facts(
-    engine_id: &str,
-    contract: &gen_core::MemoryProviderContract,
-) -> WorkerResult<()> {
-    let facts = contract.asset_facts;
-    // Route identity is a conjunct of the receipt, exactly as in `validate_sana_asset_facts` and
-    // `validate_sd35_asset_facts`. Without it a contract minted by another Chroma variant (or by
-    // any provider at all) prices this request: the three Chroma turnkeys are different physical
-    // tensor sets under one family name, so `provider_id` is the only fact that separates them.
-    let complete = is_chroma(engine_id)
-        && contract.provider_id == engine_id
-        && facts.conditioning_bytes > 0
-        && facts.transformer_bytes > 0
-        && facts.decoder_bytes > 0
-        && facts.base_bytes
-            == facts
-                .conditioning_bytes
-                .saturating_add(facts.transformer_bytes)
-                .saturating_add(facts.decoder_bytes)
-        && contract.auxiliary_resident_bytes() == facts.overlay_bytes;
-    if !complete {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{engine_id} provider returned incomplete or crossed materialized Chroma asset facts"
-        )));
-    }
-    Ok(())
 }
 
 pub(super) fn validate_ideogram_asset_facts(
@@ -542,14 +461,10 @@ pub(crate) fn ideogram_physical_receipt_identity(
     }
 }
 
-pub(super) fn chroma_base_phase_floor_bytes(contract: &gen_core::MemoryProviderContract) -> u64 {
+pub(super) fn receipt_base_phase_floor_bytes(contract: &gen_core::MemoryProviderContract) -> u64 {
     let facts = contract.asset_facts;
     facts
         .conditioning_bytes
         .max(facts.transformer_bytes)
         .max(facts.decoder_bytes)
-}
-
-pub(super) fn receipt_base_phase_floor_bytes(contract: &gen_core::MemoryProviderContract) -> u64 {
-    chroma_base_phase_floor_bytes(contract)
 }

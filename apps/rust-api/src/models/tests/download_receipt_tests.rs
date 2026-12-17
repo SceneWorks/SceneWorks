@@ -649,9 +649,9 @@ fn a_torn_flat_tier_is_not_counted_as_a_usable_stale_install() {
     let _env = isolate_hf_cache(); // seed/resolve under the tempdir, never a dev's real HF cache (sc-13835)
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path();
-    let repo = "SceneWorks/sensenova-u1-8b-mlx";
+    let repo = "SceneWorks/sensenova-u1-8b-infographic-v3-mlx";
     let model = json!({
-        "id": "sensenova_u1_8b",
+        "id": "sensenova_u1_8b_infographic_v3",
         "family": "sensenova-u1",
         "downloads": [{ "provider": "huggingface", "repo": repo, "variant": "q4", "files": ["q4/*"] }]
     });
@@ -674,7 +674,7 @@ fn a_torn_flat_tier_is_not_counted_as_a_usable_stale_install() {
     std::fs::write(
         &marker,
         serde_json::to_vec(&json!({
-            "schemaVersion": 2, "repo": repo, "modelId": "sensenova_u1_8b", "variant": "q4",
+            "schemaVersion": 2, "repo": repo, "modelId": "sensenova_u1_8b_infographic_v3", "variant": "q4",
             "manifestFiles": ["q4/*"],
             "resolvedFiles": ["q4/model.safetensors", "q4/config.json"],
         }))

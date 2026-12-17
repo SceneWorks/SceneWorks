@@ -6,9 +6,9 @@ use serde_json::{Map, Value};
 
 use crate::contracts::{JobSnapshot, JobType};
 use crate::jobs_store::routing::candle::{
-    candle_family_serves_quant, candle_image_refusals, candle_requested_quant_bits,
-    image_job_is_candle_eligible, model_has_candle_pose_lane, training_job_is_candle_eligible,
-    upscale_job_is_candle_eligible, video_job_is_candle_eligible, video_request_is_candle_eligible,
+    candle_image_refusals, candle_requested_quant_bits, image_job_is_candle_eligible,
+    model_has_candle_pose_lane, training_job_is_candle_eligible, upscale_job_is_candle_eligible,
+    video_job_is_candle_eligible, video_request_is_candle_eligible,
     video_upscale_job_is_candle_eligible, CandleImageRefusal, CANDLE_POSE_MODELS,
 };
 use crate::jobs_store::routing::catalog::{
@@ -520,7 +520,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         JobType::ImageVqa | JobType::ImageInterleave => Err(UnsupportedReason::new(
             model,
             "image understanding / interleave on this model",
-            "image VQA / interleaved generation runs on MLX for the SenseNova-U1 model (sensenova_u1_8b[_fast]); other models have no in-process understanding path and are not available in the native flow on Mac.",
+            "image VQA / interleaved generation runs on MLX for the SenseNova-U1 models (sensenova_u1_8b_infographic_v3[_fast]); other models have no in-process understanding path and are not available in the native flow on Mac.",
             Some("epic 3180"),
         )),
 
@@ -685,8 +685,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         JobType::ImageVqa | JobType::ImageInterleave => Err(UnsupportedReason::new(
             model,
             "image understanding / interleave on this model",
-            "image VQA / interleaved generation runs on candle for the SenseNova-U1 model \
-             (sensenova_u1_8b[_fast]); other models have no candle understanding path off-Mac.",
+            "image VQA / interleaved generation runs on candle for the SenseNova-U1 models \
+             (sensenova_u1_8b_infographic_v3[_fast]); other models have no candle understanding path off-Mac.",
             Some("epic 3180"),
         )),
 
@@ -1155,26 +1155,6 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
         ),
         CandleImageRefusal::QuantTier => {
             let bits = candle_requested_quant_bits(payload).unwrap_or_default();
-            if matches!(model, "chroma1_base" | "chroma1_flash" | "chroma1_hd")
-                && candle_family_serves_quant(model)
-            {
-                return UnsupportedReason::new(
-                    Some(model),
-                    &format!("unsupported q{bits} packed Candle tier"),
-                    &format!(
-                        "the request asks for q{bits} (advanced.mlxQuantize = {bits}), but this \
-                         model's hosted Candle snapshot publishes only q4 and q8 packed directories. \
-                         Candle refuses rather than silently remapping the requested tier.{remediation}{also}",
-                        remediation = if also.is_empty() {
-                            " This is NOT a conditioning gap: re-submit with advanced.mlxQuantize \
-                             set to 4 or 8 and the same request routes to Candle."
-                        } else {
-                            ""
-                        }
-                    ),
-                    Some("sc-20741"),
-                );
-            }
             UnsupportedReason::new(
                 Some(model),
                 &format!("q{bits} quant tier request on a dense-only candle family"),
@@ -1236,8 +1216,7 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
         // No whole-model legacy-only image family remains: every one was ported to MLX and moved
         // into `MLX_ROUTED_MODELS`, so anything reaching here is an unported model with no port
         // epic yet. Kolors (epic 3090 / sc-3875), InstantID (epic 3109 / sc-3345), PuLID-FLUX
-        // (epic 3069 / sc-3344), z_image_edit (epic 3529 / sc-3923), Chroma (epic 3531 /
-        // sc-3843), SenseNova-U1 (epic 3180 / sc-3900), and finally Lens / Lens-Turbo (epic 3164
+        // (epic 3069 / sc-3344), z_image_edit (epic 3529 / sc-3923), SenseNova-U1 (epic 3180 / sc-3900), and finally Lens / Lens-Turbo (epic 3164
         // / sc-5105 — the LAST one) all routed. Models with a partial surface (e.g. InstantID
         // pose-library, PuLID reference-less) are named per-feature below, not here. The old
         // `torch_only_image_model_epic` seam was retired once it became permanently `None`

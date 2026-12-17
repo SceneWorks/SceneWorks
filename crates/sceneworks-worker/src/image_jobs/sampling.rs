@@ -193,8 +193,9 @@ pub(super) fn resolved_option_or_manifest_f32_with(
 }
 
 /// True for a TRUE-CFG family whose engine reads the CFG scale from `true_cfg` (with a real
-/// negative prompt) and **rejects** the distilled `guidance` scalar — i.e. Chroma (epic 3531),
-/// uniquely identified by `supports_guidance=false` + `supports_negative_prompt=true`. The
+/// negative prompt) and **rejects** the distilled `guidance` scalar, identified by
+/// `supports_guidance=false` + `supports_negative_prompt=true` (Chroma, epic 3531, was that
+/// family until SW-F408 retired it). The
 /// guidance-distilled families (`z_image_turbo`, `flux_schnell`) are `false`/`false` (no CFG at
 /// all), and the `guidance`-scalar families (qwen / sdxl / flux2 …) are `true`/*. For a true-CFG
 /// family the worker forwards `advanced.guidanceScale` as `true_cfg`, not `guidance`.
@@ -268,7 +269,7 @@ where
     Ok((final_seed, width, height, pixels))
 }
 
-/// Resolve the true-CFG scale for a true-CFG family (Chroma). `None` for every other family
+/// Resolve the true-CFG scale for a true-CFG family. `None` for every other family
 /// (their CFG, if any, flows through [`resolve_guidance`]). The scale is `advanced.guidanceScale`
 /// (the same user knob) else the family default — forwarded to the engine as `GenerationRequest.true_cfg`.
 /// Shared by the MLX path and the candle lane (sc-5096).

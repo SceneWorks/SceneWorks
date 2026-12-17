@@ -498,19 +498,10 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         // not a capability the descriptor drops — so the descriptor-derived flags stay (true, true).
         ("realvisxl_lightning", true, true),
         ("kolors", true, true),
-        ("chroma1_hd", false, true),
-        ("chroma1_base", false, true),
-        ("chroma1_flash", false, true),
-        ("sensenova_u1_8b", true, false),
-        // Infographic-V2 (epic 9959): rides the base `sensenova_u1_8b` engine id, so its descriptor
-        // flags are identical to the base (guidance true, negative false).
-        ("sensenova_u1_8b_infographic_v2", true, false),
-        // Infographic-V3 (epic 13095): rides the base `sensenova_u1_8b` engine id → same flags.
+        // Infographic-V3 (epic 13095): rides the `sensenova_u1_8b` engine id (guidance true, negative
+        // false). SW-F408 retired the U1 8B / Infographic V2 catalog ids that shared it.
         ("sensenova_u1_8b_infographic_v3", true, false),
-        ("sensenova_u1_8b_fast", true, false),
-        // Infographic-V2 fast (epic 9959): rides the base `sensenova_u1_8b_fast` engine id → same flags.
-        ("sensenova_u1_8b_infographic_v2_fast", true, false),
-        // Infographic-V3 fast (epic 13095): rides the base `sensenova_u1_8b_fast` engine id → same flags.
+        // Infographic-V3 fast (epic 13095): rides the `sensenova_u1_8b_fast` engine id → same flags.
         ("sensenova_u1_8b_infographic_v3_fast", true, false),
         // Krea 2 Turbo (epic 7565 / sc-7572): TDM-distilled few-step, CFG-free
         // (supports_guidance=false) with no user negative prompt (supports_negative_prompt=false) — the

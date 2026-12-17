@@ -27,7 +27,7 @@ use crate::WorkerResult;
 // (`{repo, filename}`) and `advanced.pidGemma` (repo string), mirroring `advanced.controlWeights`.
 const PID_QWENIMAGE_REPO: &str = "SceneWorks/pid-qwenimage";
 const PID_QWENIMAGE_FILE: &str = "pid_qwenimage_2kto4k.safetensors";
-// flux latent space (FLUX.1 / Boogu / Chroma / Z-Image — sc-7846); flux2 (FLUX.2 / klein / Lens /
+// flux latent space (FLUX.1 / Z-Image — sc-7846); flux2 (FLUX.2 / klein / Lens /
 // Ideogram — sc-7847); sdxl (SDXL / RealVisXL / Kolors — sc-7848). All re-hosted by sc-7852 (the
 // `SceneWorks/pid-flux2` repo carries the bug-fixed `_2606` 2kto4k revision; the filenames below are the
 // canonical re-host names).
@@ -350,7 +350,8 @@ mod pid_tests {
         assert_eq!(pid_backbone_for("krea_2_raw"), Some("qwenimage"));
         // flux (sc-7846) — incl. Z-Image, which is in the FLUX.1 VAE latent space.
         assert_eq!(pid_backbone_for("flux_dev"), Some("flux"));
-        assert_eq!(pid_backbone_for("chroma1_flash"), Some("flux"));
+        // SW-F408 retired Chroma: its ids no longer carry a PiD backbone.
+        assert_eq!(pid_backbone_for("chroma1_flash"), None);
         assert_eq!(pid_backbone_for("z_image_turbo"), Some("flux"));
         // flux2 (sc-7847) — incl. every klein-9b variant and Ideogram 4.
         assert_eq!(pid_backbone_for("flux2_dev"), Some("flux2"));
@@ -363,7 +364,7 @@ mod pid_tests {
         // InstantID (sc-8371): the Angles/Poses identity engine reuses the SDXL VAE latent space.
         assert_eq!(pid_backbone_for("instantid_realvisxl"), Some("sdxl"));
         // No PiD backbone → silently ignored (SenseNova is autoregressive, no VAE latent).
-        assert_eq!(pid_backbone_for("sensenova_u1_8b"), None);
+        assert_eq!(pid_backbone_for("sensenova_u1_8b_infographic_v3"), None);
     }
 
     #[test]
@@ -615,7 +616,7 @@ mod pid_tests {
     fn resolve_returns_none_for_non_eligible_model_even_when_requested() {
         let dir = tempfile::tempdir().unwrap();
         // SenseNova is autoregressive (no VAE latent) → no PiD backbone, toggle ignored.
-        let req = request("sensenova_u1_8b", json!({ "usePid": true }));
+        let req = request("sensenova_u1_8b_infographic_v3", json!({ "usePid": true }));
         assert!(resolve_pid_weights(&req, dir.path(), &req.model)
             .expect("plain default filename resolves")
             .is_none());
