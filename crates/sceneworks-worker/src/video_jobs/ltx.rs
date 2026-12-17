@@ -2242,6 +2242,7 @@ pub(super) async fn resolve_ltx_window_conditioning(
     request: &VideoRequest,
     project_path: &Path,
     frames: u32,
+    continuous: bool,
 ) -> WorkerResult<Vec<Conditioning>> {
     let mut conditioning = resolve_ltx_conditioning(settings, request, project_path)?;
     let strength = request
@@ -2268,11 +2269,7 @@ pub(super) async fn resolve_ltx_window_conditioning(
             frames + 1,
         )
         .await?;
-        if decoded.len() > frames as usize {
-            return Err(WorkerError::InvalidPayload(
-                "The selected LTX-2.3 guide exceeds the physical window.".into(),
-            ));
-        }
+        validate_decoded_ltx_guide(decoded.len(), frames, continuous)?;
         conditioning.push(Conditioning::VideoClip {
             frames: decoded,
             frame_idx: 0,
@@ -2280,6 +2277,36 @@ pub(super) async fn resolve_ltx_window_conditioning(
         });
     }
     Ok(conditioning)
+}
+
+#[cfg(native_lane)]
+fn validate_decoded_ltx_guide(
+    actual: usize,
+    physical_frames: u32,
+    continuous: bool,
+) -> WorkerResult<()> {
+    if actual > physical_frames as usize {
+        return Err(WorkerError::InvalidPayload(format!(
+            "The selected LTX-2.3 guide exceeds the {physical_frames}-frame physical window. Trim it or choose another clip."
+        )));
+    }
+    if continuous && gen_core::ltx_continuity::video_rows(actual).is_err() {
+        return Err(WorkerError::InvalidPayload(format!(
+            "The selected LTX-2.3 guide decoded to {actual} frames. Continuous guides need a frame count of 8n + 1, such as 57 or 65. Trim it or choose another clip."
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, native_lane))]
+#[test]
+fn ltx23_continuous_guide_refuses_64_decoded_frames_and_accepts_65() {
+    let err = validate_decoded_ltx_guide(64, 361, true).unwrap_err();
+    assert!(err.to_string().contains("decoded to 64 frames"));
+    assert!(err.to_string().contains("Trim it or choose another clip"));
+    assert!(validate_decoded_ltx_guide(65, 361, true).is_ok());
+    assert!(validate_decoded_ltx_guide(362, 361, true).is_err());
+    assert!(validate_decoded_ltx_guide(64, 361, false).is_ok());
 }
 
 #[cfg(native_lane)]
@@ -2541,6 +2568,7 @@ async fn prepare_mlx_ltx_input(
                 request,
                 project_path,
                 physical_frames,
+                windows.is_some(),
             )
             .await?,
             None,
