@@ -5,6 +5,7 @@ use sceneworks_core::options::h3_continuity::{
     h3_continuity_authored, h3_continuity_options, H3ContinuitySource, H3ProtectionOptions,
     H3SceneSelection, H3_CONTINUITY_END_KEY, H3_CONTINUITY_SCENE_KEY, H3_CONTINUITY_SOURCE_KEY,
 };
+use sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY;
 use sceneworks_core::video_request::VideoRequest;
 
 pub(crate) const INPUT_KEYS: [&str; 3] = [
@@ -36,10 +37,10 @@ fn input_identities(payload: &JsonObject) -> JsonObject {
 /// Replace any worker-supplied fact with the server's durable job bindings.
 pub(crate) fn stamp_h3_input_history(payload: &JsonObject, writes: &mut [Value]) {
     for fact in writes.iter_mut().filter_map(Value::as_object_mut) {
-        fact.remove("h3Inputs");
+        fact.remove(H3_CONTINUITY_INPUTS_KEY);
         if fact.contains_key("h3Continuity") {
             fact.insert(
-                "h3Inputs".to_owned(),
+                H3_CONTINUITY_INPUTS_KEY.to_owned(),
                 Value::Object(input_identities(payload)),
             );
         }
@@ -51,28 +52,17 @@ async fn saved_recipe_identities(
     project_id: &str,
     recipe_asset_id: String,
 ) -> Result<JsonObject, ApiError> {
-    let asset = project_call(state.clone(), {
+    let (saved, job_id) = project_call(state.clone(), {
         let project_id = project_id.to_owned();
-        move |store| {
-            store
-                .get_h3_take(&project_id, &recipe_asset_id)
-                .map(|(_, asset)| asset)
-        }
+        move |store| store.h3_recipe_input_history(&project_id, &recipe_asset_id)
     })
     .await?;
-    if let Some(saved) = asset
-        .pointer("/lineage/h3Inputs")
-        .and_then(Value::as_object)
-    {
-        return Ok(saved.clone());
+    if let Some(saved) = saved {
+        return Ok(saved);
     }
     // SW-7531 stored source commitments on the job only. Older recipes retain that protection
     // wherever the originating job still exists.
-    let Some(job_id) = asset
-        .pointer("/lineage/jobId")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
+    let Some(job_id) = job_id else {
         return Ok(JsonObject::new());
     };
     let original = store_call(state.clone(), move |store, _| {
@@ -105,6 +95,7 @@ fn authorize_input(
             "Linked H3 inputs require the same model and frame size. Match those settings or choose another take.".to_owned(),
         ));
     }
+    let has_scene_tail = attached.scene_tail_available();
     let snapshot = H3ContinuitySource {
         project_id: project_id.to_owned(),
         asset_id: asset_id.to_owned(),
@@ -114,7 +105,7 @@ fn authorize_input(
         has_audio: attached.has_audio,
         state_bytes: file.metadata()?.len(),
         head_frames: attached.head_frames.map(|frames| frames as u32),
-        has_scene_tail: attached.has_scene_tail,
+        has_scene_tail: Some(has_scene_tail),
         scene_origin_asset_id: Some(attached.scene_origin_asset_id),
     };
     if expected
@@ -144,9 +135,9 @@ fn verify_scene(
             H3SceneSelection::Replace => selected,
             H3SceneSelection::Reset => None,
         };
-        if !source.is_some_and(|snapshot| snapshot.has_scene_tail) {
+        if !source.is_some_and(|snapshot| snapshot.has_scene_tail == Some(true)) {
             return Err(ProjectStoreError::BadRequest(
-                "This take does not carry the original scene's tail. Choose the initial scene take or select the Origin anchor.".to_owned(),
+                "This take has no clean scene tail. Choose the initial scene take, select the Origin anchor, or render a scene reset to save a clean tail.".to_owned(),
             ));
         }
     }
@@ -252,7 +243,7 @@ pub(crate) async fn bind_h3_continuity_source(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::support::{create_project, test_settings};
+    use crate::tests::support::{create_project, request, test_settings};
     use sceneworks_core::hashing::{sha256_bytes, sha256_digest_from_hex};
     use sceneworks_core::project_store::h3_continuity_file_rel;
 
@@ -293,7 +284,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
         let (_, project) = create_project(app.clone(), "Protected H3").await;
-        let (_, foreign) = create_project(app, "Different project").await;
+        let (_, foreign) = create_project(app.clone(), "Different project").await;
         let project_id = project["id"].as_str().unwrap();
         for id in ["motion", "scene", "end"] {
             saved_take(&state, &project, id, id.as_bytes(), None);
@@ -332,9 +323,59 @@ mod tests {
         }
         saved_take(&state, &project, "saved-recipe", b"take", Some(&bound));
 
-        saved_take(&state, &project, "scene", b"other", None);
+        let route = format!("/api/v1/projects/{project_id}/assets");
+        let (status, detail) = request(
+            app.clone(),
+            "GET",
+            &format!("{route}/saved-recipe"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["h3Continuity"]["sceneOriginAssetId"], "saved-recipe");
+        assert!(detail.pointer("/lineage/h3Inputs").is_none());
+
+        let project_path = FsPath::new(project["path"].as_str().unwrap());
+        let db = rusqlite::Connection::open(project_path.join("project.db")).unwrap();
+        let indexed: String = db
+            .query_row(
+                "select asset_json from assets where id = 'saved-recipe'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!indexed.contains(H3_CONTINUITY_INPUTS_KEY));
+        // Emulate the cached envelope from an earlier build. Both indexed shapes still sanitize.
+        db.execute(
+            "update assets set asset_json = json_set(asset_json, '$.lineage.h3Inputs', json(?1)) where id = 'saved-recipe'",
+            rusqlite::params![serde_json::to_string(&input_identities(&bound)).unwrap()],
+        ).unwrap();
+        for url in [route.clone(), format!("{route}?view=summary")] {
+            let (status, assets) = request(app.clone(), "GET", &url, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{assets}");
+            let saved = assets
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|asset| asset["id"] == "saved-recipe")
+                .unwrap();
+            assert_eq!(saved["h3Continuity"]["sceneOriginAssetId"], "saved-recipe");
+            assert!(saved.pointer("/lineage/h3Inputs").is_none());
+        }
+        let (status, _) = request(
+            app, "GET", &format!("/api/v1/projects/{project_id}/files/assets/videos/set/saved-recipe.sceneworks.json"),
+            Value::Null,
+        ).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The privately persisted bindings still verify all three roles during recipe replay.
         let mut replay = payload.as_object().unwrap().clone();
         replay.insert("h3RecipeAssetId".to_owned(), json!("saved-recipe"));
+        let mut intact = replay.clone();
+        bind_h3_continuity_source(&state, Some(project_id), &mut intact, None)
+            .await
+            .unwrap();
+        saved_take(&state, &project, "scene", b"other", None);
         let error = bind_h3_continuity_source(&state, Some(project_id), &mut replay, None)
             .await
             .unwrap_err();

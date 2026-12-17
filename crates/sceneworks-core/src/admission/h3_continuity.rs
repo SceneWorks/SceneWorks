@@ -116,9 +116,9 @@ fn attachment_bytes(
             if needs_tail
                 && (key == H3_CONTINUITY_SCENE_KEY
                     || key == H3_CONTINUITY_SOURCE_KEY && scene.is_none())
-                && !source.has_scene_tail
+                && source.has_scene_tail == Some(false)
             {
-                return Err("The selected H3 scene has no original scene tail. Select the scene's initial take or its origin anchor.".to_owned());
+                return Err("The selected H3 scene has no clean tail. Choose an opening anchor, select the original scene take, or render a scene reset to save a clean tail.".to_owned());
             }
             source.state_bytes
         } else {
@@ -161,7 +161,7 @@ fn estimate_carry(
     let capture = geometry.max_capture_payload_counts(
         options.capture_tail_frames as usize,
         options.capture_head_frames.map(|frames| frames as usize),
-        options.protection.is_some() || options.overlap.is_some(),
+        options.may_store_scene_tail(),
     )?;
     let video_row = (geometry.video_rows_per_latent * geometry.video_features) as u64;
     let audio_row = (geometry.audio_channels * geometry.audio_features) as u64;

@@ -576,8 +576,8 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "timeline": fact.get("timelineContext").cloned().unwrap_or_else(|| json!({})),
         "jobId": job_id,
     });
-    if let Some(bindings) = fact.get("h3Inputs") {
-        lineage["h3Inputs"] = bindings.clone();
+    if let Some(bindings) = fact.get(H3_CONTINUITY_INPUTS_KEY) {
+        lineage[H3_CONTINUITY_INPUTS_KEY] = bindings.clone();
     }
     (file, recipe, lineage)
 }
@@ -684,7 +684,7 @@ impl ProjectStore {
     /// sidecar (Rust owns this schema now — story 1656), write it next to the
     /// media the worker already saved, write the recipe, and index project.db.
     /// Idempotent — re-applied progress updates upsert the same row/files.
-    /// Returns the built sidecar so the API can re-inject it into the job result.
+    /// Returns the asset envelope for the job result.
     pub fn persist_generated_asset(
         &self,
         project_id: &str,
@@ -736,13 +736,14 @@ impl ProjectStore {
             None
         };
         if let Some(sidecar_path) = existing_sidecar {
-            let existing = read_json(&sidecar_path)?;
+            let mut existing = read_json(&sidecar_path)?;
             if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
                 && existing.get("generationSetId").and_then(Value::as_str)
                     == Some(generation_set_id)
                 && (existing.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
                     || existing.pointer("/file/path").and_then(Value::as_str) != Some(media_rel))
             {
+                redact_h3_input_bindings(&mut existing);
                 return Ok(existing);
             }
         }
@@ -789,6 +790,7 @@ impl ProjectStore {
         )?;
         index_asset(project_id, &project_path, &asset, Some(&sidecar_path))?;
         index_mutation.commit();
+        redact_h3_input_bindings(&mut asset);
         Ok(asset)
     }
 

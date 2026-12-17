@@ -105,7 +105,7 @@ impl PreparedH3Take {
             frames,
             options.capture_tail_frames,
             options.capture_head_frames,
-            options.overlap.is_some() || options.protection.is_some(),
+            options.may_store_scene_tail(),
         )
         .map_err(|error| {
             crate::classify_engine_error("H3 continuity storage planning failed", error)
@@ -177,7 +177,11 @@ impl PreparedH3Take {
         } else {
             None
         };
-        let protection = if let Some(protection) = options.protection.as_ref() {
+        let protection = if options.initializes_scene_tail() {
+            // No incoming/end holds or selected scene. Reset only changes capture format here,
+            // retaining the clean first and last planes without applying any sampling controls.
+            Some(Box::new(fresh_scene_capture()))
+        } else if let Some(protection) = options.protection.as_ref() {
             let scene = match protection.scene {
                 H3SceneSelection::Inherit => H3SceneSource::Inherit,
                 H3SceneSelection::Reset => {
@@ -197,6 +201,18 @@ impl PreparedH3Take {
                     H3SceneSource::Replace(state)
                 }
             };
+            if protection.needs_scene_tail() {
+                let selected = match &scene {
+                    H3SceneSource::Inherit => input.as_ref().map(|source| &source.state),
+                    H3SceneSource::Replace(state) => Some(state),
+                    H3SceneSource::Reset => None,
+                };
+                if !selected.is_some_and(native_scene_tail_available) {
+                    return Err(WorkerError::InvalidPayload(
+                        "The selected H3 scene has no clean tail. Choose an opening anchor or render a scene reset to save a clean tail.".to_owned(),
+                    ));
+                }
+            }
             let anchor = |option: sceneworks_core::options::h3_continuity::H3SceneAnchorOptions| {
                 H3SceneAnchor {
                     frame: match option.frame {
@@ -247,6 +263,16 @@ impl PreparedH3Take {
             lineage,
             settings: serde_json::to_value(options).map_err(WorkerError::Json)?,
         }))
+    }
+}
+
+fn fresh_scene_capture() -> H3Protection {
+    H3Protection {
+        scene: H3SceneSource::Reset,
+        front: None,
+        trailing: None,
+        context_noise: 0.0,
+        attention: None,
     }
 }
 
@@ -361,10 +387,9 @@ fn verify_queued_attachment(
         || queued.window_frames as usize != attachment.window_frames
         || queued.has_audio != attachment.has_audio
         || queued.head_frames.map(|n| n as usize) != attachment.head_frames
-        || (queued.has_scene_tail != attachment.has_scene_tail
-            && !(queued.has_scene_tail
-                && attachment.version == 1
-                && attachment.parent_asset_id.is_none()))
+        || queued
+            .has_scene_tail
+            .is_some_and(|bound| bound != attachment.scene_tail_available())
         || queued
             .scene_origin_asset_id
             .as_ref()
@@ -375,6 +400,12 @@ fn verify_queued_attachment(
         ));
     }
     Ok(())
+}
+
+fn native_scene_tail_available(state: &H3CarryState) -> bool {
+    let meta = state.metadata();
+    state.scene_tail().is_some()
+        || (meta.scene.is_none() && meta.parent.is_none() && meta.end_anchor.is_none())
 }
 
 fn verify_attachment(
@@ -388,6 +419,7 @@ fn verify_attachment(
         || attachment.window_frames != meta.geometry.frames
         || attachment.has_audio != meta.geometry.has_audio()
         || attachment.has_scene_tail != state.scene_tail().is_some()
+        || attachment.scene_tail_available() != native_scene_tail_available(state)
         || attachment.end_anchor_asset_id.is_some() != meta.end_anchor.is_some()
         || attachment.version != if meta.scene.is_some() { 2 } else { 1 }
         || attachment.parent_asset_id.is_some() != meta.parent.is_some()
@@ -838,7 +870,7 @@ mod tests {
             has_audio: true,
             state_bytes: bytes.len() as u64,
             head_frames: None,
-            has_scene_tail: false,
+            has_scene_tail: Some(true),
             scene_origin_asset_id: None,
         };
         verify_queued_attachment(
@@ -877,6 +909,171 @@ mod tests {
             replacement_bytes.len() as u64
         )
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn h3_legacy_v1_source_loads_with_unstamped_and_matching_tail_capability() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::for_test(dir.path().join("data"));
+        let store = ProjectStore::new(settings.data_dir.clone(), "test");
+        let project = store.create_project("Legacy H3").unwrap();
+        let source = state(true);
+        let carry = Path::new(&project.path).join(h3_continuity_file_rel("legacy").unwrap());
+        std::fs::create_dir_all(carry.parent().unwrap()).unwrap();
+        source
+            .write_to(std::fs::File::create(&carry).unwrap())
+            .unwrap();
+        store
+            .persist_generated_asset(
+                &project.id,
+                "job-old",
+                "set",
+                &json!({
+                    "assetId":"legacy","type":"video","displayName":"Legacy take",
+                    "createdAt":"2026-12-17T00:00:00Z", "mediaPath":"assets/videos/set/legacy.mp4",
+                    "h3Continuity":{
+                        "version":1,"digest":digest_string(&source),"sceneOriginAssetId":"legacy",
+                        "windowFrames":175,"tailFrames":56,"hasAudio":true
+                    },
+                }),
+            )
+            .unwrap();
+        let mut wire = crate::test_api_stub::smoke_job(
+            "queued-extend",
+            "video_extend",
+            Some(&project.id),
+            None,
+            "worker",
+            "2026-12-17T00:00:00Z",
+        );
+        let mut binding = json!({
+            "projectId":project.id,"assetId":"legacy","digest":digest_string(&source),
+            "windowFrames":175,"tailFrames":56,"hasAudio":true,
+            "stateBytes":std::fs::metadata(carry).unwrap().len()
+        });
+        let mut request = VideoRequest::from_payload(
+            json!({"model":"minimax_h3","projectId":project.id})
+                .as_object()
+                .unwrap(),
+        );
+        (request.width, request.height) = (32, 32);
+        for expected in [None, Some(true), Some(false)] {
+            if let Some(value) = expected {
+                binding["hasSceneTail"] = json!(value);
+            }
+            wire["payload"][H3_CONTINUITY_SOURCE_KEY] = binding.clone();
+            let job: JobSnapshot = serde_json::from_value(wire.clone()).unwrap();
+            let mut reader = H3TakeReader {
+                settings: &settings,
+                job: &job,
+                request: &request,
+                checkpoint: H3Checkpoint::Base,
+                loaded: BTreeMap::new(),
+            };
+            let opened = reader.load(H3_CONTINUITY_SOURCE_KEY, "legacy").await;
+            if expected == Some(false) {
+                assert!(opened.is_err(), "a newly bound mismatch must refuse");
+            } else {
+                let (opened, attached) = opened.unwrap();
+                assert_eq!(opened.digest(), source.digest());
+                assert!(opened.scene_tail().is_none());
+                assert!(attached.scene_tail_available());
+            }
+        }
+    }
+
+    #[test]
+    fn h3_fresh_capture_keeps_clean_tail_through_gentle_before_strong() {
+        let geometry = state(false).metadata().geometry;
+        let capture = |input, protection, origin, row_value| {
+            let slot = Arc::new(Mutex::new(None));
+            let captured = Arc::clone(&slot);
+            let mut request = gen_core::GenerationRequest {
+                fps: Some(24),
+                steps: Some(4),
+                ..Default::default()
+            };
+            request.extensions.h3_mut().protection = Some(Box::new(protection));
+            request.extensions.h3_mut().continuity = Some(H3Continuity {
+                input,
+                capture: Some(H3CarryCapture {
+                    tail_frames: 56,
+                    head_frames: None,
+                    sink: H3CarrySink::new(move |state| *captured.lock().unwrap() = Some(state)),
+                }),
+                end: None,
+            });
+            let mut plan = gen_core_h3::h3_continuity::prepare(
+                &request,
+                &geometry,
+                H3Checkpoint::Base,
+                [1; 32],
+            )
+            .unwrap()
+            .unwrap();
+            plan.record_sampling(42, 4, 1.0, 12.0);
+            let rows = plan.capture_layout().unwrap().video_tail.len() * geometry.video_features;
+            plan.build_publication_with_scene_tail(
+                origin,
+                vec![row_value; rows],
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .commit();
+            let state: H3CarryState = slot.lock().unwrap().take().unwrap();
+            state
+        };
+        let root = capture(None, fresh_scene_capture(), Some(vec![0.25; 4]), 0.5);
+        assert_eq!(root.metadata().scene.as_ref().unwrap().source, None);
+        assert_eq!(root.scene_tail(), Some([0.5; 4].as_slice()));
+        let input = |state| H3CarryInput {
+            state,
+            overlap_frames: 22,
+            regenerate_frames: 0,
+            audio_hold_frames: 0,
+        };
+        let gentle = capture(
+            Some(input(root.clone())),
+            H3Protection {
+                front: Some(H3SceneAnchor {
+                    frame: H3SceneFrame::Origin,
+                    start_step: 2,
+                }),
+                ..Default::default()
+            },
+            None,
+            0.75,
+        );
+        assert_eq!(
+            gentle.metadata().scene.as_ref().unwrap().source,
+            Some(root.digest())
+        );
+        assert_eq!(gentle.scene_tail(), root.scene_tail());
+
+        let mut request = gen_core::GenerationRequest {
+            fps: Some(24),
+            steps: Some(4),
+            ..Default::default()
+        };
+        request.extensions.h3_mut().protection = Some(Box::new(H3Protection {
+            trailing: Some(H3SceneAnchor {
+                frame: H3SceneFrame::Tail,
+                start_step: 0,
+            }),
+            ..Default::default()
+        }));
+        request.extensions.h3_mut().continuity = Some(H3Continuity {
+            input: Some(input(gentle)),
+            ..Default::default()
+        });
+        let plan =
+            gen_core_h3::h3_continuity::prepare(&request, &geometry, H3Checkpoint::Base, [1; 32])
+                .unwrap()
+                .unwrap();
+        assert_eq!(plan.protection().unwrap().trailing(0), root.scene_tail());
     }
 
     #[tokio::test]

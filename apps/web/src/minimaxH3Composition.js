@@ -330,10 +330,11 @@ export function minimaxH3AnchorAssetError({ settings, source, compatibleAssets, 
   const anchors = protection ? { ...h3ProtectionDefaults(protection.preset, steps), ...protection } : {};
   if ([anchors.front, anchors.trailing].some((anchor) => anchor?.frame === "tail")) {
     const savedScene = minimaxH3SavedContinuity(scene);
-    const hasSceneTail = savedScene?.hasSceneTail === true ||
-      (savedScene?.version === 1 && !savedScene.parentAssetId && !savedScene.sceneSourceAssetId);
+    const hasSceneTail = savedScene?.version === 1
+      ? !savedScene.parentAssetId && !savedScene.sceneSourceAssetId && !savedScene.endAnchorAssetId
+      : savedScene?.hasSceneTail === true;
     if (!hasSceneTail) {
-      return "The saved scene has no closing frame. Select its original take or choose an opening anchor.";
+      return "The saved scene has no clean closing frame. Choose an opening anchor or render a scene reset to save a clean closing frame.";
     }
   }
   if (endAnchor) {

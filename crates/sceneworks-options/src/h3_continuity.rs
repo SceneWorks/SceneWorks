@@ -39,8 +39,9 @@ pub struct H3ContinuitySource {
     pub state_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_frames: Option<u32>,
-    #[serde(default)]
-    pub has_scene_tail: bool,
+    /// Omitted by jobs queued before scene protection was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_scene_tail: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_origin_asset_id: Option<String>,
 }
@@ -69,6 +70,23 @@ pub struct H3ContinuityOptions {
     pub protection: Option<H3ProtectionOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaces_asset_id: Option<String>,
+}
+
+impl H3ContinuityOptions {
+    /// A fresh capture with no held incoming or outgoing rows can preserve a clean scene tail
+    /// without introducing any protection during sampling.
+    pub fn initializes_scene_tail(&self) -> bool {
+        self.overlap.is_none()
+            && self.end_anchor.is_none()
+            && self
+                .protection
+                .as_ref()
+                .is_none_or(|protection| protection.scene == H3SceneSelection::Inherit)
+    }
+
+    pub fn may_store_scene_tail(&self) -> bool {
+        self.initializes_scene_tail() || self.protection.is_some() || self.overlap.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -6632,8 +6632,9 @@ impl JobsStore {
         let side_effects_pending = track_terminal_side_effects && is_terminal;
         let completion_event_pending = side_effects_pending
             && update.status == JobStatus::Completed
-            && crate::job_classification::classify_job_type(&current.job_type).execution_class
-                == crate::job_classification::JobExecutionClass::GenerationLane;
+            && (crate::job_classification::classify_job_type(&current.job_type).execution_class
+                == crate::job_classification::JobExecutionClass::GenerationLane
+                || crate::h3_sequence::is_h3_sequence_export(&current));
         let committed_attempt_value = is_terminal
             .then(|| {
                 attempt_binding
