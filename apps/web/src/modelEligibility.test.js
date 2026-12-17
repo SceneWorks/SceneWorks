@@ -1071,6 +1071,10 @@ describe("unified served-availability helpers", () => {
     expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "iris")).toBe(true);
     expect(upscaleEngineBlocked(candleGating, "iris")).toBe(false);
     expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleIris: { supported: false } } }, "iris")).toBe(true);
+
+    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "kandinsky-imagesr")).toBe(true);
+    expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleKandinskyImagesr: { supported: true } } }, "kandinsky-imagesr")).toBe(false);
+    expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleKandinskyImagesr: { supported: false } } }, "kandinsky-imagesr")).toBe(true);
   });
 
   it("blocks unsupported training kernels per active backend and unblocks immediately when served", () => {

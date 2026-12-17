@@ -189,6 +189,11 @@ mod transform_cache;
 // the rust-api plan endpoint calls it), the cache-only install resolver, admission and the run.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub mod iris_restore;
+// Kandinsky ImageSR 2.0 (epic SW-F380, story SW-7280/SW-7281): cache-only local snapshot
+// resolver, structural validation, LoadSpec construction, checked per-lane memory bounds, and
+// native execution driver.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub mod kandinsky_imagesr;
 // sc-21027: MiniMax-H3's FL2VA provider labels its two conditioning-force boundaries. A Metal
 // watchdog timeout there poisons this process's command queue, so record the first timeout, refuse
 // the next claim, and clean-exit exactly once for the existing auto-worker supervisor to replace.

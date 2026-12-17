@@ -52,6 +52,7 @@ sceneworks-gen-core-telemetry = { git = "https://github.com/SceneWorks/inference
 sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
 sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
 sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
+sceneworks-gen-core-kandinsky-imagesr = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
 sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
 sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "e86dc0967929b2cafb3f452f1d1df8295b34ff8c" }
 # Default-off native execution receipts for the API's CPU-only integration witness.

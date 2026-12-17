@@ -62300,6 +62300,122 @@
     },
     "routes": {}
   },
+  "kandinsky_imagesr_2": {
+    "evidence": {
+      "candle": {
+        "measured": false,
+        "memoryStrategyStructuralExemptions": {
+          "bounded_decode": {
+            "evidence": [
+              {
+                "reason": "The provider contract classifies BoundedDecode as StructurallyNotApplicable: Kandinsky ImageSR 2.0 unconditionally tiles inputs into fixed baked_latent_size * 8 (1024 px) tiles before VAE encode/decode, so decoder scratch is already bounded per tile.",
+                "source": "inference:crates/media/candle-gen/candle-gen-kandinsky-imagesr/src/memory_strategy.rs"
+              }
+            ],
+            "overlays": [
+              "none"
+            ]
+          },
+          "staged_residency": {
+            "evidence": [
+              {
+                "reason": "The provider contract classifies StagedResidency as StructurallyNotApplicable: zero-text conditioning is pre-baked into the transformer safetensors (no text encoder exists), and the bundled FLUX.1 VAE encodes and decodes every tile around the transformer forward.",
+                "source": "inference:crates/media/candle-gen/candle-gen-kandinsky-imagesr/src/memory_strategy.rs"
+              }
+            ],
+            "overlays": [
+              "none"
+            ]
+          }
+        },
+        "minMemoryGb": 14
+      },
+      "mlx": {
+        "memoryStrategyStructuralExemptions": {
+          "bounded_decode": {
+            "evidence": [
+              {
+                "reason": "The provider contract classifies BoundedDecode as StructurallyNotApplicable: Kandinsky ImageSR 2.0 unconditionally tiles every request at the fixed baked 1024x1024 output tile geometry (128x128 latent), so per-tile VAE decode is the resident baseline.",
+                "source": "inference:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/memory_strategy.rs"
+              }
+            ],
+            "overlays": [
+              "none"
+            ]
+          },
+          "staged_residency": {
+            "evidence": [
+              {
+                "reason": "The provider contract classifies StagedResidency as StructurallyNotApplicable: zero-text conditioning is pre-baked into the transformer safetensors (no text encoder exists), and every tile runs VAE encode -> DiT -> VAE decode.",
+                "source": "inference:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/memory_strategy.rs"
+              }
+            ],
+            "overlays": [
+              "none"
+            ]
+          }
+        },
+        "minMemoryGb": 18
+      }
+    },
+    "product": {
+      "candle": {},
+      "capabilities": [],
+      "defaults": {},
+      "downloads": [
+        {
+          "estimatedSizeBytes": 8097600763,
+          "files": [
+            "model_index.json",
+            "SOURCE.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "provider": "huggingface",
+          "repo": "kandinskylab/Kandinsky-ImageSR-2.0",
+          "revision": "124c46dec91d01085e2f13cb791bb8ca04ff5722"
+        }
+      ],
+      "family": "kandinsky-imagesr",
+      "id": "kandinsky_imagesr_2",
+      "limits": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "macOnly": false,
+      "mlx": {},
+      "name": "Kandinsky ImageSR 2.0",
+      "paths": {
+        "model": "${HF_CACHE}/kandinskylab/Kandinsky-ImageSR-2.0"
+      },
+      "type": "utility",
+      "ui": {
+        "description": "Kandinsky ImageSR 2.0 one-step tiled image super-resolution (1×, 2×, 4×) with baked zero-text conditioning and bundled FLUX.1-schnell VAE. Runs natively on MLX (Apple Silicon) and Candle/CUDA (NVIDIA); downloads ~7.54 GB with no text encoder and requires ~18 GB unified memory on Mac or ~14 GB VRAM on NVIDIA.",
+        "label": "Kandinsky ImageSR 2.0",
+        "recommendedFor": [
+          "image_upscale"
+        ]
+      }
+    },
+    "providerRoutes": {
+      "candle": [
+        {
+          "id": "kandinsky_imagesr_2",
+          "kind": "transform"
+        }
+      ],
+      "mlx": [
+        {
+          "id": "kandinsky_imagesr_2",
+          "kind": "transform"
+        }
+      ]
+    },
+    "routes": {}
+  },
   "kokoro_82m": {
     "evidence": {
       "candle": {

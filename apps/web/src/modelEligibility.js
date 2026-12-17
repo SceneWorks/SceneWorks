@@ -204,6 +204,11 @@ export function upscaleEngineBlocked(caps, engine) {
   if (engine === "iris") {
     return caps?.features?.imageUpscaleIris?.supported !== true;
   }
+  // Kandinsky ImageSR 2.0 (SW-7281): platform-intrinsic like SeedVR2/Iris (MLX on Mac, Candle on
+  // Windows/Linux); installation is gated separately via `kandinsky_imagesr_2.installState`.
+  if (engine === "kandinsky-imagesr") {
+    return caps?.features?.imageUpscaleKandinskyImagesr?.supported !== true;
+  }
   return false;
 }
 

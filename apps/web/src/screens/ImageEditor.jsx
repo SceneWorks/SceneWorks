@@ -71,7 +71,7 @@ import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layer
 // below to keep this module's public surface (and its tests) unchanged.
 import { DLSS5_DEFAULTS } from "./imageEditor/dlss5.js";
 import { tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID } from "./imageEditor/editorDependencies.js";
-import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
+import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, upscaleEngineHasCreativity, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
 import {
   availableUpscaleEngines as upscaleEnginesForPlatform,
   useUpscaleEngineFallback,
@@ -151,6 +151,7 @@ export {
   sam3SegmentInstalled,
   sam3SegmentModel,
   SAM3_SEGMENT_MODEL_ID,
+  upscaleEngineHasCreativity,
   upscaleEngineHasSoftness,
   upscaleFactorsForEngine,
 };
@@ -334,6 +335,8 @@ export function ImageEditor() {
   const [upscaleFactor, setUpscaleFactor] = useState(2);
   // SeedVR2 detail/softness knob (0..1, sc-4815) — only meaningful for the seedvr2 engine.
   const [upscaleSoftness, setUpscaleSoftness] = useState(0);
+  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281).
+  const [upscaleCreativity, setUpscaleCreativity] = useState(4);
   // Engines offered in the picker on this platform.
   // Iris restoration (sc-25683) joins only once its own task entry is installed (`models`).
   const availableUpscaleEngines = upscaleEnginesForPlatform(macCapabilities, models);
@@ -1750,6 +1753,7 @@ export function ImageEditor() {
   requestedGpu,
   upscaleFactor,
   upscaleSoftness,
+  upscaleCreativity,
   detailModel,
   detailStrength,
   detailCnScale,
@@ -2036,12 +2040,14 @@ export function ImageEditor() {
     token,
     irisRestore,
     upscaleSoftness,
+    upscaleCreativity,
     irisPlanStatus,
     setUpscaleEngine,
     setUpscaleFactor,
     setIrisRestore,
     setIrisPlanStatus,
     setUpscaleSoftness,
+    setUpscaleCreativity,
     runUpscale,
     setTool
   });

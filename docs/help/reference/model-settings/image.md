@@ -388,6 +388,15 @@ Shown when **Iris 3B Restoration** is the upscale engine. Choose the trained Iri
 - **Models:** all 51 Image Studio models.
 - **Setting key:** `image.upscale.scale`
 
+### Creativity
+
+Shown when **Kandinsky ImageSR 2.0** is the upscale engine (once installed from the Model Manager). Picks one of nine calibrated one-step flow presets from 0 to 8 (default 4): 0 stays closest to the source, 4 is balanced, and 8 synthesizes the most new fine detail.
+
+- **Default:** `4`
+- **Range:** 0 to 8, in steps of 1
+- **Models:** all 51 Image Studio models.
+- **Setting key:** `image.upscale.creativity`
+
 ## Model-specific editors
 
 ### Appearance

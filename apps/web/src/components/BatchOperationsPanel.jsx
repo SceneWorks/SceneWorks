@@ -79,6 +79,7 @@ export function BatchOperationsPanel({
   const [engine, setEngine] = useState(upscaleEngines[0]?.key ?? "real-esrgan");
   const [factor, setFactor] = useState(4);
   const [softness, setSoftness] = useState(0.5);
+  const [creativity, setCreativity] = useState(4);
   const [irisRestore, setIrisRestore] = useState(IRIS_RESTORE_DEFAULTS);
   const [irisPlanStatus, setIrisPlanStatus] = useState({ ready: false, blocked: false, error: null });
   // Detail params.
@@ -129,7 +130,12 @@ export function BatchOperationsPanel({
     if (op === "upscale" && activeEngine.restoration) {
       onRun(op, { engine: activeEngine.key, restore: irisRestoreControls(irisRestore) });
     } else if (op === "upscale") {
-      onRun(op, { engine: activeEngine.key, factor: effectiveFactor, softness });
+      onRun(op, {
+        engine: activeEngine.key,
+        factor: effectiveFactor,
+        softness,
+        ...(activeEngine.creativity ? { creativity } : {}),
+      });
     } else if (op === "detail") {
       onRun(op, { model: activeDetailModel, strength, cnScale });
     } else if (op === "depth") {
@@ -230,6 +236,20 @@ export function BatchOperationsPanel({
                     step="0.05"
                     type="range"
                     value={softness}
+                  />
+                </label>
+              ) : null}
+              {activeEngine?.creativity ? (
+                <label>
+                  Creativity {creativity}
+                  <input
+                    aria-label="Kandinsky ImageSR creativity"
+                    max="8"
+                    min="0"
+                    onChange={(e) => setCreativity(Number(e.target.value))}
+                    step="1"
+                    type="range"
+                    value={creativity}
                   />
                 </label>
               ) : null}

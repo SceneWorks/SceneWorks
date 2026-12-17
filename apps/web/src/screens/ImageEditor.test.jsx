@@ -1442,6 +1442,36 @@ describe("upscale job", () => {
     });
     expect(seedNoSoftness.payload).not.toHaveProperty("softness");
   });
+
+  it("threads creativity into a kandinsky-imagesr job, omits softness, and omits creativity on other engines (SW-7281)", () => {
+    const kandinsky = buildUpscaleJobBody({
+      project: { id: "project_1" },
+      requestedGpu: "auto",
+      sourceAssetId: "asset_scratch",
+      factor: 4,
+      engine: "kandinsky-imagesr",
+      displayName: "shot.png",
+      softness: 0.5,
+      creativity: 6,
+    });
+    expect(kandinsky.payload).toEqual({
+      projectId: "project_1",
+      sourceAssetId: "asset_scratch",
+      factor: 4,
+      engine: "kandinsky-imagesr",
+      displayName: "shot.png",
+      creativity: 6,
+    });
+    const esrgan = buildUpscaleJobBody({
+      project: { id: "project_1" },
+      requestedGpu: "auto",
+      sourceAssetId: "asset_scratch",
+      factor: 2,
+      engine: "real-esrgan",
+      creativity: 6,
+    });
+    expect(esrgan.payload).not.toHaveProperty("creativity");
+  });
 });
 
 describe("detail job", () => {

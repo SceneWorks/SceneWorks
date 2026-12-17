@@ -76,6 +76,7 @@ const IMAGE_DEFAULTS = Object.freeze({
   upscaleFactor: 2,
   upscaleEngine: "",
   upscaleSoftness: 0,
+  upscaleCreativity: 4,
   sampler: "default",
   scheduler: "default",
   schedulerShift: "",

@@ -7941,6 +7941,7 @@ dependencies = [
  "sceneworks-gen-core-flux3",
  "sceneworks-gen-core-h3",
  "sceneworks-gen-core-iris",
+ "sceneworks-gen-core-kandinsky-imagesr",
  "sceneworks-gen-core-moss-image",
  "sceneworks-gen-core-telemetry",
  "sceneworks-gen-core-testkit",

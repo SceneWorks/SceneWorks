@@ -4174,6 +4174,25 @@
       }
     },
     {
+      "id": "image.upscale.creativity",
+      "shape": "integer",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "family": "kandinsky-imagesr"
+      },
+      "ui": {
+        "label": "Creativity",
+        "renderer": "range",
+        "group": "finish",
+        "tooltip": "0 stays faithful; 4 is balanced; 8 adds the most detail.",
+        "min": "0",
+        "max": "8",
+        "step": "1"
+      }
+    },
+    {
       "id": "image.appearance.camera",
       "shape": "text",
       "appliesWhen": {

@@ -1728,6 +1728,7 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
         (UpscaleEngineClass::RealEsrgan, "real-esrgan"),
         (UpscaleEngineClass::SeedVr2Image, "seedvr2"),
         (UpscaleEngineClass::IrisRestore, "iris_face_restore"),
+        (UpscaleEngineClass::KandinskyImageSr, "kandinsky_imagesr_2"),
     ] {
         let up_plan = GenerationLane::plan(
             "job-sw7062-upscale",

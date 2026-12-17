@@ -3556,13 +3556,22 @@ async fn validate_raw_job_payload(
     Ok(())
 }
 
-/// The engine-specific controls of a raw `image_upscale` job (sc-25683). The Iris restoration engine
-/// is sized by `scale` (with `inputSizing` / `colorFix`) and refuses the other engines' `factor` /
-/// `softness` / `seed`; every other engine refuses the Iris-only keys. Refusing at submission keeps a
-/// control from being silently ignored by the worker (which applies the same rules).
+/// The engine-specific controls of a raw `image_upscale` job (sc-25683, SW-7281).
+/// - Iris restoration is sized by `scale` (with `inputSizing` / `colorFix`) and refuses `factor` /
+///   `softness` / `seed` and Kandinsky-only keys.
+/// - Kandinsky ImageSR 2.0 is sized by `factor` (2 or 4) with `creativity` (`0..=8`) or raw baked
+///   `oneStepT` (mutually exclusive), plus optional `overlap` / `tileBatchSize`, and refuses
+///   `softness` and Iris-only keys.
+/// - Every other engine refuses both Iris-only and Kandinsky-only keys.
+///
+/// Refusing at submission keeps a control from being silently ignored by the worker (which applies
+/// the same rules).
 fn validate_image_upscale_engine_controls(payload: &JsonObject) -> Result<(), ApiError> {
     use sceneworks_core::image_restoration::{
         is_iris_engine, parse_iris_restore_params, reject_iris_only_keys,
+    };
+    use sceneworks_core::kandinsky_imagesr::{
+        is_kandinsky_imagesr_engine, parse_kandinsky_imagesr_params, reject_kandinsky_only_keys,
     };
     let engine = payload
         .get("engine")
@@ -3577,10 +3586,31 @@ fn validate_image_upscale_engine_controls(payload: &JsonObject) -> Result<(), Ap
                 "{key} is not a control of the Iris restoration engine; it is sized by scale"
             )));
         }
+        reject_kandinsky_only_keys(payload, engine).map_err(ApiError::bad_request)?;
         parse_iris_restore_params(payload).map_err(ApiError::bad_request)?;
         Ok(())
+    } else if is_kandinsky_imagesr_engine(engine) {
+        if let Some(factor_val) = payload.get("factor").filter(|v| !v.is_null()) {
+            let factor = factor_val.as_u64().ok_or_else(|| {
+                ApiError::bad_request("Image upscale supports only factor 2 or 4.")
+            })?;
+            sceneworks_core::contracts::image_upscale_factor(factor)
+                .map_err(ApiError::bad_request)?;
+        }
+        if payload
+            .get("softness")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(ApiError::bad_request(
+                "softness is not a control of the Kandinsky ImageSR engine; use creativity (0..=8)",
+            ));
+        }
+        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)?;
+        parse_kandinsky_imagesr_params(payload).map_err(ApiError::bad_request)?;
+        Ok(())
     } else {
-        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)
+        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)?;
+        reject_kandinsky_only_keys(payload, engine).map_err(ApiError::bad_request)
     }
 }
 
@@ -7021,5 +7051,66 @@ mod submit_minimum_warning_tests {
             pinned_large_warning.is_none(),
             "pinning to 24 GiB GPU 1 covers the minimum and must not warn: {pinned_large_warning:?}"
         );
+    }
+
+    #[test]
+    fn kandinsky_imagesr_upscale_controls_validate_and_reject_foreign_keys() {
+        let obj = |v: Value| v.as_object().cloned().unwrap();
+
+        // Valid standalone Kandinsky requests (2x/4x, creativity, raw baked oneStepT, overlap, tileBatchSize).
+        for valid in [
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 4 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 4, "creativity": 0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 4, "creativity": 8, "overlap": 0.25, "tileBatchSize": 2 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "oneStepT": 0.15 }),
+        ] {
+            validate_image_upscale_engine_controls(&obj(valid.clone()))
+                .unwrap_or_else(|e| panic!("expected valid {valid}, got {e:?}"));
+        }
+
+        // Invalid Kandinsky controls + foreign keys.
+        for invalid in [
+            json!({ "engine": "kandinsky-imagesr", "factor": 3 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 9 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 4, "oneStepT": 0.15 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "oneStepT": 0.1234 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "overlap": 1.0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "tileBatchSize": 0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "softness": 0.2 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "scale": 2.0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "colorFix": true }),
+            // Foreign Kandinsky keys refused on Real-ESRGAN, SeedVR2, Iris.
+            json!({ "engine": "real-esrgan", "factor": 2, "creativity": 4 }),
+            json!({ "engine": "seedvr2", "factor": 2, "oneStepT": 0.15 }),
+            json!({ "engine": "seedvr2", "factor": 2, "overlap": 0.25 }),
+            json!({ "engine": "iris", "scale": 2.0, "creativity": 4 }),
+            json!({ "engine": "iris", "scale": 2.0, "tileBatchSize": 2 }),
+        ] {
+            assert!(
+                validate_image_upscale_engine_controls(&obj(invalid.clone())).is_err(),
+                "expected refusal for {invalid}"
+            );
+        }
+
+        // Inline ImageUpscaleRequest contract agrees with standalone validation.
+        let inline_valid: sceneworks_core::contracts::ImageUpscaleRequest = serde_json::from_value(
+            json!({ "enabled": true, "engine": "kandinsky-imagesr", "factor": 4, "creativity": 6 }),
+        )
+        .unwrap();
+        assert!(inline_valid.validate().is_ok());
+        assert_eq!(inline_valid.kandinsky_params().unwrap().creativity, Some(6));
+
+        let inline_bad: sceneworks_core::contracts::ImageUpscaleRequest = serde_json::from_value(
+            json!({ "enabled": true, "engine": "kandinsky-imagesr", "factor": 2, "softness": 0.5 }),
+        )
+        .unwrap();
+        assert!(inline_bad.validate().is_err());
+
+        let inline_foreign: sceneworks_core::contracts::ImageUpscaleRequest =
+            serde_json::from_value(
+                json!({ "enabled": true, "engine": "seedvr2", "factor": 2, "creativity": 4 }),
+            )
+            .unwrap();
+        assert!(inline_foreign.validate().is_err());
     }
 }

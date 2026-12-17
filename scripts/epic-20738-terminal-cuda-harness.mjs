@@ -240,10 +240,11 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844… (192 keys; every other row is unchanged).
 // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21… with the distilled
 // Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
-// SW-F407 removes the retired SceneWorks/bernini-mlx listing (196 -> 195 keys; every other row unchanged).
+// SW-F407 removes the retired SceneWorks/bernini-mlx listing and SW-F380 adds the Kandinsky ImageSR 2.0
+// listing (every other row unchanged).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "3bf6c7a68e5e27516191c5a4a229236e95cf8c21ea9bff9ab7519a6b017efb0a";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "06cec72af11be18a923eb4846c24769ba29d8ffcaaaa2e3c72b7705bbb4cd1d4";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

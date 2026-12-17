@@ -10,9 +10,12 @@
 // its preview comes from the engine planner (see irisRestore.js). `factors: [4]` only keeps the
 // shared factor state defined while it is selected; no surface renders factors for a `restoration`
 // engine. It is offered only where a native lane exists AND its own task entry is installed.
+export const DEFAULT_UPSCALE_CREATIVITY = 4;
+
 export const UPSCALE_ENGINES = [
   { key: "real-esrgan", label: "Real-ESRGAN", factors: [2, 4] },
   { key: "seedvr2", label: "SeedVR2", factors: [2, 4], softness: true },
+  { key: "kandinsky-imagesr", label: "Kandinsky ImageSR 2.0", factors: [2, 4], creativity: true },
   { key: "iris", label: "Iris restore", factors: [4], restoration: true },
 ];
 
@@ -50,8 +53,33 @@ export function upscaleEngineHasSoftness(engineKey) {
   return Boolean(upscaleEngineEntry(engineKey)?.softness);
 }
 
+export function upscaleEngineHasCreativity(engineKey) {
+  return Boolean(UPSCALE_ENGINES.find((entry) => entry.key === engineKey)?.creativity);
+}
+
 // Whether an engine is a scale-sized restoration engine (Iris, sc-25683) rather than a 2×/4× factor
 // upscaler.
 export function upscaleEngineIsRestoration(engineKey) {
   return Boolean(upscaleEngineEntry(engineKey)?.restoration);
+}
+
+const KANDINSKY_KEYS = ["oneStepT", "overlap", "tileBatchSize", "tileSize"];
+
+// Extract optional advanced Kandinsky ImageSR controls carried on a recipe or saved settings.
+export function kandinskyControlsFromRecord(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const out = {};
+  for (const k of KANDINSKY_KEYS) {
+    const v = rec[k];
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    if ((k === "tileBatchSize" || k === "tileSize") && (!Number.isInteger(v) || v < 1)) continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Build Kandinsky ImageSR upscale fields, keeping `creativity` and `oneStepT` mutually exclusive.
+export function kandinskyRequestControls(creativity, extras) {
+  const k = kandinskyControlsFromRecord(extras);
+  return k?.oneStepT != null ? k : { ...(typeof creativity === "number" ? { creativity } : {}), ...k };
 }

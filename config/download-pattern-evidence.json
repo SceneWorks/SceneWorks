@@ -7815,6 +7815,28 @@
       ]
     },
     {
+      "key": "kandinskylab/Kandinsky-ImageSR-2.0@124c46dec91d01085e2f13cb791bb8ca04ff5722",
+      "repo": "kandinskylab/Kandinsky-ImageSR-2.0",
+      "revision": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+      "resolvedSha": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+      "servedRepo": "kandinskylab/Kandinsky-ImageSR-2.0",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "README.md",
+        "SOURCE.json",
+        "assets/Kandinsky_SR_2.0_LOGO_V2_small_second_line_black.png",
+        "assets/Kandinsky_SR_2.0_LOGO_V2_small_second_line_white.png",
+        "assets/promo.mp4",
+        "assets/promo_poster.png",
+        "model_index.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    {
       "key": "laion/CLIP-ViT-bigG-14-laion2B-39B-b160k@743c27bd53dfe508a0ade0f50698f99b39d03bec",
       "repo": "laion/CLIP-ViT-bigG-14-laion2B-39B-b160k",
       "revision": "743c27bd53dfe508a0ade0f50698f99b39d03bec",

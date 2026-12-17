@@ -205,7 +205,9 @@ describe("OPT-2 / HOOK-4: backend-neutral served availability and legacy gating 
             ? caps.features?.imageUpscaleSeedvr2?.supported !== true
             : engine === "iris"
               ? caps.features?.imageUpscaleIris?.supported !== true
-              : false;
+              : engine === "kandinsky-imagesr"
+                ? caps.features?.imageUpscaleKandinskyImagesr?.supported !== true
+                : false;
         expect(upscaleEngineBlocked(caps, engine), `${stateName}/upscale/${engine}`).toBe(expected);
         verifiedTuples++;
       }

@@ -103,6 +103,10 @@ mod tests {
                 json!({ "engine": "real-esrgan", "advanced": { "lossyAttention": int8 } }),
             ),
             (
+                JobType::ImageUpscale,
+                json!({ "engine": "kandinsky-imagesr", "advanced": { "lossyAttention": int8 } }),
+            ),
+            (
                 JobType::DatasetUpscale,
                 json!({ "advanced": { "lossyAttention": int8 } }),
             ),
