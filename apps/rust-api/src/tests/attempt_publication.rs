@@ -3320,6 +3320,49 @@ async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
         b"fixture"
     );
 
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{}/clear", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, queue) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(queue, json!([]));
+    let history_route = format!("/api/v1/projects/{project_id}/long-video");
+    let (status, history) = request(app.clone(), "GET", &history_route, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["jobs"][0]["id"], job.id);
+    assert_eq!(
+        history["jobs"][0]["result"]["longVideo"]["status"],
+        "paused"
+    );
+    assert!(history["jobs"][0]["payload"]
+        .get(LONG_VIDEO_RUN_ID_KEY)
+        .is_none());
+    let (status, _) = request(app.clone(), "HEAD", &preview_route, Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "clearing the Queue hid the review preview"
+    );
+    let (status, foreign) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{foreign_id}/long-video"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    assert_eq!(foreign["jobs"], json!([]));
+
     for action in ["retry", "duplicate"] {
         let (status, refusal) = request(
             app.clone(),
@@ -3384,6 +3427,25 @@ async fn long_video_review_is_project_owned_and_resume_is_single_revision() {
             previous_binding.as_ref(),
         )
         .is_err());
+    let (status, first_page) = request(
+        app.clone(),
+        "GET",
+        &format!("{history_route}?limit=1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first_page}");
+    assert_eq!(first_page["jobs"][0]["id"], retry.id);
+    assert_eq!(first_page["nextBefore"], retry.id);
+    let (_, next_page) = request(
+        app.clone(),
+        "GET",
+        &format!("{history_route}?limit=1&before={}", retry.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(next_page["jobs"][0]["id"], duplicate.id);
+    assert!(next_page.get("nextBefore").is_none(), "{next_page}");
     let (status, _) = request(app, "HEAD", &preview_route, Value::Null).await;
     assert_eq!(
         status,
@@ -3403,12 +3465,15 @@ async fn long_video_preview_ticket_has_read_only_scope() {
     settings.access_token = "required-token".to_owned();
     let (app, state) = create_app_with_state(settings).unwrap();
     let preview = "/api/v1/projects/project-123/long-video/job-123/preview";
-    let valid = format!("{preview}?ticket={}", state.media_tickets.issue().ticket);
+    let ticket = state.media_tickets.issue().ticket;
+    let valid = format!("{preview}?ticket={ticket}");
+    let history = format!("/api/v1/projects/project-123/long-video?ticket={ticket}");
     for (method, uri, expected) in [
         ("GET", preview, StatusCode::UNAUTHORIZED),
         ("GET", valid.as_str(), StatusCode::NOT_FOUND),
         ("HEAD", valid.as_str(), StatusCode::NOT_FOUND),
         ("POST", valid.as_str(), StatusCode::UNAUTHORIZED),
+        ("GET", history.as_str(), StatusCode::UNAUTHORIZED),
     ] {
         let (status, _) = request(app.clone(), method, uri, Value::Null).await;
         assert_eq!(status, expected, "{method} {uri}");

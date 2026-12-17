@@ -2995,6 +2995,48 @@ impl JobsStore {
         Ok(jobs)
     }
 
+    /// Project history independent of the Queue's clear operation and row limit. The
+    /// latest revision represents each durable workspace, including stopped reviews.
+    pub fn list_long_video_runs(
+        &self,
+        project_id: &str,
+        before_job_id: Option<&str>,
+        limit: u32,
+    ) -> JobsStoreResult<(Vec<JobSnapshot>, Option<String>)> {
+        let mut connection = self.open_connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let before = before_job_id
+            .map(|id| {
+                transaction
+                    .query_row(
+                        "select rowid from jobs where id = ?1 and project_id = ?2 \
+                         and type = 'video_generate' and json_type(payload_json, '$.longVideoRunId') = 'text'",
+                        params![id, project_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| JobsStoreError::NotFound(id.to_owned()))
+            })
+            .transpose()?;
+        let limit = limit.clamp(1, 100);
+        let mut statement = transaction.prepare(
+            "select jobs.* from jobs join (select max(rowid) as newest from jobs \
+             where project_id = ?1 and type = 'video_generate' \
+             and json_type(payload_json, '$.longVideoRunId') = 'text' \
+             group by json_extract(payload_json, '$.longVideoRunId')) runs on jobs.rowid = runs.newest \
+             where (?2 is null or jobs.rowid < ?2) order by jobs.rowid desc limit ?3",
+        )?;
+        let mut jobs =
+            collect_jobs(statement.query_map(params![project_id, before, limit + 1], row_to_job)?)?;
+        let next_before = if jobs.len() > limit as usize {
+            jobs.pop();
+            jobs.last().map(|job| job.id.clone())
+        } else {
+            None
+        };
+        Ok((jobs, next_before))
+    }
+
     /// Every job still queued or running (any status but completed, failed, canceled or
     /// interrupted), cleared or not, without the queue UI's row cap (SW-6062): an ownership check
     /// that must see every job able to publish or read a file cannot stop at the newest 500.
