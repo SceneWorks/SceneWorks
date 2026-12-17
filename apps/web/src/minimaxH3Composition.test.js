@@ -149,7 +149,8 @@ describe("MiniMax-H3 linked takes", () => {
     expect(minimaxH3LinkedSourceError({ ...request, source: { ...source, recipe: { model: "minimax_h3" } } })).toContain("no recorded model tier");
     expect(minimaxH3LinkedSourceError({ ...request, settings: { overlapFrames: 39 } })).toContain("Reduce the overlap");
     const silent = { ...source, h3Continuity: { ...source.h3Continuity, hasAudio: false } };
-    expect(minimaxH3LinkedSourceError({ ...request, source: silent })).toContain("no saved native audio");
+    expect(minimaxH3LinkedSourceError({ ...request, source: silent })).toBeNull();
+    expect(minimaxH3LinkedSourceError({ ...request, source: silent, settings: {} })).toContain("no saved audio");
     expect(minimaxH3LinkedSourceError({ ...request, source: null })).toContain("ordinary Extend");
   });
 });

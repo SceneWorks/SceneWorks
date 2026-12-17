@@ -1,7 +1,7 @@
 // Help sub-views of the Advanced Video Studio (SW-7500). The help icon opens the section of
 // docs/help/pages/video-studio.md that the topic's `appliesTo` maps to the reported value, trying
 // the facets in this order: the open Prompt guide dialog (SW-7505), the open Refine card, the
-// Upscale video results view, the open settings tab, the Replace person comparison, then the
+// Linked takes or Upscale video results view, the open settings tab, the Replace person comparison, then the
 // mode. The integrity test reads this file; see docs/help/README.md "Sub-views".
 export const videoStudioHelp = {
   mode: "advanced",
@@ -9,7 +9,7 @@ export const videoStudioHelp = {
   facets: {
     dialog: ["guide"],
     panel: ["refine"],
-    results: ["upscale"],
+    results: ["linked", "upscale"],
     tab: ["model", "loras", "refmods", "style", "sampling"],
     comparison: ["side_by_side", "ab"],
     mode: [

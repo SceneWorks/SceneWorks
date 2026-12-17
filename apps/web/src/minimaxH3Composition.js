@@ -1,3 +1,4 @@
+import { h3ProtectionDefaults, isH3ProjectAssetId, resolveH3Protection } from "./minimaxH3Protection.js";
 import { tierQuantize } from "./quantTier.js";
 
 // MiniMax-H3 request composition (SW-6060) — the Video Studio's copy of the shared rule
@@ -147,7 +148,11 @@ function continuationError(model, advanced) {
 
 export const MINIMAX_H3_DEFAULT_OVERLAP = 22;
 const MINIMAX_H3_DEFAULT_CAPTURE_TAIL = 56;
-const H3_CONTINUITY_KEYS = new Set(["captureTailFrames", "overlapFrames", "regenerateFrames", "audioHoldFrames"]);
+const H3_CONTINUITY_KEYS = new Set([
+  "captureTailFrames", "captureHeadFrames", "overlapFrames", "regenerateFrames", "audioHoldFrames",
+  "protection", "endAnchor", "replacesAssetId",
+]);
+export const MINIMAX_H3_NEW_CAPTURE = { captureHeadFrames: 56 };
 
 // Native carry starts on a whole temporal block. Ordinary Extend also allows a one-frame guide.
 export function minimaxH3CarryLengths(frames, tailLimit = Infinity) {
@@ -202,48 +207,80 @@ export function resolveMinimaxH3Continuity(payload, frames, advanced = payload?.
   if (!fits(resolved.captureTail)) {
     return fail("Choose a saved motion length of 5, 22, 39, … frames shorter than the render.");
   }
-  const capture = { captureTailFrames: resolved.captureTail };
-  if (mode !== "extend_clip") {
-    if (["overlapFrames", "regenerateFrames", "audioHoldFrames"].some((key) => settings[key] != null)) {
-      return fail("Overlap, regeneration and audio hold apply only to a linked continuation.");
+  const linked = mode === "extend_clip";
+  const options = { captureTailFrames: resolved.captureTail };
+  if (settings.captureHeadFrames != null) {
+    if (!fits(settings.captureHeadFrames)) return fail("Choose a saved opening shorter than the render on the 17n + 5 frame grid.");
+    options.captureHeadFrames = settings.captureHeadFrames;
+  }
+  if (settings.replacesAssetId != null) {
+    if (!isH3ProjectAssetId(settings.replacesAssetId)) return fail("Choose the saved take to regenerate.");
+    options.replacesAssetId = settings.replacesAssetId;
+  }
+  if (linked) {
+    if (!present(payload.sourceClipAssetId)) {
+      return fail("Linked continuation needs a source clip. Choose a saved linked take or use ordinary Extend.");
     }
-    return { settings: capture };
+    if (advanced.timelineAction === "extend") {
+      return fail("Generate the linked take in Video Studio. Automatic Timeline Extend needs a trimmed clip.");
+    }
+    if (!fits(resolved.overlap)) {
+      return fail("Choose an overlap of 5, 22, 39, … frames shorter than the render.");
+    }
+    if (!Number.isInteger(resolved.regenerate) || resolved.regenerate < 0 ||
+        resolved.regenerate % 17 !== 0 || resolved.regenerate >= resolved.overlap) {
+      return fail("Regenerated frames must be a multiple of 17 shorter than the overlap.");
+    }
+    if (!Number.isInteger(resolved.audioHold) || resolved.audioHold < 0 || resolved.audioHold > resolved.overlap) {
+      return fail("Audio hold must be a whole number of frames from zero through the overlap.");
+    }
+    options.overlapFrames = resolved.overlap;
+    options.regenerateFrames = resolved.regenerate;
+    options.audioHoldFrames = resolved.audioHold;
+  } else if (["overlapFrames", "regenerateFrames", "audioHoldFrames"].some((key) => settings[key] != null)) {
+    return fail("Overlap, regeneration and audio hold apply only to a linked continuation.");
   }
-  if (!present(payload.sourceClipAssetId)) {
-    return fail("Linked continuation needs a source clip. Choose a saved linked take or use ordinary Extend.");
+  const planes = (frames) => Math.floor((frames - 5) / 17) * 5 + 2;
+  const heldPlanes = linked ? planes(resolved.retained) : 0;
+  const end = settings.endAnchor;
+  if (end != null) {
+    if (typeof end !== "object" || Array.isArray(end) ||
+        Object.keys(end).some((key) => !["assetId", "frames", "audioHoldFrames"].includes(key)) ||
+        !isH3ProjectAssetId(end.assetId) || !fits(end.frames)) {
+      return fail("Choose a saved closing take and a valid length on the 17n + 5 frame grid.");
+    }
+    const audioHoldFrames = end.audioHoldFrames ?? 0;
+    if (!Number.isInteger(audioHoldFrames) || audioHoldFrames < 0 || audioHoldFrames > end.frames) {
+      return fail("Closing audio hold must be between zero and the closing anchor’s length.");
+    }
+    if (heldPlanes + planes(end.frames) > planes(windowFrames) ||
+        (linked && audioHoldFrames > 0 && resolved.audioHold + end.frames > windowFrames)) {
+      return fail("Shorten the opening or closing hold so they leave separate frame and audio ranges.");
+    }
+    options.endAnchor = { assetId: end.assetId, frames: end.frames, audioHoldFrames };
   }
-  if (advanced.timelineAction === "extend") {
-    return fail("Generate the linked take in Video Studio. Automatic Timeline Extend needs a trimmed clip.");
-  }
-  if (!fits(resolved.overlap)) {
-    return fail("Choose an overlap of 5, 22, 39, … frames shorter than the render.");
-  }
-  if (!Number.isInteger(resolved.regenerate) || resolved.regenerate < 0 ||
-      resolved.regenerate % 17 !== 0 || resolved.regenerate >= resolved.overlap) {
-    return fail("Regenerated frames must be a multiple of 17 shorter than the overlap.");
-  }
-  if (!Number.isInteger(resolved.audioHold) || resolved.audioHold < 0 || resolved.audioHold > resolved.overlap) {
-    return fail("Audio hold must be a whole number of frames from zero through the overlap.");
-  }
-  return {
-    settings: {
-      ...capture,
-      overlapFrames: resolved.overlap,
-      regenerateFrames: resolved.regenerate,
-      audioHoldFrames: resolved.audioHold,
-    },
-  };
+  const protection = resolveH3Protection(settings.protection, {
+    steps: advanced.steps ?? payload.effectiveSteps ?? 50,
+    heldPlanes,
+    newPlanes: planes(windowFrames) - heldPlanes - (end ? planes(end.frames) : 0),
+    veda: advanced.veda?.enabled === true,
+  });
+  if (protection.error) return fail(protection.error);
+  if (protection.protection) options.protection = protection.protection;
+  return { settings: options };
 }
 
 export function minimaxH3InitialLinkedSettings(state) {
   return {
+    ...MINIMAX_H3_NEW_CAPTURE,
     overlapFrames: Math.min(MINIMAX_H3_DEFAULT_OVERLAP, state.tailFrames),
+    ...(state.hasAudio === false ? { audioHoldFrames: 0 } : {}),
   };
 }
 
 export function minimaxH3SavedContinuity(asset) {
   const state = asset?.h3Continuity;
-  return state?.version === 1 && Number.isInteger(state.tailFrames) && state.tailFrames >= 5 ? state : null;
+  return [1, 2].includes(state?.version) && Number.isInteger(state.tailFrames) && state.tailFrames >= 5 ? state : null;
 }
 
 export function minimaxH3LinkedTier(source) {
@@ -273,12 +310,46 @@ export function minimaxH3LinkedSourceError({ source, model, settings }) {
   if (!minimaxH3LinkedTier(source)) {
     return "The linked take has no recorded model tier. Re-render it with continuity enabled or use ordinary Extend.";
   }
-  if (state.hasAudio !== true) {
-    return "The linked take has no saved native audio. Choose another linked take or use ordinary Extend.";
+  const { overlap, audioHold } = minimaxH3ContinuitySummary(settings, state.windowFrames);
+  if (state.hasAudio !== true && audioHold !== 0) {
+    return "The linked take has no saved audio. Set audio hold to zero or use ordinary Extend.";
   }
-  const { overlap } = minimaxH3ContinuitySummary(settings, state.windowFrames);
   if (overlap > state.tailFrames || overlap >= state.windowFrames) {
     return `The source saved ${state.tailFrames} motion frames. Reduce the overlap or choose another linked take.`;
+  }
+  return null;
+}
+
+export function minimaxH3AnchorAssetError({ settings, source, compatibleAssets, videoAssets, steps }) {
+  const { protection, endAnchor, replacesAssetId } = settings;
+  const find = (id) => compatibleAssets.find((asset) => asset.id === id);
+  const scene = protection?.scene === "replace" ? find(protection.sceneAssetId) : source;
+  if (protection?.scene === "replace" && !scene) {
+    return "Choose a saved scene take with the same model, tier and resolution.";
+  }
+  const anchors = protection ? { ...h3ProtectionDefaults(protection.preset, steps), ...protection } : {};
+  if ([anchors.front, anchors.trailing].some((anchor) => anchor?.frame === "tail")) {
+    const savedScene = minimaxH3SavedContinuity(scene);
+    const hasSceneTail = savedScene?.hasSceneTail === true ||
+      (savedScene?.version === 1 && !savedScene.parentAssetId && !savedScene.sceneSourceAssetId);
+    if (!hasSceneTail) {
+      return "The saved scene has no closing frame. Select its original take or choose an opening anchor.";
+    }
+  }
+  if (endAnchor) {
+    const state = minimaxH3SavedContinuity(find(endAnchor.assetId));
+    if (!state || (state.headFrames ?? 0) < endAnchor.frames) {
+      return "Choose a compatible end anchor take with enough saved opening frames.";
+    }
+    if (!state.hasAudio && endAnchor.audioHoldFrames > 0) {
+      return "The end anchor has no saved audio. Set its audio hold to zero.";
+    }
+  }
+  if (replacesAssetId) {
+    const replaced = minimaxH3SavedContinuity(videoAssets.find((asset) => asset.id === replacesAssetId));
+    if (!replaced || (replaced.parentAssetId ?? null) !== (source?.id ?? null)) {
+      return "This replacement needs the original parent. Restore it or clear replacement.";
+    }
   }
   return null;
 }

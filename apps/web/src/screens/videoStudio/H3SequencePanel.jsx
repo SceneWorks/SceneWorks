@@ -1,0 +1,183 @@
+import React, { useEffect, useState } from "react";
+import { assetsApi } from "../../api/assetsResources.js";
+import { assetUrl } from "../../components/assetMedia.jsx";
+import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
+import { errorMessage } from "../../errorMessage.js";
+import { minimaxH3SavedContinuity } from "../../minimaxH3Composition.js";
+import { h3FrameDuration } from "./H3ContinuityControls.jsx";
+
+const samplesPerMillisecond = 32;
+const activeJob = (job) => ["queued", "running"].includes(job?.status);
+const assetName = (asset, fallback = "Saved take") => asset?.displayName ?? asset?.name ?? fallback;
+
+export function H3SequencePanel({
+  projectId, token, assets, jobs, selectedTipId, onSelectTip, featherMs, onChangeFeatherMs,
+  onContinue, onUseRecipe, onPreview, onCancel, onOpenQueue,
+}) {
+  const [snapshot, setSnapshot] = useState(null);
+  const [submitted, setSubmitted] = useState(null);
+  const [publishing, setPublishing] = useState(false);
+  const [openingRecipe, setOpeningRecipe] = useState(false);
+  const [actionError, setActionError] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const selectable = assets.filter((asset) => !asset.status?.trashed && minimaxH3SavedContinuity(asset));
+  const tipId = selectedTipId || selectable[0]?.id;
+  const tip = selectable.find((asset) => asset.id === tipId);
+  const replacedId = tip?.h3Continuity?.replacesAssetId ?? tip?.recipe?.normalizedSettings?.h3Continuity?.replacesAssetId;
+  const featherSamples = featherMs !== "" && Number.isInteger(Number(featherMs)) && Number(featherMs) >= 0 && Number(featherMs) <= 1000
+    ? Number(featherMs) * samplesPerMillisecond
+    : null;
+  const requestKey = JSON.stringify([projectId, tipId, featherSamples, refresh]);
+  const response = snapshot?.key === requestKey && snapshot.assets === assets ? snapshot : null;
+
+  useEffect(() => {
+    if (!tipId || featherSamples == null) return;
+    const controller = new AbortController();
+    assetsApi.h3Sequence(projectId, tipId, featherSamples, token, { signal: controller.signal }).then(
+      (data) => { if (!controller.signal.aborted) setSnapshot({ key: requestKey, assets, data }); },
+      (error) => {
+        if (!controller.signal.aborted) setSnapshot({ key: requestKey, assets, error: errorMessage(error, "Could not load the saved sequence.") });
+      },
+    );
+    return () => controller.abort();
+    // Catalog changes can add descendants or remove a source on the selected path.
+  }, [projectId, tipId, token, featherSamples, requestKey, assets]);
+
+  const { plan, descendantAssetIds = [] } = response?.data ?? {};
+  const matchesRequest = (job) => job?.projectId === projectId &&
+    job.payload?.h3SequenceTipAssetId === tipId && job.payload?.audioFeatherSamples === featherSamples;
+  // The POST response arrives before the job stream can supersede an earlier export.
+  const justSubmitted = matchesRequest(submitted) && !jobs.some((job) => job.id === submitted.id) ? submitted : null;
+  const lastExport = justSubmitted ?? jobs.find(matchesRequest);
+  const output = lastExport?.status === "completed" ? lastExport.result : null;
+  const renderPath = output?.renderPath;
+  const renderedAsset = assets.find((asset) => asset.id === output?.assetIds?.[0]);
+  const downloadUrl = renderedAsset?.file?.path || renderPath
+    ? assetUrl(renderedAsset?.file?.path ? renderedAsset : { projectId, file: { path: renderPath } })
+    : null;
+
+  async function exportSequence() {
+    if (!plan || !tip || publishing || activeJob(lastExport)) return;
+    setActionError(null);
+    setPublishing(true);
+    try {
+      setSubmitted(await assetsApi.exportH3Sequence(projectId, tip.id, featherSamples, token));
+    } catch (error) {
+      setActionError({ key: requestKey, message: errorMessage(error, "Could not queue this sequence export.") });
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function openRecipe() {
+    if (!tip || openingRecipe || !onUseRecipe) return;
+    setActionError(null);
+    setOpeningRecipe(true);
+    try {
+      const result = await onUseRecipe(tip, { replaceH3Take: true });
+      if (!result?.ok) setActionError({ key: requestKey, message: "The saved recipe could not be opened. Try again after the catalog loads." });
+    } catch (error) {
+      setActionError({ key: requestKey, message: errorMessage(error, "Could not open the saved recipe.") });
+    } finally {
+      setOpeningRecipe(false);
+    }
+  }
+
+  return (
+    <section className="h3-sequence-panel" aria-label="Review linked takes">
+      <div className="h3-sequence-fields">
+        <label className="studio-field">
+          Final take
+          <select value={tipId ?? ""} onChange={(event) => onSelectTip(event.target.value)}>
+            {tipId && !tip ? <option value={tipId} disabled>Saved take unavailable</option> : null}
+            {!tipId ? <option value="">No saved takes</option> : null}
+            {selectable.map((asset) => (
+              <option key={asset.id} value={asset.id}>{assetName(asset, asset.id)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="studio-field">
+          Audio feather (ms)
+          <input type="number" min={0} max={1000} step={1} value={featherMs}
+            onChange={(event) => onChangeFeatherMs(event.target.value === "" ? "" : Number(event.target.value))} />
+        </label>
+      </div>
+      {!tipId ? <p className="field-hint">Save continuity on a render to begin a sequence.</p> : null}
+      {featherSamples == null ? <p role="alert">Choose an audio feather from 0 to 1000 ms.</p> : null}
+      {tipId && featherSamples != null && !response ? <p role="status">Reading the saved sequence…</p> : null}
+      {response?.error ? (
+        <p role="alert">
+          {response.error}{" "}
+          <button className="secondary-action" type="button" onClick={() => setRefresh((count) => count + 1)}>Retry preview</button>
+        </p>
+      ) : null}
+      {tip ? (
+        <div className="h3-sequence-actions">
+          {onContinue ? <button className="secondary-action" type="button" onClick={() => onContinue(tip)}>Continue from this take</button> : null}
+          {onUseRecipe ? <button className="secondary-action" disabled={openingRecipe} type="button" onClick={openRecipe}>
+            {openingRecipe ? "Opening recipe…" : "Regenerate take as a branch"}
+          </button> : null}
+          {replacedId ? <button className="secondary-action" type="button" onClick={() => onSelectTip(replacedId)}>Review replaced take</button> : null}
+        </div>
+      ) : null}
+      {descendantAssetIds.length > 0 ? (
+        <details className="h3-continuity-details">
+          <summary>{descendantAssetIds.length} {descendantAssetIds.length === 1 ? "take continues" : "takes continue"} from this branch</summary>
+          <p className="field-hint">Regeneration creates a sibling take. These takes stay linked to the original branch.</p>
+          <ul className="h3-sequence-descendants">
+            {descendantAssetIds.map((id) => (
+              <li key={id}><button type="button" className="secondary-action" onClick={() => onSelectTip(id)}>
+                {assetName(selectable.find((asset) => asset.id === id), "Review descendant")}
+              </button></li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {plan ? (
+        <>
+          <p className="field-hint">{h3FrameDuration(plan.frameCount)} · {plan.audioSampleCount.toLocaleString()} audio samples · {plan.width} × {plan.height}</p>
+          <ol className="h3-sequence-takes">
+            {plan.takes.map((take) => {
+              const asset = selectable.find((item) => item.id === take.assetId);
+              const [first, end] = take.videoFrames;
+              const [audioStart, audioEnd] = take.audioSamples;
+              const feather = take.audioFeather ? take.audioFeather[1] - take.audioFeather[0] : 0;
+              return (
+                <li key={take.assetId}>
+                  <div>
+                    <strong>{assetName(asset)}</strong>
+                    <p className="field-hint">
+                      {end > first ? `${h3FrameDuration(end - first)} from frames ${first + 1}–${end}.` : "Picture replaced by a later take."}
+                      {take.join?.dropPreviousFrames > 0 ? ` Redraws ${take.join.dropPreviousFrames} frames from the previous take.` : ""}
+                      {audioEnd > audioStart
+                        ? ` ${(audioEnd - audioStart).toLocaleString()} ${take.hasAudio ? "audio samples" : "silent samples"}.`
+                        : " No audio retained."}
+                      {feather > 0 ? ` ${(feather / samplesPerMillisecond).toFixed(1)} ms audio feather.` : ""}
+                    </p>
+                  </div>
+                  <div className="h3-sequence-actions">
+                    {asset ? <button className="secondary-action" type="button" onClick={() => onPreview(asset, [asset])}>Preview take</button> : null}
+                    {take.assetId !== tipId ? (
+                      <button className="secondary-action" type="button" onClick={() => onSelectTip(take.assetId)}>Review from here</button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="h3-sequence-actions">
+            <button className="prompt-cta" type="button" disabled={publishing || !tip || activeJob(lastExport)} onClick={exportSequence}>
+              {publishing ? "Queueing export…" : "Export this path"}
+            </button>
+            {downloadUrl ? <a className="secondary-action" download href={downloadUrl}>Download sequence</a> : null}
+            {renderedAsset ? <button className="secondary-action" type="button" onClick={() => onPreview(renderedAsset, [renderedAsset])}>Play export</button> : null}
+          </div>
+        </>
+      ) : null}
+      {actionError?.key === requestKey ? <p role="alert">{actionError.message}</p> : null}
+      {lastExport ? (
+        <WorkerProgressCard job={lastExport} onCancel={onCancel} onOpenQueue={onOpenQueue} />
+      ) : null}
+    </section>
+  );
+}

@@ -53,6 +53,7 @@ export function useVideoSubmission({
   h3Continuing = false,
   h3ContinuationAdvanced = null,
   h3Continuity = null,
+  h3RecipeAssetId = null,
   h3ContinuityBlocked = false,
   referenceClipAssetId,
   personTrackId,
@@ -129,6 +130,7 @@ export function useVideoSubmission({
       ...(appearanceActive ? { appearance: appearanceSelection } : {}),
       model,
       expectedImportedModelRef: expectedImportedModelRef ?? undefined,
+      ...(h3RecipeAssetId ? { h3RecipeAssetId } : {}),
       // The duration head chooses a legal duration only when the user explicitly opts in. Do not
       // send the visible manual-picker value alongside it: provider precedence is intentionally
       // represented by absence, so an explicit duration always wins by switching this toggle off.

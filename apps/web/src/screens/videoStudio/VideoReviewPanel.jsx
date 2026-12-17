@@ -10,6 +10,7 @@ import { HelpLink } from "../../help/HelpLink.jsx";
 export function VideoReviewPanel({
   // SW-6060: continue a MiniMax-H3 clip on the entry that rendered it.
   onContinueClip = null,
+  onReviewSequence = null,
   localJobs,
   assets,
   onPreview,
@@ -69,13 +70,18 @@ export function VideoReviewPanel({
                                 Adds {h3FrameDuration(asset.h3Continuity.join.netAddedFrames)} when joined.
                               </p>
                             ) : null}
-                            {minimaxH3SavedContinuity(asset)?.hasAudio ? (
+                            {minimaxH3SavedContinuity(asset) ? (
                               <button
                                 onClick={() => onContinueClip(asset, true)}
                                 title="Reuse this clip's saved motion, audio and scene origin"
                                 type="button"
                               >
                                 Continue linked clip
+                              </button>
+                            ) : null}
+                            {onReviewSequence && minimaxH3SavedContinuity(asset) ? (
+                              <button type="button" onClick={() => onReviewSequence(asset)}>
+                                Review sequence
                               </button>
                             ) : null}
                             <button
