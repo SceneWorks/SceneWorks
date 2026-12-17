@@ -4,6 +4,7 @@ import { videoStudioHelp } from "./videoStudio.help.js";
 
 const VIEWS = [
   ["batch", "Latest batch"],
+  ["linked", "Linked takes"],
   ["upscale", "Upscale video"],
 ];
 
@@ -12,17 +13,22 @@ const VIEWS = [
 // upscaler, which used to be folded into Advanced. The upscaler is a post-process on an existing
 // clip, independent of the compose form, so it lives with the results rather than the settings.
 // Only the open view is mounted, the same contract the Advanced disclosure had for the upscaler.
-export function VideoResultsArea({ batch, upscale, summary = null }) {
-  const [view, setView] = useState("batch");
-  // On the Upscale video view the help icon opens its section (SW-7500); Latest batch is the
-  // default view and reports nothing, so the settings tab or mode decides.
-  useHelpSubView(videoStudioHelp, { results: view === "upscale" ? "upscale" : null });
+export function VideoResultsArea({
+  batch, linked = null, upscale, summary = null, selectedView = null, onSelectView = null,
+}) {
+  const [localView, setLocalView] = useState("batch");
+  const requestedView = selectedView ?? localView;
+  const view = requestedView === "linked" && !linked ? "batch" : requestedView;
+  const setView = onSelectView ?? setLocalView;
+  const views = linked ? VIEWS : VIEWS.filter(([id]) => id !== "linked");
+  // Latest batch uses help for the current settings tab or generation mode.
+  useHelpSubView(videoStudioHelp, { results: view === "batch" ? null : view });
   const baseId = useId();
   return (
     <section aria-label="Results" className="studio-results video-results">
       <div className="video-results-head">
         <div aria-label="Results view" className="video-results-switch" role="tablist">
-          {VIEWS.map(([id, label]) => (
+          {views.map(([id, label]) => (
             <button
               aria-controls={view === id ? `${baseId}-${id}` : undefined}
               aria-selected={view === id}
@@ -45,7 +51,7 @@ export function VideoResultsArea({ batch, upscale, summary = null }) {
         id={`${baseId}-${view}`}
         role="tabpanel"
       >
-        {view === "batch" ? batch : upscale}
+        {view === "batch" ? batch : view === "linked" ? linked : upscale}
       </div>
     </section>
   );

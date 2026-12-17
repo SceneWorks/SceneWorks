@@ -22,6 +22,14 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
+    if sceneworks_core::h3_sequence::is_h3_sequence_export(&job)
+        && job.result.contains_key("assetWrites")
+    {
+        job = crate::jobs::present_pending_side_effects(job, true);
+        job.result.remove("assetWrites");
+        job.result.remove("renderPath");
+    }
+    job.payload.remove(crate::h3_sequences::H3_SEQUENCE_KEY);
     let private_resolution = job
         .payload
         .get_mut("modelManifestEntry")
@@ -64,7 +72,9 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     for map in [&mut job.payload, &mut job.result] {
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
-        map.remove(sceneworks_core::options::h3_continuity::H3_CONTINUITY_SOURCE_KEY);
+        for key in crate::h3_sources::INPUT_KEYS {
+            map.remove(key);
+        }
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
         for value in map.values_mut() {
             redact_private_binding_markers(value);
@@ -96,6 +106,7 @@ pub(super) fn redact_private_binding_markers(value: &mut Value) {
             fields.remove("portableJobBinding");
             fields.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
             fields.remove("__portableAuxPaths");
+            fields.remove(sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY);
             for child in fields.values_mut() {
                 redact_private_binding_markers(child);
             }

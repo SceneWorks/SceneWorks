@@ -7,9 +7,17 @@ use crate::contracts::JsonObject;
 use crate::h3_composition::{is_minimax_h3_catalog_model, minimax_h3_catalog_modes};
 use crate::video_request::{MINIMAX_H3_FPS, MINIMAX_H3_LEGAL_FRAME_COUNTS};
 
+mod protection;
+pub use protection::{
+    H3ProtectionAttentionOptions, H3ProtectionOptions, H3ProtectionPreset, H3SceneAnchorOptions,
+    H3SceneFrame, H3SceneSelection,
+};
+
 pub const H3_CONTINUITY_KEY: &str = "h3Continuity";
 /// Internal job payload field. The API replaces it with facts from the authorized attachment.
 pub const H3_CONTINUITY_SOURCE_KEY: &str = "h3ContinuitySource";
+pub const H3_CONTINUITY_SCENE_KEY: &str = "h3ContinuityScene";
+pub const H3_CONTINUITY_END_KEY: &str = "h3ContinuityEnd";
 
 const DEFAULT_TAIL_FRAMES: u32 = 56;
 const DEFAULT_OVERLAP_FRAMES: u32 = 22;
@@ -29,6 +37,13 @@ pub struct H3ContinuitySource {
     pub window_frames: u32,
     pub has_audio: bool,
     pub state_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_frames: Option<u32>,
+    /// Omitted by jobs queued before scene protection was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_scene_tail: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_origin_asset_id: Option<String>,
 }
 
 impl H3ContinuitySource {
@@ -41,12 +56,59 @@ impl H3ContinuitySource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct H3ContinuityOptions {
     pub capture_tail_frames: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_head_frames: Option<u32>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub overlap: Option<H3ContinuityOverlap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_anchor: Option<H3EndAnchorOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection: Option<H3ProtectionOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_asset_id: Option<String>,
+}
+
+impl H3ContinuityOptions {
+    /// A fresh capture without a motion parent or selected scene can preserve a clean scene
+    /// tail without changing sampling controls. Native Reset captures the last unheld plane
+    /// when the render ends on a held anchor.
+    pub fn initializes_scene_tail(&self) -> bool {
+        self.overlap.is_none()
+            && self
+                .protection
+                .as_ref()
+                .is_none_or(|protection| protection.scene == H3SceneSelection::Inherit)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct H3EndAnchorOptions {
+    pub asset_id: String,
+    pub frames: u32,
+    #[serde(default)]
+    pub audio_hold_frames: u32,
+}
+
+impl H3EndAnchorOptions {
+    pub fn validate_source(&self, head_frames: Option<u32>, has_audio: bool) -> Result<(), String> {
+        if self.frames > head_frames.unwrap_or(0) {
+            return Err(format!(
+                "The end anchor needs {} frames from a saved head. Choose a take with that head span or lower the end anchor length.",
+                self.frames
+            ));
+        }
+        if !has_audio && self.audio_hold_frames > 0 {
+            return Err(
+                "The end anchor has no saved audio latents. Set its audio hold to zero.".to_owned(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -74,9 +136,9 @@ impl H3ContinuityOverlap {
                 self.overlap_frames
             ));
         }
-        if !has_audio {
+        if !has_audio && self.audio_hold_frames > 0 {
             return Err(
-                "The linked take has no saved audio latents. Choose a compatible linked take or use ordinary Extend."
+                "The linked take has no saved audio latents. Set audio hold to zero or use ordinary Extend."
                     .to_owned(),
             );
         }
@@ -88,9 +150,42 @@ impl H3ContinuityOverlap {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct H3ContinuityWire {
     capture_tail_frames: Option<u32>,
+    capture_head_frames: Option<u32>,
     overlap_frames: Option<u32>,
     regenerate_frames: Option<u32>,
     audio_hold_frames: Option<u32>,
+    end_anchor: Option<H3EndAnchorOptions>,
+    protection: Option<protection::H3ProtectionWire>,
+    replaces_asset_id: Option<String>,
+}
+
+pub struct H3ContinuityContext<'a> {
+    pub model: &'a str,
+    pub mode: &'a str,
+    pub fps: u32,
+    pub imported: bool,
+    pub has_source: bool,
+    pub render_frames: Option<u32>,
+    pub steps: u32,
+    pub veda: bool,
+}
+
+fn validate_asset_id(key: &str, asset_id: &str) -> Result<(), String> {
+    if asset_id.is_empty()
+        || !asset_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Err(format!(
+            "advanced.h3Continuity.{key} must identify a project video asset."
+        ));
+    }
+    Ok(())
+}
+
+// Number of packed planes occupied by a validated 17n + 5 video span.
+fn video_planes(frames: u32) -> u32 {
+    (frames - MIN_OVERLAP_FRAMES) / FRAME_STRIDE * 5 + 2
 }
 
 fn validate_span(key: &str, frames: u32, window: u32) -> Result<(), String> {
@@ -153,18 +248,53 @@ pub fn h3_continuity_options(
         .get("sourceClipAssetId")
         .and_then(Value::as_str)
         .is_some_and(|id| !id.trim().is_empty());
-    resolve_h3_continuity(value, model, mode, fps, imported, has_source, render_frames).map(Some)
+    let loras = payload
+        .get("loras")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let recipe = crate::minimax_h3_turbo::resolve_turbo_recipe(model, loras)?;
+    let steps = crate::limits::requested_steps(advanced)
+        .or_else(|| recipe.map(|recipe| recipe.steps))
+        .or_else(|| {
+            entry
+                .get("defaults")
+                .and_then(Value::as_object)
+                .and_then(crate::limits::requested_steps)
+        })
+        .unwrap_or(50);
+    let veda =
+        crate::h3_veda::requested_h3_veda(model, advanced, steps)?.is_some_and(|veda| veda.enabled);
+    resolve_h3_continuity(
+        value,
+        H3ContinuityContext {
+            model,
+            mode,
+            fps,
+            imported,
+            has_source,
+            render_frames,
+            steps,
+            veda,
+        },
+    )
+    .map(Some)
 }
 
 pub fn resolve_h3_continuity(
     value: &Value,
-    model: &str,
-    mode: &str,
-    fps: u32,
-    imported: bool,
-    has_source: bool,
-    render_frames: Option<u32>,
+    context: H3ContinuityContext<'_>,
 ) -> Result<H3ContinuityOptions, String> {
+    let H3ContinuityContext {
+        model,
+        mode,
+        fps,
+        imported,
+        has_source,
+        render_frames,
+        steps,
+        veda,
+    } = context;
     if imported || !is_minimax_h3_catalog_model(model) {
         return Err("advanced.h3Continuity requires a catalog MiniMax-H3 video model.".to_owned());
     }
@@ -190,6 +320,12 @@ pub fn resolve_h3_continuity(
         )
     });
     validate_span("captureTailFrames", capture_tail_frames, window)?;
+    if let Some(head) = wire.capture_head_frames {
+        validate_span("captureHeadFrames", head, window)?;
+    }
+    if let Some(replaced) = &wire.replaces_asset_id {
+        validate_asset_id("replacesAssetId", replaced)?;
+    }
 
     let overlap = if mode == "extend_clip" {
         if !has_source {
@@ -226,9 +362,38 @@ pub fn resolve_h3_continuity(
         }
         None
     };
+    let held_planes = overlap.map_or(0, |overlap| video_planes(overlap.retained_frames()));
+    let mut free_planes = video_planes(window) - held_planes;
+    if let Some(end) = &wire.end_anchor {
+        validate_asset_id("endAnchor.assetId", &end.asset_id)?;
+        validate_span("endAnchor.frames", end.frames, window)?;
+        free_planes = free_planes.checked_sub(video_planes(end.frames))
+            .ok_or_else(|| "H3 motion carry and end anchor overlap. Reduce the held range or choose a longer render.".to_owned())?;
+        if end.audio_hold_frames > end.frames {
+            return Err(
+                "H3 end audio hold must be between zero and the end anchor frame count.".to_owned(),
+            );
+        }
+        if end.audio_hold_frames > 0
+            && overlap.is_some_and(|overlap| overlap.audio_hold_frames > window - end.frames)
+        {
+            return Err(
+                "The linked audio hold and end audio hold overlap. Shorten either audio hold."
+                    .to_owned(),
+            );
+        }
+    }
+    let protection = wire
+        .protection
+        .map(|protection| protection.resolve(steps, veda, held_planes, free_planes))
+        .transpose()?;
     Ok(H3ContinuityOptions {
         capture_tail_frames,
+        capture_head_frames: wire.capture_head_frames,
         overlap,
+        end_anchor: wire.end_anchor,
+        protection,
+        replaces_asset_id: wire.replaces_asset_id,
     })
 }
 
@@ -276,7 +441,35 @@ mod tests {
             ..overlap
         };
         assert!(no_audio_hold.validate_source(39, 192, true).is_ok());
-        assert!(no_audio_hold.validate_source(39, 192, false).is_err());
+        assert!(no_audio_hold.validate_source(39, 192, false).is_ok());
+    }
+
+    #[test]
+    fn gentle_uses_the_turbo_recipe_until_steps_are_authored() {
+        let mut payload = serde_json::json!({
+            "mode": "extend_clip",
+            "sourceClipAssetId": "take",
+            "loras": [{ "id": "minimax_h3_turbo_4step_v01" }],
+            "advanced": { "h3Continuity": { "protection": { "preset": "gentle" } } },
+        });
+        let front_step = |payload: &Value| {
+            h3_continuity_options(
+                payload.as_object().unwrap(),
+                "minimax_h3",
+                "extend_clip",
+                Some(192),
+            )
+            .unwrap()
+            .unwrap()
+            .protection
+            .unwrap()
+            .front
+            .unwrap()
+            .start_step
+        };
+        assert_eq!(front_step(&payload), 2);
+        payload["advanced"]["steps"] = 8.into();
+        assert_eq!(front_step(&payload), 4);
     }
 
     #[test]

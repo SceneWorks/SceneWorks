@@ -691,6 +691,7 @@ pub(crate) fn encode_workspace_bytes(
         })
         .collect();
     let shape = gen_core_h3::veda::workspace::Request {
+        trailing_scene: false,
         veda: None,
         width,
         height,
@@ -729,6 +730,7 @@ pub(crate) fn clip_workspace_bytes(
         audio: None,
     }];
     let shape = gen_core_h3::veda::workspace::Request {
+        trailing_scene: false,
         veda: None,
         width: width.max(32),
         height: height.max(32),

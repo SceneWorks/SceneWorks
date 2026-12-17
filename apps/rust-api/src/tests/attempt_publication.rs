@@ -3037,3 +3037,119 @@ async fn linked_h3_replay_refuses_same_id_parent_replacement() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, root) = create_test_project(app.clone(), "Linked sequence publication").await;
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type: JobType::TimelineExport,
+            project_id: Some(project_id.clone()),
+            project_name: None,
+            payload: json!({
+                "projectId":project_id, "h3Sequence":{}, "h3SequenceTipAssetId":"tip"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    let worker = "linked-export-worker";
+    let claim = register_and_claim(&app, &state, worker, &["timeline_export"], &job.id).await;
+    let media = "assets/renders/test-linked-export.mp4";
+    let (staged, digest) = stage_file(
+        &root,
+        &job.id,
+        &claim.attempt_id,
+        worker,
+        media,
+        b"export fixture",
+    );
+    let terminal = json!({
+        "status":"completed","stage":"completed","progress":1.0,"message":"Export ready",
+        "workerId":worker, ATTEMPT_ID_KEY:claim.attempt_id, ATTEMPT_TOKEN_KEY:claim.attempt_token,
+        FINALIZATION_KEY_KEY:"linked-export-final","executionClaimCapability":claim.capability,
+        "executionReceipt":unavailable_receipt_for(vec![(0, vec!["linked-render".to_owned()], vec![digest])]),
+        "result": {
+            "renderPath":media,
+            "assetWrites":[{
+                "assetId":"linked-render","type":"render","mimeType":"video/mp4",
+                "displayName":"Linked render","createdAt":"2026-12-17T00:00:00Z",
+                "mediaPath":media, STAGED_MEDIA_PATH_KEY:staged,
+            }]
+        }
+    });
+    let mut events = state.events.subscribe();
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (status, detail) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{}/progress", job.id),
+        terminal.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{detail}");
+    assert!(!root.join(media).exists());
+    assert!(state.jobs_store.completion_event_pending(&job.id).unwrap());
+    assert!(!drain_event_names(&mut events)
+        .await
+        .iter()
+        .any(|event| event == "job.updated"));
+    let (status, detail) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{}", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, list) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == job.id)
+        .unwrap();
+    for snapshot in [&detail, listed] {
+        assert_eq!(snapshot["status"], "running");
+        assert_eq!(snapshot["stage"], "saving");
+        assert!(snapshot["result"].get("renderPath").is_none());
+        assert!(snapshot["result"].get("assetIds").is_none());
+    }
+    assert_eq!(
+        crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(std::fs::read(root.join(media)).unwrap(), b"export fixture");
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+    let (status, completed) = request(
+        app,
+        "POST",
+        &format!("/api/v1/jobs/{}/progress", job.id),
+        terminal,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(completed["result"]["renderPath"], media);
+    assert_eq!(completed["result"]["assetIds"], json!(["linked-render"]));
+    assert_eq!(
+        drain_event_names(&mut events)
+            .await
+            .iter()
+            .filter(|event| event.as_str() == "job.updated")
+            .count(),
+        1
+    );
+}

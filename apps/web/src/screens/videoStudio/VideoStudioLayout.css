@@ -409,3 +409,72 @@
   font-size: 12.5px;
   color: var(--text-muted);
 }
+
+.video-studio .h3-continuity-details,
+.video-studio .h3-sequence-panel {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.video-studio .h3-continuity-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.video-studio .h3-continuity-fields,
+.video-studio .h3-sequence-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.video-studio .h3-continuity-fields {
+  margin-top: 12px;
+}
+
+.video-studio .h3-attention-blocks {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.video-studio .h3-attention-blocks > div,
+.video-studio .h3-sequence-fields,
+.video-studio .h3-sequence-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.video-studio .h3-attention-blocks label {
+  display: inline-flex;
+  align-items: center;
+}
+
+.video-studio .h3-sequence-fields label:first-child {
+  flex: 1 1 180px;
+}
+
+.video-studio .h3-sequence-panel p {
+  margin: 0;
+}
+
+.video-studio .h3-sequence-takes,
+.video-studio .h3-sequence-descendants {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 24px;
+}
+
+.video-studio .h3-sequence-takes li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.video-studio .h3-sequence-takes li > .h3-sequence-actions {
+  margin-top: 4px;
+}

@@ -330,7 +330,8 @@ pub fn resolve(
         crate::effective_values::resolve_advanced(&mut resolved, entry);
     }
     if kind == "video" && crate::h3_continuity::h3_continuity_authored(payload) {
-        let mut canonical = resolved.clone();
+        // Keep authored step omission so a selected Turbo adapter supplies its own schedule.
+        let mut canonical = payload.clone();
         canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
         let request: VideoJobRequest = decode(payload)?;
         let frames = crate::h3_composition::minimax_h3_frames_for_duration(

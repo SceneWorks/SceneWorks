@@ -582,7 +582,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("conditioningScale", Number, Literal("1"), VIDEO, WhatToMake, "video control scale").compat(NUMBER_INPUT),
     opt!("motionAnchorFrames", Integer, Provider("one third of output frames divided between boundaries"), CLIP, WhatToMake, "VACE retained boundary frames").limits(&["extend_anchor_frames: reserve five generated frames"]).compat(NUMBER_INPUT),
     opt!("trimOverlap", Bool, Literal("true"), All(&[H3, Capability("extend_clip")]), WhatToMake, "GuideClip.trim_overlap").limits(&["h3_composition::minimax_h3_continuation"]),
-    opt!("h3Continuity", Object("MiniMax-H3 linked take capture and overlap"), Absent, H3, WhatToMake, "GenerationRequest.extensions.h3.continuity").limits(&["h3_continuity::h3_continuity_options"]).recorded(),
+    opt!("h3Continuity", Object("MiniMax-H3 linked takes, scene protection and end anchors"), Absent, H3, WhatToMake, "GenerationRequest.extensions.h3.continuity and protection")
+        .limits(&["h3_continuity::h3_continuity_options"])
+        .ui("Linked H3 take", "object")
+        .recorded(),
     opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda")
         .limits(&["h3_veda::requested_h3_veda"])
         .ui("Veda sparse attention", "h3Veda")

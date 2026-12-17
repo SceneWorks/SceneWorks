@@ -259,7 +259,19 @@ export function useVideoRecipeReplay({
             ...(continuity.overlapFrames != null ? { overlapFrames: continuity.overlapFrames } : {}),
             ...(continuity.regenerateFrames != null ? { regenerateFrames: continuity.regenerateFrames } : {}),
             ...(continuity.audioHoldFrames != null ? { audioHoldFrames: continuity.audioHoldFrames } : {}),
+            ...(continuity.captureHeadFrames != null ? { captureHeadFrames: continuity.captureHeadFrames } : {}),
+            ...(continuity.protection != null ? { protection: continuity.protection } : {}),
+            ...(continuity.endAnchor != null ? { endAnchor: continuity.endAnchor } : {}),
+            ...(launchRequest.replaceH3Take ? { replacesAssetId: launchRequest.assetId } : {}),
           },
+          ...(launchRequest.h3RecipeAssetId ? {
+            recipeIdentity: {
+              assetId: launchRequest.h3RecipeAssetId,
+              sourceClipAssetId: settings.sourceClipAssetId ?? null,
+              sceneAssetId: continuity.protection?.sceneAssetId ?? null,
+              endAssetId: continuity.endAnchor?.assetId ?? null,
+            },
+          } : {}),
         }
       : null);
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");

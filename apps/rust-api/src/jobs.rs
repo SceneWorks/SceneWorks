@@ -219,6 +219,17 @@ pub(crate) async fn create_job(
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     if payload
         .payload
+        .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
+        || payload
+            .payload
+            .contains_key(crate::h3_sequences::H3_SEQUENCE_TIP_KEY)
+    {
+        return Err(ApiError::bad_request(
+            "Export linked takes from their project sequence.",
+        ));
+    }
+    if payload
+        .payload
         .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
     {
         return Err(ApiError::bad_request(
@@ -1812,6 +1823,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    crate::h3_sequences::revalidate_h3_export(state, &job, payload_changes).await?;
     validate_ltx_clip_replay(&job.payload, payload_changes)?;
     if job.job_type == JobType::PromptRefine {
         // A catalog caption is associated with a single shot and job id. A
@@ -4477,10 +4489,11 @@ async fn apply_progress_side_effects(
     // SW-7059 (§4.4): generation-lane jobs NEVER promote or index assets during
     // `Running`, `Canceled`, or `Failed`; publication is strictly bound to terminal
     // `Completed` acceptance.
-    let is_generation_lane = sceneworks_core::job_classification::classify_job_type(&job.job_type)
-        .execution_class
-        == sceneworks_core::job_classification::JobExecutionClass::GenerationLane;
-    if !is_generation_lane || matches!(job.status, JobStatus::Completed) {
+    let terminal_publication =
+        sceneworks_core::job_classification::classify_job_type(&job.job_type).execution_class
+            == sceneworks_core::job_classification::JobExecutionClass::GenerationLane
+            || sceneworks_core::h3_sequence::is_h3_sequence_export(&job);
+    if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
             if clear_terminal_side_effects && error.code == Some(INVALID_H3_CARRY_OUTPUT) {
                 return fail_unpublished_h3_take(state, job, error.detail).await;
@@ -4768,6 +4781,7 @@ pub(crate) async fn persist_reported_assets(
         &mut asset_writes,
         model_provenance.as_ref(),
     );
+    crate::h3_sources::stamp_h3_input_history(&job.payload, &mut asset_writes);
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
     // Read tags from the durable job, so completion/recovery never depends on an open UI.
     if let Some(tags) = job

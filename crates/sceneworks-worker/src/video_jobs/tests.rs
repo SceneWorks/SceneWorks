@@ -15506,7 +15506,7 @@ fn svd_cuda_real_weights_encode_h264_and_preserve_provenance() {
         .enable_all()
         .build()
         .expect("tokio runtime")
-        .block_on(encode_media(&media_path, decoded, None, None))
+        .block_on(encode_media(&media_path, decoded, None, None, false))
         .expect("SceneWorks libx264 encode");
 
     let probe = std::process::Command::new("ffprobe")
@@ -16860,7 +16860,7 @@ async fn encode_stub_to_mp4_with_audio_and_poster() {
         .expect("temp dir");
     let dir = dir_guard.path();
     let media_path = dir.join("clip.mp4");
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .unwrap();
     assert!(media_path.exists(), "mp4 must be written");
@@ -17033,7 +17033,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
-        encode_media(&media_path, decoded, None, None)
+        encode_media(&media_path, decoded, None, None, false)
             .await
             .expect("encode + mux");
         let held = probe_frame_count(&media_path).expect("a decodable frame count");
@@ -17086,7 +17086,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .expect("encode + mux");
     // The same bound as the loop, not a loose `< 6.0`: 0.83 s of slop around a 5.1667 s picture
@@ -17095,6 +17095,78 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
     let held = probe_frame_count(&media_path).expect("a decodable frame count");
     assert_duration_matches_picture(&media_path, held, fps);
     assert_eq!(held, frames);
+}
+
+/// A window on absolute frame phase 1 has one more PCM sample than its locally rounded
+/// picture duration at these frame counts. Check the delivered AAC presentation endpoint.
+#[tokio::test]
+async fn linked_h3_source_mux_keeps_the_absolute_pcm_endpoint() {
+    if !ffmpeg_reachable() {
+        eprintln!("skipping linked_h3_source_mux_keeps_the_absolute_pcm_endpoint: no ffmpeg");
+        return;
+    }
+    use gen_core::h3_continuity::clock_boundary;
+    let scratch = tempfile::tempdir().unwrap();
+    let sample_rate = 32_000;
+    for frames in [124, 175, 328, 379] {
+        let per_channel = (clock_boundary(1 + frames, sample_rate).unwrap()
+            - clock_boundary(1, sample_rate).unwrap()) as usize;
+        assert_eq!(
+            per_channel as u64,
+            clock_boundary(frames, sample_rate).unwrap() + 1
+        );
+        let decoded = DecodedVideo {
+            frames: (0..frames)
+                .map(|index| RgbFrame {
+                    width: 32,
+                    height: 32,
+                    pixels: vec![(index % 251) as u8; 32 * 32 * 3],
+                })
+                .collect(),
+            fps: 24,
+            audio: Some(AudioTrack {
+                samples: vec![0.05; per_channel * 2],
+                sample_rate,
+                channels: 2,
+            }),
+            adapter_apply_reports: Vec::new(),
+            veda_execution: None,
+            step_cache: None,
+            execution_report: None,
+            #[cfg(native_lane)]
+            h3_carry: None,
+            memory_decision: None,
+        };
+        let path = scratch.path().join(format!("linked-{frames}.mp4"));
+        encode_media(&path, decoded, None, None, true)
+            .await
+            .unwrap();
+        assert_eq!(probe_frame_count(&path), Some(frames as usize));
+
+        let output =
+            std::process::Command::new(sceneworks_core::media_process::ffmpeg_program("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-map", "0:a:0", "-c", "copy", "-f", "framecrc", "-"])
+                .output()
+                .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let pcm_packets = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(pcm_packets.lines().any(|line| line == "#tb 0: 1/32000"));
+        let last_packet = pcm_packets.lines().last().unwrap();
+        let mut fields = last_packet.split(',').skip(2);
+        let pts = fields.next().unwrap().trim().parse::<usize>().unwrap();
+        let duration = fields.next().unwrap().trim().parse::<usize>().unwrap();
+        assert_eq!(
+            pts + duration,
+            per_channel,
+            "{frames} frames changed the PCM endpoint"
+        );
+    }
 }
 
 /// The container's advertised duration must be the duration of the picture it actually holds
@@ -17973,7 +18045,7 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         memory_decision: None,
     };
 
-    let error = encode_media(&media_path, decoded, None, None)
+    let error = encode_media(&media_path, decoded, None, None, false)
         .await
         .expect_err("malformed RGB buffer must be rejected before FFmpeg");
 
@@ -18969,7 +19041,7 @@ async fn the_envelope_survives_the_whole_encode_chain() {
     let media_path = dir.join("clip.mp4");
     let document = workflow_document(dir, video_workflow_payload());
 
-    encode_media(&media_path, decoded, Some(document.as_path()), None)
+    encode_media(&media_path, decoded, Some(document.as_path()), None, false)
         .await
         .unwrap();
 
@@ -19033,9 +19105,15 @@ async fn no_document_means_no_tag_and_an_otherwise_identical_clip() {
         .expect("temp dir");
     let dir = dir_guard.path();
     let media_path = dir.join("clip.mp4");
-    encode_media(&media_path, generate_stub_video(&request, 11), None, None)
-        .await
-        .unwrap();
+    encode_media(
+        &media_path,
+        generate_stub_video(&request, 11),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     assert!(media_path.exists());
     assert_eq!(
         sceneworks_core::workflow_mp4::read_workflow_metadata_file(&media_path).expect("readable"),
@@ -19075,6 +19153,7 @@ async fn the_tag_survives_a_re_encode_and_dies_on_a_deliberate_strip() {
         generate_stub_video(&request, 11),
         Some(document.as_path()),
         None,
+        false,
     )
     .await
     .unwrap();
@@ -19580,6 +19659,7 @@ async fn no_person_track_string_reaches_a_published_clip_or_its_poster() {
         generate_stub_video(&request, 11),
         Some(document.as_path()),
         None,
+        false,
     )
     .await
     .unwrap();
@@ -22675,7 +22755,7 @@ async fn stage_minimax_h3_clip_asset(
         h3_carry: None,
         memory_decision: None,
     };
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .expect("the fixture clip encodes");
     store

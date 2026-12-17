@@ -2243,7 +2243,7 @@
     {
       "id": "advanced.h3Continuity",
       "shape": {
-        "object": "MiniMax-H3 linked take capture and overlap"
+        "object": "MiniMax-H3 linked takes, scene protection and end anchors"
       },
       "appliesWhen": {
         "all": [
@@ -2256,8 +2256,8 @@
         ]
       },
       "ui": {
-        "label": "h3Continuity",
-        "renderer": "MiniMax-H3 linked take capture and overlap"
+        "label": "Linked H3 take",
+        "renderer": "object"
       }
     },
     {

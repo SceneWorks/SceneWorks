@@ -1617,6 +1617,7 @@ pub(super) struct VideoGenInput {
     /// on each `Conditioning::RefModLatent` in `conditioning`.
     pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
     pub(super) h3_continuity: Option<gen_core::h3_continuity::H3Continuity>,
+    pub(super) h3_protection: Option<Box<gen_core::h3_protection::H3Protection>>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1759,6 +1760,7 @@ impl Default for VideoGenInput {
             h3_checkpoint: None,
             h3_ref_mod_composition: None,
             h3_continuity: None,
+            h3_protection: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2537,12 +2539,14 @@ pub(super) fn take_video_request(
     let veda = input.veda.take();
     let ref_mod_composition = input.h3_ref_mod_composition.take();
     let continuity = input.h3_continuity.take();
+    let protection = input.h3_protection.take();
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
         || input.h3_checkpoint.is_some()
         || ref_mod_composition.is_some()
         || continuity.is_some()
+        || protection.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2557,6 +2561,7 @@ pub(super) fn take_video_request(
         // SW-6059: the request-level RefMod composition, exactly as the job authored it.
         h3.refmods = ref_mod_composition;
         h3.continuity = continuity;
+        h3.protection = protection;
     }
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
@@ -2873,6 +2878,10 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
             reference_image_short_edge: input.reference_image_short_edge,
             reference_image_resize_mode: input.reference_image_resize_mode,
             refmods: input.h3_ref_mod_composition.as_ref(),
+            trailing_scene: input
+                .h3_protection
+                .as_ref()
+                .is_some_and(|protection| protection.trailing.is_some()),
         },
     ))
 }

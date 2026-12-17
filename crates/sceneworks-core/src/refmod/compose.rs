@@ -595,6 +595,7 @@ pub fn native_condition_tokens(
             reference_image_resize_mode: canvas.reference_image_resize_mode,
             refmods: None,
             checkpoint: None,
+            trailing_scene: false,
         })
         .map_err(|error| error.to_string())?;
     Ok(grids

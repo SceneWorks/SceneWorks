@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import React, { act } from "react";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const REF_MODS = [
   { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 8192, baseModel: "minimax_h3_ref" },
@@ -29,6 +29,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
   usePortableFeedback: vi.fn(() => ({ state: "valid" })),
 }));
 
+import { assetsApi } from "../api/assetsResources.js";
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
@@ -711,6 +712,107 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       expect(request.advanced.h3Continuity).toEqual(linkedRecipe.normalizedSettings.h3Continuity);
       expect(request.advanced).not.toHaveProperty("trimOverlap");
       expect(request.advanced).not.toHaveProperty("motionAnchorFrames");
+    });
+
+    it("opts in to gentle protection, then resets the scene while keeping linked motion", async () => {
+      const parent = linkedAsset("parent_take");
+      const context = baseContext({
+        videoModels: [tieredH3], assets: [parent], recentVideoAssets: [parent],
+      });
+      await render(context, { openTab: false });
+      await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Continue linked clip"));
+      const select = (name) => [...container.querySelectorAll("label")].find(
+        (label) => label.firstChild?.textContent === name,
+      )?.querySelector("select");
+      expect(select("Scene preservation").value).toBe("");
+      await act(async () => setSelect(select("Scene preservation"), "gentle"));
+      expect(container.textContent).toContain("Recommended when the shot should turn or reframe");
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: parent.id,
+        advanced: { h3Continuity: { captureHeadFrames: 56, protection: { preset: "gentle", scene: "inherit" } } },
+      });
+      await act(async () => setSelect(select("Scene reference"), "reset"));
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.h3Continuity.protection).toMatchObject({
+        scene: "reset", front: null, trailing: null,
+      });
+    });
+
+    it("plays and downloads a published render from the mixed project catalog", async () => {
+      const tip = linkedAsset("final_take");
+      const output = {
+        id: "sequence_movie", type: "render", projectId: "project_1", displayName: "Linked H3 sequence",
+        file: { path: "renders/linked sequence.mp4", mimeType: "video/mp4" },
+      };
+      const context = baseContext({
+        videoModels: [tieredH3],
+        assets: [videoAsset("unlinked", MINIMAX.id), output, tip],
+        recentVideoAssets: [tip],
+        jobs: [{
+          id: "export_job", type: "timeline_export", projectId: "project_1", status: "completed",
+          payload: { h3SequenceTipAssetId: tip.id, audioFeatherSamples: 960 },
+          result: { assetIds: [output.id], renderPath: "staged/not-the-catalog-path.mp4" },
+        }],
+      });
+      const preview = vi.spyOn(assetsApi, "h3Sequence").mockResolvedValue({
+        plan: {
+          width: 1344, height: 768, frameCount: 192, audioSampleCount: 256000,
+          takes: [{ assetId: tip.id, videoFrames: [0, 192], audioSamples: [0, 256000], hasAudio: true }],
+        },
+        descendantAssetIds: [],
+      });
+      try {
+        await render(context, { openTab: false });
+        await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Review sequence"));
+        expect(preview).toHaveBeenCalledWith("project_1", tip.id, 960, "test-token", expect.anything());
+        const panel = container.querySelector('section[aria-label="Review linked takes"]');
+        expect([...panel.querySelector("select").options].map((option) => option.value)).toEqual([tip.id]);
+        expect(panel.querySelector("a[download]").getAttribute("href")).toContain("/renders/linked%20sequence.mp4");
+        await click([...panel.querySelectorAll("button")].find((button) => button.textContent === "Play export"));
+        expect(context.setPreviewAsset).toHaveBeenCalledWith(output, [output]);
+      } finally {
+        preview.mockRestore();
+      }
+    });
+
+    it("replays protected and end-anchor settings with the recorded asset identity when regenerating a take", async () => {
+      const parent = linkedAsset("parent_take");
+      const scene = {
+        ...linkedAsset("scene_take"),
+        h3Continuity: { ...parent.h3Continuity, version: 2, sceneOriginAssetId: "scene_take", hasSceneTail: true, headFrames: 22 },
+      };
+      const original = {
+        ...linkedAsset("old_take"),
+        h3Continuity: { ...parent.h3Continuity, parentAssetId: parent.id },
+      };
+      const protection = {
+        preset: "strong", scene: "replace", sceneAssetId: scene.id,
+        front: { frame: "origin", startStep: 2 }, trailing: null, contextNoise: 0.25, attention: null,
+      };
+      const endAnchor = { assetId: scene.id, frames: 22, audioHoldFrames: 5 };
+      const context = baseContext({
+        videoModels: [tieredH3], assets: [parent, scene, original],
+        studioLaunch: {
+          id: "protected-replacement", view: "Video", assetId: original.id,
+          h3RecipeAssetId: original.id, replaceH3Take: true,
+          recipe: {
+            ...linkedRecipe,
+            normalizedSettings: {
+              ...linkedRecipe.normalizedSettings,
+              h3Continuity: { ...linkedRecipe.normalizedSettings.h3Continuity, captureHeadFrames: 56, protection, endAnchor },
+            },
+          },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(container.textContent).toContain("Regenerating old_take as a new branch.");
+      expect(generate().disabled).toBe(false);
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        sourceClipAssetId: parent.id, h3RecipeAssetId: original.id,
+        advanced: { h3Continuity: { replacesAssetId: original.id, captureHeadFrames: 56, protection, endAnchor } },
+      });
     });
 
     it("keeps a missing-state replay blocked until the user explicitly chooses ordinary Extend", async () => {

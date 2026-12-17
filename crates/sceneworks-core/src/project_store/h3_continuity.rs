@@ -7,6 +7,15 @@ use super::*;
 
 pub const H3_CONTINUITY_ATTACHMENT_KEY: &str = "h3Continuity";
 pub const H3_CONTINUITY_SETTINGS_KEY: &str = "h3ContinuitySettings";
+/// Sidecar-only replay commitments. Public lineage keeps the role asset IDs and the join.
+pub const H3_CONTINUITY_INPUTS_KEY: &str = "h3Inputs";
+
+pub(crate) fn redact_h3_input_bindings(asset: &mut Value) {
+    if let Some(lineage) = asset.get_mut("lineage").and_then(Value::as_object_mut) {
+        lineage.remove(H3_CONTINUITY_INPUTS_KEY);
+    }
+}
+
 const H3_CONTINUITY_DIR: &str = "assets/videos/continuity";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -20,6 +29,14 @@ pub struct H3ContinuityAttachment {
     pub head_frames: Option<usize>,
     pub window_frames: usize,
     pub has_audio: bool,
+    #[serde(default)]
+    pub has_scene_tail: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_source_asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_anchor_asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_asset_id: Option<String>,
     pub join: Option<H3ContinuityJoin>,
 }
 
@@ -33,6 +50,8 @@ pub struct H3ContinuityJoin {
     pub drop_incoming_frames: usize,
     pub net_added_frames: usize,
     pub previous_audio_samples: Option<[u64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_silence_samples: Option<u64>,
     pub incoming_audio_samples: Option<[u64; 2]>,
 }
 
@@ -69,6 +88,25 @@ pub(crate) fn confine_h3_continuity_file(root: &Path, relative: &str) -> std::io
 }
 
 impl H3ContinuityAttachment {
+    /// Legacy initial takes can supply their last motion plane as the scene tail. A v1 take
+    /// with an end hold has another take's plane there and must use a deliberate scene reset to
+    /// capture a clean tail. v2 retains the original scene tail independently of motion.
+    pub fn scene_tail_available(&self) -> bool {
+        if self.version == 1 {
+            self.parent_asset_id.is_none()
+                && self.scene_source_asset_id.is_none()
+                && self.end_anchor_asset_id.is_none()
+        } else {
+            self.has_scene_tail
+        }
+    }
+
+    /// A v1 end-held initial window has never saved a clean scene tail. Using it as a
+    /// replacement scene would promote the held end plane into the native v2 lineage.
+    pub fn legacy_end_held_scene(&self) -> bool {
+        self.version == 1 && self.parent_asset_id.is_none() && self.end_anchor_asset_id.is_some()
+    }
+
     pub(crate) fn parse(value: &Value, asset_id: &str) -> ProjectStoreResult<Self> {
         let invalid =
             || ProjectStoreError::BadRequest("Invalid linked H3 state metadata".to_owned());
@@ -77,7 +115,7 @@ impl H3ContinuityAttachment {
             frames <= attachment.window_frames
                 && (frames == 1 || (frames >= 5 && (frames - 5).is_multiple_of(17)))
         };
-        if attachment.version != 1
+        if !matches!(attachment.version, 1 | 2)
             || attachment.digest.len() != 64
             || !attachment
                 .digest
@@ -91,15 +129,19 @@ impl H3ContinuityAttachment {
                 })
             || !valid_span(attachment.tail_frames)
             || !attachment.head_frames.is_none_or(valid_span)
-            || match &attachment.parent_asset_id {
-                Some(parent) => {
-                    !is_safe_id(parent)
-                        || parent == asset_id
-                        || attachment.scene_origin_asset_id == asset_id
-                        || attachment.join.is_none()
-                }
-                None => attachment.scene_origin_asset_id != asset_id || attachment.join.is_some(),
-            }
+            || [
+                &attachment.parent_asset_id,
+                &attachment.scene_source_asset_id,
+                &attachment.end_anchor_asset_id,
+                &attachment.replaces_asset_id,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|id| !is_safe_id(id) || id == asset_id)
+            || attachment.parent_asset_id.is_some() != attachment.join.is_some()
+            || (attachment.parent_asset_id.is_none()
+                && attachment.scene_source_asset_id.is_none()
+                && attachment.scene_origin_asset_id != asset_id)
         {
             return Err(invalid());
         }
@@ -116,6 +158,8 @@ impl H3ContinuityAttachment {
                 || join.net_added_frames == 0
                 || join.previous_audio_samples.is_some() != attachment.has_audio
                 || join.incoming_audio_samples.is_some() != attachment.has_audio
+                || (join.previous_silence_samples.is_some()
+                    && join.previous_audio_samples != Some([0, 0]))
             {
                 return Err(invalid());
             }
@@ -125,6 +169,72 @@ impl H3ContinuityAttachment {
 }
 
 impl ProjectStore {
+    pub(super) fn read_h3_take(
+        &self,
+        project_path: &Path,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(H3ContinuityAttachment, Value)> {
+        let sidecar =
+            self.find_asset_sidecar(project_path, asset_id)
+                .map_err(|error| match error {
+                    ProjectStoreError::NotFound(_) => unavailable_h3_take(),
+                    other => other,
+                })?;
+        let sidecar_relative = relative_string(project_path, &sidecar)?;
+        let sidecar =
+            super::confined_deletion_target(project_path, &sidecar_relative, "Video sidecar")
+                .map_err(|_| unavailable_h3_take())?;
+        let asset = read_json(&sidecar)?;
+        if asset.get("id").and_then(Value::as_str) != Some(asset_id)
+            || asset.get("projectId").and_then(Value::as_str) != Some(project_id)
+            || asset.get("type").and_then(Value::as_str) != Some("video")
+            || asset.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(unavailable_h3_take());
+        }
+        let attachment = H3ContinuityAttachment::parse(
+            asset.get(H3_CONTINUITY_ATTACHMENT_KEY).ok_or_else(unavailable_h3_take)?,
+            asset_id,
+        ).map_err(|_| ProjectStoreError::BadRequest(
+            "Linked H3 state has incompatible metadata. Render the source again or use ordinary Extend.".to_owned(),
+        ))?;
+        Ok((attachment, asset))
+    }
+
+    /// Resolve authoring and replay provenance without opening the take's latents.
+    pub fn get_h3_take(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(H3ContinuityAttachment, Value)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let (attachment, mut asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        redact_h3_input_bindings(&mut asset);
+        Ok((attachment, asset))
+    }
+
+    /// Internal replay lookup. The sidecar remains authoritative after the originating job has
+    /// been pruned. The job ID is the fallback for takes recorded by earlier builds.
+    pub fn h3_recipe_input_history(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<(Option<crate::contracts::JsonObject>, Option<String>)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let (_, asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        let lineage = asset.get("lineage");
+        let bindings = lineage
+            .and_then(|lineage| lineage.get(H3_CONTINUITY_INPUTS_KEY))
+            .and_then(Value::as_object)
+            .cloned();
+        let job_id = lineage
+            .and_then(|lineage| lineage.get("jobId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((bindings, job_id))
+    }
+
     /// Open state through a live project-owned video asset. Never accept a path from a caller or
     /// a sidecar. The file handle remains owned by the reader after releasing the project lock.
     /// The native reader verifies the state checksum and its digest before using any latent rows.
@@ -142,45 +252,16 @@ impl ProjectStore {
         project_id: &str,
         asset_id: &str,
     ) -> ProjectStoreResult<(fs::File, H3ContinuityAttachment, Value)> {
-        let unavailable = || {
-            ProjectStoreError::NotFound(
-            "Linked H3 state is unavailable in this project. Restore the source take or render it with linked continuity enabled. You can also use ordinary Extend."
-                .to_owned(),
-        )
-        };
         let (project_path, _project_guard) = self.lock_project(project_id)?;
         let relative = h3_continuity_file_rel(asset_id)?;
-        let sidecar =
-            self.find_asset_sidecar(&project_path, asset_id)
-                .map_err(|error| match error {
-                    ProjectStoreError::NotFound(_) => unavailable(),
-                    other => other,
-                })?;
-        let sidecar_relative = relative_string(&project_path, &sidecar)?;
-        let sidecar =
-            super::confined_deletion_target(&project_path, &sidecar_relative, "Video sidecar")
-                .map_err(|_| unavailable())?;
-        let asset = read_json(&sidecar)?;
-        if asset.get("id").and_then(Value::as_str) != Some(asset_id)
-            || asset.get("projectId").and_then(Value::as_str) != Some(project_id)
-            || asset.get("type").and_then(Value::as_str) != Some("video")
-            || asset.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
-        {
-            return Err(unavailable());
-        }
-        let attachment = H3ContinuityAttachment::parse(
-            asset.get(H3_CONTINUITY_ATTACHMENT_KEY).ok_or_else(&unavailable)?,
-            asset_id,
-        ).map_err(|_| ProjectStoreError::BadRequest(
-            "Linked H3 state has incompatible metadata. Render the source again or use ordinary Extend.".to_owned(),
-        ))?;
-        let path =
-            confine_h3_continuity_file(&project_path, &relative).map_err(|_| unavailable())?;
+        let (attachment, mut asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
+        let path = confine_h3_continuity_file(&project_path, &relative)
+            .map_err(|_| unavailable_h3_take())?;
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err(unavailable());
+            return Err(unavailable_h3_take());
         }
         let mut file = fs::File::open(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => unavailable(),
+            std::io::ErrorKind::NotFound => unavailable_h3_take(),
             _ => ProjectStoreError::Io(error),
         })?;
         // A cheap trailer check rejects a truncated or substituted file at enqueue. Reading all
@@ -203,8 +284,16 @@ impl ProjectStore {
             return Err(corrupt());
         }
         file.rewind()?;
+        redact_h3_input_bindings(&mut asset);
         Ok((file, attachment, asset))
     }
+}
+
+fn unavailable_h3_take() -> ProjectStoreError {
+    ProjectStoreError::NotFound(
+        "Linked H3 take is unavailable in this project. Restore the source take or render it with linked continuity enabled. You can also use ordinary Extend."
+            .to_owned(),
+    )
 }
 
 fn linked_take_media(fact: &Value, set_id: &str) -> ProjectStoreResult<String> {
@@ -315,7 +404,10 @@ pub(crate) fn validate_h3_continuity_result(
 ) -> Result<(), String> {
     use crate::contracts::JobStatus;
     use crate::video_request::VideoRequest;
-    use sceneworks_options::h3_continuity::{h3_continuity_authored, h3_continuity_options};
+    use sceneworks_options::h3_continuity::{
+        h3_continuity_authored, h3_continuity_options, H3SceneSelection, H3_CONTINUITY_SCENE_KEY,
+        H3_CONTINUITY_SOURCE_KEY,
+    };
 
     let writes = result
         .and_then(|result| result.get("assetWrites"))
@@ -358,7 +450,7 @@ pub(crate) fn validate_h3_continuity_result(
     let frames = request.frame_count();
     let options = h3_continuity_options(&job.payload, &request.model, &request.mode, Some(frames))?
         .ok_or_else(&missing)?;
-    let expected_settings = serde_json::to_value(options).map_err(|error| error.to_string())?;
+    let expected_settings = serde_json::to_value(&options).map_err(|error| error.to_string())?;
     let matches_parent = match (options.overlap, &attachment.join) {
         (Some(overlap), Some(join)) => {
             request.source_clip_asset_id == attachment.parent_asset_id
@@ -372,6 +464,37 @@ pub(crate) fn validate_h3_continuity_result(
         (None, None) => attachment.parent_asset_id.is_none(),
         _ => false,
     };
+    let selected_scene = options
+        .protection
+        .as_ref()
+        .and_then(|settings| settings.scene_asset_id.as_deref());
+    let scene_selection = options
+        .protection
+        .as_ref()
+        .map_or(H3SceneSelection::Inherit, |settings| settings.scene);
+    let input_origin = |key: &str| {
+        job.payload
+            .get(key)
+            .and_then(|snapshot| snapshot.get("sceneOriginAssetId"))
+            .and_then(Value::as_str)
+    };
+    let scene_origin = match scene_selection {
+        H3SceneSelection::Inherit if options.overlap.is_some() => {
+            input_origin(H3_CONTINUITY_SOURCE_KEY)
+        }
+        H3SceneSelection::Replace => input_origin(H3_CONTINUITY_SCENE_KEY),
+        H3SceneSelection::Inherit | H3SceneSelection::Reset => Some(asset_id),
+    };
+    let matches_lineage = scene_origin
+        .is_none_or(|origin| origin == attachment.scene_origin_asset_id)
+        && selected_scene == attachment.scene_source_asset_id.as_deref()
+        && options
+            .end_anchor
+            .as_ref()
+            .map(|anchor| anchor.asset_id.as_str())
+            == attachment.end_anchor_asset_id.as_deref()
+        && options.replaces_asset_id == attachment.replaces_asset_id
+        && options.capture_head_frames.map(|frames| frames as usize) == attachment.head_frames;
     if job.project_id.is_none()
         || attachment.window_frames != frames as usize
         || attachment.tail_frames != options.capture_tail_frames as usize
@@ -381,6 +504,7 @@ pub(crate) fn validate_h3_continuity_result(
         || fact.get("hasAudio").and_then(Value::as_bool) != Some(attachment.has_audio)
         || fact.get(H3_CONTINUITY_SETTINGS_KEY) != Some(&expected_settings)
         || !matches_parent
+        || !matches_lineage
     {
         return Err(
             "Published linked H3 state does not match the admitted video request".to_owned(),
@@ -422,6 +546,7 @@ mod tests {
                 parent,
                 end_anchor: None,
                 invocation: [2; 32],
+                scene: None,
                 sampling: H3CarrySampling {
                     seed: 123,
                     steps: 1,
@@ -435,6 +560,7 @@ mod tests {
                 audio_tail: None,
                 video_head: None,
                 audio_head: None,
+                scene_tail: None,
             },
         )
         .unwrap()
@@ -474,6 +600,10 @@ mod tests {
                 window_frames: 124,
                 head_frames: None,
                 has_audio: false,
+                has_scene_tail: false,
+                scene_source_asset_id: None,
+                end_anchor_asset_id: None,
+                replaces_asset_id: None,
                 join: parent.map(|_| H3ContinuityJoin {
                     start_frame: 102,
                     video_join_frame: 107,
@@ -482,6 +612,7 @@ mod tests {
                     drop_incoming_frames: 5,
                     net_added_frames: 102,
                     previous_audio_samples: None,
+                    previous_silence_samples: None,
                     incoming_audio_samples: None,
                 }),
             },
