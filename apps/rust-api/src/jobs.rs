@@ -217,6 +217,12 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    crate::long_video::reject_private_options(&payload.payload)?;
+    if sceneworks_core::options::video_windows::video_windows_authored(&payload.payload) {
+        return Err(ApiError::bad_request(
+            "Submit Continuous video through Video Studio.",
+        ));
+    }
     if payload
         .payload
         .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
@@ -1812,6 +1818,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
     ),
     ApiError,
 > {
+    crate::long_video::reject_private_options(payload_changes)?;
     let job_id = job_id.to_owned();
     let (job, download_binding, mut frozen_portable_binding, unverified) =
         store_call(state.clone(), move |store, _timeout| {
@@ -2228,6 +2235,8 @@ async fn validate_and_canonicalize_merged_generation_payload(
             payload_changes,
         )
         .map_err(ApiError::bad_request)?;
+        crate::long_video::bind_workspace(state, &job_type, project_id.as_deref(), &mut merged)
+            .await?;
         crate::generation::bind_h3_continuity_source(
             state,
             project_id.as_deref(),
@@ -2235,6 +2244,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
             Some(&persisted),
         )
         .await?;
+    }
+    if job_type != JobType::VideoGenerate
+        && sceneworks_core::options::video_windows::video_windows_authored(&merged)
+    {
+        return Err(ApiError::bad_request(
+            "Submit Continuous video through Video Studio.",
+        ));
     }
     if matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
         if let Some(advanced) = merged.get("advanced").and_then(Value::as_object) {

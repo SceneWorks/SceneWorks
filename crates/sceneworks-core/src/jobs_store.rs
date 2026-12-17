@@ -3703,6 +3703,66 @@ impl JobsStore {
         )
     }
 
+    /// The native solver owns compatibility of individual checkpoints. The store owns which
+    /// revision can launch that solver against a project workspace.
+    fn prepare_long_video_retry(
+        &self,
+        connection: &Connection,
+        job: &JobSnapshot,
+        payload: &mut JsonObject,
+    ) -> JobsStoreResult<u32> {
+        use crate::project_store::{LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY};
+
+        let Some(run_id) = job
+            .payload
+            .get(LONG_VIDEO_RUN_ID_KEY)
+            .and_then(Value::as_str)
+        else {
+            return Ok(job.attempts + 1);
+        };
+        if !is_terminal_status(job.status.as_str())
+            || self.progress_side_effects_pending_on_connection(connection, &job.id)?
+        {
+            return Err(JobsStoreError::InvalidResultItem(
+                "Wait for the current long video revision to finish or cancel it before retrying."
+                    .to_owned(),
+            ));
+        }
+        if job.status == JobStatus::Completed {
+            bind_fresh_long_video_workspace(payload)?;
+            return Ok(1);
+        }
+        let latest: String = connection.query_row(
+            "select id from jobs where project_id = ?1 and type = ?2 and \
+             json_extract(payload_json, '$.longVideoRunId') = ?3 order by rowid desc limit 1",
+            params![job.project_id, job.job_type.as_str(), run_id],
+            |row| row.get(0),
+        )?;
+        if latest != job.id {
+            return Err(JobsStoreError::InvalidResultItem(
+                "This long video revision was superseded. Resume its latest revision.".to_owned(),
+            ));
+        }
+        payload.insert(LONG_VIDEO_RUN_ID_KEY.to_owned(), serde_json::json!(run_id));
+        let revision = job
+            .payload
+            .get(LONG_VIDEO_REVISION_KEY)
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        payload.insert(
+            LONG_VIDEO_REVISION_KEY.to_owned(),
+            serde_json::json!(revision.saturating_add(1)),
+        );
+        let reviewed = job.status == JobStatus::Interrupted
+            && job
+                .result
+                .get("longVideo")
+                .and_then(|result| result.get("status"))
+                .and_then(Value::as_str)
+                == Some("paused");
+        Ok(if reviewed { 1 } else { job.attempts + 1 })
+    }
+
     /// [`Self::retry_job_with_portable_binding`], created in `initial_status`: `None` (claimable)
     /// or `PendingVerification` while the API still verifies the model files the retry binds
     /// (SW-7527). A pending retry carries the frozen binding it replays, or none when the
@@ -3721,7 +3781,7 @@ impl JobsStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let job = self.get_job_on_connection(&transaction, job_id)?;
         let previous_binding = Self::read_portable_binding(&transaction, job_id)?;
-        let exact_replay: Option<(String, String)> = transaction
+        let mut exact_replay: Option<(String, String)> = transaction
             .query_row(
                 "select exact_replay_expected_json, exact_replay_payload_sha256
                    from jobs where id = ?1 and exact_replay_expected_json is not null",
@@ -3729,11 +3789,6 @@ impl JobsStore {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if job.attempts >= MAX_JOB_ATTEMPTS {
-            return Err(JobsStoreError::RetryLimit {
-                max_attempts: MAX_JOB_ATTEMPTS,
-            });
-        }
         let same_source = !request.payload_changes.contains_key("model")
             && !request.payload_changes.contains_key("modelManifestEntry");
         let source_provenance = provenance.cloned().or_else(|| {
@@ -3745,7 +3800,7 @@ impl JobsStore {
                 })
                 .flatten()
         });
-        let mut payload = job.payload;
+        let mut payload = job.payload.clone();
         payload.extend(request.payload_changes);
         if let Some((_, expected_payload_sha256)) = &exact_replay {
             if crate::execution_receipt::json_sha256(&Value::Object(payload.clone()))?
@@ -3758,6 +3813,16 @@ impl JobsStore {
                     ),
                 ));
             }
+        }
+        let attempts = self.prepare_long_video_retry(&transaction, &job, &mut payload)?;
+        if attempts > MAX_JOB_ATTEMPTS {
+            return Err(JobsStoreError::RetryLimit {
+                max_attempts: MAX_JOB_ATTEMPTS,
+            });
+        }
+        if let Some((_, expected_payload_sha256)) = &mut exact_replay {
+            *expected_payload_sha256 =
+                crate::execution_receipt::json_sha256(&Value::Object(payload.clone()))?;
         }
         if let Some(binding) = download_binding {
             if !download_binding_matches_payload(binding, &payload) {
@@ -3797,7 +3862,7 @@ impl JobsStore {
                 requested_gpu: job.requested_gpu,
                 source_job_id: Some(job.id),
                 duplicate_of_job_id: None,
-                attempts: job.attempts + 1,
+                attempts,
                 // A retry re-enters the queue claimable: its payload is whatever the original
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
                 // so it never re-enters `pending_caption` (sc-9120). It waits only while its
@@ -3913,6 +3978,9 @@ impl JobsStore {
         });
         let mut payload = job.payload;
         payload.extend(request.payload_changes);
+        if payload.contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY) {
+            bind_fresh_long_video_workspace(&mut payload)?;
+        }
         if let Some(binding) = download_binding {
             if !download_binding_matches_payload(binding, &payload) {
                 return Err(JobsStoreError::InvalidStatus(
@@ -5557,6 +5625,60 @@ impl JobsStore {
         Ok(current.project_id)
     }
 
+    /// Preserve active or unpublished work, and allow recovery from the latest unsuccessful
+    /// revision for the configured checkpoint retention period.
+    pub fn keep_long_video_workspace(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        retention_days: u32,
+    ) -> JobsStoreResult<bool> {
+        let connection = self.open_connection()?;
+        let cutoff = format_unix_seconds(
+            now_unix_seconds().saturating_sub(i64::from(retention_days) * 86_400),
+        );
+        let verdict = connection
+            .query_row(
+                "select status, updated_at, progress_side_effects_pending from jobs \
+             where project_id = ?1 and type = 'video_generate' and \
+             json_extract(payload_json, '$.longVideoRunId') = ?2 order by rowid desc limit 1",
+                params![project_id, run_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(verdict.is_some_and(|(status, updated_at, publishing)| {
+            publishing
+                || !is_terminal_status(&status)
+                || status != JobStatus::Completed.as_str() && updated_at >= cutoff
+        }))
+    }
+
+    /// Only the newest revision can offer playback or be resumed in a shared workspace.
+    pub fn long_video_review_attempt(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        run_id: &str,
+    ) -> JobsStoreResult<Option<String>> {
+        let connection = self.open_connection()?;
+        let latest: Option<(String, Option<String>)> = connection.query_row(
+            "select id, coalesce(committed_attempt_id, attempt_id) from jobs where project_id = ?1 \
+             and type = 'video_generate' and json_extract(payload_json, '$.longVideoRunId') = ?2 \
+             order by rowid desc limit 1",
+            params![project_id, run_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        Ok(latest
+            .filter(|(id, _)| id == job_id)
+            .and_then(|(_, attempt)| attempt))
+    }
+
     /// Return the winning or active `attempt_id` recorded on `job_id`, if any.
     pub fn job_attempt_id(&self, job_id: &str) -> JobsStoreResult<Option<String>> {
         let connection = self.open_connection()?;
@@ -5849,13 +5971,17 @@ impl JobsStore {
         let provenance = source
             .extra
             .get(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
+        let mut payload = source.payload;
+        if payload.contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY) {
+            bind_fresh_long_video_workspace(&mut payload)?;
+        }
         let replay = self.create_job_on_connection(
             &transaction,
             CreateJob {
                 job_type: source.job_type,
                 project_id: source.project_id,
                 project_name: source.project_name,
-                payload: source.payload,
+                payload,
                 requested_gpu: receipt.accepted_device.clone(),
                 source_job_id: Some(source.id),
                 duplicate_of_job_id: None,
@@ -6429,6 +6555,12 @@ impl JobsStore {
             }
         }
         crate::project_store::validate_h3_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_long_video_progress(
             &current,
             &update.status,
             update.result.as_ref(),
@@ -8361,6 +8493,17 @@ fn elapsed_seconds(started_at: &str, completed_at: Option<&str>) -> Option<Contr
     let ended = completed_at.map_or_else(|| Some(now_unix_seconds()), parse_utc_seconds)?;
     let seconds = ended.saturating_sub(started).max(0);
     Some(Number::from(seconds))
+}
+
+fn bind_fresh_long_video_workspace(payload: &mut JsonObject) -> JobsStoreResult<()> {
+    use crate::project_store::{
+        new_long_video_run_id, LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY,
+    };
+    let run_id = new_long_video_run_id()
+        .map_err(|error| JobsStoreError::Io(std::io::Error::other(error.to_string())))?;
+    payload.insert(LONG_VIDEO_RUN_ID_KEY.to_owned(), Value::String(run_id));
+    payload.insert(LONG_VIDEO_REVISION_KEY.to_owned(), serde_json::json!(1));
+    Ok(())
 }
 
 fn is_active_status(status: &str) -> bool {

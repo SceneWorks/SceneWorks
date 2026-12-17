@@ -28,7 +28,10 @@ pub(crate) async fn create_generation_job_with_binding(
         from_image_editor,
         on_bound,
     } = admission;
+    crate::long_video::reject_private_options(&payload)?;
     if sceneworks_core::request_validation::kind_for_job(&job_type) == Some("video") {
+        crate::long_video::bind_workspace(&state, &job_type, project_id.as_deref(), &mut payload)
+            .await?;
         bind_h3_continuity_source(&state, project_id.as_deref(), &mut payload, None).await?;
     }
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
