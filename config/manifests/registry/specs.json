@@ -95727,6 +95727,136 @@
         }
       }
     },
+    "nagVariants": {
+      "default": "distilled",
+      "field": "transformerVariant",
+      "variants": {
+        "dev": {},
+        "distilled": {
+          "nag": {
+            "cfgOffGuidance": 1.0,
+            "defaultGuidance": 1.0,
+            "video": {
+              "frameStride": 8,
+              "temporalPatch": 1
+            },
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 4096,
+              "imagePatchEdge": 32,
+              "intermediateSize": 16384,
+              "maxEditTextTokens": 1024,
+              "maxTextTokens": 1024,
+              "textEmbeddingWidth": 4096
+            }
+          },
+          "nagModes": {
+            "extend_clip": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            },
+            "first_last_frame": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            },
+            "image_to_video": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            },
+            "replace_person": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            },
+            "text_to_video": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            },
+            "video_bridge": {
+              "cfgOffGuidance": 1.0,
+              "defaultGuidance": 1.0,
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              },
+              "workspace": {
+                "activationElementBytes": 4,
+                "hiddenSize": 4096,
+                "imagePatchEdge": 32,
+                "intermediateSize": 16384,
+                "maxEditTextTokens": 1024,
+                "maxTextTokens": 1024,
+                "textEmbeddingWidth": 4096
+              }
+            }
+          }
+        }
+      }
+    },
     "product": {
       "adapter": "ltx_video",
       "autoDownload": false,
@@ -96015,6 +96145,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -96313,6 +96469,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -96611,6 +96793,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -96909,6 +97117,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -97207,6 +97441,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -97505,6 +97765,32 @@
           "engines": [
             {
               "backend": "candle",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -97805,6 +98091,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -98099,6 +98411,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -98393,6 +98731,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -98687,6 +99051,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -98981,6 +99371,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",
@@ -99275,6 +99691,32 @@
           "engines": [
             {
               "backend": "mlx",
+              "checkpoint_variants": {
+                "axis": "transformer_variant",
+                "default": "distilled",
+                "variants": {
+                  "dev": {},
+                  "distilled": {
+                    "nag": {
+                      "cfgOffGuidance": 1.0,
+                      "defaultGuidance": 1.0,
+                      "video": {
+                        "frameStride": 8,
+                        "temporalPatch": 1
+                      },
+                      "workspace": {
+                        "activationElementBytes": 4,
+                        "hiddenSize": 4096,
+                        "imagePatchEdge": 32,
+                        "intermediateSize": 16384,
+                        "maxEditTextTokens": 1024,
+                        "maxTextTokens": 1024,
+                        "textEmbeddingWidth": 4096
+                      }
+                    }
+                  }
+                }
+              },
               "conditioning": [
                 "reference",
                 "multiReference",

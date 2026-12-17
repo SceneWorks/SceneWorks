@@ -6371,6 +6371,136 @@
           }
         }
       },
+      "nagVariants": {
+        "field": "transformerVariant",
+        "default": "distilled",
+        "variants": {
+          "dev": {},
+          "distilled": {
+            "nag": {
+              "defaultGuidance": 1.0,
+              "cfgOffGuidance": 1.0,
+              "workspace": {
+                "hiddenSize": 4096,
+                "intermediateSize": 16384,
+                "textEmbeddingWidth": 4096,
+                "maxTextTokens": 1024,
+                "maxEditTextTokens": 1024,
+                "activationElementBytes": 4,
+                "imagePatchEdge": 32
+              },
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              }
+            },
+            "nagModes": {
+              "extend_clip": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "first_last_frame": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "image_to_video": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "replace_person": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "text_to_video": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "video_bridge": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              }
+            }
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -17800,6 +17930,296 @@
             "kind": "video",
             "model": "svd",
             "mode": "image_to_video",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "video NAG on the declared NAG checkpoint variant",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "advanced": {
+          "transformerVariant": "distilled",
+          "nag": {
+            "negativePrompt": "flicker"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "ltx_2_5",
+          "mode": "text_to_video",
+          "prompt": "tree",
+          "advanced": {
+            "transformerVariant": "distilled",
+            "nag": {
+              "negativePrompt": "flicker",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "768x512",
+            "steps": 8,
+            "mlxQuantizeExplicit": false,
+            "motion": "slow push-in",
+            "quantization": "auto",
+            "useDistillLora": true,
+            "distillStage1Strength": 0.0,
+            "distillStage2Strength": 1.0,
+            "useUncensoredEnhancer": false,
+            "noAudio": false,
+            "videoConditioningStrength": 1,
+            "bridgeRightVideoConditioningStrength": 1,
+            "imageConditioningStrength": 1,
+            "lastFrameConditioningStrength": 1,
+            "imageFrameIndex": 0,
+            "maskingStrength": 1,
+            "conditioningScale": 1
+          },
+          "width": 768,
+          "height": 512,
+          "duration": 6.0,
+          "fps": 25
+        }
+      }
+    },
+    {
+      "name": "video NAG on a checkpoint variant without the capability",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "advanced": {
+          "transformerVariant": "dev",
+          "useDistillLora": true,
+          "nag": {
+            "negativePrompt": "flicker"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "ltx_2_5: Normalized Attention Guidance (NAG) is unsupported on this route with advanced.transformerVariant \"dev\"; turn NAG off or select a checkpoint variant that declares it",
+          "context": {
+            "checkpointVariant": {
+              "field": "advanced.transformerVariant",
+              "value": "dev"
+            },
+            "kind": "video",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "image NAG on a declared route",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "flux_dev",
+          "prompt": "tree",
+          "advanced": {
+            "nag": {
+              "negativePrompt": "watermark",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "1024x1024",
+            "steps": 28,
+            "guidanceScale": 3.5,
+            "cfgZeroStar": false,
+            "usePid": false,
+            "pidTarget": "4k",
+            "trueCfgScale": 4.0,
+            "faceRestore": false,
+            "controlScale": 0.7,
+            "openPoseScale": 0.7,
+            "mlxQuantizeExplicit": false,
+            "convRot": false
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "image NAG on a character reference",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "mode": "character_image",
+        "prompt": "tree",
+        "referenceAssetId": "face",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "flux_dev",
+          "mode": "character_image",
+          "prompt": "tree",
+          "referenceAssetId": "face",
+          "advanced": {
+            "nag": {
+              "negativePrompt": "watermark",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "1024x1024",
+            "steps": 28,
+            "guidanceScale": 3.5,
+            "cfgZeroStar": false,
+            "usePid": false,
+            "pidTarget": "4k",
+            "trueCfgScale": 4.0,
+            "faceRestore": false,
+            "controlScale": 0.7,
+            "openPoseScale": 0.7,
+            "mlxQuantizeExplicit": false,
+            "convRot": false
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "image NAG beside a strict pose set",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "advanced": {
+          "poses": [
+            {
+              "keypoints": [
+                [
+                  0.5,
+                  0.2,
+                  1.0
+                ]
+              ]
+            }
+          ],
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route with strict control conditioning (advanced.poses); turn NAG off or remove the control input",
+          "context": {
+            "blockingConditioning": "advanced.poses",
+            "kind": "image",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "image NAG beside a derived control mode",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "sourceAssetId": "photo",
+        "advanced": {
+          "controlMode": "canny",
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route with strict control conditioning (advanced.controlMode); turn NAG off or remove the control input",
+          "context": {
+            "blockingConditioning": "advanced.controlMode",
+            "kind": "image",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "ImageDetail NAG",
+      "kind": "imageDetail",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "sourceAssetId": "source",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route for imageDetail requests",
+          "context": {
+            "kind": "imageDetail",
+            "model": "flux_dev",
+            "mode": null,
             "field": "advanced.nag"
           }
         }

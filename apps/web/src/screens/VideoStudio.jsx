@@ -91,7 +91,7 @@ import { pickClosestResolution } from "../resolutionMatch.js";
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
-import { nagCapabilityForModel, nagDefaults, nagGuidanceOff, resolveNag } from "../nagControls.js";
+import { declaresNagVariantField, nagCapabilityForModel, nagDefaults, nagGuidanceOff, nagVariantBlock, nagVariantSelection, nagVariantUnavailableReason, resolveNag } from "../nagControls.js";
 import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 
@@ -532,8 +532,19 @@ export function VideoStudio() {
   // SW-7523: NAG runs with classifier-free guidance off, from the model's declared capability. A
   // blank Guidance takes the route default, except under Lightning, whose 4-step recipe runs CFG off.
   // The capability is the selected mode's (`model.nagModes[mode]`), the one the server validates
-  // against; a mode the model does not declare NAG on offers no control.
-  const nagCapability = nagCapabilityForModel(selectedModel, mode);
+  // against; a mode the model does not declare NAG on offers no control. On a model that declares NAG
+  // per checkpoint variant (`model.nagVariants`), it is the selected variant's: the checkpoint-variant
+  // options this request sends select it (`nagVariantSelection` reads the field the model declares
+  // from `outgoingCheckpointVariants`, the same object the submission spreads into `advanced`), and a
+  // variant declaring no NAG shows the control disabled with that reason. The variant picker's value
+  // is sent on an LTX-2.5 entry (whose picker it is) and on any entry that declares it as its NAG
+  // variant axis, so a declared axis is never dropped from the request the offer was judged on.
+  const outgoingCheckpointVariants = isLtx25 || declaresNagVariantField(selectedModel, "transformerVariant")
+    ? { transformerVariant }
+    : {};
+  const nagSelectedVariants = nagVariantSelection(selectedModel, outgoingCheckpointVariants);
+  const nagCapability = nagCapabilityForModel(selectedModel, mode, nagSelectedVariants);
+  const nagBlockedVariant = nagVariantBlock(selectedModel, nagSelectedVariants);
   const nagCfgOff = nagGuidanceOff(nagCapability, supportsGuidance ? guidanceOverride : "",
     lightningActive ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance);
   // The server judges a blank Guidance by the mode's declared default, which knows nothing of the
@@ -550,6 +561,7 @@ export function VideoStudio() {
     options: nag,
     capability: nagCapability,
     supported: true,
+    blockedVariant: nagBlockedVariant,
     cfgOff: nagCfgOff,
     pagActive: false,
   });
@@ -1408,7 +1420,7 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  transformerVariant,
+  checkpointVariants: outgoingCheckpointVariants,
   vaeDecoder,
   autoDuration,
   autoDurationMinSeconds,
@@ -1925,10 +1937,11 @@ export function VideoStudio() {
                     stepCache={stepCache}
                     setStepCache={setStepCache}
                     stepCacheError={stepCacheBlockMessage}
-                    showNag={Boolean(nagCapability) || nag.enabled}
+                    showNag={Boolean(nagCapability || nagBlockedVariant) || nag.enabled}
                     nag={nag}
                     setNag={setNag}
                     nagCapability={nagCapability}
+                    nagUnavailableReason={nagVariantUnavailableReason(nagBlockedVariant)}
                     validationSummary={panelValidationSummary}
                   />
                 ),

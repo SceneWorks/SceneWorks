@@ -64679,6 +64679,242 @@
         "supports_true_cfg": false,
         "unconditionally_engages_staged_residency": true
       },
+      "checkpoint_variants": {
+        "axis": "transformer_variant",
+        "default": "distilled",
+        "variants": {
+          "dev": {
+            "capabilities": {
+              "allows_low_res_start_single_ref_img2img": false,
+              "approximation": {
+                "characterization_bound": false,
+                "denoise_feature_cache": {
+                  "kind": "unsupported"
+                },
+                "token_pruning": {
+                  "kind": "unsupported"
+                }
+              },
+              "audio_edit_modes": [],
+              "audio_languages": [],
+              "audio_sample_rates": [],
+              "audio_voices": [],
+              "component_precision_floors": [],
+              "conditioning": [
+                "reference",
+                "multiReference",
+                "keyframe",
+                "videoClip",
+                "controlClip"
+              ],
+              "execution": {
+                "cfg_batching": {
+                  "kind": "unsupported"
+                },
+                "ffn_chunk_rows": {
+                  "kind": "unsupported"
+                },
+                "graph_eval_cadence_blocks": {
+                  "kind": "unsupported"
+                },
+                "prefix_kv_cache": {
+                  "kind": "unsupported"
+                }
+              },
+              "mac_only": true,
+              "max_audio_duration_secs": null,
+              "max_count": 1,
+              "max_enhance_tokens": null,
+              "max_prompt_tokens": null,
+              "max_size": 1280,
+              "max_speakers": null,
+              "max_temporal_upsample_rounds": 2,
+              "min_size": 64,
+              "pag": null,
+              "pass0_requirement": "noise_start_supported",
+              "request_memory_strategies": [],
+              "requires_sigma_shift": false,
+              "samplers": [],
+              "schedulers": [],
+              "size_floor": {
+                "kind": "range_checked"
+              },
+              "supported_family_extensions": [],
+              "supported_guidance_methods": [],
+              "supported_quants": [],
+              "supported_steps": {
+                "kind": "exact",
+                "values": [
+                  30
+                ]
+              },
+              "supports_alpha_output": false,
+              "supports_ar_load_controls": false,
+              "supports_audio_artifacts": false,
+              "supports_auto_duration": true,
+              "supports_caption_overflow_policy": false,
+              "supports_cfg_interval": false,
+              "supports_conversation_history": false,
+              "supports_conversation_session": false,
+              "supports_diffusion_decoder": true,
+              "supports_generated_keyframes": true,
+              "supports_guidance": false,
+              "supports_h3_image_sampler": false,
+              "supports_hdr": false,
+              "supports_kv_cache": false,
+              "supports_lokr": false,
+              "supports_lora": true,
+              "supports_low_res_start": false,
+              "supports_multi_speaker": false,
+              "supports_negative_prompt": true,
+              "supports_output_limiter": false,
+              "supports_phases": false,
+              "supports_preview": false,
+              "supports_prompt_batch": false,
+              "supports_prompt_enhancement": true,
+              "supports_reference_region": false,
+              "supports_repetition_penalty": false,
+              "supports_segmented_lyrics": false,
+              "supports_sequential_offload": false,
+              "supports_song_cover": false,
+              "supports_song_plan_only": false,
+              "supports_streaming": false,
+              "supports_symbolic_song": false,
+              "supports_true_cfg": false,
+              "unconditionally_engages_staged_residency": true
+            }
+          },
+          "distilled": {
+            "capabilities": {
+              "allows_low_res_start_single_ref_img2img": false,
+              "approximation": {
+                "characterization_bound": false,
+                "denoise_feature_cache": {
+                  "kind": "unsupported"
+                },
+                "token_pruning": {
+                  "kind": "unsupported"
+                }
+              },
+              "audio_edit_modes": [],
+              "audio_languages": [],
+              "audio_sample_rates": [],
+              "audio_voices": [],
+              "component_precision_floors": [],
+              "conditioning": [
+                "reference",
+                "multiReference",
+                "keyframe",
+                "videoClip",
+                "controlClip"
+              ],
+              "execution": {
+                "cfg_batching": {
+                  "kind": "unsupported"
+                },
+                "ffn_chunk_rows": {
+                  "kind": "unsupported"
+                },
+                "graph_eval_cadence_blocks": {
+                  "kind": "unsupported"
+                },
+                "prefix_kv_cache": {
+                  "kind": "unsupported"
+                }
+              },
+              "mac_only": true,
+              "max_audio_duration_secs": null,
+              "max_count": 1,
+              "max_enhance_tokens": null,
+              "max_prompt_tokens": null,
+              "max_size": 1280,
+              "max_speakers": null,
+              "max_temporal_upsample_rounds": 2,
+              "min_size": 64,
+              "nag": {
+                "cfgOffGuidance": 1.0,
+                "defaultGuidance": 1.0,
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                },
+                "workspace": {
+                  "activationElementBytes": 4,
+                  "hiddenSize": 4096,
+                  "imagePatchEdge": 32,
+                  "intermediateSize": 16384,
+                  "maxEditTextTokens": 1024,
+                  "maxTextTokens": 1024,
+                  "textEmbeddingWidth": 4096
+                }
+              },
+              "pag": null,
+              "pass0_requirement": "noise_start_supported",
+              "request_memory_strategies": [],
+              "requires_sigma_shift": false,
+              "samplers": [
+                "euler",
+                "euler_ancestral",
+                "heun",
+                "dpmpp_2m",
+                "dpmpp_sde",
+                "uni_pc",
+                "lcm",
+                "ddim",
+                "er_sde",
+                "dpmpp_2m_sde"
+              ],
+              "schedulers": [],
+              "size_floor": {
+                "kind": "range_checked"
+              },
+              "supported_family_extensions": [],
+              "supported_guidance_methods": [],
+              "supported_quants": [],
+              "supported_steps": {
+                "kind": "exact",
+                "values": [
+                  8
+                ]
+              },
+              "supports_alpha_output": false,
+              "supports_ar_load_controls": false,
+              "supports_audio_artifacts": false,
+              "supports_auto_duration": true,
+              "supports_caption_overflow_policy": false,
+              "supports_cfg_interval": false,
+              "supports_conversation_history": false,
+              "supports_conversation_session": false,
+              "supports_diffusion_decoder": true,
+              "supports_generated_keyframes": true,
+              "supports_guidance": false,
+              "supports_h3_image_sampler": false,
+              "supports_hdr": false,
+              "supports_kv_cache": false,
+              "supports_lokr": false,
+              "supports_lora": true,
+              "supports_low_res_start": false,
+              "supports_multi_speaker": false,
+              "supports_negative_prompt": false,
+              "supports_output_limiter": false,
+              "supports_phases": false,
+              "supports_preview": false,
+              "supports_prompt_batch": false,
+              "supports_prompt_enhancement": true,
+              "supports_reference_region": false,
+              "supports_repetition_penalty": false,
+              "supports_segmented_lyrics": false,
+              "supports_sequential_offload": false,
+              "supports_song_cover": false,
+              "supports_song_plan_only": false,
+              "supports_streaming": false,
+              "supports_symbolic_song": false,
+              "supports_true_cfg": false,
+              "unconditionally_engages_staged_residency": true
+            }
+          }
+        }
+      },
       "conditioning": {
         "aligned": "grid_aligned",
         "control_kinds": null,

@@ -3289,6 +3289,9 @@ pub(super) async fn generate_video_using(
     if input.nag.is_none() {
         input.nag = video_request_nag(options)?;
     }
+    // The checkpoint variant the request selects, so the pre-load check reads the selected
+    // variant's declared NAG capability rather than the route's.
+    let checkpoint_variant_choices = video_checkpoint_variant_choices(options);
     let admission_manifest_entry = manifest_entry.clone();
     let admission_model_family =
         super::resolve_catalog_video_family(&admission_model_id, &admission_manifest_entry);
@@ -3484,7 +3487,7 @@ pub(super) async fn generate_video_using(
             let prepare_mode = admission_mode.clone();
             let prepared = crate::load_progress::spawn_blocking(move || {
                 let request = take_video_request(&mut input, &prepare_cancel);
-                refuse_undeclared_video_nag(engine_id, &request)?;
+                refuse_undeclared_video_nag(engine_id, &request, &checkpoint_variant_choices)?;
                 let character_count = if engine_id == "scail2_14b" {
                     gen_core::generator::Scail2CharacterReferences::from_request(
                         engine_id, &request,
@@ -4511,14 +4514,33 @@ fn video_nag_refusal(engine_id: &str, error: gen_core::Error) -> WorkerError {
     }
 }
 
+/// The job's checkpoint-variant selections (SW-7523), read once from the typed option binding:
+/// each registered selecting option ([`sceneworks_core::options::nag::CHECKPOINT_VARIANT_FIELDS`])
+/// the request sets, by option name. Owned so it can travel into the blocking load task.
+#[cfg(native_lane)]
+pub(super) fn video_checkpoint_variant_choices(
+    options: &sceneworks_core::video_request::VideoOptions,
+) -> BTreeMap<&'static str, String> {
+    sceneworks_core::options::nag::CHECKPOINT_VARIANT_FIELDS
+        .iter()
+        .filter_map(|field| Some((*field, options.checkpoint_variant(field)?)))
+        .collect()
+}
+
 /// Refuse an active NAG request on a video route whose registered provider declares no NAG
 /// capability (or rejects this request's guidance), before any weight load (SW-7523). Reads the
 /// weights-free registered descriptor, the same declaration the loaded provider validates against;
 /// an engine id with no registration defers to that provider-side check.
+///
+/// A route whose capability export declares checkpoint variants (`checkpoint_variants`) loads the
+/// variant the request selects (`choices`, else the declared default), and the provider loaded with
+/// it serves that variant's capability, not the route-level one: a selected variant that declares
+/// no NAG refuses here, naming the selecting option, before its weights are touched.
 #[cfg(native_lane)]
 pub(super) fn refuse_undeclared_video_nag(
     engine_id: &str,
     request: &GenerationRequest,
+    choices: &BTreeMap<&'static str, String>,
 ) -> WorkerResult<()> {
     if request.active_nag().is_none() {
         return Ok(());
@@ -4529,7 +4551,26 @@ pub(super) fn refuse_undeclared_video_nag(
     else {
         return Ok(());
     };
-    (registration.descriptor)()
+    let descriptor = (registration.descriptor)();
+    if let Some(declared) = sceneworks_core::sga_capabilities::route_checkpoint_variant_nag(
+        descriptor.backend,
+        engine_id,
+    ) {
+        let selected = declared.select(|field| choices.get(field).cloned());
+        if selected.nag.is_none() {
+            let option = selected.field.map_or_else(
+                || format!("checkpoint variant ({})", declared.axis),
+                |field| format!("advanced.{field}"),
+            );
+            return Err(WorkerError::InvalidPayload(format!(
+                "{engine_id}: advanced.nag refused: {} with {option} {:?}; the selected checkpoint \
+                 variant declares no NAG capability",
+                sceneworks_core::options::nag::NagPolicyError::Unsupported,
+                selected.value
+            )));
+        }
+    }
+    descriptor
         .capabilities
         .resolve_nag(request)
         .map(|_| ())

@@ -231,6 +231,20 @@ impl VideoOptions {
         Ok(cfg.is_active().then_some(cfg))
     }
 
+    /// The bound value of a checkpoint-variant selecting option
+    /// ([`sceneworks_options::nag::CHECKPOINT_VARIANT_FIELDS`]), `None` when the request selects
+    /// none or `field` names no such option. The typed counterpart of
+    /// [`sceneworks_options::nag::authored_checkpoint_variant`] for execution hosts.
+    pub fn checkpoint_variant(&self, field: &str) -> Option<String> {
+        match field {
+            "transformerVariant" => self
+                .transformer_variant
+                .as_ref()
+                .map(|bound| bound.value.trim().to_owned()),
+            _ => None,
+        }
+    }
+
     /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
     /// (SW-7444 / OPT-17). Default is `Ok(None)`; never auto-enabled.
     pub fn resolved_step_cache(
@@ -493,10 +507,19 @@ impl VideoRequest {
     }
 
     /// The NAG capability the catalog declares for this request's mode (`nagModes[mode]`, SW-7523):
-    /// what enqueue validated against. `Ok(None)` when the mode offers no NAG.
+    /// what enqueue validated against, scoped to the checkpoint variant `advanced` selects when the
+    /// entry declares `nagVariants`. `Ok(None)` when the mode (or the selected variant) offers no NAG.
     pub fn declared_nag_capability(&self) -> Result<Option<gen_core::NagCapability>, String> {
-        sceneworks_options::nag::capability_for_mode(&self.model_manifest_entry, &self.mode)
-            .map_err(|refusal| format!("{}: {}", self.model, refusal.detail))
+        sceneworks_options::nag::capability_for_mode_and_variant(
+            &self.model_manifest_entry,
+            &self.mode,
+            |field| {
+                self.options
+                    .as_ref()
+                    .and_then(|options| options.checkpoint_variant(field))
+            },
+        )
+        .map_err(|refusal| format!("{}: {}", self.model, refusal.detail))
     }
 
     /// Resolve `advanced.nag` against the selected engine's declared NAG capability and the

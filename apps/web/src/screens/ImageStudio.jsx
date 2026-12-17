@@ -73,6 +73,7 @@ import {
 } from "../promptSeed.js";
 import { emptyCaption, injectStyleIntoCaption, serializeCaption, validateCaption } from "../ideogramCaption.js";
 import { composeImageJobPrompt, imageJobReferences, imageRewriteReferenceIds } from "../imageJobRequest.js";
+import { imageStrictControlAdvanced } from "../imageJobAdvanced.js";
 import { reconcileDecoderSelection } from "../imageDecoderSelection.js";
 import { usePoseLibrary, useUserPoseLoader, poseRecordToPayload, WORKFLOW_POSE_CATEGORY } from "../poseLibrary.js";
 
@@ -142,6 +143,7 @@ import {
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
   lowResStartFromRecipe,
+  nagBlockingConditioning,
   nagCapabilityForModel,
   nagDefaults,
   nagFromRecipe,
@@ -2106,7 +2108,13 @@ export function ImageStudio() {
   const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
     ? serializedPhases.map(({ guidance }) => guidance)
     : [guidanceOverride];
-  const nagRouteSupported = (mode === "text_to_image" || mode === "edit_image") && !strictConditioning;
+  // SW-7523: NAG is blocked only by the strict-control carriers this request actually emits (the
+  // dedicated control lanes carry no NAG); every other mode and reference/identity input is left to
+  // the model's declared capability, exactly as the server validates it.
+  const nagBlockedBy = nagBlockingConditioning(imageStrictControlAdvanced({
+    posePayload, controlActive, activeControlMode, controlPassthroughId, controlOverlayId,
+  }));
+  const nagRouteSupported = !nagBlockedBy;
   // The accelerator regime's sampler defaults CFG off, so a blank guidance means the CFG-off value.
   const nagCfgOff = samplingGuidanceOverrides.every((value) => nagGuidanceOff(nagCapability, supportsGuidance ? value : "",
     acceleratorRegime ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
@@ -2114,6 +2122,7 @@ export function ImageStudio() {
     options: nag,
     capability: nagCapability,
     supported: nagRouteSupported,
+    blockedBy: nagBlockedBy,
     cfgOff: nagCfgOff,
     pagActive: Boolean(outgoingPag),
   });

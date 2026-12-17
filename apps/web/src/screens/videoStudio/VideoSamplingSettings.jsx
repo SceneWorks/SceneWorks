@@ -95,6 +95,7 @@ export function VideoSamplingSettings({
   nag,
   setNag,
   nagCapability = null,
+  nagUnavailableReason = null,
   validationSummary,
 }) {
   const isLtx25 = isLtx25VideoModel(selectedModel);
@@ -497,7 +498,9 @@ export function VideoSamplingSettings({
       },
     },
     /* SW-7523: Normalized Attention Guidance, shown from the selected mode's declared capability
-       (`model.nagModes[mode]`) and kept visible while on so a restored config can be turned off.
+       (`model.nagModes[mode]`, or the selected checkpoint variant's on a model declaring
+       `nagVariants`; a variant without NAG shows the control disabled with that reason) and kept
+       visible while on so a restored config can be turned off.
        The same control as Image Studio's, drawn as a slot rather than a generated option. */
     {
       key: "nag",
@@ -506,6 +509,7 @@ export function VideoSamplingSettings({
         <NagControl
           label="Normalized Attention Guidance"
           capability={nagCapability}
+          reason={nagUnavailableReason}
           onChange={setNag}
           value={nag}
         />

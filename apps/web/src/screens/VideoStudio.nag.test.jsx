@@ -11,7 +11,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "../context/AppContext.js";
 import { withoutInfoTips } from "../components/InfoTip.jsx";
-import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 import { recipeFromWorkflowShare } from "../workflowShare.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 
@@ -30,6 +30,9 @@ const ltx = installed("ltx_2_3");
 const wan = installed("wan_2_2_t2v_14b");
 // The same model as served without a declared capability: no control.
 const { nag: _wanNag, nagModes: _wanNagModes, ...wanWithoutNag } = wan;
+// LTX-2.5 declares NAG per transformer variant (`nagVariants`, from the export's
+// `checkpoint_variants`): the distilled checkpoint declares it, the dev checkpoint does not.
+const ltx25 = installed("ltx_2_5");
 const customNag = { negativePrompt: "flicker, warped hands", phi: 6.25, tau: 0.01, alpha: 0.125 };
 
 function baseContext(videoModels = [ltx]) {
@@ -179,6 +182,38 @@ describe("Video Studio NAG (SW-7523)", () => {
     expect(nagGroup()).toBeNull();
     await submit();
     expect(latestRequest(context).advanced).not.toHaveProperty("nag");
+  });
+
+  it("follows the selected checkpoint variant's declared capability", async () => {
+    expect(ltx25.nagVariants).toMatchObject({ field: "transformerVariant", default: "distilled" });
+    expect(ltx25.nagVariants.variants.distilled.nagModes.text_to_video).toMatchObject({ defaultGuidance: 1, cfgOffGuidance: 1 });
+    expect(ltx25.nagVariants.variants.dev).toEqual({});
+
+    const context = baseContext([ltx25]);
+    await render(context);
+    const variantPicker = () => container.querySelector('select[aria-label="LTX-2.5 transformer"]');
+    expect(variantPicker().value).toBe("distilled");
+    expect(nagToggle().disabled).toBe(false);
+    await click(nagToggle());
+    await setNegative("NAG negative prompt", "watermark");
+    await submit();
+    expect(latestRequest(context).advanced).toMatchObject({ transformerVariant: "distilled", nag: { negativePrompt: "watermark" } });
+
+    // The dev checkpoint declares no NAG: the restored draft stays visible, disabled-with-reason,
+    // and blocks the render until NAG is turned off.
+    await act(async () => setSelect(variantPicker(), "dev"));
+    expect(nagGroup().textContent).toContain("NAG is not available with the selected checkpoint variant (dev).");
+    expect(renderButton().disabled).toBe(true);
+    expect(container.textContent).toContain("Turn NAG off or select a variant that supports it.");
+    await click(nagToggle());
+    expect(nagToggle().disabled).toBe(true);
+    await submit();
+    expect(latestRequest(context).advanced).toMatchObject({ transformerVariant: "dev" });
+    expect(latestRequest(context).advanced).not.toHaveProperty("nag");
+
+    // Back on distilled the control is offered again.
+    await act(async () => setSelect(variantPicker(), "distilled"));
+    expect(nagToggle().disabled).toBe(false);
   });
 
   it("requires CFG off, counts Lightning as CFG off and keeps the ordinary negative draft", async () => {

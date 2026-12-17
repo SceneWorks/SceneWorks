@@ -842,8 +842,23 @@ pub(super) struct SdxlHiresMemory {
     host_bytes: u64,
 }
 
-type SdxlImportedPassOutput = (u32, u32, Vec<u8>, gen_core::generator::ExecutionIdentity);
-type SdxlImportedOutput = (u32, u32, Vec<u8>, WorkerExecutionReport);
+/// One provider pass: its image, its execution identity and its NAG receipt (SW-7523, `None` when
+/// NAG did not run).
+type SdxlImportedPassOutput = (
+    u32,
+    u32,
+    Vec<u8>,
+    gen_core::generator::ExecutionIdentity,
+    Option<gen_core::NagExecutionReport>,
+);
+/// One finished image: a Hires.fix render's NAG receipt sums both passes' active steps.
+type SdxlImportedOutput = (
+    u32,
+    u32,
+    Vec<u8>,
+    WorkerExecutionReport,
+    Option<gen_core::NagExecutionReport>,
+);
 
 fn sdxl_imported_pass_request(
     prompt: &str,
@@ -889,7 +904,13 @@ fn render_sdxl_imported_pass(
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("SDXL imported checkpoint produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
+            Ok((
+                image.width,
+                image.height,
+                image.pixels,
+                completed.execution,
+                completed.generation.nag,
+            ))
         }
         Some(GenerationOutput::Images(images)) => Err(WorkerError::Engine(format!(
             "SDXL imported checkpoint pass returned {} images, expected one",
@@ -1080,53 +1101,55 @@ impl PreparedSdxlHires {
         let [first_context, refine_context] = contexts;
         let steps = first.steps.unwrap_or(0);
         let refine_steps = refine.steps.unwrap_or(0);
-        let (base_execution, (width, height, pixels, refine_execution)) = drive_hires_passes(
-            steps,
-            refine_steps,
-            refine_plan.output_size(),
-            Some(refine_plan),
-            cancel,
-            on_progress,
-            |progress| {
-                let (width, height, pixels, execution) = render_sdxl_imported_pass(
-                    generator,
-                    first,
-                    Some(first_plan),
-                    first_context,
-                    progress,
-                )?;
-                Ok((
-                    Image {
-                        width,
-                        height,
-                        pixels,
-                    },
-                    execution,
-                ))
-            },
-            |reference, progress| {
-                let strength = refine_plan
-                    .produced_reference()
-                    .and_then(|reference| reference.strength);
-                refine.conditioning = vec![Conditioning::Reference {
-                    image: reference,
-                    strength,
-                }];
-                enhance.apply(&mut refine, prompt_enhancement);
-                render_sdxl_imported_pass(
-                    generator,
-                    refine,
-                    Some(refine_plan),
-                    refine_context,
-                    progress,
-                )
-            },
-        )?;
+        let ((base_execution, base_nag), (width, height, pixels, refine_execution, refine_nag)) =
+            drive_hires_passes(
+                steps,
+                refine_steps,
+                refine_plan.output_size(),
+                Some(refine_plan),
+                cancel,
+                on_progress,
+                |progress| {
+                    let (width, height, pixels, execution, nag) = render_sdxl_imported_pass(
+                        generator,
+                        first,
+                        Some(first_plan),
+                        first_context,
+                        progress,
+                    )?;
+                    Ok((
+                        Image {
+                            width,
+                            height,
+                            pixels,
+                        },
+                        (execution, nag),
+                    ))
+                },
+                |reference, progress| {
+                    let strength = refine_plan
+                        .produced_reference()
+                        .and_then(|reference| reference.strength);
+                    refine.conditioning = vec![Conditioning::Reference {
+                        image: reference,
+                        strength,
+                    }];
+                    enhance.apply(&mut refine, prompt_enhancement);
+                    render_sdxl_imported_pass(
+                        generator,
+                        refine,
+                        Some(refine_plan),
+                        refine_context,
+                        progress,
+                    )
+                },
+            )?;
         let report = super::render::completed_hires_report(vec![
             ("base", WorkerExecutionReport::Provider(base_execution)),
             ("refine", WorkerExecutionReport::Provider(refine_execution)),
         ])?;
-        Ok((width, height, pixels, report))
+        let nag = super::render::combine_nag_pass_reports(base_nag, refine_nag);
+        Ok((width, height, pixels, report, nag))
     }
 }
 
@@ -1156,7 +1179,7 @@ fn sdxl_imported_generate_one(
         cancel: cancel.clone(),
         ..prototype.clone()
     };
-    let (width, height, pixels, execution) = render_sdxl_imported_pass(
+    let (width, height, pixels, execution, nag) = render_sdxl_imported_pass(
         generator,
         request,
         None,
@@ -1168,6 +1191,7 @@ fn sdxl_imported_generate_one(
         height,
         pixels,
         WorkerExecutionReport::Provider(execution),
+        nag,
     ))
 }
 
@@ -1229,7 +1253,15 @@ pub(super) fn sdxl_imported_memory_inputs(
         ),
         prefix_kv_cache_eligible: false,
         reference_resources: None,
-        pag_workspace_bytes: 0,
+        // The request workspace slot: this lane runs no PAG, so it carries only an active NAG's
+        // guided working set (SW-7523), at the larger Hires.fix geometry; 0 when NAG is off.
+        pag_workspace_bytes: crate::execution_planner::request_hires_nag_workspace_bytes(
+            request,
+            request.width,
+            request.height,
+            hires.map(|hires| hires.output_size),
+            1,
+        ),
     }
 }
 
@@ -1313,7 +1345,7 @@ where
                     on_progress,
                 ),
             };
-            let (out_width, out_height, pixels, report) = match generated {
+            let (out_width, out_height, pixels, report, nag) = match generated {
                 Ok(image) => image,
                 // A poisoned process keeps its fatal class even when cancellation raced it.
                 Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -1322,6 +1354,7 @@ where
             };
             let mut facts = crate::JsonObject::new();
             report.insert_image_facts(&mut facts)?;
+            super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
             let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
             if let Some(checkpoint) = source_context {
                 checkpoint.publish(&facts_tx, generator);
@@ -1469,6 +1502,13 @@ pub(super) async fn generate_sdxl_imported_stream(
         ))
     })?;
     let caps = &descriptor.capabilities;
+    // SW-7523: `advanced.nag` resolved against the imported provider's DECLARED capability (the
+    // registered `sdxl` provider the import route names, whose capability the catalog projects onto
+    // this entry) at the guidance this lane sends, before any load. CFG left on, or a provider that
+    // declares no NAG, is the shared policy's typed refusal; the provider re-validates.
+    let nag = request
+        .resolved_nag_with_capability(caps.nag.as_ref(), Some(guidance))
+        .map_err(WorkerError::InvalidPayload)?;
     let sampler = normalize_sampling_knob(
         sampler,
         &caps.samplers,
@@ -1558,6 +1598,19 @@ pub(super) async fn generate_sdxl_imported_stream(
     if use_pid {
         prototype.features.pid = Some(gen_core::PidParams::enabled());
     }
+    // Both Hires.fix passes inherit it (`HiresRefinement::refinement_request` keeps the features).
+    prototype.features.nag = nag;
+    // The active NAG's guided working set above the NAG-off peak at the larger of the two Hires.fix
+    // geometries, priced from the declared capability and charged once; 0 when NAG is off.
+    let nag_workspace_bytes = crate::execution_planner::request_hires_nag_workspace_bytes(
+        request,
+        width,
+        height,
+        hires_fix
+            .as_ref()
+            .map(|hires| (hires.width(), hires.height())),
+        1,
+    );
     let work: Vec<(i64, SdxlImportedItem)> = if let Some(hires) = hires_fix {
         let shared_spec = std::sync::Arc::new(spec.clone());
         work.into_iter()
@@ -1624,7 +1677,7 @@ pub(super) async fn generate_sdxl_imported_stream(
         request.height,
         request.execution_batch(),
         0,
-        overlay_bytes,
+        overlay_bytes.saturating_add(nag_workspace_bytes),
         &request.mode,
         exact_replay_pin.is_some(),
     );
@@ -1727,13 +1780,14 @@ pub(super) async fn generate_sdxl_imported_stream(
         request.height,
         request.execution_batch(),
         0,
-        overlay_bytes,
+        overlay_bytes.saturating_add(nag_workspace_bytes),
         &request.mode,
         exact_replay_pin.is_some(),
     );
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
         prepare_sdxl_imported_candle_floor(&request.model, settings, &spec, hires_workspace_bytes)?
+            .with_pag_workspace(nag_workspace_bytes)
             .with_minimum(cell_minimum.clone())
             .with_exact_replay(exact_replay_pin.clone())
             .with_warning_reporter(api, settings, &job.id);
@@ -1763,15 +1817,22 @@ pub(super) async fn generate_sdxl_imported_stream(
             },
         ),
         move |model, cache_state, loaded_policy, tx, cancel| {
+            // A warm load skips the cold floor, so the request workspace (Hires.fix plus an active
+            // NAG's guided working set) is admitted against the live device instead.
+            let warm_workspace_bytes = hires_workspace_bytes.saturating_add(nag_workspace_bytes);
             if !cancel.is_cancelled()
-                && hires_workspace_bytes > 0
+                && warm_workspace_bytes > 0
                 && cache_state == gen_core::MemoryCacheState::Warm
             {
                 if let Some(warning) = workspace_runtime.block_on(
                     super::krea_multiphase::admit_warm_candle_krea_workspace(
-                        "SDXL Hires.fix",
+                        if hires_workspace_bytes > 0 {
+                            "SDXL Hires.fix"
+                        } else {
+                            "SDXL imported NAG"
+                        },
                         &gpu_id,
-                        hires_workspace_bytes,
+                        warm_workspace_bytes,
                         cell_minimum.as_ref(),
                         exact_replay_pin.as_ref(),
                     ),
@@ -1816,7 +1877,7 @@ pub(super) async fn generate_sdxl_imported_stream(
                             on_progress,
                         ),
                     };
-                    let (out_width, out_height, pixels, report) = match generated {
+                    let (out_width, out_height, pixels, report, nag) = match generated {
                         Ok(image) => image,
                         // A poisoned process keeps its fatal class even when cancellation raced it.
                         Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -1825,6 +1886,7 @@ pub(super) async fn generate_sdxl_imported_stream(
                     };
                     let mut facts = crate::JsonObject::new();
                     report.insert_image_facts(&mut facts)?;
+                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
                     let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
                     checkpoint.publish(&facts_tx, model);
                     Ok(Some((seed, out_width, out_height, pixels)))

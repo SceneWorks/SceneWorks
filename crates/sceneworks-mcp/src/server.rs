@@ -878,7 +878,7 @@ pub struct SubmitVideoJobArgs {
     /// object the image tool takes); validated at enqueue against the model's declared per-mode
     /// capability.
     #[schemars(
-        description = "Normalized Attention Guidance {negativePrompt, phi, tau, alpha} (advanced.nag) for a video model whose list_models entry lists the requested mode under nagModes; other modes and models refuse it. Runs with CFG off (see guidanceScale); the NAG negative prompt is separate from negativePrompt, which must be empty while NAG is active. phi 0 or alpha 0 turns NAG off."
+        description = "Normalized Attention Guidance {negativePrompt, phi, tau, alpha} (advanced.nag) for a video model whose list_models entry lists the requested mode under nagModes (for an entry with nagVariants, under nagVariants.variants[nagVariants.default].nagModes: this tool sets no checkpoint-variant option, so its jobs always run the default variant); other modes and models refuse it. Runs with CFG off (see guidanceScale); the NAG negative prompt is separate from negativePrompt, which must be empty while NAG is active. phi 0 or alpha 0 turns NAG off."
     )]
     pub nag: Option<Value>,
     #[schemars(
@@ -3516,10 +3516,13 @@ pub(crate) fn compact_models(models: &Value) -> Value {
             &mut out,
         );
         // NAG capability (SW-F405): `nag` on every NAG-capable model, plus a video model's
-        // per-mode `nagModes` (the capability its requests are validated against, by mode).
+        // per-mode `nagModes` (the capability its requests are validated against, by mode) and,
+        // for a model whose checkpoint variants differ, `nagVariants` (the facts of each variant
+        // the `advanced` option named by `nagVariants.field` selects).
         for key in [
             sceneworks_core::options::nag::NAG_KEY,
             sceneworks_core::options::nag::NAG_MODES_KEY,
+            sceneworks_core::options::nag::NAG_VARIANTS_KEY,
         ] {
             if let Some(value) = model.get(key).filter(|value| value.is_object()) {
                 out.insert(key.to_owned(), value.clone());
@@ -4441,6 +4444,13 @@ mod tests {
              "nagModes":modes}
         ]));
         assert_eq!(video[0]["nagModes"], modes);
+        // A model whose checkpoint variants differ also publishes the per-variant facts.
+        let variants = json!({"field":"transformerVariant","default":"distilled",
+            "variants":{"dev":{},"distilled":{"nagModes":modes}}});
+        let video = compact_models(&json!([
+            {"id":"ltx_2_5","type":"video","nagModes":modes,"nagVariants":variants}
+        ]));
+        assert_eq!(video[0]["nagVariants"], variants);
     }
 
     #[test]
@@ -4454,6 +4464,24 @@ mod tests {
         assert!(description.contains("MOSS-Image is prompt-major"));
         assert!(description.contains("prompts[k / count] using integer division"));
         assert!(description.contains("Both use seed + k"));
+    }
+
+    /// SW-7523: the video tool has no checkpoint-variant argument, so its NAG description must
+    /// name the default variant's facts rather than a variant option an agent cannot set.
+    #[test]
+    fn video_nag_schema_names_the_default_checkpoint_variant() {
+        let schema = serde_json::to_value(schemars::schema_for!(SubmitVideoJobArgs)).unwrap();
+        let properties = schema["properties"].as_object().expect("properties");
+        assert!(
+            !properties.keys().any(|key| key.contains("ariant")),
+            "a checkpoint-variant argument now exists; describe how it selects nagVariants"
+        );
+        let description = properties["nag"]["description"]
+            .as_str()
+            .expect("published nag description");
+        assert!(description.contains("nagVariants.default"));
+        assert!(description.contains("always run the default variant"));
+        assert!(!description.contains("nagVariants.field"));
     }
 
     #[test]

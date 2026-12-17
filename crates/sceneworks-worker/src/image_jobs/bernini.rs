@@ -182,11 +182,11 @@ fn bernini_image_raw_settings(
 /// forwarded). Adapters are installed when the generator is loaded rather than carried by this
 /// per-image request: the MLX path remains adapter-free, while the candle path installs the resolved
 /// request stack.
-// The MLX lane and the shared `image_jobs/tests.rs` cases are this delegator's only callers; the
-// candle lane calls `bernini_image_generate_one_with_memory` directly, so a candle non-test lib
-// build would otherwise see it as dead code under `-D warnings`.
+// The shared `image_jobs/tests.rs` real-weight smokes are this NAG-free delegator's only callers;
+// both lanes call `bernini_image_generate_one_with_memory` directly so they can forward NAG
+// (SW-7523), so a non-test lib build would otherwise see it as dead code under `-D warnings`.
 #[allow(clippy::too_many_arguments)]
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 pub(super) fn bernini_image_generate_one(
     generator: &dyn Generator,
     prompt: &str,
@@ -220,17 +220,25 @@ pub(super) fn bernini_image_generate_one(
         conditioning,
         None,
         None,
+        None,
         preview,
         cancel,
         on_progress,
     )
+    .map(|(width, height, pixels, _)| (width, height, pixels))
 }
 
+/// One Bernini still plus the provider's NAG execution receipt (SW-7523), `None` when NAG did not
+/// run.
+type BerniniGeneratedOne = (u32, u32, Vec<u8>, Option<gen_core::NagExecutionReport>);
+
 /// [`bernini_image_generate_one`] plus the shared declaration-driven memory evaluation for this
-/// render (sc-20799). `memory` is the provider-selected quality-preserving lever set; the
+/// render (sc-20799) and the NAG config the lane resolved against the model's declared capability
+/// (SW-7523). `memory` is the provider-selected quality-preserving lever set; the
 /// `MemoryRunContext` is the exact pre-load selection the provider re-validates and opens a request
 /// scope against. Both are `None` on the MLX lane and on any Candle render the shared evaluator
-/// declined.
+/// declined. `nag` is set on the engine request, which resolves it against its own declared
+/// capability again and returns the receipt with the image.
 #[allow(clippy::too_many_arguments)]
 #[cfg(native_lane)]
 fn bernini_image_generate_one_with_memory(
@@ -244,12 +252,13 @@ fn bernini_image_generate_one_with_memory(
     guidance: Option<f32>,
     task: &'static str,
     conditioning: Vec<Conditioning>,
+    nag: Option<gen_core::NagConfig>,
     memory: Option<gen_core::GenerationMemory>,
     memory_strategy_context: Option<&gen_core::MemoryRunContext>,
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
+) -> WorkerResult<BerniniGeneratedOne> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -268,27 +277,45 @@ fn bernini_image_generate_one_with_memory(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    request.features.nag = nag;
     // The adopted safety/lifecycle seam every other image lane renders through: it runs the
     // provider's memory safety check, opens exactly one request scope for an optimized selection,
-    // and plans the typed execution domains onto `request.memory`.
-    let output = crate::memory_strategy::generate_with_scope(
+    // and plans the typed execution domains onto `request.memory`. The report form carries the
+    // provider's NAG receipt beside the output.
+    let report = crate::memory_strategy::generate_with_scope_report(
         generator,
         &mut request,
         memory_strategy_context,
         on_progress,
     )
     .map_err(|error| crate::generation_error("Bernini image generation failed", error))?;
-    match output {
-        GenerationOutput::Images(mut images) => {
+    match report.output {
+        Some(GenerationOutput::Images(mut images)) => {
             let image = images
                 .pop()
                 .ok_or_else(|| WorkerError::Engine("Bernini image produced no image".to_owned()))?;
-            Ok((image.width, image.height, image.pixels))
+            Ok((image.width, image.height, image.pixels, report.nag))
         }
         _ => Err(WorkerError::Engine(
             "Bernini image returned non-image output".to_owned(),
         )),
     }
+}
+
+/// Record the provider's NAG receipt for image `index` into its per-image facts (SW-7523), before
+/// the image itself is streamed. Nothing is sent when NAG did not run.
+#[cfg(native_lane)]
+fn send_bernini_nag_facts(
+    tx: &tokio::sync::mpsc::Sender<super::stream::GenEvent>,
+    index: usize,
+    nag: Option<&gen_core::NagExecutionReport>,
+) {
+    if nag.is_none() {
+        return;
+    }
+    let mut facts = JsonObject::new();
+    super::lane_controls::record_nag_execution_report(&mut facts, nag);
+    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
 }
 
 /// Real MLX Bernini still-image generation (epic 4699 / sc-5424): load the full planner+renderer once
@@ -316,6 +343,13 @@ pub(super) async fn generate_bernini_image_stream(
     } else {
         model.backend()
     };
+    // Standard guidance family: `guidance` carries the CFG scale (engine `omega_txt`); the negative
+    // prompt is forwarded (descriptor advertises both). No true-CFG.
+    let guidance = resolve_guidance(request, &model);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance this
+    // lane sends, before any tier download; CFG left on, or a model without NAG, is the shared
+    // policy's typed refusal. The engine re-validates against its own route capability.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
     let (quant, quant_bits) = resolve_bernini_image_quant(request);
     // sc-9945: raw `mlxQuantize` bits for the quant-matrix tier selector (distinct from `quant_bits`,
     // which is `None` for BOTH bf16 and the q4 default — the tier order must tell `<= 0` bf16 apart).
@@ -333,9 +367,6 @@ pub(super) async fn generate_bernini_image_stream(
         crate::video_jobs::bernini::BERNINI_IMAGE_DEFAULT_TIER_ORDER,
     )?;
     let steps = resolve_steps(request, &model);
-    // Standard guidance family: `guidance` carries the CFG scale (engine `omega_txt`); the negative
-    // prompt is forwarded (descriptor advertises both). No true-CFG.
-    let guidance = resolve_guidance(request, &model);
     let negative_prompt = resolve_negative_prompt(request, &model);
     let repo = model_repo(request, &model);
     let task = bernini_image_engine_task(&request.mode);
@@ -364,8 +395,9 @@ pub(super) async fn generate_bernini_image_stream(
         spec,
         format!("{engine_id} load failed"),
         move |generator, tx, cancel| {
-            drive_gen_items(tx, seeds, move |_index, seed, preview, on_progress| {
-                let (out_w, out_h, pixels) = bernini_image_generate_one(
+            let facts_tx = tx.clone();
+            drive_gen_items(tx, seeds, move |index, seed, preview, on_progress| {
+                let (out_w, out_h, pixels, nag_report) = bernini_image_generate_one_with_memory(
                     generator,
                     &prompt,
                     negative_prompt.clone(),
@@ -376,10 +408,16 @@ pub(super) async fn generate_bernini_image_stream(
                     guidance,
                     task,
                     conditioning.clone(),
+                    nag.clone(),
+                    // The MLX still lane has no shared memory evaluation (see
+                    // `bernini_image_generate_one`), so both are honestly `None`.
+                    None,
+                    None,
                     preview,
                     &cancel,
                     on_progress,
                 )?;
+                send_bernini_nag_facts(&facts_tx, index, nag_report.as_ref());
                 Ok(Some((seed, out_w, out_h, pixels)))
             })
         },
@@ -667,6 +705,18 @@ pub(super) async fn generate_candle_bernini_image_stream(
     // Standard guidance family: `guidance` carries the CFG scale (engine `omega_txt`); the negative
     // prompt is forwarded (the descriptor advertises both). No true-CFG.
     let guidance = resolve_guidance(request, &model);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance this
+    // lane sends, before any load; CFG left on, or a model without NAG, is the shared policy's typed
+    // refusal. The engine re-validates against its own route capability.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
+    // The active NAG's guided working set above the NAG-off peak, priced from the declared
+    // capability (an i2i edit packs its source reference) and charged once below; 0 when NAG is off.
+    let nag_workspace_bytes = crate::execution_planner::request_nag_workspace_bytes(
+        request,
+        request.width,
+        request.height,
+        1,
+    );
     let negative_prompt = resolve_negative_prompt(request, &model);
     let repo = model_repo(request, &model);
     let task = bernini_image_engine_task(&request.mode);
@@ -700,18 +750,20 @@ pub(super) async fn generate_candle_bernini_image_stream(
         request.height,
         request.execution_batch(),
         reference_count,
-        adapter_resident_bytes,
+        adapter_resident_bytes.saturating_add(nag_workspace_bytes),
         shared_admission_mode,
         exact_replay_pin.is_some(),
     );
     // Bernini still-image tiers have not been CUDA-calibrated. Keep the exact load-time weight and
-    // independently resident packed-adapter floor live until the catalog gains measured tier rows.
+    // independently resident packed-adapter floor live until the catalog gains measured tier rows;
+    // an active NAG's workspace rides the same floor, since the shared evaluator below declines
+    // this lane until measured rows exist.
     if let Some(warning) = admit_candle_base_floor_with_resident_overlay(
         &request.model,
         "Bernini still image",
         settings,
         &[weights_dir.as_path()],
-        adapter_resident_bytes,
+        adapter_resident_bytes.saturating_add(nag_workspace_bytes),
         cell_minimum.as_ref(),
         exact_replay_pin.as_ref(),
     )
@@ -834,7 +886,8 @@ pub(super) async fn generate_candle_bernini_image_stream(
             },
             None,
             None,
-            0,
+            // The request workspace slot: this lane runs no PAG, so it carries only the NAG workspace.
+            nag_workspace_bytes,
             None,
             cell_minimum.as_ref(),
         )?;
@@ -864,8 +917,9 @@ pub(super) async fn generate_candle_bernini_image_stream(
         spec,
         format!("{engine_id} load failed"),
         move |generator, tx, cancel| {
-            drive_gen_items(tx, seeds, move |_index, seed, preview, on_progress| {
-                let (out_w, out_h, pixels) = bernini_image_generate_one_with_memory(
+            let facts_tx = tx.clone();
+            drive_gen_items(tx, seeds, move |index, seed, preview, on_progress| {
+                let (out_w, out_h, pixels, nag_report) = bernini_image_generate_one_with_memory(
                     generator,
                     &prompt,
                     negative_prompt.clone(),
@@ -876,12 +930,14 @@ pub(super) async fn generate_candle_bernini_image_stream(
                     guidance,
                     task,
                     conditioning.clone(),
+                    nag.clone(),
                     generation_memory,
                     memory_strategy_context.as_ref(),
                     preview,
                     &cancel,
                     on_progress,
                 )?;
+                send_bernini_nag_facts(&facts_tx, index, nag_report.as_ref());
                 Ok(Some((seed, out_w, out_h, pixels)))
             })
         },

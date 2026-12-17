@@ -69,7 +69,9 @@ export function useVideoSubmission({
   appearanceNegative,
   replayReferenceResize,
   selectedModel,
-  transformerVariant,
+  // SW-7523: the checkpoint-variant options this request carries (`{ transformerVariant }` or `{}`),
+  // the same object Video Studio selects the model's NAG variant facts from.
+  checkpointVariants = {},
   vaeDecoder,
   autoDuration,
   autoDurationMinSeconds,
@@ -246,9 +248,9 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
+        ...checkpointVariants,
         ...(isLtx25VideoModel(selectedModel)
           ? {
-              transformerVariant,
               vaeDecoder,
               autoDuration,
               autoDurationMinSeconds,

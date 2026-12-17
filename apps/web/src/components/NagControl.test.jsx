@@ -44,11 +44,22 @@ describe("NagControl (SW-7523)", () => {
     expect(toggle().disabled).toBe(true);
 
     await render({ capability, supported: false });
-    expect(note()).toBe("NAG is not available in this mode or with pose/control conditioning.");
+    expect(note()).toBe("NAG is not available with pose/control conditioning.");
     expect(toggle().disabled).toBe(true);
 
     await render({ capability, supported: false, value: { ...nagDefaults(), enabled: true } });
     expect(toggle().disabled).toBe(false);
     expect(container.querySelector("textarea")).toBeTruthy();
+  });
+
+  it("shows the caller's reason for a missing capability (a checkpoint variant without NAG)", async () => {
+    const reason = "NAG is not available with the selected checkpoint variant (dev).";
+    await render({ capability: null, reason });
+    expect(note()).toBe(reason);
+    expect(toggle().disabled).toBe(true);
+    // With a capability the reason is moot.
+    await render({ capability, reason });
+    expect(note()).toBeNull();
+    expect(toggle().disabled).toBe(false);
   });
 });

@@ -3075,7 +3075,7 @@ fn imported_sdxl_hires_compiles_planned_passes_preserves_refusals_and_final_only
         reports_sink.lock().unwrap().push(report);
     });
     let mut progress_events = Vec::new();
-    let (out_width, out_height, pixels, report) = prepared
+    let (out_width, out_height, pixels, report, nag) = prepared
         .generate(
             &generator,
             loaded_policy,
@@ -3091,6 +3091,10 @@ fn imported_sdxl_hires_compiles_planned_passes_preserves_refusals_and_final_only
     assert_eq!((out_width, out_height), (1024, 1024));
     assert_eq!(pixels.len(), 1024 * 1024 * 3);
     assert!(pixels.iter().all(|&pixel| pixel == 2));
+    assert!(
+        nag.is_none(),
+        "a NAG-off hires render reports no NAG receipt"
+    );
     assert_eq!(*generator.planned_seeds.lock().unwrap(), [77, 77]);
 
     let requests = generator.requests.lock().unwrap();
@@ -14987,6 +14991,73 @@ fn every_scheduler_routed_candle_image_has_a_native_worker_route() {
     }
 }
 
+/// SW-7523 review: an image entry that DECLARES NAG (so the server admits it and Image Studio offers
+/// the toggle) must reach a worker lane that forwards it. A lane outside `forwards_nag` refuses an
+/// active NAG after enqueue, which is offered-then-refused. Driven by declared capability data over
+/// every scheduler-routed Candle image id, so a newly declaring model on a non-forwarding lane fails
+/// here without naming it. Bernini (whose image product projects the engine route's NAG) was the
+/// first such regression.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn every_candle_image_entry_that_declares_nag_reaches_a_lane_that_forwards_it() {
+    let mut settings = crate::test_env::offline_settings();
+    settings.backend_candle_enabled = true;
+
+    let mut declaring = Vec::new();
+    for &model in sceneworks_core::jobs_store::candle_routed_image_models() {
+        for payload in [
+            json!({"projectId": "nag-route", "model": model, "prompt": "nag route", "count": 1}),
+            json!({"projectId": "nag-route", "model": model, "prompt": "nag route", "count": 1,
+                "mode": "edit_image", "sourceAssetId": "asset-1"}),
+        ] {
+            let native = request(payload);
+            if crate::execution_planner::declared_request_nag_capability(&native).is_none() {
+                continue;
+            }
+            declaring.push(model);
+            let Some(route) = resolve_candle_image_route(&native, &settings) else {
+                continue;
+            };
+            assert!(
+                route.forwards_nag(),
+                "{model} ({}) declares NAG but routes to {route:?}, which refuses it after enqueue",
+                native.mode
+            );
+        }
+    }
+    assert!(
+        declaring.contains(&"bernini_image"),
+        "the Bernini image product projects its engine route's declared NAG"
+    );
+
+    // A legacy imported fused SDXL checkpoint (no persisted plan) inherits the linked `sdxl`
+    // provider's declared NAG through the catalog projection, and executes on `SdxlImported`, whose
+    // own resolution reads the same provider descriptor.
+    let mut imported = json!({
+        "id": "community_xl",
+        "type": "image",
+        "family": "sdxl",
+        "importSourceShape": "fused_checkpoint"
+    });
+    sceneworks_core::registry::project_option_route_facts(&mut imported);
+    let projected = imported
+        .get("nag")
+        .cloned()
+        .expect("an imported fused SDXL entry inherits the linked provider's declared NAG");
+    let descriptor = crate::inference_runtime::imported_model_descriptor(
+        "sdxl",
+        gen_core::ImportedModelSource::FusedCheckpoint,
+        gen_core::ImportedModelOperation::Generate,
+    )
+    .expect("the imported SDXL lane's provider descriptor");
+    assert!(
+        descriptor.capabilities.nag.is_some(),
+        "the lane resolves NAG against the provider capability the catalog projected: {projected}"
+    );
+    assert!(CandleImageRoute::SdxlImported.forwards_nag());
+    assert!(CandleImageRoute::Bernini.forwards_nag());
+}
+
 // The capability half above must remain independent of the scheduler oracle consumed by
 // `is_candle_engine`. Prove it rejects the exact regression shape: a newly scheduler-routed id with no
 // MODEL_TABLE row / registered Candle image descriptor.
@@ -20644,7 +20715,7 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
         ("FLUX.2 edit selector", include_str!("flux2_edit_candle.rs"), "predicted_peak_gb_with_adapter_bytes(\n        &request.model_manifest_entry,\n        tier,\n        adapter_source_bytes,"),
         ("FLUX.1 control selector", include_str!("flux1_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
         ("FLUX.2 control selector", include_str!("flux2_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
-        ("Bernini admission", include_str!("bernini.rs"), "admit_candle_base_floor_with_resident_overlay(\n        &request.model,\n        \"Bernini still image\",\n        settings,\n        &[weights_dir.as_path()],\n        adapter_resident_bytes,"),
+        ("Bernini admission", include_str!("bernini.rs"), "admit_candle_base_floor_with_resident_overlay(\n        &request.model,\n        \"Bernini still image\",\n        settings,\n        &[weights_dir.as_path()],\n        adapter_resident_bytes.saturating_add(nag_workspace_bytes),"),
         ("Qwen control", include_str!("qwen_control.rs"), "self.adapters.iter()"),
         ("Kolors control", include_str!("kolors_control.rs"), "self.adapters.iter()"),
         ("Z-Image control", include_str!("zimage_control.rs"), "self.adapters.iter()"),

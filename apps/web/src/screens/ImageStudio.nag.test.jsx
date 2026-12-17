@@ -308,6 +308,33 @@ describe("Image Studio NAG (SW-7328)", () => {
     expect(latestRequest(context).advanced.nag).toEqual(customNag);
   });
 
+  it("offers NAG on a character reference from the model's capability, as the server admits it", async () => {
+    // SDXL with a character reference runs the IP-Adapter lane, which forwards NAG (SW-7523); only
+    // strict-control carriers block it, never the mode.
+    const sdxl = installed("sdxl");
+    expect(sdxl.nag).toBeTruthy();
+    const character = { id: "character_1", name: "Character", looks: [], approvedReferences: [{ assetId: reference.id, asset: reference }] };
+    const recipe = {
+      mode: "character_image",
+      model: sdxl.id,
+      prompt: "a portrait",
+      negativePrompt: "",
+      loras: [],
+      normalizedSettings: { width: 1024, height: 1024, count: 1, characterId: character.id, referenceAssetId: reference.id },
+      rawAdapterSettings: { guidanceScale: 1, nag: customNag },
+    };
+    const context = { ...baseContext([sdxl]), characters: [character] };
+    await render({ ...context, studioLaunch: { id: "character", view: "Image", recipe } });
+    expect(nagToggle().checked).toBe(true);
+    expect(nagGroup().querySelector(".studio-note")).toBeNull();
+    await submit();
+    expect(latestRequest(context)).toMatchObject({
+      mode: "character_image",
+      referenceAssetId: reference.id,
+      advanced: { guidanceScale: 1, nag: customNag },
+    });
+  });
+
   it("replays an imported img2img workflow and refuses a replay if its NAG capability is stale", async () => {
     const context = baseContext([zTurbo]);
     const envelope = {

@@ -28,6 +28,11 @@ pub struct ModelSpec {
     /// (on every backend) declares NAG on. Video requests validate against their own mode's entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub nag_modes: BTreeMap<String, sceneworks_options::nag::NagCapability>,
+    /// The NAG facts of each checkpoint variant the model's routes declare (`model["nagVariants"]`).
+    /// When present, [`Self::nag`] / [`Self::nag_modes`] are the default variant's, and a request
+    /// validates against the facts of the variant it selects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag_variants: Option<sceneworks_options::nag::NagCheckpointVariants>,
     /// Computed Feature availability flags (`features.low_res_start`) derived from native generator descriptors (`HOOK-4`, `REG-3`, `OPT-2`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, bool>,
@@ -213,6 +218,29 @@ pub struct GeneratorRoute {
     pub nag: Option<sceneworks_options::nag::NagCapability>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, Value>,
+    /// The checkpoint variants this route may load, when its export declares more than one
+    /// (`routes.<id>.checkpoint_variants`). A variant's capability replaces the route-level one
+    /// for a request that selects it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_variants: Option<RouteCheckpointVariants>,
+}
+
+/// A route's declared checkpoint variants (snake_case field names, as exported).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteCheckpointVariants {
+    /// The export axis the variant is selected on (`transformer_variant`).
+    pub axis: String,
+    /// The variant loaded when the request selects none; a key of `variants`.
+    pub default: String,
+    pub variants: BTreeMap<String, RouteCheckpointVariant>,
+}
+
+/// What one checkpoint variant serves, as far as SceneWorks reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteCheckpointVariant {
+    /// The variant's NAG capability; `None` when the loaded variant cannot run NAG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag: Option<sceneworks_options::nag::NagCapability>,
 }
 
 /// Preserve the calibration and memory-contract ABI payloads and their identity fields verbatim.

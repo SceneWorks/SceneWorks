@@ -1243,11 +1243,13 @@ impl CandleImageRoute {
     /// the shared policy's typed reason. Every generic registry stream (`generate_candle_stream`) is
     /// included, so a newly declared capability needs no worker change. The bespoke edit and
     /// reference lanes (Qwen edit, SDXL edit, FLUX.2 edit, the SDXL/Kolors/FLUX IP-Adapter lanes,
-    /// PuLID and the MOSS stream) resolve the config against the model's declared capability
-    /// themselves, set it on their typed provider request, and charge its workspace once in their
-    /// own admission. Lanes whose typed request does not carry the resolved config (strict control,
-    /// InstantID, ComfyUI) are excluded, and an active request is refused before any load rather
-    /// than silently dropping NAG.
+    /// PuLID and the MOSS stream), the imported single-file SDXL lane and the Bernini still lane
+    /// resolve the config against the model's declared capability themselves, set it on their
+    /// provider request, and charge its workspace once in their own admission. Lanes whose typed
+    /// request does not carry the resolved config (strict control, InstantID, ComfyUI) are
+    /// excluded, and an active request is refused before any load rather than silently dropping
+    /// NAG; the catalog offers no NAG on them either (strict-control carriers, or no projected
+    /// capability for a ComfyUI tree source), which the image-route coverage tests pin.
     pub(crate) fn forwards_nag(self) -> bool {
         matches!(
             self,
@@ -1272,6 +1274,8 @@ impl CandleImageRoute {
                 | CandleImageRoute::KreaEdit
                 | CandleImageRoute::KreaMultiPhase
                 | CandleImageRoute::KreaTurboOnRaw
+                | CandleImageRoute::SdxlImported
+                | CandleImageRoute::Bernini
         )
     }
 

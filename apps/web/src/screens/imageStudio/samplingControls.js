@@ -251,6 +251,7 @@ export function pagFromRecipe(recorded) {
 // this Image Studio-only chunk; re-exported here for the existing Image Studio imports.
 export {
   NAG_FIELDS,
+  nagBlockingConditioning,
   nagCapabilityForModel,
   nagDefaults,
   nagFromRecipe,

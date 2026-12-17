@@ -52,6 +52,9 @@ fn every_builtin_memory_fact_is_projected_from_validated_evidence() {
             if let Some(nag_modes) = spec.nag_modes_value() {
                 once[sceneworks_options::nag::NAG_MODES_KEY] = nag_modes;
             }
+            if let Some(nag_variants) = spec.nag_variants_value() {
+                once[sceneworks_options::nag::NAG_VARIANTS_KEY] = nag_variants;
+            }
             if let Some(lossy) = spec.lossy_attention_value() {
                 once["lossyAttention"] = lossy;
             }
@@ -1100,24 +1103,33 @@ fn identity_and_qwen_edit_2511_products_project_the_lossy_attention_capability()
 fn nag_projection_drops_untrusted_capabilities_and_uses_the_linked_import_provider() {
     let forged = json!({"defaultGuidance":999,"cfgOffGuidance":42});
     let forged_modes = json!({"text_to_video": forged});
+    let forged_variants =
+        json!({"field":"transformerVariant","default":"dev","variants":{"dev":{"nag":forged}}});
     for mut entry in [
         json!({"id":"unsupported","type":"image","nag":forged}),
         json!({"id":"z_image_control","type":"image","nag":forged}),
         json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":"unsupported","nag":forged}),
         json!({"id":"svd","type":"video","nag":forged,"nagModes":forged_modes}),
         json!({"id":"unsupported_video","type":"video","nagModes":forged_modes}),
+        json!({"id":"wan_2_2","type":"video","nagVariants":forged_variants}),
     ] {
         project_option_route_facts(&mut entry);
-        assert!(entry.get("nag").is_none());
-        assert!(entry.get("nagModes").is_none());
+        if entry["id"] != "wan_2_2" {
+            assert!(entry.get("nag").is_none());
+            assert!(entry.get("nagModes").is_none());
+        }
+        assert!(entry.get("nagVariants").is_none());
     }
-    // A shipped video model's per-mode capability replaces a forged one.
+    // A shipped video model's per-mode and per-checkpoint-variant capabilities replace forged ones.
     let ltx = builtin_model_spec("ltx_2_5").unwrap();
-    let mut entry = json!({"id":"ltx_2_5","type":"video","nag":forged,"nagModes":forged_modes});
+    let mut entry = json!({"id":"ltx_2_5","type":"video","nag":forged,"nagModes":forged_modes,"nagVariants":forged_variants});
     project_option_route_facts(&mut entry);
     assert_eq!(entry.get("nag").cloned(), ltx.nag_value());
     assert_eq!(entry.get("nagModes").cloned(), ltx.nag_modes_value());
     assert!(entry["nagModes"]["text_to_video"]["cfgOffGuidance"].is_number());
+    assert_eq!(entry.get("nagVariants").cloned(), ltx.nag_variants_value());
+    assert_eq!(entry["nagVariants"]["field"], "transformerVariant");
+    assert_eq!(entry["nagVariants"]["variants"]["dev"], json!({}));
     let spec = builtin_model_spec("krea_2_raw").unwrap();
     let mut entry = json!({"id":"krea_2_raw","nag":forged});
     project_option_route_facts(&mut entry);

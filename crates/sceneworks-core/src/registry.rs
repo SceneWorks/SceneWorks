@@ -131,6 +131,14 @@ impl ModelSpec {
         })
     }
 
+    /// The model's NAG facts per checkpoint variant (`model["nagVariants"]`), when its routes
+    /// declare variants.
+    pub fn nag_variants_value(&self) -> Option<Value> {
+        self.nag_variants.as_ref().map(|variants| {
+            serde_json::to_value(variants).expect("serializable NAG checkpoint variants")
+        })
+    }
+
     pub fn pag_value(&self) -> Option<Value> {
         self.pag
             .as_ref()
@@ -241,6 +249,10 @@ impl ModelSpec {
             (
                 sceneworks_options::nag::NAG_MODES_KEY,
                 self.nag_modes_value(),
+            ),
+            (
+                sceneworks_options::nag::NAG_VARIANTS_KEY,
+                self.nag_variants_value(),
             ),
         ] {
             if let Some(value) = value {
@@ -452,6 +464,10 @@ pub fn project_option_route_facts(entry: &mut Value) {
             (
                 sceneworks_options::nag::NAG_MODES_KEY,
                 attention_provider.and_then(ModelSpec::nag_modes_value),
+            ),
+            (
+                sceneworks_options::nag::NAG_VARIANTS_KEY,
+                attention_provider.and_then(ModelSpec::nag_variants_value),
             ),
         ] {
             if let Some(value) = capability {

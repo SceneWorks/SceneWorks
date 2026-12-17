@@ -50,6 +50,27 @@ fn exported_route_to_generator_json(route: &ExportedRouteV2) -> Value {
     if !features.is_empty() {
         obj.insert("features".into(), Value::Object(features));
     }
+    // Read from the export JSON itself (`routes.<id>.checkpoint_variants`), whatever the linked
+    // gen-core's typed route carries.
+    if let Some(declared) =
+        crate::sga_capabilities::route_checkpoint_variant_nag(&route.backend, &route.route_id)
+    {
+        let variants: serde_json::Map<String, Value> = declared
+            .variants
+            .iter()
+            .map(|(id, nag)| {
+                let mut variant = serde_json::Map::new();
+                if let Some(nag) = nag {
+                    variant.insert("nag".into(), serde_json::to_value(nag).unwrap());
+                }
+                (id.clone(), Value::Object(variant))
+            })
+            .collect();
+        obj.insert(
+            "checkpoint_variants".into(),
+            json!({"axis": declared.axis, "default": declared.default, "variants": variants}),
+        );
+    }
     Value::Object(obj)
 }
 

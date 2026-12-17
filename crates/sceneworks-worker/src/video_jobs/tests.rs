@@ -323,7 +323,7 @@ fn undeclared_video_nag_is_refused_before_load() {
 
     assert!(registered_video_capabilities("svd_xt").nag.is_none());
     let Err(WorkerError::InvalidPayload(detail)) =
-        refuse_undeclared_video_nag("svd_xt", &request(None))
+        refuse_undeclared_video_nag("svd_xt", &request(None), &BTreeMap::new())
     else {
         panic!("an undeclared route refuses active NAG");
     };
@@ -332,17 +332,108 @@ fn undeclared_video_nag_is_refused_before_load() {
         "{detail}"
     );
     // Without active NAG nothing is checked.
-    refuse_undeclared_video_nag("svd_xt", &GenerationRequest::default()).unwrap();
+    refuse_undeclared_video_nag("svd_xt", &GenerationRequest::default(), &BTreeMap::new()).unwrap();
 
     let mochi = registered_video_capabilities("mochi_1")
         .nag
         .expect("Mochi declares NAG");
-    refuse_undeclared_video_nag("mochi_1", &request(Some(mochi.cfg_off_guidance))).unwrap();
+    refuse_undeclared_video_nag(
+        "mochi_1",
+        &request(Some(mochi.cfg_off_guidance)),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     let cfg_on = mochi.cfg_off_guidance + 3.0;
     assert!(matches!(
-        refuse_undeclared_video_nag("mochi_1", &request(Some(cfg_on))),
+        refuse_undeclared_video_nag("mochi_1", &request(Some(cfg_on)), &BTreeMap::new()),
         Err(WorkerError::InvalidPayload(_))
     ));
+}
+
+/// SW-7523: a route whose capability export declares checkpoint variants is checked against the
+/// variant the job selects, before any load: the declared variant without NAG refuses an active
+/// config, naming the selecting option, while the default (and explicit) NAG variant passes. The
+/// decision is the export's per-variant declaration, read through the typed option binding.
+#[cfg(native_lane)]
+#[test]
+fn a_selected_checkpoint_variant_without_nag_is_refused_before_load() {
+    let request = GenerationRequest {
+        width: 512,
+        height: 512,
+        frames: Some(25),
+        features: gen_core::FeatureParams {
+            nag: Some(gen_core::NagConfig {
+                negative_prompt: "flicker".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // The registered video engine whose exported route declares checkpoint variants (LTX-2.5 on
+    // both lanes), found from the data rather than named.
+    let (engine, declared) = crate::inference_runtime::media()
+        .generators()
+        .map(|registration| (registration.descriptor)())
+        .filter(|descriptor| descriptor.modality == gen_core::Modality::Video)
+        .find_map(|descriptor| {
+            sceneworks_core::sga_capabilities::route_checkpoint_variant_nag(
+                descriptor.backend,
+                descriptor.id,
+            )
+            .map(|declared| (descriptor.id, declared))
+        })
+        .expect("a registered video route declares checkpoint variants");
+    assert_eq!(declared.axis, "transformer_variant");
+    let nag_variant = declared
+        .variants
+        .iter()
+        .find_map(|(id, nag)| nag.is_some().then_some(id.as_str()))
+        .expect("one variant declares NAG");
+    let plain_variant = declared
+        .variants
+        .iter()
+        .find_map(|(id, nag)| nag.is_none().then_some(id.as_str()))
+        .expect("one variant declares no NAG");
+
+    let choices = |options: Value| {
+        let payload = json!({"model": "ltx_2_5", "advanced": options});
+        let payload = payload.as_object().expect("video payload");
+        video_checkpoint_variant_choices(
+            &sceneworks_core::video_request::VideoOptions::bind(
+                &sceneworks_core::resolved_options::BindingInput::new(payload, payload),
+            )
+            .expect("variant options bind"),
+        )
+    };
+    // The declared default (nothing selected) and the explicit NAG variant pass.
+    refuse_undeclared_video_nag(engine, &request, &choices(json!({}))).unwrap();
+    refuse_undeclared_video_nag(
+        engine,
+        &request,
+        &choices(json!({"transformerVariant": nag_variant})),
+    )
+    .unwrap();
+    // The variant whose loaded provider declares no NAG refuses before load.
+    let Err(WorkerError::InvalidPayload(detail)) = refuse_undeclared_video_nag(
+        engine,
+        &request,
+        &choices(json!({"transformerVariant": plain_variant})),
+    ) else {
+        panic!("the variant without NAG refuses an active config");
+    };
+    assert!(
+        detail.contains("advanced.nag refused")
+            && detail.contains(&format!("advanced.transformerVariant \"{plain_variant}\"")),
+        "{detail}"
+    );
+    // NAG off is never checked.
+    refuse_undeclared_video_nag(
+        engine,
+        &GenerationRequest::default(),
+        &choices(json!({"transformerVariant": plain_variant})),
+    )
+    .unwrap();
 }
 
 /// SW-7523: the video reservation charges what the loaded provider says active NAG adds, at the

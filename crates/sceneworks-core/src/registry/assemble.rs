@@ -5,7 +5,7 @@ use super::policy;
 use super::route_bindings;
 use super::spec::{
     BackendEvidence, GeneratorRoute, ModelSpec, PagRouteCapability, PagSpec, ProductModel,
-    ProviderRoute, VideoRoute,
+    ProviderRoute, RouteCheckpointVariant, RouteCheckpointVariants, VideoRoute,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -70,6 +70,29 @@ struct SgaRoute {
     #[serde(default)]
     features: Vec<SgaFeatureApplicability>,
     capabilities: SgaCapabilities,
+    /// Absent on a route with one checkpoint identity and in exports that predate the field.
+    #[serde(default)]
+    checkpoint_variants: Option<SgaCheckpointVariants>,
+}
+
+/// `routes.<id>.checkpoint_variants`: each variant's complete capability surface, of which the
+/// registry reads the NAG capability.
+#[derive(Deserialize)]
+struct SgaCheckpointVariants {
+    axis: String,
+    default: String,
+    variants: BTreeMap<String, SgaCheckpointVariant>,
+}
+
+#[derive(Deserialize)]
+struct SgaCheckpointVariant {
+    capabilities: SgaVariantCapabilities,
+}
+
+#[derive(Deserialize)]
+struct SgaVariantCapabilities {
+    #[serde(default)]
+    nag: Option<sceneworks_options::nag::NagCapability>,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +175,24 @@ impl SgaRoute {
             pag: self.guidance.pag.clone(),
             nag: self.guidance.nag,
             features,
+            checkpoint_variants: self.checkpoint_variants.as_ref().map(|declared| {
+                RouteCheckpointVariants {
+                    axis: declared.axis.clone(),
+                    default: declared.default.clone(),
+                    variants: declared
+                        .variants
+                        .iter()
+                        .map(|(id, variant)| {
+                            (
+                                id.clone(),
+                                RouteCheckpointVariant {
+                                    nag: variant.capabilities.nag,
+                                },
+                            )
+                        })
+                        .collect(),
+                }
+            }),
         }
     }
 }
@@ -524,6 +565,16 @@ pub fn assemble(
             "video" => video_nag(&id, &product, &video_routes)?,
             _ => (None, BTreeMap::new()),
         };
+        // A model whose routes declare checkpoint variants validates NAG per selected variant; its
+        // top-level facts are the default variant's, for consumers that read one capability.
+        let nag_variants = checkpoint_variant_nag(&id, &product, &routes, &video_routes)?;
+        let (nag, nag_modes) = match &nag_variants {
+            Some(variants) => {
+                let default = &variants.variants[&variants.default];
+                (default.nag, default.nag_modes.clone())
+            }
+            None => (nag, nag_modes),
+        };
         let mut features = BTreeMap::new();
         let mut feature_details = BTreeMap::new();
         let mut generator_routes: Vec<&GeneratorRoute> = Vec::new();
@@ -598,6 +649,7 @@ pub fn assemble(
                     pag,
                     nag,
                     nag_modes,
+                    nag_variants,
                     features,
                     feature_details,
                     routes,
@@ -737,6 +789,110 @@ fn video_nag(
     Ok((Some(nag_envelope(id, &all, default)?), nag_modes))
 }
 
+/// A product's NAG facts per checkpoint variant (SW-7523), when any route serving it declares
+/// `checkpoint_variants` in its capability export; `None` otherwise.
+///
+/// Every declaring route must agree on the axis, the default and the variant ids (a request selects
+/// one variant before the host picks a backend), and the axis must select a registered `advanced`
+/// option ([`sceneworks_options::nag::checkpoint_variant_field`]); anything else fails the build.
+/// Each variant's facts are computed exactly as the product's own ([`agree_nag_across_backends`]
+/// for an image, [`video_nag`] for a video), with every declaring route's NAG capability replaced by
+/// that variant's: a variant whose loaded provider declares no NAG offers none on that route.
+fn checkpoint_variant_nag(
+    id: &str,
+    product: &ProductModel,
+    routes: &BTreeMap<String, GeneratorRoute>,
+    video_routes: &BTreeMap<String, Vec<VideoRoute>>,
+) -> Result<Option<sceneworks_options::nag::NagCheckpointVariants>, String> {
+    use sceneworks_options::nag::{
+        checkpoint_variant_field, NagCheckpointVariants, NagVariantFacts,
+    };
+    let declared: Vec<&RouteCheckpointVariants> = routes
+        .values()
+        .chain(
+            video_routes
+                .values()
+                .flatten()
+                .flat_map(|mode| mode.engines.iter()),
+        )
+        .filter_map(|route| route.checkpoint_variants.as_ref())
+        .collect();
+    let Some(first) = declared.first() else {
+        return Ok(None);
+    };
+    if declared.iter().any(|candidate| {
+        candidate.axis != first.axis
+            || candidate.default != first.default
+            || !candidate.variants.keys().eq(first.variants.keys())
+    }) {
+        return Err(format!(
+            "checkpoint variant declarations disagree across routes for {id}"
+        ));
+    }
+    if first.variants.len() < 2 || !first.variants.contains_key(&first.default) {
+        return Err(format!(
+            "{id}: checkpoint variants need at least two variants including the default {:?}",
+            first.default
+        ));
+    }
+    let field = checkpoint_variant_field(&first.axis).ok_or_else(|| {
+        format!(
+            "{id}: checkpoint-variant axis {:?} selects no registered advanced option",
+            first.axis
+        )
+    })?;
+    let scoped = |route: &GeneratorRoute, variant: &str| {
+        let mut route = route.clone();
+        if let Some(declared) = &route.checkpoint_variants {
+            route.nag = declared.variants[variant].nag;
+        }
+        route
+    };
+    let mut variants = BTreeMap::new();
+    for variant in first.variants.keys() {
+        let facts = if product.model_type == "image" {
+            let capabilities: Vec<_> = routes
+                .values()
+                .map(|route| scoped(route, variant).nag)
+                .collect();
+            NagVariantFacts {
+                nag: agree_nag_across_backends(
+                    id,
+                    &capabilities,
+                    product_default_guidance(product),
+                )?,
+                nag_modes: BTreeMap::new(),
+            }
+        } else {
+            let scoped_routes: BTreeMap<String, Vec<VideoRoute>> = video_routes
+                .iter()
+                .map(|(backend, modes)| {
+                    let modes = modes
+                        .iter()
+                        .map(|mode| VideoRoute {
+                            mode: mode.mode.clone(),
+                            engines: mode
+                                .engines
+                                .iter()
+                                .map(|engine| scoped(engine, variant))
+                                .collect(),
+                        })
+                        .collect();
+                    (backend.clone(), modes)
+                })
+                .collect();
+            let (nag, nag_modes) = video_nag(id, product, &scoped_routes)?;
+            NagVariantFacts { nag, nag_modes }
+        };
+        variants.insert(variant.clone(), facts);
+    }
+    Ok(Some(NagCheckpointVariants {
+        field: field.to_owned(),
+        default: first.default.clone(),
+        variants,
+    }))
+}
+
 /// The one default several capabilities share, else the product's declared default when one of
 /// them declares it; `None` when they disagree otherwise.
 fn agreed_default(defaults: &[f32], product_default: Option<f32>) -> Option<f32> {
@@ -865,7 +1021,146 @@ mod tests {
             pag: None,
             nag,
             features: BTreeMap::new(),
+            checkpoint_variants: None,
         }
+    }
+
+    fn with_variants(
+        mut route: GeneratorRoute,
+        axis: &str,
+        variants: &[(&str, Option<sceneworks_options::nag::NagCapability>)],
+    ) -> GeneratorRoute {
+        route.checkpoint_variants = Some(RouteCheckpointVariants {
+            axis: axis.to_owned(),
+            default: variants[0].0.to_owned(),
+            variants: variants
+                .iter()
+                .map(|(id, nag)| ((*id).to_owned(), RouteCheckpointVariant { nag: *nag }))
+                .collect(),
+        });
+        route
+    }
+
+    #[test]
+    fn checkpoint_variants_scope_nag_per_variant_from_the_declared_routes() {
+        use sceneworks_options::nag::{NagCapability, NagVideoRows};
+        let cap = NagCapability::new(1.0, 1.0).with_video_rows(NagVideoRows::new(8, 1));
+        let product: ProductModel = serde_json::from_value(serde_json::json!({
+            "id": "v", "name": "V", "family": "f", "type": "video",
+            "capabilities": ["text_to_video"]
+        }))
+        .unwrap();
+        let declared = |route_id: &str| {
+            with_variants(
+                route(route_id, Some(cap)),
+                "transformer_variant",
+                &[("guided", Some(cap)), ("plain", None)],
+            )
+        };
+        let mode = |engines: Vec<GeneratorRoute>| VideoRoute {
+            mode: "text_to_video".to_owned(),
+            engines,
+        };
+        let video_routes = BTreeMap::from([
+            ("candle".to_owned(), vec![mode(vec![declared("a")])]),
+            ("mlx".to_owned(), vec![mode(vec![declared("b")])]),
+        ]);
+        let variants = checkpoint_variant_nag("v", &product, &BTreeMap::new(), &video_routes)
+            .unwrap()
+            .unwrap();
+        assert_eq!(variants.field, "transformerVariant");
+        assert_eq!(variants.default, "guided");
+        assert_eq!(variants.variants["guided"].nag_modes["text_to_video"], cap);
+        assert_eq!(variants.variants["guided"].nag, Some(cap));
+        // The variant whose providers declare no NAG offers none in any mode, although the routes'
+        // own (default-variant) capability declares it.
+        assert!(!variants.variants["plain"].declares_nag());
+
+        // A route without the declaration keeps its own capability for every variant.
+        let mixed = BTreeMap::from([(
+            "candle".to_owned(),
+            vec![mode(vec![declared("a"), route("c", Some(cap))])],
+        )]);
+        let variants = checkpoint_variant_nag("v", &product, &BTreeMap::new(), &mixed)
+            .unwrap()
+            .unwrap();
+        assert!(variants.variants["guided"].declares_nag());
+        assert!(!variants.variants["plain"].declares_nag());
+
+        // No declaration: no variants.
+        let undeclared =
+            BTreeMap::from([("candle".to_owned(), vec![mode(vec![route("a", Some(cap))])])]);
+        assert!(
+            checkpoint_variant_nag("v", &product, &BTreeMap::new(), &undeclared)
+                .unwrap()
+                .is_none()
+        );
+
+        // Disagreeing declarations, or an axis without a registered option, fail the build.
+        let disagreeing = BTreeMap::from([
+            ("candle".to_owned(), vec![mode(vec![declared("a")])]),
+            (
+                "mlx".to_owned(),
+                vec![mode(vec![with_variants(
+                    route("b", Some(cap)),
+                    "transformer_variant",
+                    &[("guided", Some(cap)), ("other", None)],
+                )])],
+            ),
+        ]);
+        assert!(checkpoint_variant_nag("v", &product, &BTreeMap::new(), &disagreeing).is_err());
+        let unregistered = BTreeMap::from([(
+            "candle".to_owned(),
+            vec![mode(vec![with_variants(
+                route("a", Some(cap)),
+                "decoder_variant",
+                &[("guided", Some(cap)), ("plain", None)],
+            )])],
+        )]);
+        let error =
+            checkpoint_variant_nag("v", &product, &BTreeMap::new(), &unregistered).unwrap_err();
+        assert!(error.contains("no registered advanced option"), "{error}");
+    }
+
+    #[test]
+    fn shipped_ltx_2_5_declares_nag_only_on_the_variant_that_serves_it() {
+        // Read from the exported per-variant surfaces on both backends, never from the model id.
+        let spec = crate::registry::builtin_model_spec("ltx_2_5").unwrap();
+        for backend in ["mlx", "candle"] {
+            let engines: Vec<_> = spec.video_routes[backend]
+                .iter()
+                .flat_map(|mode| &mode.engines)
+                .collect();
+            assert!(!engines.is_empty(), "{backend}");
+            for engine in engines {
+                let declared = engine.checkpoint_variants.as_ref().unwrap();
+                assert_eq!(declared.axis, "transformer_variant");
+                assert!(declared.variants["distilled"].nag.is_some(), "{backend}");
+                assert!(declared.variants["dev"].nag.is_none(), "{backend}");
+            }
+        }
+        let variants = spec.nag_variants.as_ref().unwrap();
+        assert_eq!(variants.field, "transformerVariant");
+        assert_eq!(variants.default, "distilled");
+        assert_eq!(
+            variants
+                .variants
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["dev", "distilled"]
+        );
+        assert!(!variants.variants["dev"].declares_nag());
+        let distilled = &variants.variants["distilled"];
+        assert!(distilled.nag_modes.contains_key("text_to_video"));
+        // The top-level facts are the default variant's.
+        assert_eq!(spec.nag, distilled.nag);
+        assert_eq!(spec.nag_modes, distilled.nag_modes);
+        // A model whose routes declare no variants has none.
+        assert!(crate::registry::builtin_model_spec("wan_2_2")
+            .unwrap()
+            .nag_variants
+            .is_none());
     }
 
     #[test]

@@ -929,8 +929,9 @@ async fn run_image_generate_job_unexplained(
     }
 
     // macOS: the generic MLX stream plus the bespoke edit lanes (Qwen edit, FLUX.2 edit, SenseNova
-    // edit, SDXL img2img/inpaint) resolve `advanced.nag` against the declared capability themselves,
-    // forward it to the provider and record its receipt, like their Candle twins.
+    // edit, SDXL img2img/inpaint), the imported single-file SDXL lane and the Bernini still lane
+    // resolve `advanced.nag` against the declared capability themselves, forward it to the provider
+    // and record its receipt, like their Candle twins.
     #[cfg(target_os = "macos")]
     let nag_lane = matches!(
         route.as_ref().map(|r| r.kind()),
@@ -945,6 +946,8 @@ async fn run_image_generate_job_unexplained(
                 | routing::ImageRoute::KreaEdit
                 | routing::ImageRoute::KreaMultiPhase
                 | routing::ImageRoute::KreaTurboOnRaw
+                | routing::ImageRoute::SdxlImported
+                | routing::ImageRoute::Bernini
         )
     );
     // SW-7523: the lane decides whether it forwards NAG; the provider's declared capability then

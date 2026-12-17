@@ -226,6 +226,49 @@ fn main() {
         "video",
         json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image","advanced":{"nag":{"negativePrompt":"flicker"}}}),
     );
+    // SW-7523: a model whose engines declare NAG per checkpoint variant (`nagVariants`) is
+    // validated against the variant the request selects.
+    add(
+        "video NAG on the declared NAG checkpoint variant",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"transformerVariant":"distilled","nag":{"negativePrompt":"flicker"}}}),
+    );
+    add(
+        "video NAG on a checkpoint variant without the capability",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"transformerVariant":"dev","useDistillLora":true,"nag":{"negativePrompt":"flicker"}}}),
+    );
+    // SW-7523: image NAG follows the declared capability on every reference/identity shape and is
+    // refused beside strict control (named) and on the Detail lane (by kind).
+    for (name, kind, payload) in [
+        (
+            "image NAG on a declared route",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG on a character reference",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","mode":"character_image","prompt":"tree","referenceAssetId":"face","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG beside a strict pose set",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","advanced":{"poses":[{"keypoints":[[0.5,0.2,1.0]]}],"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG beside a derived control mode",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","sourceAssetId":"photo","advanced":{"controlMode":"canny","nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "ImageDetail NAG",
+            "imageDetail",
+            json!({"projectId":"p","model":"flux_dev","sourceAssetId":"source","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+    ] {
+        add(name, kind, payload);
+    }
     add(
         "video H3 continuation with a RefMod",
         "video",
