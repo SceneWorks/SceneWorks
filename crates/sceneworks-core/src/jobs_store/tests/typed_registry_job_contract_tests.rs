@@ -55,6 +55,50 @@ fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
 }
 
 #[test]
+fn native_ltx_workflows_require_their_current_worker_capabilities() {
+    let linked = job(
+        JobType::VideoExtend,
+        json!({
+            "model":"ltx_2_3", "mode":"extend_clip", "duration":65.0 / 24.0, "fps":24,
+            "sourceClipAssetId":"take", "advanced":{"ltxContinuity":{}}
+        }),
+    );
+    let continuous = job(
+        JobType::VideoGenerate,
+        json!({
+            "model":"ltx_2_3", "mode":"text_to_video", "advanced":{"videoWindows":{"totalFrames":1027}}
+        }),
+    );
+    let old = worker(
+        "mlx",
+        &["gpu", "video_generate", "video_extend", "video_windows"],
+    );
+    let current = worker(
+        "mlx",
+        &[
+            "gpu",
+            "video_generate",
+            "video_extend",
+            "video_windows",
+            "ltx_continuity",
+            "ltx_video_windows",
+        ],
+    );
+    assert_eq!(required_capability(&linked), "ltx_continuity");
+    assert_eq!(required_capability(&continuous), "ltx_video_windows");
+    assert!(!worker_supports_job(&old, &linked));
+    assert!(!worker_supports_job(&old, &continuous));
+    assert!(worker_supports_job(&current, &linked));
+    assert!(worker_supports_job(&current, &continuous));
+
+    let mut extra_guide = linked.clone();
+    extra_guide
+        .payload
+        .insert("sourceClipAssetIds".to_owned(), json!(["guide"]));
+    assert!(!worker_supports_job(&current, &extra_guide));
+}
+
+#[test]
 fn vector_mode_selects_native_worker_capability_and_requires_acceleration() {
     let image = job(
         JobType::VectorGenerate,

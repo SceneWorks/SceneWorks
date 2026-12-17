@@ -87,14 +87,16 @@ impl H3ContinuityOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct H3EndAnchorOptions {
+pub struct VideoEndAnchorOptions {
     pub asset_id: String,
     pub frames: u32,
     #[serde(default)]
     pub audio_hold_frames: u32,
 }
 
-impl H3EndAnchorOptions {
+pub use VideoEndAnchorOptions as H3EndAnchorOptions;
+
+impl VideoEndAnchorOptions {
     pub fn validate_source(&self, head_frames: Option<u32>, has_audio: bool) -> Result<(), String> {
         if self.frames > head_frames.unwrap_or(0) {
             return Err(format!(
@@ -113,13 +115,15 @@ impl H3EndAnchorOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct H3ContinuityOverlap {
+pub struct VideoContinuityOverlap {
     pub overlap_frames: u32,
     pub regenerate_frames: u32,
     pub audio_hold_frames: u32,
 }
 
-impl H3ContinuityOverlap {
+pub use VideoContinuityOverlap as H3ContinuityOverlap;
+
+impl VideoContinuityOverlap {
     pub fn retained_frames(self) -> u32 {
         self.overlap_frames - self.regenerate_frames
     }
@@ -171,16 +175,19 @@ pub struct H3ContinuityContext<'a> {
 }
 
 fn validate_asset_id(key: &str, asset_id: &str) -> Result<(), String> {
-    if asset_id.is_empty()
-        || !asset_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
+    if !valid_asset_id(asset_id) {
         return Err(format!(
             "advanced.h3Continuity.{key} must identify a project video asset."
         ));
     }
     Ok(())
+}
+
+pub(crate) fn valid_asset_id(asset_id: &str) -> bool {
+    !asset_id.is_empty()
+        && asset_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 // Number of packed planes occupied by a validated 17n + 5 video span.

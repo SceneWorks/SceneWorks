@@ -1418,6 +1418,7 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/h3_composition.rs"
             // SW-7531: validate authored linked-take settings and timeline compatibility before binding.
             | "crates/sceneworks-options/src/h3_continuity.rs"
+            | "crates/sceneworks-options/src/ltx_continuity.rs"
             | "crates/sceneworks-options/src/video_windows.rs"
             | "crates/sceneworks-options/src/image_limits.rs"
             | "crates/sceneworks-options/src/image_request.rs"

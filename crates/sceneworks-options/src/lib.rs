@@ -379,6 +379,7 @@ pub mod image_limits;
 pub mod image_restoration;
 pub mod image_sampling_controls;
 pub mod limits;
+pub mod ltx_continuity;
 pub mod payload_util;
 pub mod ref_mods;
 pub mod request_validation;

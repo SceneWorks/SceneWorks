@@ -1011,6 +1011,14 @@ fn registry_capabilities_from(
         {
             push(Cap::VideoWindows, &mut caps);
         }
+        if in_video
+            && matches!(d.id, "ltx_2_3" | "ltx_2_3_distilled")
+            && d.capabilities
+                .supports_family_extension(gen_core::FamilyExtensionKind::LtxContinuity)
+        {
+            push(Cap::LtxContinuity, &mut caps);
+            push(Cap::LtxVideoWindows, &mut caps);
+        }
         match d.modality {
             gen_core::Modality::Image if in_image => push(Cap::ImageGenerate, &mut caps),
             gen_core::Modality::Video if in_video => push(Cap::VideoGenerate, &mut caps),

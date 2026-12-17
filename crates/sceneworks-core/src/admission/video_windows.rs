@@ -2,6 +2,7 @@
 
 use gen_core::{GenerationRequest, H3Checkpoint};
 use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
+use gen_core_ltx::ltx_windows::{LtxWindowAllowance, LtxWindowPlan};
 use sceneworks_options::video_windows::{requested_h3_window_steps, VideoWindowOptions};
 use serde_json::Value;
 
@@ -52,6 +53,33 @@ pub(super) fn estimate_h3_video_windows(
     let job = native_video_window_request(options, Default::default(), None);
     H3WindowPlan::new(&request, &job)
         .and_then(|plan| plan.memory_allowance(geometry))
+        .map_err(|error| error.to_string())
+}
+
+/// Device and host allowance for both native LTX stages, before media and checkpoint preparation.
+pub(super) fn estimate_ltx_video_windows(
+    width: u32,
+    height: u32,
+    options: &VideoWindowOptions,
+    payload: &JsonObject,
+) -> Result<LtxWindowAllowance, String> {
+    let request = GenerationRequest {
+        prompt: payload
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("Video")
+            .to_owned(),
+        width,
+        height,
+        count: 1,
+        fps: Some(options.fps),
+        steps: Some(8),
+        video_mode: (!options.audio_enabled).then_some(gen_core::VideoMode::NoAudio),
+        ..GenerationRequest::default()
+    };
+    let job = native_video_window_request(options, Default::default(), None);
+    LtxWindowPlan::new(&request, &job)
+        .and_then(|plan| plan.memory_allowance())
         .map_err(|error| error.to_string())
 }
 

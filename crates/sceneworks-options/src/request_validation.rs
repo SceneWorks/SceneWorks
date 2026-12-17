@@ -351,6 +351,24 @@ pub fn resolve(
                 json!(options);
         }
     }
+    if kind == "video" && crate::ltx_continuity::ltx_continuity_authored(payload) {
+        let mut canonical = payload.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        if let Some(options) = crate::ltx_continuity::ltx_continuity_options(
+            &canonical,
+            &request.model,
+            &request.mode,
+            None,
+        )
+        .map_err(|error| ValidationRefusal::new("advanced.ltxContinuity", error))?
+        {
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::ltx_continuity::LTX_CONTINUITY_KEY] =
+                json!(options);
+        }
+    }
     if kind == "video" && crate::video_windows::video_windows_authored(payload) {
         let mut canonical = payload.clone();
         canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
@@ -360,7 +378,7 @@ pub fn resolve(
                 .map_err(|error| ValidationRefusal::new("advanced.videoWindows", error))?
         {
             resolved.insert("duration".into(), json!(options.window_duration()));
-            resolved.insert("fps".into(), json!(crate::video_request::MINIMAX_H3_FPS));
+            resolved.insert("fps".into(), json!(options.fps));
             resolved
                 .get_mut("advanced")
                 .expect("validated advanced object")[crate::video_windows::VIDEO_WINDOWS_KEY] =
@@ -450,6 +468,12 @@ pub fn validate(
     payload: &JsonObject,
     entry: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
+    if kind != "video" && crate::ltx_continuity::ltx_continuity_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.ltxContinuity",
+            "LTX-2.3 linked takes are only available for video generation.",
+        ));
+    }
     if kind != "video" && crate::video_windows::video_windows_authored(payload) {
         return Err(ValidationRefusal::new(
             "advanced.videoWindows",
@@ -688,6 +712,8 @@ pub fn validate(
                 canonical.insert("model".into(), json!(model));
                 canonical.insert("mode".into(), json!(request.mode));
                 canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+                crate::ltx_continuity::ltx_continuity_options(&canonical, model, &request.mode, None)
+                    .map_err(|error| ValidationRefusal::new("advanced.ltxContinuity", error))?;
                 let windows = crate::video_windows::video_windows_options(
                     &canonical, model, &request.mode,
                 )
