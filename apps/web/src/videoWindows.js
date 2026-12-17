@@ -122,6 +122,16 @@ export function editVideoWindow(settings, index, edit) {
   return { ...settings, windows: windows.sort((a, b) => a.window - b.window) };
 }
 
+export function replayVideoWindowSeeds(settings, keepSeed) {
+  if (keepSeed) return settings;
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  const seed = ((BigInt(high) << 32n) | BigInt(low)).toString();
+  const windows = (settings.windows ?? []).flatMap(({ window, prompt }) => (
+    prompt?.trim() ? [{ window, prompt }] : []
+  ));
+  return { ...settings, seed, windows };
+}
+
 export function authoredVideoWindows(settings) {
   const { seed, ...options } = settings;
   return seed == null || seed === "" ? options : { ...options, seed };

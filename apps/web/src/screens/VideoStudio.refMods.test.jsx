@@ -30,6 +30,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 }));
 
 import { assetsApi } from "../api/assetsResources.js";
+import { projectsApi } from "../api/projectsResources.js";
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
@@ -821,7 +822,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       const context = baseContext({
         videoModels: [tieredH3],
         studioLaunch: {
-          id: "video-window-replay", view: "Video",
+          id: "video-window-replay", view: "Video", keepSeed: true,
           recipe: { mode: "text_to_video", model: MINIMAX.id, prompt: "A rider in the desert",
             normalizedSettings: { videoWindows, fps: 24 }, rawAdapterSettings: { steps: 4 } },
         },
@@ -829,6 +830,72 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       await render(context, { openTab: false });
       await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render continuous video")));
       expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.videoWindows).toEqual(videoWindows);
+
+      const random = vi.spyOn(crypto, "getRandomValues").mockImplementation((values) => {
+        values.set([0x40000000, 1]);
+        return values;
+      });
+      try {
+        await render({
+          ...context,
+          studioLaunch: {
+            ...context.studioLaunch,
+            id: "video-window-variation", keepSeed: false,
+            recipe: {
+              ...context.studioLaunch.recipe,
+              normalizedSettings: { videoWindows: { ...videoWindows, windows: [
+                ...videoWindows.windows, { window: 2, seed: "4" },
+              ] } },
+            },
+          },
+        }, { openTab: false });
+        await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render continuous video")));
+        expect(context.createVideoJob.mock.calls.at(-1)[0].advanced.videoWindows).toEqual({
+          ...videoWindows,
+          seed: "4611686018427387905",
+          windows: [{ window: 1, prompt: "The camera turns left" }],
+        });
+      } finally {
+        random.mockRestore();
+      }
+    });
+
+    it("reopens and resumes a durable paused attempt after Queue history is cleared", async () => {
+      const paused = {
+        id: "saved-long-attempt", type: "video_generate", projectId: "project_1", status: "interrupted",
+        createdAt: "2026-12-17T05:00:00Z", updatedAt: "2026-12-17T05:02:00Z",
+        payload: { model: MINIMAX.id, prompt: "Ice drifting", longVideoRevision: 1, advanced: {
+          steps: 4, videoWindows: { totalFrames: 482, pauseAfterWindow: 1, previewOnPause: true },
+        } },
+        result: { longVideo: { status: "paused", windowCount: 3, previewWindow: 1 } },
+      };
+      const history = vi.spyOn(projectsApi, "longVideoHistory").mockResolvedValue({ jobs: [paused] });
+      const context = baseContext({ videoModels: [tieredH3], jobs: [paused] });
+      try {
+        await render(context, { openTab: false });
+        const openReview = () => click([...container.querySelectorAll('[role="tab"]')].find(
+          (button) => button.textContent === "Continuous video",
+        ));
+        await openReview();
+        const preview = () => container.querySelector('video[aria-label="Window 2 preview"]');
+        expect(preview()).toBeTruthy();
+
+        await render({ ...context, jobs: [] }, { openTab: false });
+        expect(preview()).toBeTruthy();
+        await unmountRoot(root, container);
+        ({ container, root } = mountRoot());
+        await render({ ...context, jobs: [] }, { openTab: false });
+        await openReview();
+        expect(history).toHaveBeenCalledWith("project_1", "test-token", expect.objectContaining({ signal: expect.anything() }));
+        expect(preview().getAttribute("src")).toContain("/api/v1/projects/project_1/long-video/saved-long-attempt/preview");
+        const resume = [...container.querySelectorAll("button")].find((button) => button.textContent === "Resume final render");
+        await click(resume);
+        expect(context.jobAction).toHaveBeenCalledWith(paused, "retry", {
+          body: { payloadChanges: { advanced: { steps: 4, videoWindows: { totalFrames: 482 } } } },
+        });
+      } finally {
+        history.mockRestore();
+      }
     });
 
     it("replays protected and end-anchor settings with the recorded asset identity when regenerating a take", async () => {

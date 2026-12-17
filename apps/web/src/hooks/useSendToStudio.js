@@ -1,6 +1,7 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { useCallback, useMemo } from "react";
 import { assetSeed } from "../assetSeed.js";
+import { recipeVideoWindows } from "../recipeFields.js";
 import { editModelForAsset, workflowModelType } from "../presetUtils.js";
 import { upsertJobNewest } from "../sorters.js";
 import { ADVANCED_MODE, SIMPLE_MODE } from "../simple/uiMode.js";
@@ -176,7 +177,7 @@ export function useSendToStudio({
   // sends an asset as a source clip/frame and replays no settings.
   const sendAssetRecipeToVideoWithAsset = useCallback(async (asset, options = {}) => {
     const linkedTake = Boolean(asset?.h3Continuity);
-    const recipe = linkedTake ? asset.recipe : recipeForAsset(asset);
+    const recipe = linkedTake || recipeVideoWindows(asset?.recipe) ? asset.recipe : recipeForAsset(asset);
     if (!asset || !recipe) {
       return;
     }
@@ -196,6 +197,7 @@ export function useSendToStudio({
       assetId: asset.id,
       recipe,
       replaySeed,
+      ...(recipeVideoWindows(recipe) ? { keepSeed: options.keepSeed === true } : {}),
       ...(linkedTake ? {
         h3RecipeAssetId: asset.id,
         replaceH3Take: options.replaceH3Take === true,

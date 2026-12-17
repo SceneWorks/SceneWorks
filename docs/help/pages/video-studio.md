@@ -463,10 +463,14 @@ derive their seeds from that master seed.
 
 Use **Render through** to finish the video, review a selected window, or pause after a
 blended step. A window review shows the local result before blending. The **Continuous video**
-results tab shows progress and saved attempts. To change a window, select it, edit its prompt
+results tab shows progress and saved attempts even after you clear the Queue. To change a
+window, select it, edit its prompt
 or seed, then choose **Review selected window** or **Resume final render**. Compatible checkpoints
 remain available after cancellation or restart. Input changes can require rebuilding dependent
 windows and blended steps. Finished movies stay in Assets when you render a new take.
+
+When you choose **Use this recipe**, **Keep seed** preserves the master seed and per-window
+seeds. Turn it off to vary the render while keeping the recorded window prompts.
 
 ### Upscale video
 

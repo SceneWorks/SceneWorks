@@ -11,6 +11,7 @@ import { H3SequencePanel } from "./videoStudio/H3SequencePanel.jsx";
 import { VideoReviewPanel } from "./videoStudio/VideoReviewPanel.jsx";
 import { VideoResultsArea } from "./videoStudio/VideoResultsArea.jsx";
 import { LongVideoSettings } from "./videoStudio/LongVideoSettings.jsx";
+import { useLongVideoHistory } from "./videoStudio/useLongVideoHistory.js";
 import { LongVideoReviewPanel } from "./videoStudio/LongVideoReviewPanel.jsx";
 import { VideoModelOutputSettings } from "./videoStudio/VideoModelOutputSettings.jsx";
 import { VideoCharacterLoraSettings } from "./videoStudio/VideoCharacterLoraSettings.jsx";
@@ -1646,10 +1647,11 @@ export function VideoStudio() {
       onOpenQueue={onOpenQueue}
     />
   ) : null;
-  const continuousJobs = jobs.filter((job) => job.projectId === activeProject?.id && job.payload?.advanced?.videoWindows);
-  const continuousVideoPanel = activeProject?.id && (currentVideoWindows || continuousJobs.length) ? (
-    <LongVideoReviewPanel projectId={activeProject.id} jobs={continuousJobs} assets={assets}
-      selectedJobId={videoWindowsJobId} onSelectJob={setVideoWindowsJobId}
+  const continuousHistory = useLongVideoHistory(activeProject?.id, token, jobs);
+  const continuousVideoPanel = activeProject?.id &&
+    (currentVideoWindows || continuousHistory.jobs.length || videoWindowsJobId || continuousHistory.error) ? (
+    <LongVideoReviewPanel projectId={activeProject.id} jobs={continuousHistory.jobs} assets={assets}
+      selectedJobId={videoWindowsJobId} onSelectJob={setVideoWindowsJobId} history={continuousHistory}
       jobAction={jobAction} onPreview={onPreview} onOpenQueue={onOpenQueue} />
   ) : null;
   return (
