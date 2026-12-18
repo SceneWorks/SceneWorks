@@ -54,6 +54,7 @@ on:
       - "crates/sceneworks-mcp/**"
       - "crates/sceneworks-options/**"
       - "crates/sceneworks-memory-adapter/**"
+      - "tests/fixtures/describer-compare/pulid-flux-portrait.png"
       - "crates/sceneworks-worker/**"
       # NO apps/rust-worker/** here, deliberately — do not re-symmetrise with
       # macos-mlx.yml's anchor (sc-17703). That package (`sceneworks-rust-worker`)

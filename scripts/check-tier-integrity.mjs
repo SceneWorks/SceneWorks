@@ -1099,16 +1099,13 @@ async function selfTest() {
     expect("lane overlap", validate({ ...inputs, ledger }).errors, 'declared twice for "mlx"');
   }
 
-  // 7b. A row whose declared lane the ROUTER DOES NOT SERVE. `wan_2_2_vace_fun_14b` is MLX-only (no
-  //     Candle video dispatch routes it), so a fabricated Candle claim describes a lane no job can
-  //     reach. SCAIL-2 used to be this fixture, but its bespoke Candle lane is now part of the oracle;
-  //     the retired Krea Realtime 14B was the fixture after it.
+  // 7b. LTX-2.3 Eros is available on MLX only. A fabricated Candle claim must fail the lane oracle.
   {
     const ledger = clone();
     const row = ledger.exceptions.find(
       (item) => item.model === "sana_1600m" && item.component === "vae",
     );
-    row.model = "wan_2_2_vace_fun_14b";
+    row.model = "ltx_2_3_eros";
     row.backends = ["candle"];
     expect("wrong lane", validate({ ...inputs, ledger }).errors, "only on mlx");
   }
@@ -1130,7 +1127,7 @@ async function selfTest() {
     const row = ledger.exceptions.find(
       (item) => item.model === "sana_1600m" && item.component === "vae",
     );
-    row.model = "wan_2_2_vace_fun_14b";
+    row.model = "ltx_2_3_eros";
     delete row.backends;
     const { errors } = validate({ ...inputs, ledger });
     expect("omitted backends still lane-checked", errors, "only on mlx");

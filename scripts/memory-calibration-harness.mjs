@@ -1816,7 +1816,7 @@ function catalogModelIds() {
  * The one thing the schema CANNOT see is whether a well-shaped model id names a real model, so
  * that is checked here against `catalogModelIds()`.
  */
-export function validatePlan(plan) {
+function validatePlanContents(plan, requireCanonicalCalibration) {
   object(plan, "anchor plan");
   const errors = schemaErrors(plan, ANCHOR_PLAN_SCHEMA);
   if (errors.length) fail(`anchor plan is invalid: ${errors.slice(0, 8).join("; ")}`);
@@ -1835,7 +1835,7 @@ export function validatePlan(plan) {
           "second measurement of an existing cell wearing a new name",
       );
     }
-    if (!syntheticFixture && calibrationParents[modelId]) {
+    if (requireCanonicalCalibration && !syntheticFixture && calibrationParents[modelId]) {
       fail(`${key}: checkpoint derives calibration from ${calibrationParents[modelId].modelId}; remove the independent capture`);
     }
     if (modelId === "ltx_2_5" && (!anchor.transformerVariant || !anchor.decoder)) {
@@ -1884,6 +1884,10 @@ export function validatePlan(plan) {
   return plan;
 }
 
+export function validatePlan(plan) {
+  return validatePlanContents(plan, true);
+}
+
 /** Every planned anchor, in key order. */
 export function planAnchors(plan) {
   validatePlan(plan);
@@ -1900,6 +1904,18 @@ export function planAnchors(plan) {
  */
 export function planAnchor(plan, key) {
   validatePlan(plan);
+  return plannedAnchorCase(plan, key);
+}
+
+/** The separate adapter-equivalence proof replays a frozen request. It may
+ * exercise a derived checkpoint, but its fixture never enters the catalog plan.
+ */
+export function planProofAnchor(plan, key) {
+  validatePlanContents(plan, false);
+  return plannedAnchorCase(plan, key);
+}
+
+function plannedAnchorCase(plan, key) {
   const { modelId, tier, backend, regime } = parseAnchorKey(key);
   const anchor = plan.anchors[key];
   if (!anchor) {

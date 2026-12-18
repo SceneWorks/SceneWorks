@@ -3300,6 +3300,7 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       // sibling lane" is never the reason (rule 2; sc-17592 is the scar).
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
+        "tests/fixtures/describer-compare/pulid-flux-portrait.png", // embedded calibration reference in the adapter
         "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
         "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/moss-native-api-validation*.mjs", // normal pre-compiler Node probe executes this test/reader family
@@ -3317,6 +3318,7 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       path: ".github/workflows/macos-mlx.yml",
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
+        "tests/fixtures/describer-compare/pulid-flux-portrait.png", // embedded calibration reference in the adapter
         "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
         "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/fetch-prebuilt-mlx.sh", // both jobs run it to fetch the prebuilt libmlx (sc-21382)

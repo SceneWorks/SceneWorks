@@ -53,6 +53,7 @@ on:
       - "crates/sceneworks-mcp/**"
       - "crates/sceneworks-options/**"
       - "crates/sceneworks-memory-adapter/**"
+      - "tests/fixtures/describer-compare/pulid-flux-portrait.png"
       - "crates/sceneworks-worker/**"
       - "apps/rust-worker/**"
       # This lane lints the whole default-member set (see the clippy step), and
