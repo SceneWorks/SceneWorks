@@ -42,6 +42,7 @@ export function withImageStudioContext(p) {
       gpuOptions: p.gpuOptions,
       imageModels: p.imageModels,
       latestImageAssets: p.latestAssets,
+      recentImageAssets: p.latestAssets,
       studioLaunch: p.launchRequest,
       imageLocalJobs: p.localJobs,
       loras: p.loras,
@@ -190,6 +191,7 @@ export function errorResponse(status, detail) {
     ok: false,
     status,
     json: async () => ({ detail }),
+    text: async () => JSON.stringify({ detail }),
   };
 }
 

@@ -75,7 +75,7 @@ export function contextFor(catalog, row, overrides = {}) {
     selectedCharacterId: character.id, selectedAsset: null, selectedAssetId: "", jobs: [], loras: [], presets: [], promptBatches: [],
     gpuOptions: [], requestedGpu: "", models: selected ? [selected, ...models.filter((m) => selected.type === "vector" ? m.type !== "vector" : m.type === "utility")] : models,
     imageModels: selected?.type === "image" ? [selected] : [], videoModels: selected?.type === "video" ? [selected] : [], audioModels: selected?.type === "audio" ? [selected] : [],
-    latestImageAssets: [], recentImageAssets: [], latestVideoAssets: [], recentVideoAssets: [], recentAudioAssets: [],
+    latestImageAssets: [], recentImageAssets: [], recentVideoAssets: [], recentAudioAssets: [],
     imageLocalJobs: [], videoLocalJobs: [], audioLocalJobs: [], personTracks: [], personReadiness: {},
     macCapabilities: catalog.platforms[row.platform], macCapabilitiesAuthoritative: true, preferencesHydrated: true,
     createImageJob: submit("image"), createVideoJob: submit("video"), createAudioJob: submit("audio"), createVectorJob: submit("vector"),

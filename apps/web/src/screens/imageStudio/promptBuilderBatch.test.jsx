@@ -57,7 +57,6 @@ function context(overrides = {}) {
     gpuOptions: [],
     presets: [],
     promptBatches: [],
-    latestImageAssets: [],
     studioLaunch: null,
     theme: "light",
     changeTheme: () => {},

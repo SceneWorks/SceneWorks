@@ -60,7 +60,6 @@ function baseContext(models = [rawWithNag, zTurbo, unsupported]) {
     gpuOptions: [],
     imageModels: models,
     models,
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

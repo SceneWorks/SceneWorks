@@ -41,6 +41,22 @@ describe("apiFetch response handling", () => {
     );
   });
 
+  it("includes a truncated non-JSON error body while preserving the HTTP status", async () => {
+    const text = "Gateway failed to reach SceneWorks. " + "x".repeat(1000);
+    global.fetch = vi.fn(async () => new Response(text, { status: 502 }));
+    const error = await apiFetch("/proxy-error", "").catch((caught) => caught);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(`Request failed with 502: ${text.slice(0, 512)}…`);
+  });
+
+  it("keeps the status fallback when a failure body cannot be read", async () => {
+    global.fetch = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError("connection reset")); },
+    }), { status: 502 }));
+    await expect(apiFetch("/proxy-error", "")).rejects.toThrow("Request failed with 502");
+  });
+
   it.each([
     ["204 response", new Response(null, { status: 204 })],
     ["empty successful response", new Response("", { status: 200 })],
