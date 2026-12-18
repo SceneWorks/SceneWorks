@@ -19,7 +19,6 @@ use super::stream::drive_gen_items_scored;
 use super::stream::start_cached_gen_stream;
 use super::CancelFlag;
 use super::Conditioning;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -101,18 +100,15 @@ fn sensenova_edit_raw_settings(
     reference_count: usize,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".to_owned(), json!(scale));
-    }
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        guidance.map(Some),
+        Some(quant_bits),
+    );
     raw.insert("imageGuidanceScale".to_owned(), json!(img_cfg));
     raw.insert("schedulerShift".to_owned(), json!(timestep_shift));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
     raw.insert(
         "editEngine".to_owned(),
         Value::String("sensenova_u1".to_owned()),
@@ -209,23 +205,14 @@ pub(super) fn sensenova_edit_generate_one_with_nag(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("SenseNova edit generation failed", error))?;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("SenseNova edit produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                nag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "SenseNova edit returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "SenseNova edit")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        nag,
+    ))
 }
 
 /// Real SenseNova-U1 it2i generation: load the unified model once (base or distilled `_fast`),

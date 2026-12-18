@@ -25,7 +25,6 @@ use super::stream::start_cached_gen_stream;
 use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -212,23 +211,14 @@ fn sdxl_advanced_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("sdxl advanced generation failed", error))?;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images
-                .pop()
-                .ok_or_else(|| WorkerError::Engine("sdxl advanced produced no image".to_owned()))?;
-            Ok(SdxlAdvancedImage {
-                width: image.width,
-                height: image.height,
-                pixels: image.pixels,
-                execution: completed.execution,
-                nag,
-            })
-        }
-        _ => Err(WorkerError::Engine(
-            "sdxl advanced returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "SDXL advanced")?;
+    Ok(SdxlAdvancedImage {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
+        execution: completed.execution,
+        nag,
+    })
 }
 
 /// Recipe facts recorded on the assets (the sub-mode + strengths/IP scale that drove it).

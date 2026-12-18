@@ -32,7 +32,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -282,23 +281,14 @@ pub(super) fn zimage_control_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("control generation failed", error))?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("control generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "control generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Z-Image control")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 pub(super) fn zimage_control_raw_settings(
@@ -568,23 +558,15 @@ pub(super) fn zimage_base_control_generate_one(
             crate::generation_error("base Z-Image control generation failed", error)
         })?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("base Z-Image control generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "base Z-Image control generator returned non-image output".to_owned(),
-        )),
-    }
+    let image =
+        super::render::single_rgb_image(completed.generation.output, "base Z-Image control")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 /// Real **base** Z-Image strict-control generation (sc-8251): one image per pose, each conditioned on
