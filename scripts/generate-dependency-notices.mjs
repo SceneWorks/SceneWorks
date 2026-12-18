@@ -2,10 +2,10 @@
 // Rust metadata resolves the locked shipping roots for each platform separately;
 // npm's installed production dependency closure supplies the browser notices.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { sha256 } from "./lib/file-sha256.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = path.join(root, "apps/desktop/licenses/dependencies");
@@ -18,7 +18,6 @@ const stableText = (text) => text.replace(/\r\n/g, "\n");
 // Plain-text presentation: preserve wording and paragraph boundaries, rendering
 // formal page breaks as blank lines and removing trailing typesetting spaces.
 const displayText = (text) => stableText(text).replace(/\f/g, "\n\n").replace(/[ \t]+$/gm, "");
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const fileText = (filename) => stableText(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(filename)));
 
 const nativeRoots = ["sceneworks-desktop", "sceneworks-rust-api", "sceneworks-rust-worker"];
