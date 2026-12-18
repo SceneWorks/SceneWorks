@@ -8534,6 +8534,7 @@
           "repo": "SceneWorks/realvisxl-mlx",
           "revision": "e40202d63baef826c7df95a639a811698c1178d2",
           "variant": "q8",
+          "platforms": ["macos"],
           "files": ["q8/*"],
           "estimatedSizeBytes": 5385840183,
           "footprint": { "diskSizeBytes": 5385840183 }
@@ -8543,6 +8544,7 @@
           "repo": "SceneWorks/realvisxl-mlx",
           "revision": "e40202d63baef826c7df95a639a811698c1178d2",
           "variant": "q4",
+          "platforms": ["macos"],
           "files": ["q4/*"],
           "estimatedSizeBytes": 3911656467,
           "footprint": { "diskSizeBytes": 3911656467 }

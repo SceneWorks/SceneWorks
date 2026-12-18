@@ -751,10 +751,13 @@ fn instantid_tier_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
         _ => "bf16",
     };
     #[cfg(not(target_os = "macos"))]
-    let preferred = {
-        let _ = request;
-        "bf16"
-    };
+    let _ = request;
+    #[cfg(target_os = "macos")]
+    let candidates = [preferred, "bf16", "q8", "q4"];
+    // Keep a legacy flat dense snapshot as the last-resort root, but never select a packed
+    // sibling on the Candle route: its request-scoped memory contract admits only dense f16.
+    #[cfg(not(target_os = "macos"))]
+    let candidates = ["bf16"];
     // A tier is "present" when its `unet/` backbone holds any `*.safetensors` (packed single-file OR
     // a dense `*.fp16.safetensors`). InstantID is always an SDXL turnkey — the backbone lives under
     // `unet/`, never `transformer/` — so this one-component probe covers every tier.
@@ -779,12 +782,8 @@ fn instantid_tier_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
     // `tokenizer/` missing) now falls through to a complete sibling instead of crashing the SDXL loader
     // on the absent tokenizer. `instantid.rs` is `include!`d into the `image_jobs` module, so
     // `pick_loadable_tier` / `tier_components_present` (base.rs) are directly in scope.
-    pick_loadable_tier(
-        &[preferred, "bf16", "q8", "q4"],
-        &present,
-        &tier_components_present,
-    )
-    .unwrap_or_else(|| root.to_path_buf())
+    pick_loadable_tier(&candidates, &present, &tier_components_present)
+        .unwrap_or_else(|| root.to_path_buf())
 }
 
 /// True when this is a native-MLX-eligible InstantID job: the production model in
@@ -936,6 +935,13 @@ fn instantid_raw_settings(
         "mlxQuantize".to_owned(),
         quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
     );
+    raw.remove("mlxQuantizeRequested");
+    raw.remove("mlxQuantizeApplied");
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(bits) = instantid_quant(request).1 {
+        raw.insert("mlxQuantizeRequested".to_owned(), json!(bits));
+        raw.insert("mlxQuantizeApplied".to_owned(), Value::Bool(false));
+    }
     raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
     raw.insert(
         "controlnetConditioningScale".to_owned(),
@@ -1278,6 +1284,17 @@ pub(super) async fn generate_instantid_stream(
     let sdxl_base = resolve_instantid_sdxl_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
     })?;
+    // Candle InstantID's admitted numeric tier is dense. A cache containing only MLX packed
+    // siblings cannot satisfy that route, even though the shared SDXL UNet loader can read them.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if !sdxl_base
+        .join("unet/diffusion_pytorch_model.fp16.safetensors")
+        .is_file()
+    {
+        return Err(WorkerError::InvalidPayload(
+            "InstantID on Candle requires the full-precision (bf16) RealVisXL variant. Install or repair that variant in Model Manager.".to_owned(),
+        ));
+    }
     let reference_id = request
         .reference_asset_id
         .as_deref()
@@ -1322,16 +1339,12 @@ pub(super) async fn generate_instantid_stream(
 
     let steps = instantid_steps(request);
     let guidance = instantid_guidance(request);
+    #[cfg(target_os = "macos")]
     let (quant_bits, recipe_bits) = instantid_quant(request);
-    // The candle InstantID stack runs dense f16 — there is no quantized path. Ignore the MLX quant
-    // knob entirely on this lane: don't apply it (the `quantize` step in the load closure is macOS-
-    // only) and don't record it as applied (`recipe_bits` -> None). `let _` consumes the otherwise-
-    // unused `quant_bits`.
+    // Candle admits dense f16; legacy packed-tier selections remain accepted, but the recipe
+    // never claims that MLX quantization was applied.
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let recipe_bits: Option<i64> = {
-        let _ = (quant_bits, recipe_bits);
-        None
-    };
+    let recipe_bits: Option<i64> = None;
     let ip_scale = super::sampling::resolved_f32_clamped(
         request,
         "ipAdapterScale",
@@ -2792,6 +2805,39 @@ mod instantid_tier_tests {
         std::fs::write(dir.join(file), b"x").unwrap();
     }
 
+    #[test]
+    fn catalog_exposes_packed_identity_tiers_only_on_macos() {
+        let spec = sceneworks_core::registry::builtin_model_spec("instantid_realvisxl").unwrap();
+        for (os, expected) in [
+            ("macos", vec!["bf16", "q8", "q4"]),
+            ("windows", vec!["bf16"]),
+            ("linux", vec!["bf16"]),
+        ] {
+            let mut product = serde_json::to_value(&spec.product).unwrap();
+            sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+                &mut product,
+                os,
+            );
+            let variants: Vec<_> = product["downloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|download| download["variant"].as_str())
+                .collect();
+            assert_eq!(variants, expected, "{os}");
+        }
+    }
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    fn legacy_packed_request_reports_inactive_quantization_and_keeps_dense_base() {
+        let req = request(json!({"mlxQuantize": 4}));
+        let raw = instantid_raw_settings(&req, "test/repo", 20, None, 3.0, 0.8, 0.8, false);
+        assert_eq!(raw["mlxQuantize"], Value::Null);
+        assert_eq!(raw["mlxQuantizeRequested"], json!(4));
+        assert_eq!(raw["mlxQuantizeApplied"], json!(false));
+    }
+
     /// The InstantID backbone defaults to the DENSE `bf16/` tier (the validated fp16 identity
     /// envelope), NOT the standard-tier `q4/` default — quant degrades ArcFace identity, so it is
     /// opt-in. On MLX, `mlxQuantize` 4/8 select the packed `q4/`/`q8/` tiers (mirroring
@@ -2848,14 +2894,17 @@ mod instantid_tier_tests {
     /// surfaces a clear missing-weights error), and an absent turnkey resolves to the repo root.
     #[test]
     fn falls_back_when_preferred_tier_absent() {
-        // Only q8 downloaded: an unset (bf16-preferred) request falls through bf16 → q8.
+        // Only q8 downloaded: MLX falls through bf16 → q8, while Candle never selects packed siblings.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         seed_unet(root, "q8", "diffusion_pytorch_model.safetensors");
+        #[cfg(target_os = "macos")]
         assert_eq!(
             instantid_tier_subdir(root, &request(json!({}))),
             root.join("q8")
         );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(instantid_tier_subdir(root, &request(json!({}))), root);
         // Nothing present → the repo root (engine surfaces the missing-weights error).
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(
@@ -2864,6 +2913,7 @@ mod instantid_tier_tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn fallback_prefers_q8_over_q4_and_skips_a_torn_q8() {
         let tmp = tempfile::tempdir().unwrap();
