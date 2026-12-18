@@ -551,8 +551,8 @@ fn provision_vace_fun(request: &Value) -> Result<Value, String> {
     }
     runtime_macos::converters::wan::convert::assemble_wan_vace_fun_snapshot(
         &destination,
-        &source.join("transformer"),
-        &source.join("transformer_2"),
+        source.join("transformer"),
+        source.join("transformer_2"),
         &base,
         true,
     )
