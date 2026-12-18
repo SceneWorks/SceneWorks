@@ -3117,7 +3117,6 @@ async function classifyFlux3Anchor(row, parts, models, hubs, nativeRoots) {
   row.env.SCENEWORKS_ADAPTER_REPOSITORY = repository;
   row.env.SCENEWORKS_ADAPTER_REVISION = revision;
   row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = root;
-  row.env.SCENEWORKS_ADAPTER_COMPONENT_ORIGINAL = original;
   row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER = path.join(original, "text_encoder");
   row.env.SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER = path.join(original, "ae.safetensors");
   row.artifact = { repository: repository, resolvedRevision: revision, variant: tier };

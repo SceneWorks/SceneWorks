@@ -972,10 +972,19 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
   const models = (await readManifestModels()).filter(model => model.id === "flux3_klein");
   const classify = (backend, tier) => classifyAnchor(`flux3_klein:${tier}:${backend}`, { provider: "flux3_klein" }, { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
   const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "fixture-not-weights"); } };
+  const assertComponents = (row) => assert.deepEqual(
+    Object.fromEntries(Object.entries(row.env).filter(([key]) => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_"))),
+    {
+      SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: path.join(original, "text_encoder"),
+      SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER: path.join(original, "ae.safetensors"),
+    },
+  );
   assert.equal((await classify("mlx", "q4")).status, "weights_missing");
   await stage(original, ["config.json", "model.safetensors", "ae.safetensors", "text_encoder/config.json", "text_encoder/tokenizer.json", "text_encoder/tokenizer_config.json", "text_encoder/model.safetensors"]);
   for (const backend of ["candle", "mlx"]) {
-    assert.equal((await classify(backend, "bf16")).status, "runnable");
+    const dense = await classify(backend, "bf16");
+    assert.equal(dense.status, "runnable");
+    assertComponents(dense);
     const absent = await classify(backend, "q4");
     assert.equal(absent.status, "weights_missing");
     assert.match(absent.reason, /native conversion is available/);
@@ -995,11 +1004,18 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
       assert.equal(row.status, "runnable", row.reason);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ROOT, root);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT, original);
+      assertComponents(row);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REPOSITORY, FLUX3_REPOSITORY);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REVISION, FLUX3_REVISION);
       assert.equal(row.artifact.variant, tier);
       assert.ok(row.inventoryFiles.includes("flux3-conversion-receipt.json"));
     }
+  }
+  for (const tier of ["fp8r", "nvfp4"]) {
+    await stage(path.join(original, "variants", tier), ["config.json", "model.safetensors", "hf_quant_config.json", "manifest.json"]);
+    const row = await classify("candle", tier);
+    assert.equal(row.status, "runnable", row.reason);
+    assertComponents(row);
   }
   process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT = path.join(data, "explicit-missing");
   assert.equal((await classify("candle", "q4")).status, "weights_missing", "explicit root overrides the data-dir default");
@@ -1054,6 +1070,10 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REPOSITORY, FLUX3_BASE_REPOSITORY);
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REVISION, FLUX3_BASE_REVISION);
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT, original);
+    assert.deepEqual(Object.keys(row.env).filter(key => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_")).sort(), [
+      "SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER",
+      "SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER",
+    ]);
     for (const tier of ["q4", "q8"]) {
       // A self-reported conversion receipt and plausible files cannot replace independent pins.
       const unverified = path.join(data, "models", "derived", "flux3_klein_base", tier, flux3Conversion(backend, tier));
@@ -1063,6 +1083,21 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
       assert.match(missing.reason, /verified conversion output size and SHA-256 pins/);
     }
   }
+  const verifiedModels = (await readManifestModels()).filter(model => model.id === "flux3_klein_base");
+  for (const backend of ["candle", "mlx"]) {
+    for (const tier of ["q4", "q8"]) {
+      const coordinate = `flux3_klein_base:${tier}:${backend}`;
+      const root = path.join(data, "models", "derived", "flux3_klein_base", tier, flux3Conversion(backend, tier));
+      const row = await classifyAnchor(coordinate, { provider: "flux3_klein_base" }, {
+        models: verifiedModels, backend, hubs: [hub], current: new Map(), captured: new Map(), nativeRoots: new Map([[coordinate, root]]),
+      });
+      assert.equal(row.status, "runnable", row.reason);
+      assert.deepEqual(Object.fromEntries(Object.entries(row.env).filter(([key]) => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_"))), {
+        SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: path.join(original, "text_encoder"),
+        SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER: path.join(original, "ae.safetensors"),
+      });
+    }
+  }
   for (const tier of ["fp8r", "nvfp4"]) {
     const root = path.join(original, "variants", tier);
     await stage(root, ["config.json", "model.safetensors", "hf_quant_config.json"]);
@@ -1070,7 +1105,12 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
     assert.equal(torn.status, "weights_missing");
     assert.match(torn.reason, /manifest.json/);
     await stage(root, ["manifest.json"]);
-    assert.equal((await classify("candle", tier)).status, "runnable"); // Probe only.
+    const named = await classify("candle", tier);
+    assert.equal(named.status, "runnable"); // Probe only.
+    assert.deepEqual(Object.keys(named.env).filter(key => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_")).sort(), [
+      "SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER",
+      "SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER",
+    ]);
   }
 });
 
