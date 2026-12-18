@@ -17491,7 +17491,7 @@
   ],
   "exceededBounds": [
     {
-      "id": "exceeded:flux2_dev:mlx:bf16:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:exc-fc1c6833dd02faec36a7",
+      "id": "exceeded:flux2_dev:mlx:bf16:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:exc-74c798d2728a7d84de65",
       "modelId": "flux2_dev",
       "modelFamily": "flux2-dev",
       "route": "flux2_dev",
@@ -17510,16 +17510,16 @@
         "frames": 1,
         "fps": null
       },
-      "observedFootprintBytes": 95174556536,
+      "observedFootprintBytes": 95362071776,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_95174556536",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_95362071776",
       "source": {
-        "path": "docs/calibration/sw-f398/flux2-dev-bf16-mlx-exceeded-evidence.json",
-        "sha256": "bd8aa614afe93fb3e29f35962390518dde16372e7fbdad24cbb56f8ad5f71bc8",
-        "recordId": "exc-fc1c6833dd02faec36a7",
+        "path": "docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json",
+        "sha256": "19b2195fed846fc35e967ca1ba1a60666750b91f2120472b7c58ad96c685a408",
+        "recordId": "exc-74c798d2728a7d84de65",
         "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
-        "loaderClosureDigest": "e803d027cc7176df4e3ab24b5f60aa3ec64bd225b79126ab43476d9e415cdd90"
+        "loaderClosureDigest": "e6ecefbc37ca6c99ffa9a9b7763ad90a086a2e09bc9be8093b11e0487858e6ee"
       }
     },
     {
