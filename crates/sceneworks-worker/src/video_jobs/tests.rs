@@ -14157,12 +14157,20 @@ fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
         "fps": 24, "duration": 65.0 / 24.0,
         "advanced": { "mlxQuantize": 8, "ltxContinuity": { "captureTailFrames": 17 } }
     });
-    let request = request(payload.clone());
-    assert!(!request.portable_aux.frozen_sources());
-    assert!(request.ltx_continuity(65).unwrap().is_some());
+    let capture_request = request(payload.clone());
+    assert!(!capture_request.portable_aux.frozen_sources());
+    assert!(capture_request.ltx_continuity(65).unwrap().is_some());
+    let mut windows_payload = payload.clone();
+    windows_payload["advanced"] = json!({
+        "mlxQuantize": 8, "videoWindows": {"totalFrames": 1027}
+    });
+    let windows_request = request(windows_payload.clone());
+    let windows_options = windows_request.video_windows().unwrap().unwrap();
     let mut job = reference_audio_job_snapshot("job-native-ltx-missing-tier");
     job.project_id = Some("p".into());
     job.payload = payload.as_object().unwrap().clone();
+    let mut windows_job = job.clone();
+    windows_job.payload = windows_payload.as_object().unwrap().clone();
 
     let bundle = hub.path().join(format!(
         "models--{}",
@@ -14193,7 +14201,7 @@ fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
     std::fs::write(bundle.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    if let Some(twin) = candle_ltx_twin_source(&request, "ltx_2_3_distilled") {
+    if let Some(twin) = candle_ltx_twin_source(&capture_request, "ltx_2_3_distilled") {
         let twin_root = hub
             .path()
             .join(format!(
@@ -14210,7 +14218,7 @@ fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
         .enable_all()
         .build()
         .unwrap();
-    let error = temp_env_vars(
+    let errors = temp_env_vars(
         &[
             ("HF_HUB_CACHE", hub.path().to_str().unwrap()),
             ("HUGGINGFACE_HUB_CACHE", ""),
@@ -14222,28 +14230,44 @@ fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
         || {
             #[cfg(target_os = "macos")]
             {
-                assert_eq!(resolve_ltx_model_dir(&settings, &request).unwrap(), q4);
-                runtime
+                assert_eq!(
+                    resolve_ltx_model_dir(&settings, &capture_request).unwrap(),
+                    q4
+                );
+                let capture_error = runtime
                     .block_on(generate_ltx(
                         &api,
                         &settings,
                         &job,
-                        &request,
+                        &capture_request,
                         data.path(),
                         "ltx_2_3",
                         "mlx",
                     ))
                     .err()
-                    .expect("missing native Q8 tier must refuse")
+                    .expect("missing native Q8 tier must refuse");
+                let window_error = runtime
+                    .block_on(prepare_mlx_ltx_windows_input(
+                        &api,
+                        &settings,
+                        &windows_job,
+                        &windows_request,
+                        data.path(),
+                        "ltx_2_3",
+                        &windows_options,
+                    ))
+                    .err()
+                    .expect("missing native Q8 window tier must refuse");
+                [capture_error, window_error]
             }
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             {
-                runtime
+                let capture_error = runtime
                     .block_on(generate_candle_video_using(
                         &api,
                         &settings,
                         &job,
-                        &request,
+                        &capture_request,
                         data.path(),
                         "candle",
                         |_, _| {
@@ -14253,17 +14277,79 @@ fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
                         },
                     ))
                     .err()
-                    .expect("missing native Q8 tier must refuse")
+                    .expect("missing native Q8 tier must refuse");
+                let window_error = runtime
+                    .block_on(prepare_candle_ltx_windows_input(
+                        &api,
+                        &settings,
+                        &windows_job,
+                        &windows_request,
+                        data.path(),
+                        &windows_options,
+                    ))
+                    .err()
+                    .expect("missing native Q8 window tier must refuse");
+                [capture_error, window_error]
             }
         },
     );
-    assert!(matches!(error, WorkerError::InvalidPayload(_)));
-    assert!(
-        error.to_string().contains("Model Manager")
-            && (error.to_string().contains("packed tier")
-                || error.to_string().contains("requested tier")),
-        "expected installed-tier refusal rather than a legacy fetch error: {error}"
+    for error in errors {
+        assert!(matches!(error, WorkerError::InvalidPayload(_)));
+        assert!(
+            error.to_string().contains("Model Manager")
+                && (error.to_string().contains("packed tier")
+                    || error.to_string().contains("requested tier")),
+            "expected installed-tier refusal rather than a legacy fetch error: {error}"
+        );
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn native_ltx_requires_selected_quant_and_installed_gemma() {
+    let default = request(json!({"model": "ltx_2_3"}));
+    let q8 = request(json!({"model": "ltx_2_3", "advanced": {"mlxQuantize": 8}}));
+    assert_eq!(
+        native_ltx23_requested_quant(&default).unwrap(),
+        Some(Quant::Q4)
     );
+    assert_eq!(native_ltx23_requested_quant(&q8).unwrap(), Some(Quant::Q8));
+    let dir = tempfile::tempdir().unwrap();
+    assert!(require_native_ltx_gemma(None).is_err());
+    assert!(require_native_ltx_gemma(Some(dir.path().to_owned())).is_err());
+    write_complete_gemma_dir(dir.path());
+    assert_eq!(
+        require_native_ltx_gemma(Some(dir.path().to_owned())).unwrap(),
+        dir.path()
+    );
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn native_candle_ltx_requires_matching_marker_and_complete_model_components() {
+    let q8 = request(json!({"model": "ltx_2_3", "advanced": {"mlxQuantize": 8}}));
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "connector.safetensors",
+        "transformer.safetensors",
+        "upsampler.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "audio_vae.safetensors",
+        "vocoder.safetensors",
+    ] {
+        std::fs::write(dir.path().join(file), b"x").unwrap();
+    }
+    let marker = dir.path().join("quantize_config.json");
+    std::fs::write(&marker, br#"{"quantization":{"bits":4,"group_size":64}}"#).unwrap();
+    assert!(require_native_candle_ltx23_tier(&q8, dir.path()).is_err());
+    std::fs::write(&marker, br#"{"quantization":{"bits":8,"group_size":64}}"#).unwrap();
+    assert_eq!(
+        require_native_candle_ltx23_tier(&q8, dir.path()).unwrap(),
+        Some(Quant::Q8)
+    );
+    std::fs::remove_file(dir.path().join("vocoder.safetensors")).unwrap();
+    assert!(require_native_candle_ltx23_tier(&q8, dir.path()).is_err());
 }
 
 /// Drive the production resolver over the split cache, rather than only testing its helper.

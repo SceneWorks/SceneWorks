@@ -1780,11 +1780,14 @@ async fn prepare_candle_registry_input(
         ltx_gemma_dir,
         ..
     } = prepared;
-    let ltx_gemma_dir =
+    let (ltx_gemma_dir, native_quant) =
         if engine_id == "ltx_2_3_distilled" && (windows.is_some() || carry.is_some()) {
-            Some(super::ltx::require_native_ltx_gemma(ltx_gemma_dir)?)
+            (
+                Some(super::ltx::require_native_ltx_gemma(ltx_gemma_dir)?),
+                super::ltx::require_native_candle_ltx23_tier(request, &model_dir)?,
+            )
         } else {
-            ltx_gemma_dir
+            (ltx_gemma_dir, wan_quant)
         };
     let is_wan = engine_id == "wan2_2_ti2v_5b"
         || engine_id == "wan2_2_t2v_14b"
@@ -1889,12 +1892,6 @@ async fn prepare_candle_registry_input(
         request,
         ltx25_options.is_some_and(|options| options.use_diffusion_decoder),
     )?;
-    let native_quant = if engine_id == "ltx_2_3_distilled" && (windows.is_some() || carry.is_some())
-    {
-        super::ltx::candle_ltx23_quant(&model_dir)?
-    } else {
-        wan_quant
-    };
     let input = VideoGenInput {
         sampler: None,
         scheduler: None,
