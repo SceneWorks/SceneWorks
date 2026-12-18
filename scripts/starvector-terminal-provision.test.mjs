@@ -13,7 +13,7 @@ import { fileSha256 } from "./lib/file-sha256.mjs";
 import { terminalPinPaths } from "./lib/starvector-terminal-pin-paths.mjs";
 import { terminalTreeEntry, terminalTreeSha256 } from "./lib/terminal-tree-identity.mjs";
 import { removeStarVectorMacMetricsTree, selectStarVectorMacPython, validateStarVectorMacVenv } from "./select-starvector-macos-python.mjs";
-import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, withPinnedCheckoutLock, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex, verifyPublishedPreflight } from "./starvector-terminal-provision.mjs";
+import { acquireResumableWheel, UPSTREAM_TORCH_WHEEL, assemblePreflight, assembleWeights, downloadExact, downloadTransportCodes, installCheckout, installPinnedCheckout, installUpstreamPackages, withPinnedCheckoutLock, prepareUpstreamSource, provisionUpstreamCairo, runUpstreamPip, upstreamPipProgress, pinnedCheckoutLockPath, tree, validatePreflightMetadata, validatePreflightTransport, validateSealedPreflightIndex, verifyPublishedPreflight, writeMetricsRecord } from "./starvector-terminal-provision.mjs";
 import { validateTerminalServiceClosure } from "./starvector-terminal-readiness.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -853,6 +853,18 @@ test("published preflight reuse re-verifies the sealed index and every file in p
   await assert.rejects(() => verifyPublishedPreflight(hostRoot, planPath), /missing or drifted/);
   await writeFile(path.join(preflightRoot, "starvector-terminal-preflight.json"), JSON.stringify({ ...sealed, workflow_run_id: "1" }));
   await assert.rejects(() => verifyPublishedPreflight(hostRoot, planPath), /sealed terminal plan provenance/);
+});
+
+test("metrics record is replaced only when it was written for an older metrics lock", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "starvector-metrics-record-")), file = path.join(root, "record.json");
+  const record = (lock, extra = "") => Buffer.from(`${JSON.stringify({ schema_version: 1, metrics_lock_sha256: lock, extra }, null, 2)}\n`);
+  await writeMetricsRecord(file, record("new"), "new");
+  await writeMetricsRecord(file, record("new"), "new");
+  await assert.rejects(() => writeMetricsRecord(file, record("new", "drift"), "new"), /existing generated identity differs/);
+  await writeFile(file, record("old"));
+  await writeMetricsRecord(file, record("new"), "new");
+  assert.deepEqual(await readFile(file), record("new"));
+  assert.deepEqual((await readdir(root)).sort(), ["record.json"]);
 });
 
 test("both provision jobs reuse the published preflight only when the sealed artifact is not live", async () => {
