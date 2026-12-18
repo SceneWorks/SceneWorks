@@ -64,6 +64,9 @@ pub struct LogQuery {
 }
 
 const DEFAULT_CAPACITY: usize = 5000;
+/// Retain at most 512 additional search bytes per entry (about 7.4 MiB across the default three
+/// lanes). Very large attacker-controlled log lines are searched without a retained duplicate.
+const MAX_CACHED_SEARCH_BYTES: usize = 512;
 
 /// Retention lanes, each its own `capacity`-bounded ring. A single shared ring let
 /// routine traffic (request timings, job polls) evict every warning and error within
@@ -91,22 +94,28 @@ pub struct SessionLog {
 
 struct BufferedLogEntry {
     entry: LogEntry,
-    // Only duplicate the redacted text if the ASCII case fold changes it.
+    // Only duplicate short redacted text if the ASCII case fold changes it.
     search_text: Option<Box<str>>,
 }
 
 impl BufferedLogEntry {
     fn new(entry: LogEntry) -> Self {
-        let search_text = entry
-            .raw
-            .bytes()
-            .any(|byte| byte.is_ascii_uppercase())
-            .then(|| entry.raw.to_ascii_lowercase().into_boxed_str());
+        let search_text = (entry.raw.len() <= MAX_CACHED_SEARCH_BYTES
+            && entry.raw.bytes().any(|byte| byte.is_ascii_uppercase()))
+        .then(|| entry.raw.to_ascii_lowercase().into_boxed_str());
         Self { entry, search_text }
     }
 
-    fn search_text(&self) -> &str {
-        self.search_text.as_deref().unwrap_or(&self.entry.raw)
+    fn matches_search(&self, needle: &str) -> bool {
+        if let Some(folded) = &self.search_text {
+            return folded.contains(needle);
+        }
+        if self.entry.raw.len() <= MAX_CACHED_SEARCH_BYTES {
+            return self.entry.raw.contains(needle);
+        }
+        // Fall back to the original temporary fold for long lines. This retains the standard
+        // substring search and limits extra memory to the single line currently being searched.
+        needle.is_empty() || self.entry.raw.to_ascii_lowercase().contains(needle)
     }
 }
 
@@ -176,7 +185,7 @@ impl SessionLog {
                     .is_none_or(|level| entry.level == level)
                 && search
                     .as_deref()
-                    .is_none_or(|needle| buffered.search_text().contains(needle))
+                    .is_none_or(|needle| buffered.matches_search(needle))
         };
         let lanes: Vec<&VecDeque<BufferedLogEntry>> = match query.level.as_deref() {
             Some(level) => vec![&guard.lanes[lane_for_level(level)]],
@@ -785,6 +794,36 @@ mod tests {
         });
         let seqs: Vec<u64> = limited.iter().map(|entry| entry.seq).collect();
         assert_eq!(seqs, vec![9, 10], "limit keeps the newest across lanes");
+    }
+
+    #[test]
+    fn long_uppercase_log_line_is_searchable_without_retaining_a_folded_copy() {
+        let log = SessionLog::with_capacity(2);
+        let line = format!("{} needle CaFé.", "X".repeat(MAX_CACHED_SEARCH_BYTES * 4));
+        log.push_line("api", &line);
+        assert!(log.inner.lock().unwrap().lanes[LANE_ROUTINE][0]
+            .search_text
+            .is_none());
+        let exact = log.query(&LogQuery {
+            search: Some("NEEDLE cAFé".to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].raw, line);
+        assert!(log
+            .query(&LogQuery {
+                search: Some("needle cafÉ".to_owned()),
+                ..Default::default()
+            })
+            .is_empty());
+        assert_eq!(
+            log.query(&LogQuery {
+                search: Some(String::new()),
+                ..Default::default()
+            })
+            .len(),
+            1
+        );
     }
 
     #[test]
