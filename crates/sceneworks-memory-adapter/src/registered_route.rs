@@ -19,8 +19,8 @@ use gen_core::{
     MemoryNumericTier, MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext,
     MemorySelection, MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor,
     OffloadPolicy, Precision, ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode,
-    RouteRecord, RouteStagedResidencyMode, StepSupport, TargetSize, TransformDescriptor,
-    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
+    RouteRecord, StepSupport, TargetSize, TransformDescriptor, TransformRequest,
+    TransformerComponent, VideoMode, WeightsSource,
 };
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
@@ -611,36 +611,9 @@ pub fn parse_offload_policy(value: &str) -> Result<OffloadPolicy, String> {
     }
 }
 
-pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
-    let Some(route) = route else {
-        return true;
-    };
-    if let Some(mem) = &route.structure.memory_contract {
-        if mem.resident_only {
-            return false;
-        }
-        return match mem.staged_residency {
-            RouteStagedResidencyMode::Unsupported
-            | RouteStagedResidencyMode::StructurallyNotApplicable(_) => false,
-            RouteStagedResidencyMode::FromResidencySurface
-            | RouteStagedResidencyMode::FromResidencySurfaceUnlessAdapters(_) => {
-                route.structure.residency.supports_sequential_offload
-                    || route
-                        .structure
-                        .residency
-                        .unconditionally_engages_staged_residency
-            }
-            RouteStagedResidencyMode::Unconditional
-            | RouteStagedResidencyMode::UnconditionalUnlessAdapters(_)
-            | RouteStagedResidencyMode::WhenSpecLoadShape(_)
-            | RouteStagedResidencyMode::WhenSequentialAndEagerWithControl => true,
-        };
-    }
-    if !route.structure.residency.lifetime_graph.is_empty() {
-        return route.structure.residency.supports_sequential_offload;
-    }
-    true
-}
+#[cfg(test)]
+use gen_core::RouteStagedResidencyMode;
+pub use sceneworks_core::memory_contracts::route_supports_sequential_offload;
 
 pub fn offload_policy_for_strategy(
     strategy: MemoryStrategy,

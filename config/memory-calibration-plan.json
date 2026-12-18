@@ -5366,22 +5366,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-bf16-512-seed18218-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5417,22 +5420,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-q4-768-seed18218-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5468,22 +5474,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-q8-768-seed18218-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5519,22 +5528,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-mlx-bf16-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5570,22 +5582,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-mlx-q4-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5621,22 +5636,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-mlx-q8-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5672,22 +5690,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-bf16-mlx-shared-ladder-kv-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-kv-mlx-bf16-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5723,22 +5744,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-q4-mlx-shared-ladder-kv-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-kv-mlx-q4-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5774,22 +5798,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-9b-q8-mlx-shared-ladder-kv-rehost-t2i-v1",
       "fixture": "flux2-klein-9b-kv-mlx-q8-768-seed22727-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6517,22 +6544,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-raw-bf16-mlx-shared-ladder-v1",
       "fixture": "krea-raw-mlx-bf16-768-seed22735-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6568,22 +6598,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-raw-q4-mlx-shared-ladder-v1",
       "fixture": "krea-raw-mlx-q4-768-seed22735-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6619,22 +6652,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-raw-q8-mlx-shared-ladder-v1",
       "fixture": "krea-raw-mlx-q8-768-seed22735-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7204,22 +7240,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-bf16-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7255,22 +7294,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-q4-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7306,22 +7348,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-q8-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7519,22 +7564,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sd3-5-large-bf16-mlx-shared-ladder-v1",
       "fixture": "sd3-5-large-mlx-bf16-1024-seed22730-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7672,22 +7720,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sd3-5-medium-bf16-mlx-shared-ladder-v1",
       "fixture": "sd3-5-medium-mlx-bf16-1024-seed22730-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7918,22 +7969,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-dense-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-bf16-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7969,22 +8023,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-q4-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8020,22 +8077,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-q8-g64-teq8-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-q8-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8071,22 +8131,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-dense-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-bf16-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8122,22 +8185,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q4-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-q4-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8173,22 +8239,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q8-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-q8-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8224,22 +8293,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-dense-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-bf16-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8275,22 +8347,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q4-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-q4-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8326,22 +8401,25 @@
         "frames": 77
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-q8-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8824,22 +8902,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-bf16-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8854,22 +8935,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-q4-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -8884,22 +8968,25 @@
         "frames": 121
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-20772-ltx-2-3-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-q8-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9040,22 +9127,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1",
       "fixture": "flux3-klein-mlx-bf16-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9070,22 +9160,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q8-g64",
       "fixture": "flux3-klein-mlx-q8-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9100,22 +9193,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q4-g64",
       "fixture": "flux3-klein-mlx-q4-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9130,22 +9226,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1",
       "fixture": "flux3-klein-base-mlx-bf16-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9160,22 +9259,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1-mlx-affine-q8-g64",
       "fixture": "flux3-klein-base-mlx-q8-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -9190,22 +9292,25 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1-mlx-affine-q4-g64",
       "fixture": "flux3-klein-base-mlx-q4-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12440,22 +12545,25 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-bf16-dev-conv-512x768-f145-fps24-seed18755-distilled-conv-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12495,19 +12603,22 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-bf16-dev-conv-512x768-f145-fps24-seed18755-distilled-diffvae-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12599,22 +12710,25 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-q4-dev-conv-512x768-f145-fps24-seed18755-distilled-conv-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12654,19 +12768,22 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-q4-dev-conv-512x768-f145-fps24-seed18755-distilled-diffvae-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12758,22 +12875,25 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-q8-dev-conv-512x768-f145-fps24-seed18755-distilled-conv-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12813,19 +12933,22 @@
         "frames": 145
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
       "fixture": "ltx-2-5-mlx-q8-dev-conv-512x768-f145-fps24-seed18755-distilled-diffvae-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
-          "attentionChunkSize": 16777216
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },

@@ -4,8 +4,41 @@ use std::sync::{Mutex, OnceLock};
 use gen_core::{
     ComponentPrecisionFloor, MemoryConformanceState, MemoryEvidence, MemoryEvidenceDimensions,
     MemoryEvidenceKey, MemoryEvidenceVerdict, MemoryParityContract, MemoryParityResult,
-    MemoryProviderContract, MemoryStrategy, MemoryStrategyParameters, Quant, TransformerComponent,
+    MemoryProviderContract, MemoryStrategy, MemoryStrategyParameters, Quant, RouteRecord,
+    RouteStagedResidencyMode, TransformerComponent,
 };
+
+/// Resolve the sequential load policy from the native memory declaration.
+pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
+    let Some(route) = route else {
+        return true;
+    };
+    if let Some(mem) = &route.structure.memory_contract {
+        if mem.resident_only {
+            return false;
+        }
+        return match mem.staged_residency {
+            RouteStagedResidencyMode::Unsupported
+            | RouteStagedResidencyMode::StructurallyNotApplicable(_) => false,
+            RouteStagedResidencyMode::FromResidencySurface
+            | RouteStagedResidencyMode::FromResidencySurfaceUnlessAdapters(_) => {
+                route.structure.residency.supports_sequential_offload
+                    || route
+                        .structure
+                        .residency
+                        .unconditionally_engages_staged_residency
+            }
+            RouteStagedResidencyMode::Unconditional
+            | RouteStagedResidencyMode::UnconditionalUnlessAdapters(_)
+            | RouteStagedResidencyMode::WhenSpecLoadShape(_)
+            | RouteStagedResidencyMode::WhenSequentialAndEagerWithControl => true,
+        };
+    }
+    if !route.structure.residency.lifetime_graph.is_empty() {
+        return route.structure.residency.supports_sequential_offload;
+    }
+    true
+}
 
 /// Retain exactly the declarations applying to the requested tier, in provider order.
 ///

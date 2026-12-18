@@ -5784,8 +5784,8 @@ fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
 fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estimator() {
     let packaged = store();
 
-    // 1. Unwindowed LTX-2.5 capture (`ltx_2_5:mlx:q8:dev:conv`, retained as `interim` because
-    //    `transformerWindowed` is false): `scale_optimized_video_peak` scales via the anchored
+    // 1. Unwindowed LTX-2.5 capture (`ltx_2_5:mlx:q8:dev:conv`, fully optimized because the
+    //    dev refinement adapter prevents block streaming): `scale_optimized_video_peak` scales via the anchored
     //    `derive_video_phase_estimates_raw` path byte-for-byte (37,589,912,844 B before margins).
     let dev_key = ModelQuantKey::video(
         "ltx_2_5",
@@ -5796,8 +5796,9 @@ fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estima
     );
     let dev_pair = packaged.anchors_for_model_quant(&dev_key);
     let dev_anchor = dev_pair
-        .interim_source
-        .expect("packaged ltx_2_5:mlx:q8:dev:conv interim anchor");
+        .optimized
+        .expect("packaged ltx_2_5:mlx:q8:dev:conv optimized anchor");
+    assert!(!dev_anchor.measured_regime.transformer_windowed);
     let dev_facts = dev_anchor
         .resolved_architecture_facts()
         .expect("ltx_2_5 architecture facts");

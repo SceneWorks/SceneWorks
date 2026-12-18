@@ -963,11 +963,10 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
 
         let override_rung = row["strategy"]["rung"].as_str();
         let planned_rung = override_rung.unwrap_or(lane_default_rung);
-        let supports_sequential_offload = registry
-            .generators()
-            .map(|registration| (registration.descriptor)())
-            .find(|descriptor| descriptor.id == provider)
-            .is_some_and(|descriptor| descriptor.capabilities.supports_sequential_offload);
+        let supports_sequential_offload =
+            sceneworks_core::memory_contracts::route_supports_sequential_offload(
+                registry.route_record(provider),
+            );
 
         let mut base_spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
             .with_load_shape(load_shape);
@@ -1237,6 +1236,28 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                         )
                     })
                     .collect();
+                // An eager load can hide a valid block-window strategy. Check every
+                // supported materialization shape with the same native offload policy
+                // that the capture adapter will use.
+                for shape in [
+                    gen_core::LoadShape::EagerMaterialization,
+                    gen_core::LoadShape::DeferredMaterialization,
+                ] {
+                    if let Ok(alternate) =
+                        try_derive_contract(&spec_for_rung(planned_rung).with_load_shape(shape))
+                    {
+                        for strategy in MemoryStrategy::ALL {
+                            if matches!(
+                                alternate
+                                    .capability(strategy)
+                                    .map(|capability| &capability.support),
+                                Some(gen_core::MemoryStrategySupport::Implemented)
+                            ) {
+                                assert!(implemented.contains(&strategy), "{key}: {shape:?} implements {strategy:?}; select a fully optimized load shape");
+                            }
+                        }
+                    }
+                }
                 assert_eq!(
                     engaged, implemented,
                     "{key}: an optimized anchor engages every rung the {provider} contract \

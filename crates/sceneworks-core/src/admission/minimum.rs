@@ -6974,16 +6974,47 @@ mod tests {
             AnchorBackend::Candle,
             "bf16",
         ));
-        let anchor = sdxl_anchors
-            .optimized
-            .or(sdxl_anchors.interim_source)
-            .or(sdxl_anchors.resident)
-            .expect("sdxl candle bf16 anchor");
+        let anchor = [
+            sdxl_anchors.optimized,
+            sdxl_anchors.interim_source,
+            sdxl_anchors.resident,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|anchor| Some(anchor.id.as_str()) == base_sdxl.source_anchor_id.as_deref())
+        .expect("selected SDXL candle BF16 anchor");
         let sdxl_components = anchor
             .component_bytes
             .expect("sdxl anchor must carry component bytes");
         let sdxl_total = sdxl_components.total();
         assert!(sdxl_total > 0, "sdxl anchor must have component bytes");
+        let facts = anchor
+            .resolved_architecture_facts()
+            .expect("SDXL architecture");
+        let mut scale = OptimizedImageScaleRequest::new(1024, 1024);
+        scale.mode = Some("image_generation".into());
+        let base_phases = if anchor.anchor_role.is_some_and(|role| role.is_optimized()) {
+            anchor.scale_optimized_image_peak(&scale, facts)
+        } else {
+            anchor.derive_d5_interim_image_minimum(&scale, sdxl_components, facts)
+        }
+        .expect("selected SDXL phase estimates");
+        assert_eq!(base_phases.peak_bytes(), base_sdxl.minimum_bytes);
+        let regime = anchor.optimized_request_regime();
+        // The imported weight record changes only the components resident in each phase.
+        // An optimized base may stage components and window the transformer, so adding
+        // the entire checkpoint delta to the peak would double-count released weights.
+        let expected_minimum = |bytes, transformer_only| {
+            adjust_phases_by_import_weight_delta(
+                base_phases,
+                bytes,
+                sdxl_components,
+                transformer_only,
+                regime,
+                facts,
+            )
+            .peak_bytes()
+        };
 
         // 1. Larger imported SDXL checkpoint (+1 GiB over packaged SDXL weights) via
         // `modelManifestEntry.importPlan.summary.sizeBytes`, pointing at a NON-EXISTENT path to
@@ -7019,9 +7050,11 @@ mod tests {
             .clone();
         assert_eq!(
             larger_min.minimum_bytes,
-            base_sdxl.minimum_bytes + delta,
-            "imported SDXL checkpoint minimum must equal sdxl cell minimum adjusted by import-record bytes"
+            expected_minimum(larger_bytes, false),
+            "imported SDXL checkpoint minimum must price the import-record bytes in the selected phases"
         );
+        assert!(larger_min.minimum_bytes >= base_sdxl.minimum_bytes);
+        assert!(larger_min.minimum_bytes <= base_sdxl.minimum_bytes + delta);
         assert_eq!(larger_min.basis, EvidenceBasis::AnchorDerived);
         assert_eq!(larger_min.optimized_strategy, base_sdxl.optimized_strategy);
         assert_eq!(
@@ -7055,7 +7088,12 @@ mod tests {
             .resolved()
             .expect("imported smaller sdxl minimum")
             .clone();
-        assert_eq!(smaller_min.minimum_bytes, base_sdxl.minimum_bytes - shrink);
+        assert_eq!(
+            smaller_min.minimum_bytes,
+            expected_minimum(smaller_bytes, false)
+        );
+        assert!(smaller_min.minimum_bytes <= base_sdxl.minimum_bytes);
+        assert!(smaller_min.minimum_bytes >= base_sdxl.minimum_bytes - shrink);
         assert_eq!(smaller_min.basis, EvidenceBasis::AnchorDerived);
 
         // 3. Exact matching bytes equals the sdxl cell minimum.
@@ -7125,14 +7163,12 @@ mod tests {
             .clone();
         assert_eq!(
             transformer_min.minimum_bytes,
-            base_sdxl.minimum_bytes + transformer_delta,
+            expected_minimum(imported_transformer_bytes, true),
             "transformer_file import must adjust against components.transformer, not components.total()"
         );
         assert_ne!(
             transformer_min.minimum_bytes,
-            base_sdxl
-                .minimum_bytes
-                .saturating_sub(sdxl_total.saturating_sub(imported_transformer_bytes)),
+            expected_minimum(imported_transformer_bytes, false),
             "transformer_file must not be treated as a fused full-model checkpoint"
         );
 
