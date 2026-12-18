@@ -601,6 +601,9 @@ pub enum AdvancedKeySource {
     /// `VideoStudio.submit` — the Video Studio's own ~20-knob builder, and the video lane's
     /// equivalent of [`Self::StudioBuilder`] (sc-15956).
     VideoStudioBuilder,
+    /// `LongVideoReviewPanel.queueAttempt` — reuses classified video job settings and changes
+    /// the project-local window options for a new attempt.
+    LongVideoRetryBuilder,
     /// `useEditorGeneration.buildBasePayload` — the timeline editor's shared video payload, spread
     /// into all three [`Self::TimelineExtendBuilder`]-family actions (sc-15956).
     TimelineBaseBuilder,
@@ -649,6 +652,7 @@ impl AdvancedKeySource {
         Self::InterleaveBuilder,
         Self::UpscaleBuilder,
         Self::VideoStudioBuilder,
+        Self::LongVideoRetryBuilder,
         Self::TimelineBaseBuilder,
         Self::TimelineExtendBuilder,
         Self::TimelineReplaceBuilder,
@@ -1224,6 +1228,31 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedKeySource::VideoStudioBuilder,
         "Authored continuation overlap trim (SW-6060): whether the guided frames and their audio \
          are dropped from the output. It changes the clip's length and content.",
+    ),
+    allow_from(
+        "noAudio",
+        AdvancedShape::Scalar,
+        AdvancedKeySource::VideoStudioBuilder,
+        "Authored mute for LTX-2.3. It changes whether the output carries an audio track.",
+    ),
+    deny_from(
+        "ltxContinuity",
+        AdvancedKeySource::VideoStudioBuilder,
+        "LTX-2.3 linked takes use project-owned motion, scene and end anchor state. Portable \
+         recipes cannot resolve those project assets or their saved latents.",
+    ),
+    deny_from(
+        "h3Continuity",
+        AdvancedKeySource::VideoStudioBuilder,
+        "MiniMax-H3 continuity is local to its project. Linked renders need the original take's \
+         saved latents and model identity, which a portable recipe cannot resolve.",
+    ),
+    deny_from(
+        "videoWindows",
+        AdvancedKeySource::VideoStudioBuilder,
+        "Continuous-video window directions and review settings stay with the project recipe. \
+         The portable envelope carries the shared global prompt without window-specific prompts \
+         or checkpoint recovery settings.",
     ),
     allow_from(
         "veda",

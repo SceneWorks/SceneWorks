@@ -114,11 +114,7 @@ use sceneworks_core::character_store::CharacterStore;
 // See `frames_are_the_mochi_lattice_not_wans` for the exact failure mode.
 #[cfg(native_lane)]
 use sceneworks_core::video_request::{video_frame_count, wan_frame_count};
-// `ltx_frame_count` is used by both native LTX conditioning lanes and by cross-platform tests.
-// `mochi_frame_count` is named only by tests that are themselves macOS/candle-gated.
-// Each is gated to exactly the configs that use it: an import left dead on a single cfg fails the
-// parity lane's `-D warnings` while a macOS check stays green (sc-10404's trap).
-#[cfg(any(native_lane, test))]
+// Check the LTX lattice at the job boundary on every build.
 use sceneworks_core::video_request::ltx_frame_count;
 #[cfg(all(test, native_lane))]
 use sceneworks_core::video_request::mochi_frame_count;
@@ -162,6 +158,8 @@ struct DecodedVideo {
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
+    #[cfg(native_lane)]
+    continuity_capture: Option<continuity_output::CapturedVideoTake>,
 }
 
 /// One RGB8 frame, row-major, `pixels.len() == width * height * 3` (the engine's
@@ -517,7 +515,9 @@ fn resolve_candle_video_route(
 /// backstop for the API's `create_video_job` gate — which is the one that returns a caller a 400,
 /// but only covers what IT enqueues, not a job replayed from a pre-sc-12297 row or produced by any
 /// future non-HTTP path.
-fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
+fn video_preflight(
+    request: &VideoRequest,
+) -> WorkerResult<Option<sceneworks_core::video_request::VideoWindowOptions>> {
     request
         .h3_veda_settings()
         .map_err(WorkerError::InvalidPayload)?;
@@ -532,12 +532,30 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     // — "does this fit THIS machine's RAM", not "is this within what the model can do". Memory is
     // not capability: a machine with the headroom to decode a 30s Mochi clip would render 30s off
     // a model trained for 5. Neither gate subsumes the other.
-    if let Some(message) = duration_limit_error(
-        &request.model,
-        request.duration,
-        &request.model_manifest_entry,
-    ) {
-        return Err(WorkerError::InvalidPayload(message));
+    let video_windows = request
+        .video_windows()
+        .map_err(WorkerError::InvalidPayload)?;
+    if video_windows.is_some()
+        && !sceneworks_core::options::video_windows::model_supports_video_windows(
+            &request.model,
+            &request.model_manifest_entry,
+        )
+    {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video requires catalog MiniMax-H3 or LTX-2.3 in Video Studio.".into(),
+        ));
+    }
+    // The shared resolver has validated the native window/overlap lattice and
+    // normalized duration to its largest physical window. Only ordinary clips
+    // still use the catalog's single-clip duration cap.
+    if video_windows.is_none() {
+        if let Some(message) = duration_limit_error(
+            &request.model,
+            request.duration,
+            &request.model_manifest_entry,
+        ) {
+            return Err(WorkerError::InvalidPayload(message));
+        }
     }
     // The model's declared `limits.fps`. NOT redundant with the duration cap above — they bound
     // different axes, and the cost/quality axis is `frames = duration × fps`, which only both
@@ -608,7 +626,8 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
-    ref_mod_preflight(request)
+    ref_mod_preflight(request)?;
+    Ok(video_windows)
 }
 
 /// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
@@ -663,7 +682,43 @@ pub(crate) async fn run_video_generate_job(
             WorkerError::InvalidPayload(format!("invalid resolved video option: {error:?}"))
         })?;
     request.portable_aux = portable_aux.clone();
-    video_preflight(&request)?;
+    let video_windows = video_preflight(&request)?;
+    if video_windows.is_some() && job.project_id.as_deref() != Some(request.project_id.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video's project does not match the authorized job project.".to_owned(),
+        ));
+    }
+    let linked_h3 = request
+        .h3_continuity(request.frame_count())
+        .map_err(WorkerError::InvalidPayload)?
+        .is_some();
+    let linked_ltx = request
+        .ltx_continuity(ltx_frame_count(request.raw_frame_count()))
+        .map_err(WorkerError::InvalidPayload)?
+        .is_some();
+    if linked_ltx && job.project_id.as_deref() != Some(request.project_id.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "Linked video's project does not match the authorized job project.".into(),
+        ));
+    }
+    #[cfg(not(native_lane))]
+    if linked_ltx {
+        return Err(WorkerError::InvalidPayload(
+            "Linked LTX-2.3 takes require an installed native LTX-2.3 Distilled provider.".into(),
+        ));
+    }
+    #[cfg(not(native_lane))]
+    if linked_h3 {
+        return Err(WorkerError::InvalidPayload(
+            "Linked MiniMax-H3 takes require the native MLX or CUDA worker.".to_owned(),
+        ));
+    }
+    #[cfg(not(native_lane))]
+    if video_windows.is_some() {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video requires the native MLX or CUDA worker.".to_owned(),
+        ));
+    }
     // MLX route discovery may fetch the fallback snapshot. Reject missing physical
     // evidence before either backend resolves a project, source media, tier or SAM3.
     #[cfg(native_lane)]
@@ -787,6 +842,14 @@ pub(crate) async fn run_video_generate_job(
     let resolved_mlx_route = resolve_video_route(&request, settings);
     #[cfg(target_os = "macos")]
     {
+        if linked_ltx && !matches!(resolved_mlx_route, VideoRoute::Ltx("ltx_2_3")) {
+            return Err(WorkerError::InvalidPayload(
+                ltx_continuity::ROUTE_REQUIRED.into(),
+            ));
+        }
+        if linked_h3 && !matches!(resolved_mlx_route, VideoRoute::MiniMaxH3(_)) {
+            return Err(h3_continuity::native_route_required());
+        }
         route_input.route_name_override = Some(format!("{resolved_mlx_route:?}"));
         if let VideoRoute::Stub = resolved_mlx_route {
             route_input.uses_shared_generator_cache_override = Some(false);
@@ -796,6 +859,14 @@ pub(crate) async fn run_video_generate_job(
     let resolved_candle_route = resolve_candle_video_route(&request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
+        if linked_ltx && !matches!(resolved_candle_route, CandleVideoRoute::CandleVideo) {
+            return Err(WorkerError::InvalidPayload(
+                ltx_continuity::ROUTE_REQUIRED.into(),
+            ));
+        }
+        if linked_h3 && !matches!(resolved_candle_route, CandleVideoRoute::MiniMaxH3(_)) {
+            return Err(h3_continuity::native_route_required());
+        }
         route_input.route_name_override = Some(format!("{resolved_candle_route:?}"));
         if let CandleVideoRoute::Stub = resolved_candle_route {
             route_input.uses_shared_generator_cache_override = Some(false);
@@ -814,6 +885,44 @@ pub(crate) async fn run_video_generate_job(
         &crate::generation_lane::modality_resolvers::DataDrivenVideoRouteResolver::for_runtime(),
         crate::generation_lane::WatchdogPolicy::for_settings(settings),
     )?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    crate::attention_path::apply_video_request(&request);
+    #[cfg(native_lane)]
+    if let Some(options) = video_windows {
+        #[cfg(target_os = "macos")]
+        let engine_id = match resolved_mlx_route {
+            VideoRoute::MiniMaxH3(engine_id) => engine_id,
+            VideoRoute::Ltx(engine_id) if request.model == "ltx_2_3" => engine_id,
+            _ => {
+                return Err(WorkerError::InvalidPayload(
+                    long_video::ROUTE_REQUIRED.into(),
+                ))
+            }
+        };
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let engine_id = match resolved_candle_route {
+            CandleVideoRoute::MiniMaxH3(engine_id) => engine_id,
+            CandleVideoRoute::CandleVideo if request.model == "ltx_2_3" => "ltx_2_3_distilled",
+            _ => {
+                return Err(WorkerError::InvalidPayload(
+                    long_video::ROUTE_REQUIRED.into(),
+                ))
+            }
+        };
+        return long_video::run(
+            api,
+            settings,
+            job,
+            &plan,
+            &project_path,
+            backend,
+            lane_plan,
+            preload_heartbeat,
+            engine_id,
+            options,
+        )
+        .await;
+    }
     // `replacementStatus` the asset sidecar folds in (project_store::build_video_sidecar_parts).
     #[cfg(target_os = "macos")]
     let outcome = dispatch::execute_mlx_video_route(
@@ -834,8 +943,6 @@ pub(crate) async fn run_video_generate_job(
     // `video_job_is_candle_eligible` confines the candle worker to txt2video.
     // SW-7276: the shared candle FlashAttention-2 toggle, set once per job from `advanced.flashAttn`
     // (default on) for EVERY candle video lane and model family, before the route loads.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    crate::attention_path::apply_video_request(&request);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let outcome = dispatch::execute_candle_video_route(
         resolved_candle_route,
@@ -861,6 +968,12 @@ pub(crate) async fn run_video_generate_job(
         raw_settings,
         replacement_status,
     } = outcome;
+    #[cfg(native_lane)]
+    let (decoded, continuity_capture) = {
+        let mut decoded = decoded;
+        let continuity_capture = decoded.continuity_capture.take();
+        (decoded, continuity_capture)
+    };
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
 
     check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
@@ -925,6 +1038,11 @@ pub(crate) async fn run_video_generate_job(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .prepare_staged_target(&plan.media_rel)?;
+    #[cfg(native_lane)]
+    let continuity_capture = match continuity_capture {
+        Some(capture) => Some(capture.stage(&attempt_stager, &plan.asset_id).await?),
+        None => None,
+    };
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
     // sc-15956: the sanitized workflow, written beside the staged clip as an `ffmetadata` document
     // for the encoder to read. Cleaned up on every exit path before propagating `encoded?`.
@@ -944,6 +1062,7 @@ pub(crate) async fn run_video_generate_job(
         decoded,
         embedded.then_some(workflow_metadata.as_path()),
         Some(ctx),
+        linked_h3 || linked_ltx,
     )
     .await;
     let _ = tokio::fs::remove_file(&workflow_metadata).await;
@@ -956,6 +1075,14 @@ pub(crate) async fn run_video_generate_job(
     encoded?;
 
     let mut fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
+    if linked_h3 || linked_ltx {
+        let media = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged_media_abs)
+            .await?;
+        media.sync_all().await?;
+        fact["byteSize"] = json!(media.metadata().await?.len());
+    }
     if let Some(execution) = decoded_execution_report {
         fact.as_object_mut()
             .expect("video fact is an object")
@@ -970,6 +1097,10 @@ pub(crate) async fn run_video_generate_job(
         staged_media_rel,
         &staged_media_abs,
     )?;
+    #[cfg(native_lane)]
+    if let Some(capture) = continuity_capture {
+        capture.attach(&mut fact)?;
+    }
     // PIPE-16 (§6.9): route the completed batch whole-clip artifact through the shared terminal
     // chunk contract (`sequence = 0, is_final = true`, `TerminalWholeClip`) with zero extra copy.
     let terminal_chunk = crate::generation_lane::video_adapter::deliver_terminal_chunk(
@@ -1259,6 +1390,8 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     }
 }
@@ -1650,7 +1783,11 @@ pub(crate) mod wan;
 // MiniMax-H3's packed-sequence stall budget (sc-26691): the watchdog arithmetic `wan`'s shared
 // `generate_video` funnel applies to an H3 request.
 #[cfg(native_lane)]
+mod long_video;
+#[cfg(native_lane)]
 mod minimax_h3_sequence;
+#[cfg(native_lane)]
+mod window_plan;
 #[cfg(target_os = "macos")]
 use wan::{generate_wan, wan_available, wan_engine_id, wan_raw_settings, WAN_ADAPTER};
 #[cfg(native_lane)]
@@ -1673,12 +1810,22 @@ use scail2::{
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use scail2::{scail2_engine_id, scail2_raw_settings};
 pub(crate) mod ltx;
+#[cfg(all(test, target_os = "macos"))]
+use ltx::ltx_raw_settings;
 #[cfg(target_os = "macos")]
-use ltx::{generate_ltx, ltx_available, ltx_engine_id, ltx_raw_settings, LTX_ADAPTER};
+use ltx::{generate_ltx, ltx_available, ltx_engine_id, LTX_ADAPTER};
 pub use ltx::{text_encoder_options_for_adapter, TextEncoderOption};
 mod mochi;
 #[cfg(target_os = "macos")]
 use mochi::{generate_mochi, mochi_available, mochi_engine_id, MOCHI_ADAPTER};
+#[cfg(native_lane)]
+mod continuity_output;
+#[cfg(native_lane)]
+mod h3_continuity;
+#[cfg(native_lane)]
+mod ltx_continuity;
+#[cfg(native_lane)]
+mod ltx_guides;
 pub(crate) mod media;
 pub(crate) mod minimax_h3;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1870,6 +2017,7 @@ pub(crate) mod tests;
 struct PreparedVideoAdapters {
     specs: Vec<AdapterSpec>,
     pins: BTreeMap<PathBuf, gen_core::PinnedWeightsFile>,
+    ltx23_ic_loras: Vec<gen_core::PinnedWeightsFile>,
 }
 #[cfg(native_lane)]
 impl std::ops::Deref for PreparedVideoAdapters {
@@ -1892,6 +2040,7 @@ impl PreparedVideoAdapters {
             crate::adapter_resolution::retain_adapter_pin(&mut self.pins, pin)?;
         }
         self.specs.extend(other.specs);
+        self.ltx23_ic_loras.extend(other.ltx23_ic_loras);
         Ok(())
     }
     fn user(
@@ -1912,6 +2061,9 @@ impl PreparedVideoAdapters {
         }
         for pin in self.pins.values() {
             spec.set_prepared_file_pin(pin.loader_path(), pin.clone())?;
+        }
+        for pin in &self.ltx23_ic_loras {
+            spec.set_ltx23_ic_lora(pin.clone())?;
         }
         spec.prepare_file_sources()
     }

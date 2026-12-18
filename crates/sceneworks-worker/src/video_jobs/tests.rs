@@ -45,6 +45,7 @@ fn admit_video_fixture(
                     .unwrap(),
             }),
             native_quant_request: None,
+            continuity_bytes: 0,
             model_id: model,
             model_family: model,
             route: input.engine_id,
@@ -1567,6 +1568,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
                 gen_core::AdapterKind::Lora,
             )],
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         conditioning: scail2(1),
         ..Default::default()
@@ -1591,6 +1593,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
                 })
                 .collect(),
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         ..Default::default()
     };
@@ -3295,6 +3298,74 @@ fn video_preflight_refuses_a_clip_past_the_models_declared_hard_max_duration() {
     ));
 }
 
+#[test]
+fn continuous_video_preflight_uses_validated_native_window_duration() {
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let model_entry = |model: &str| {
+        manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(model))
+            .unwrap()
+            .clone()
+    };
+    for (model, frames, window_frames, total_frames) in [
+        ("ltx_2_3", 9, None, 7),
+        ("ltx_2_3", 361, None, 1027),
+        ("ltx_2_3", 1025, Some(1025), 1025),
+        ("minimax_h3", 192, None, 482),
+        ("minimax_h3", 481, Some(481), 481),
+    ] {
+        let mut options = json!({"totalFrames":total_frames});
+        if let Some(window_frames) = window_frames {
+            options["windowFrames"] = json!(window_frames);
+        }
+        let authored = json!({
+            "projectId": "p", "model": model, "modelManifestEntry": model_entry(model),
+            "mode": "text_to_video", "prompt": "A continuous scene.", "fps": 24,
+            "advanced": {"videoWindows":options}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        // Exercise the exact bound request path used by run_video_generate_job.
+        let entry =
+            sceneworks_core::request_validation::facts_for_job(&JobType::VideoGenerate, &authored);
+        let resolved =
+            sceneworks_core::request_validation::resolve_request("video", &authored, &entry)
+                .unwrap();
+        let request = VideoRequest::from_resolved(&authored, resolved.as_payload()).unwrap();
+        assert_eq!(
+            request.raw_frame_count(),
+            frames,
+            "{model} {total_frames} frames"
+        );
+        assert_eq!(request.frame_count(), frames);
+        let windows = video_preflight(&request).unwrap().unwrap();
+        assert_eq!(windows.largest_window_frames(), frames);
+        assert_eq!(request.duration, windows.window_duration());
+    }
+
+    // A direct/replayed ordinary clip is still bounded by the LTX catalog's 15-second limit.
+    let ordinary = request(json!({
+        "projectId": "p", "model": "ltx_2_3", "modelManifestEntry": model_entry("ltx_2_3"),
+        "mode": "text_to_video", "prompt": "A scene.", "fps": 24, "duration": 361.0 / 24.0
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&ordinary) else {
+        panic!("ordinary LTX clips past the catalog limit must still refuse");
+    };
+    assert!(message.contains("15s"), "{message}");
+
+    let oversized_native = request(json!({
+        "projectId": "p", "model": "ltx_2_3", "modelManifestEntry": model_entry("ltx_2_3"),
+        "mode": "text_to_video", "prompt": "A scene.", "fps": 24,
+        "advanced": {"videoWindows":{"totalFrames":1033,"windowFrames":1033}}
+    }));
+    assert!(video_preflight(&oversized_native).is_err());
+}
+
 /// SW-6056: a RefMod selection reaches the worker typed and intact; the Ref2VA entry admits it up
 /// to its declared `limits.maxRefMods`, and every other model refuses it before any load rather
 /// than rendering without it (an unconditioned render is invisible in the output).
@@ -3905,6 +3976,41 @@ fn reference_audio_job_snapshot(id: &str) -> JobSnapshot {
         "lastHeartbeatAt": null
     }))
     .expect("the reference-audio job snapshot deserializes")
+}
+
+#[tokio::test]
+async fn continuous_video_refuses_missing_or_foreign_job_projects_before_media_access() {
+    let settings = crate::test_env::offline_settings();
+    let api = ApiClient::new(&settings);
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let h3 = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "minimax_h3")
+        .unwrap();
+    for project_id in [None, Some("authorized-project".to_owned())] {
+        let mut job = reference_audio_job_snapshot("job-foreign-window-video");
+        job.project_id = project_id;
+        job.payload = json!({
+            "projectId": "other-project",
+            "model": "minimax_h3",
+            "modelManifestEntry": h3,
+            "mode": "text_to_video",
+            "prompt": "A window opens.",
+            "longVideoRunId": "0123456789abcdef0123456789abcdef",
+            "advanced": { "videoWindows": { "totalFrames": 482 } }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let result = run_video_generate_job(&api, &settings, &job, &Default::default()).await;
+        assert!(
+            matches!(result, Err(WorkerError::InvalidPayload(ref detail)) if detail.contains("authorized job project")),
+            "{result:?}"
+        );
+    }
 }
 
 /// A [`VideoRequest`] carrying only a project id — the shape every video job that predates
@@ -4787,6 +4893,8 @@ fn encoded_clip_measures_the_file_not_the_request() {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&decoded);
@@ -4812,6 +4920,8 @@ fn encoded_clip_measures_the_file_not_the_request() {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
     let clip = EncodedClip::measure(&zero_fps);
@@ -4840,6 +4950,8 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
     let track = AudioTrack {
@@ -10572,6 +10684,7 @@ fn wan_a14b_lightning_additive_ondevice() {
             adapters: PreparedVideoAdapters {
                 specs: adapters,
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             prompt: "a calm ocean wave at sunset, cinematic".to_owned(),
             width: 256,
@@ -10738,6 +10851,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             adapters: PreparedVideoAdapters {
                 specs: adapters,
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             conditioning: conditioning.clone(),
             prompt: "a calm ocean wave at sunset, cinematic".to_owned(),
@@ -11723,6 +11837,226 @@ fn ltx_with_hermetic_cache<T>(hub: &Path, body: impl FnOnce() -> T) -> T {
     )
 }
 
+/// A native capture using the normal (non-portable) model must not stage a missing Q8 tier.
+/// Exercise the generation entry, so a future reintroduced legacy ensure call fails before load.
+#[cfg(native_lane)]
+#[test]
+fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let model = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == "ltx_2_3")
+        .unwrap();
+    let payload = json!({
+        "projectId": "p", "model": "ltx_2_3", "modelManifestEntry": model,
+        "mode": "text_to_video", "prompt": "x", "width": 256, "height": 256,
+        "fps": 24, "duration": 65.0 / 24.0,
+        "advanced": { "mlxQuantize": 8, "ltxContinuity": { "captureTailFrames": 17 } }
+    });
+    let capture_request = request(payload.clone());
+    assert!(!capture_request.portable_aux.frozen_sources());
+    assert!(capture_request.ltx_continuity(65).unwrap().is_some());
+    let mut windows_payload = payload.clone();
+    windows_payload["advanced"] = json!({
+        "mlxQuantize": 8, "videoWindows": {"totalFrames": 1027}
+    });
+    let windows_request = request(windows_payload.clone());
+    let windows_options = windows_request.video_windows().unwrap().unwrap();
+    let mut job = reference_audio_job_snapshot("job-native-ltx-missing-tier");
+    job.project_id = Some("p".into());
+    job.payload = payload.as_object().unwrap().clone();
+    let mut windows_job = job.clone();
+    windows_job.payload = windows_payload.as_object().unwrap().clone();
+
+    let bundle = hub.path().join(format!(
+        "models--{}",
+        sceneworks_core::hf_home::safe_repo_dir_name(LTX_BUNDLE_REPO).unwrap()
+    ));
+    let q4 = bundle
+        .join("snapshots")
+        .join(LTX_BUNDLE_REVISION)
+        .join("q4");
+    std::fs::create_dir_all(&q4).unwrap();
+    for file in [
+        "connector.safetensors",
+        "transformer.safetensors",
+        "upsampler.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "audio_vae.safetensors",
+        "vocoder.safetensors",
+    ] {
+        std::fs::write(q4.join(file), b"x").unwrap();
+    }
+    std::fs::write(
+        q4.join("split_model.json"),
+        br#"{"quantized":true,"quantization_bits":4}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(bundle.join("refs")).unwrap();
+    std::fs::write(bundle.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(twin) = candle_ltx_twin_source(&capture_request, "ltx_2_3_distilled") {
+        let twin_root = hub
+            .path()
+            .join(format!(
+                "models--{}",
+                sceneworks_core::hf_home::safe_repo_dir_name(&twin.repo).unwrap()
+            ))
+            .join("snapshots")
+            .join(&twin.revision);
+        std::fs::create_dir_all(twin_root.join("q4")).unwrap();
+    }
+
+    let api = ApiClient::new(&settings);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let errors = temp_env_vars(
+        &[
+            ("HF_HUB_CACHE", hub.path().to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+            ("SCENEWORKS_MLX_LTX_DIR", ""),
+            ("LTX_GEMMA_DIR", ""),
+            ("HF_HUB_OFFLINE", "1"),
+        ],
+        || {
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(
+                    resolve_ltx_model_dir(&settings, &capture_request).unwrap(),
+                    q4
+                );
+                let capture_error = runtime
+                    .block_on(generate_ltx(
+                        &api,
+                        &settings,
+                        &job,
+                        &capture_request,
+                        data.path(),
+                        "ltx_2_3",
+                        "mlx",
+                    ))
+                    .err()
+                    .expect("missing native Q8 tier must refuse");
+                let window_error = runtime
+                    .block_on(prepare_mlx_ltx_windows_input(
+                        &api,
+                        &settings,
+                        &windows_job,
+                        &windows_request,
+                        data.path(),
+                        "ltx_2_3",
+                        &windows_options,
+                    ))
+                    .err()
+                    .expect("missing native Q8 window tier must refuse");
+                [capture_error, window_error]
+            }
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            {
+                let capture_error = runtime
+                    .block_on(generate_candle_video_using(
+                        &api,
+                        &settings,
+                        &job,
+                        &capture_request,
+                        data.path(),
+                        "candle",
+                        |_, _| {
+                            panic!(
+                                "missing native Q8 tier must refuse before provider construction"
+                            )
+                        },
+                    ))
+                    .err()
+                    .expect("missing native Q8 tier must refuse");
+                let window_error = runtime
+                    .block_on(prepare_candle_ltx_windows_input(
+                        &api,
+                        &settings,
+                        &windows_job,
+                        &windows_request,
+                        data.path(),
+                        &windows_options,
+                    ))
+                    .err()
+                    .expect("missing native Q8 window tier must refuse");
+                [capture_error, window_error]
+            }
+        },
+    );
+    for error in errors {
+        assert!(matches!(error, WorkerError::InvalidPayload(_)));
+        assert!(
+            error.to_string().contains("Model Manager")
+                && (error.to_string().contains("packed tier")
+                    || error.to_string().contains("requested tier")),
+            "expected installed-tier refusal rather than a legacy fetch error: {error}"
+        );
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn native_ltx_requires_selected_quant_and_installed_gemma() {
+    let default = request(json!({"model": "ltx_2_3"}));
+    let q8 = request(json!({"model": "ltx_2_3", "advanced": {"mlxQuantize": 8}}));
+    assert_eq!(
+        native_ltx23_requested_quant(&default).unwrap(),
+        Some(Quant::Q4)
+    );
+    assert_eq!(native_ltx23_requested_quant(&q8).unwrap(), Some(Quant::Q8));
+    let dir = tempfile::tempdir().unwrap();
+    assert!(require_native_ltx_gemma(None).is_err());
+    assert!(require_native_ltx_gemma(Some(dir.path().to_owned())).is_err());
+    write_complete_gemma_dir(dir.path());
+    assert_eq!(
+        require_native_ltx_gemma(Some(dir.path().to_owned())).unwrap(),
+        dir.path()
+    );
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn native_candle_ltx_requires_matching_marker_and_complete_model_components() {
+    let q8 = request(json!({"model": "ltx_2_3", "advanced": {"mlxQuantize": 8}}));
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "connector.safetensors",
+        "transformer.safetensors",
+        "upsampler.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "audio_vae.safetensors",
+        "vocoder.safetensors",
+    ] {
+        std::fs::write(dir.path().join(file), b"x").unwrap();
+    }
+    let marker = dir.path().join("quantize_config.json");
+    std::fs::write(&marker, br#"{"quantization":{"bits":4,"group_size":64}}"#).unwrap();
+    assert!(require_native_candle_ltx23_tier(&q8, dir.path()).is_err());
+    std::fs::write(&marker, br#"{"quantization":{"bits":8,"group_size":64}}"#).unwrap();
+    assert_eq!(
+        require_native_candle_ltx23_tier(&q8, dir.path()).unwrap(),
+        Some(Quant::Q8)
+    );
+    std::fs::remove_file(dir.path().join("vocoder.safetensors")).unwrap();
+    assert!(require_native_candle_ltx23_tier(&q8, dir.path()).is_err());
+}
+
 /// Drive the production resolver over the split cache, rather than only testing its helper.
 #[cfg(target_os = "macos")]
 #[test]
@@ -12203,21 +12537,30 @@ fn generate_ltx_validates_and_stages_the_selector_before_side_effects() {
         .split_once("pub(super) async fn generate_ltx(")
         .expect("generate_ltx exists")
         .1;
-    let selector = generate
-        .find("resolve_ltx_text_encoder_for_model(")
-        .expect("selector resolution");
+    let (generate, helpers) = generate
+        .split_once("struct PreparedMlxLtxConditioning")
+        .expect("ordinary entry and shared input helpers");
+    let prepare = generate
+        .find("prepare_mlx_ltx_conditioning(")
+        .expect("conditioning preparation");
     for side_effect in [
-        "resolve_video_clip_conditioning(",
         "ensure_ltx_q8_present(",
         "ensure_ltx_bf16_present(",
         "ensure_ltx_gemma_present(",
     ] {
         assert!(
-            selector < generate.find(side_effect).expect("side-effect call"),
-            "selector validation must precede {side_effect}"
+            prepare < generate.find(side_effect).expect("legacy side-effect call"),
+            "selector and conditioning validation must precede {side_effect}"
         );
     }
-    let input = generate
+    let selector = helpers
+        .find("resolve_ltx_text_encoder_for_model(")
+        .expect("selector resolution");
+    assert!(
+        selector < helpers.find("resolve_video_clip_conditioning(").unwrap(),
+        "selector validation must precede expensive guide decoding"
+    );
+    let input = helpers
         .split_once("let input = VideoGenInput {")
         .expect("engine input")
         .1;
@@ -12699,6 +13042,7 @@ fn video_load_spec_threads_text_encoder_dir() {
                 gen_core::AdapterKind::Lora,
             )],
             pins: BTreeMap::new(),
+            ltx23_ic_loras: vec![],
         },
         ..VideoGenInput::default()
     };
@@ -13757,12 +14101,7 @@ fn candle_ltx_twin_load_plan_reaches_older_catalog_gemma() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(prepare_candle_video_route(
-            &ApiClient::new(&settings),
-            &settings,
-            &job,
-            &request,
-        ))
+        .block_on(prepare_candle_video_route(&settings, &job, &request))
         .expect("the offline generation load plan resolves");
     let spec = video_load_spec(&VideoGenInput {
         engine_id: engine,
@@ -14122,7 +14461,7 @@ async fn encode_stub_to_mp4_with_audio_and_poster() {
         .expect("temp dir");
     let dir = dir_guard.path();
     let media_path = dir.join("clip.mp4");
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .unwrap();
     assert!(media_path.exists(), "mp4 must be written");
@@ -14290,10 +14629,12 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             step_cache: None,
             nag: None,
             execution_report: None,
+            #[cfg(native_lane)]
+            continuity_capture: None,
             memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
-        encode_media(&media_path, decoded, None, None)
+        encode_media(&media_path, decoded, None, None, false)
             .await
             .expect("encode + mux");
         let held = probe_frame_count(&media_path).expect("a decodable frame count");
@@ -14341,10 +14682,12 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .expect("encode + mux");
     // The same bound as the loop, not a loose `< 6.0`: 0.83 s of slop around a 5.1667 s picture
@@ -14353,6 +14696,78 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
     let held = probe_frame_count(&media_path).expect("a decodable frame count");
     assert_duration_matches_picture(&media_path, held, fps);
     assert_eq!(held, frames);
+}
+
+/// A window on absolute frame phase 1 has one more PCM sample than its locally rounded
+/// picture duration at these frame counts. Check the delivered AAC presentation endpoint.
+#[tokio::test]
+async fn linked_h3_source_mux_keeps_the_absolute_pcm_endpoint() {
+    if !ffmpeg_reachable() {
+        eprintln!("skipping linked_h3_source_mux_keeps_the_absolute_pcm_endpoint: no ffmpeg");
+        return;
+    }
+    use gen_core::h3_continuity::clock_boundary;
+    let scratch = tempfile::tempdir().unwrap();
+    let sample_rate = 32_000;
+    for frames in [124, 175, 328, 379] {
+        let per_channel = (clock_boundary(1 + frames, sample_rate).unwrap()
+            - clock_boundary(1, sample_rate).unwrap()) as usize;
+        assert_eq!(
+            per_channel as u64,
+            clock_boundary(frames, sample_rate).unwrap() + 1
+        );
+        let decoded = DecodedVideo {
+            frames: (0..frames)
+                .map(|index| RgbFrame {
+                    width: 32,
+                    height: 32,
+                    pixels: vec![(index % 251) as u8; 32 * 32 * 3],
+                })
+                .collect(),
+            fps: 24,
+            audio: Some(AudioTrack {
+                samples: vec![0.05; per_channel * 2],
+                sample_rate,
+                channels: 2,
+            }),
+            veda_execution: None,
+            step_cache: None,
+            nag: None,
+            execution_report: None,
+            #[cfg(native_lane)]
+            continuity_capture: None,
+            memory_decision: None,
+        };
+        let path = scratch.path().join(format!("linked-{frames}.mp4"));
+        encode_media(&path, decoded, None, None, true)
+            .await
+            .unwrap();
+        assert_eq!(probe_frame_count(&path), Some(frames as usize));
+
+        let output =
+            std::process::Command::new(sceneworks_core::media_process::ffmpeg_program("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-map", "0:a:0", "-c", "copy", "-f", "framecrc", "-"])
+                .output()
+                .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let pcm_packets = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(pcm_packets.lines().any(|line| line == "#tb 0: 1/32000"));
+        let last_packet = pcm_packets.lines().last().unwrap();
+        let mut fields = last_packet.split(',').skip(2);
+        let pts = fields.next().unwrap().trim().parse::<usize>().unwrap();
+        let duration = fields.next().unwrap().trim().parse::<usize>().unwrap();
+        assert_eq!(
+            pts + duration,
+            per_channel,
+            "{frames} frames changed the PCM endpoint"
+        );
+    }
 }
 
 /// The container's advertised duration must be the duration of the picture it actually holds
@@ -15226,10 +15641,12 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
 
-    let error = encode_media(&media_path, decoded, None, None)
+    let error = encode_media(&media_path, decoded, None, None, false)
         .await
         .expect_err("malformed RGB buffer must be rejected before FFmpeg");
 
@@ -15422,6 +15839,7 @@ mod candle_video_label_tests {
             adapters: PreparedVideoAdapters {
                 specs: vec![AdapterSpec::new(adapter, 1.0, gen_core::AdapterKind::Lora)],
                 pins: BTreeMap::new(),
+                ltx23_ic_loras: vec![],
             },
             ..VideoGenInput::default()
         };
@@ -16121,7 +16539,7 @@ async fn the_envelope_survives_the_whole_encode_chain() {
     let media_path = dir.join("clip.mp4");
     let document = workflow_document(dir, video_workflow_payload());
 
-    encode_media(&media_path, decoded, Some(document.as_path()), None)
+    encode_media(&media_path, decoded, Some(document.as_path()), None, false)
         .await
         .unwrap();
 
@@ -16185,9 +16603,15 @@ async fn no_document_means_no_tag_and_an_otherwise_identical_clip() {
         .expect("temp dir");
     let dir = dir_guard.path();
     let media_path = dir.join("clip.mp4");
-    encode_media(&media_path, generate_stub_video(&request, 11), None, None)
-        .await
-        .unwrap();
+    encode_media(
+        &media_path,
+        generate_stub_video(&request, 11),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     assert!(media_path.exists());
     assert_eq!(
         sceneworks_core::workflow_mp4::read_workflow_metadata_file(&media_path).expect("readable"),
@@ -16227,6 +16651,7 @@ async fn the_tag_survives_a_re_encode_and_dies_on_a_deliberate_strip() {
         generate_stub_video(&request, 11),
         Some(document.as_path()),
         None,
+        false,
     )
     .await
     .unwrap();
@@ -16732,6 +17157,7 @@ async fn no_person_track_string_reaches_a_published_clip_or_its_poster() {
         generate_stub_video(&request, 11),
         Some(document.as_path()),
         None,
+        false,
     )
     .await
     .unwrap();
@@ -19823,9 +20249,11 @@ async fn stage_minimax_h3_clip_asset(
         step_cache: None,
         nag: None,
         execution_report: None,
+        #[cfg(native_lane)]
+        continuity_capture: None,
         memory_decision: None,
     };
-    encode_media(&media_path, decoded, None, None)
+    encode_media(&media_path, decoded, None, None, false)
         .await
         .expect("the fixture clip encodes");
     store

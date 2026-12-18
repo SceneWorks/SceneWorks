@@ -28,6 +28,25 @@ pub(crate) async fn create_generation_job_with_binding(
         from_image_editor,
         on_bound,
     } = admission;
+    crate::long_video::reject_private_options(&payload)?;
+    if sceneworks_core::request_validation::kind_for_job(&job_type) == Some("video") {
+        crate::long_video::bind_workspace(&state, &job_type, project_id.as_deref(), &mut payload)
+            .await?;
+        bind_h3_continuity_source(&state, project_id.as_deref(), &mut payload, None).await?;
+        crate::ltx_sources::bind_ltx_continuity_sources(
+            &state,
+            project_id.as_deref(),
+            &mut payload,
+            None,
+        )
+        .await?;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(
+            &state,
+            project_id.as_deref(),
+            &mut payload,
+        )
+        .await?;
+    }
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
     // admitted, in the SAME transaction that enqueues it, so a later re-import or rescan cannot
@@ -899,6 +918,8 @@ fn validate_vector_provider_request(
     sceneworks_core::request_validation::shape::validate_vector_provider_request(payload, model)
         .map_err(ApiError::from)
 }
+
+pub(crate) use crate::h3_sources::bind_h3_continuity_source;
 
 /// SW-6060: a MiniMax-H3 continuation whose source clip's recorded size does not match the render
 /// canvas's aspect ratio is refused before anything is queued — the engine cover-crops the guide,
@@ -3365,7 +3386,11 @@ pub(crate) async fn create_video_job(
     // 6s", a value the caller never set, with a lever ("shorten the clip") for a field they never
     // touched. Enforcing a manifest constraint requires the layer's own default to be
     // manifest-aware first, or the gate refuses a payload this route constructed itself.
-    if !auto_duration_active {
+    // Portable validation above has already checked the native window plan.
+    // Its duration is derived from the largest physical window, not the single-clip catalog limit.
+    if !auto_duration_active
+        && !sceneworks_core::options::video_windows::video_windows_authored(&job_payload)
+    {
         if let Some(entry) = model_manifest_entry.as_object() {
             let duration = resolve_duration(job_payload.get("duration"), entry);
             if let Some(message) = duration_limit_error(&model_id, duration, entry) {

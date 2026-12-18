@@ -2305,6 +2305,80 @@
       }
     },
     {
+      "id": "advanced.h3Continuity",
+      "shape": {
+        "object": "MiniMax-H3 linked takes, scene protection and end anchors"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "modality": "video"
+          },
+          {
+            "family": "minimax-h3"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Linked H3 take",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "advanced.ltxContinuity",
+      "shape": {
+        "object": "LTX-2.3 linked takes, appearance and end anchors"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "modality": "video"
+          },
+          {
+            "modelId": "ltx_2_3"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Linked LTX take",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "advanced.videoWindows",
+      "shape": {
+        "object": "Continuous video timing, denoising and window direction"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "all": [
+              {
+                "modality": "video"
+              },
+              {
+                "family": "minimax-h3"
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "modality": "video"
+              },
+              {
+                "modelId": "ltx_2_3"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Continuous video",
+        "renderer": "object"
+      }
+    },
+    {
       "id": "advanced.veda",
       "shape": {
         "object": "H3VedaSettings"

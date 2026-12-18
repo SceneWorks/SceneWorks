@@ -22,6 +22,19 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
+    if (sceneworks_core::h3_sequence::is_linked_sequence_export(&job)
+        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload)
+        || job
+            .payload
+            .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY))
+        && job.result.contains_key("assetWrites")
+    {
+        job = crate::jobs::present_pending_side_effects(job, true);
+        job.result.remove("assetWrites");
+        job.result.remove("renderPath");
+    }
+    job.payload.remove(crate::h3_sequences::H3_SEQUENCE_KEY);
+    job.payload.remove(crate::h3_sequences::LTX_SEQUENCE_KEY);
     let private_resolution = job
         .payload
         .get_mut("modelManifestEntry")
@@ -50,9 +63,28 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     }
     redact_manifest_locators_from_job_payload(&mut job.payload);
     redact_manifest_locators_from_job_payload(&mut job.result);
+    if let Some(writes) = job
+        .result
+        .get_mut("assetWrites")
+        .and_then(Value::as_array_mut)
+    {
+        use sceneworks_core::attempt_staging::{STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY};
+        for fact in writes.iter_mut().filter_map(Value::as_object_mut) {
+            fact.remove(STAGED_COMPANIONS_KEY);
+            fact.remove(STAGED_MEDIA_PATH_KEY);
+        }
+    }
     for map in [&mut job.payload, &mut job.result] {
+        map.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
+        map.remove(sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY);
         map.remove("portableModelBinding");
         map.remove("portableJobBinding");
+        for key in crate::h3_sources::INPUT_KEYS
+            .into_iter()
+            .chain(crate::ltx_sources::INPUT_KEYS)
+        {
+            map.remove(key);
+        }
         map.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
         for value in map.values_mut() {
             redact_private_binding_markers(value);
@@ -80,10 +112,18 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
 pub(super) fn redact_private_binding_markers(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            fields.remove(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
             fields.remove("portableModelBinding");
             fields.remove("portableJobBinding");
             fields.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
             fields.remove("__portableAuxPaths");
+            fields.remove(sceneworks_core::project_store::H3_CONTINUITY_INPUTS_KEY);
+            fields.remove(sceneworks_core::project_store::LTX_CONTINUITY_INPUTS_KEY);
+            fields.remove("ltx23IcLoraAttested");
+            fields.remove(sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY);
+            for key in crate::ltx_sources::INPUT_KEYS {
+                fields.remove(key);
+            }
             for child in fields.values_mut() {
                 redact_private_binding_markers(child);
             }

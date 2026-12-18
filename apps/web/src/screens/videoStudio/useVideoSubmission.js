@@ -11,7 +11,7 @@ import { isMinimaxH3Entry } from "../../minimaxH3ReferenceResize.js";
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoSubmission({
   submitting,
-  executionTierBlockMessage,
+  generationBlocked = false,
   setSubmitting,
   stackActive,
   composedStack,
@@ -52,6 +52,12 @@ export function useVideoSubmission({
   h3Keyframes = false,
   h3Continuing = false,
   h3ContinuationAdvanced = null,
+  h3Continuity = null,
+  h3RecipeAssetId = null,
+  ltxContinuity = null,
+  ltxRecipeAssetId = null,
+  noAudio = false,
+  videoWindows = null,
   personTrackId,
   replacementMode,
   selectedLoras,
@@ -117,7 +123,9 @@ export function useVideoSubmission({
     // when a general sets aspect, the snapped resolution. The client is authoritative for the
     // composed prompt, so presetPromptResolvedClientSide tells the server to skip its fold.
     // (Video has no `count` field, so the stack's variations don't apply here.)
-    const stackResolution = stackActive && composedStack.resolution ? parseResolution(composedStack.resolution) : null;
+    const stackResolution = stackActive && composedStack.resolution && !(mode === "extend_clip" && (h3Continuity || ltxContinuity))
+      ? parseResolution(composedStack.resolution)
+      : null;
     return {
       mode,
       // sc-13136: when a Style Catalog entry is active the composer has already wrapped the
@@ -131,10 +139,12 @@ export function useVideoSubmission({
       ...(appearanceActive ? { appearance: appearanceSelection } : {}),
       model,
       expectedImportedModelRef: expectedImportedModelRef ?? undefined,
+      ...(h3RecipeAssetId ? { h3RecipeAssetId } : {}),
+      ...(ltxRecipeAssetId ? { ltxRecipeAssetId } : {}),
       // The duration head chooses a legal duration only when the user explicitly opts in. Do not
       // send the visible manual-picker value alongside it: provider precedence is intentionally
       // represented by absence, so an explicit duration always wins by switching this toggle off.
-      ...(ltx25AutoDurationEnabled ? {} : { duration: Number(duration) }),
+      ...(ltx25AutoDurationEnabled || videoWindows ? {} : { duration: Number(duration) }),
       fps: Number(fps),
       width: stackResolution?.width ?? width,
       height: stackResolution?.height ?? height,
@@ -215,6 +225,10 @@ export function useVideoSubmission({
         // Keep the portable Veda object visible to workflow-share coverage. The helper call hid
         // its emitted key from the source scanner; this is the same enabled-only wire shape.
         ...(veda?.enabled ? { veda } : {}),
+        ...(h3Continuity ? { h3Continuity } : {}),
+        ...(ltxContinuity ? { ltxContinuity } : {}),
+        ...(noAudio ? { noAudio } : {}),
+        ...(videoWindows ? { videoWindows } : {}),
         // SW-6060: the MiniMax-H3 continuation guide (`motionAnchorFrames`, `trimOverlap`).
         ...(h3ContinuationAdvanced
           ? {
@@ -333,10 +347,8 @@ export function useVideoSubmission({
 
   async function submit(event) {
     event.preventDefault();
-    // The button and validation summary already expose this refusal. Keep the submit boundary exact
-    // as well so a direct/stale form submit cannot enqueue a SCAIL-2 Candle request that no product
-    // tier is allowed to claim.
-    if (submitting || executionTierBlockMessage) {
+    // Match the form button's synchronous validation when submitting by keyboard or form event.
+    if (submitting || generationBlocked) {
       return;
     }
     setSubmitting(true);

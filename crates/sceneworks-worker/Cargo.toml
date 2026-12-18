@@ -51,6 +51,7 @@ sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inferenc
 sceneworks-gen-core-telemetry = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
 sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
 sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
+sceneworks-gen-core-ltx = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
 sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
 sceneworks-gen-core-kandinsky-imagesr = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
 sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }

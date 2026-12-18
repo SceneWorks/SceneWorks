@@ -18,11 +18,18 @@ function fixtureResult(kind, payload) {
     && payload.mode === "text_to_image" && payload.width === 16) {
     return refused("width", "The unconditioned FLUX 3 width is below its declared floor.");
   }
-  if (kind === "video"
-    && ["ltx_2_3", "ltx_2_3_eros", "ltx_2_5"].includes(payload.model)
-    && ["extend_clip", "video_bridge"].includes(payload.mode)
-    && (!Array.isArray(payload.loras) || payload.loras.length === 0)) {
-    return refused("mode", "An IC-LoRA is required for this LTX route.");
+  if (kind === "video" && ["ltx_2_3", "ltx_2_3_eros", "ltx_2_5"].includes(payload.model)) {
+    // Match video_eligibility::ltx_clip_adapter_required: a native motion link
+    // can stand alone, while decoded clip guides still require an IC-LoRA.
+    const nativeLink = payload.model === "ltx_2_3" && Object.hasOwn(payload.advanced ?? {}, "ltxContinuity");
+    const continuous = payload.model === "ltx_2_3" && Object.hasOwn(payload.advanced ?? {}, "videoWindows");
+    const hasGuides = Array.isArray(payload.sourceClipAssetIds) && payload.sourceClipAssetIds.length > 0;
+    const requiresAdapter = ["video_bridge", "replace_person"].includes(payload.mode)
+      || (payload.mode === "extend_clip" && !nativeLink)
+      || ((nativeLink || continuous) && hasGuides);
+    if (requiresAdapter && (!Array.isArray(payload.loras) || payload.loras.length === 0)) {
+      return refused("mode", "An IC-LoRA is required for this LTX route.");
+    }
   }
   if (kind === "training" && ["iris_3b_depth", "iris_3b_restore"].includes(payload.targetId)) {
     const config = payload.config ?? {};

@@ -233,6 +233,11 @@ pub fn resolve_adapter_for_model(
             path.is_file().then(|| path.to_path_buf())
         };
     }
+    resolve_exact_adapter_file(path, declared)
+}
+
+/// Resolve an exact adapter without falling back from a declared file to a sibling checkpoint.
+pub fn resolve_exact_adapter_file(path: &Path, declared: Option<&str>) -> Option<PathBuf> {
     if let Some(name) = declared {
         if name.is_empty()
             || name == "."
@@ -244,11 +249,16 @@ pub fn resolve_adapter_for_model(
             return None;
         }
     }
-    if path.is_dir() && declared.is_some_and(|name| !path.join(name).is_file()) {
-        return None; // Exact FLUX3 declarations never fall back to another training checkpoint.
-    }
     let candidate = if path.is_dir() {
-        resolve_adapter_in_dir(path, declared)?
+        if let Some(name) = declared {
+            let candidate = path.join(name);
+            if !candidate.is_file() {
+                return None;
+            }
+            candidate
+        } else {
+            first_safetensors_path(path)?
+        }
     } else {
         // HF file links normalize to extensionless blob names in the worker. The actual
         // safetensors header/identity is re-read by both consumers, not inferred from suffix.

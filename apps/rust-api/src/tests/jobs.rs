@@ -8262,6 +8262,12 @@ async fn retired_video_models_engines_and_modes_are_refused_before_enqueue() {
                    "payload":{"model":"bernini","mode":"text_to_video","prompt":"a fox"}}),
         ),
         (
+            "raw retired model with continuous options",
+            json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"bernini","mode":"text_to_video","prompt":"a fox",
+                              "advanced":{"videoWindows":{"totalFrames":482}}}}),
+        ),
+        (
             "raw video mode",
             json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
                    "payload":{"model":"wan_2_2","mode":"ads2v","prompt":"a fox"}}),
@@ -16408,6 +16414,72 @@ async fn claim_sweeps_stale_jobs_once_and_still_refreshes_the_queue() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(job["status"], "interrupted");
     assert_eq!(job["workerId"], Value::Null);
+}
+
+#[tokio::test]
+async fn video_windows_enqueue_accepts_native_ltx_durations_above_single_clip_cap() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .unwrap();
+    let app = create_app(settings).unwrap();
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Native continuous duration").await;
+    let project_id = project["id"].as_str().unwrap();
+
+    for (frames, windows) in [
+        (9, json!({"totalFrames":7})),
+        (361, json!({"totalFrames":1027})),
+        (1025, json!({"totalFrames":1025,"windowFrames":1025})),
+    ] {
+        let (status, body) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({
+                "projectId":project_id, "model":"ltx_2_3", "mode":"text_to_video",
+                "prompt":"A continuous scene.", "width": 256, "height": 256,
+                "fps":24, "duration":f64::from(frames)/24.0,
+                "advanced":{"videoWindows":windows}
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{frames} frames: {body}");
+    }
+
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": project_id, "model": "ltx_2_3", "mode": "text_to_video",
+            "prompt": "One scene.", "fps":24, "duration":361.0/24.0
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["detail"].as_str().unwrap().contains("15s"));
+
+    let (status, body) = request(
+        app,
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId":project_id, "model":"ltx_2_3", "mode":"text_to_video",
+            "prompt":"A continuous scene.", "fps":24, "duration":1033.0/24.0,
+            "advanced":{"videoWindows":{"totalFrames":1033,"windowFrames":1033}}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["detail"].as_str().unwrap().contains("8n + 1"),
+        "{body}"
+    );
 }
 
 /// sc-12297: `limits.hardMaxDuration` is enforced at enqueue, and — the part that makes WHERE it

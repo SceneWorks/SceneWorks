@@ -113,6 +113,9 @@ video_option_fields! {
     motion_anchor_frames: i64 => integer("motionAnchorFrames"),
     // SW-6060: whether an H3 continuation trims its guided overlap from the output.
     trim_overlap: bool => boolean("trimOverlap"),
+    h3_continuity: JsonObject => structured("h3Continuity"),
+    ltx_continuity: JsonObject => structured("ltxContinuity"),
+    video_windows: JsonObject => structured("videoWindows"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -317,7 +320,8 @@ pub struct VideoRequest {
     pub prompt: String,
     pub negative_prompt: String,
     pub model: String,
-    /// Clip length in seconds, clamped to 1.0..=30.0 (Python `safe_float`).
+    /// Ordinary clip length in seconds, clamped to 1.0..=30.0 (Python `safe_float`).
+    /// Validated continuous video instead uses the duration of its largest native window.
     ///
     /// That blanket 30 is a payload-sanity bound, NOT the model's limit: each video model
     /// declares its own `limits.hardMaxDuration` (4–15 s), enforced as a *rejection* by
@@ -436,6 +440,11 @@ impl VideoRequest {
         request.options = Some(VideoOptions::bind(&BindingInput::new(authored, effective))?);
         request.advanced = object_or_empty(authored, "advanced");
         request.duration_was_explicit = parse_safe_float(authored.get("duration")).is_some();
+        // Continuous video derives the physical window from the validated plan. The ordinary
+        // single-clip parser's 1–30s safety clamp would alter legal short or large native windows.
+        if let Ok(Some(windows)) = request.video_windows() {
+            request.duration = windows.window_duration();
+        }
         if crate::source_precision::SourcePrecision::for_entry(&request.model_manifest_entry)
             .is_none()
         {
@@ -648,6 +657,15 @@ impl VideoRequest {
     /// drift from what the engine renders (sc-12371). The engine's `validate()` stays authoritative
     /// for the real models (sc-3034 / sc-3035); this is the pre-snap.
     pub fn frame_count(&self) -> u32 {
+        if self
+            .options
+            .as_ref()
+            .is_some_and(|options| options.video_windows.is_some())
+        {
+            if let Ok(Some(windows)) = self.video_windows() {
+                return windows.largest_window_frames();
+            }
+        }
         video_frame_count(&self.model, self.raw_frame_count())
     }
 
@@ -683,8 +701,127 @@ impl VideoRequest {
                 .trim_overlap
                 .as_ref()
                 .map(|bound| Value::Bool(bound.value)),
+            linked_take: options.h3_continuity.is_some(),
             frames: Some(self.frame_count()),
         }
+    }
+
+    pub fn h3_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<sceneworks_options::h3_continuity::H3ContinuityOptions>, String> {
+        use sceneworks_options::h3_continuity::{resolve_h3_continuity, H3ContinuityContext};
+        let options = self.options();
+        let Some(bound) = options.h3_continuity.as_ref() else {
+            return Ok(None);
+        };
+        let turbo = crate::minimax_h3_turbo::resolve_turbo_recipe(&self.model, &self.loras)?;
+        let steps = options
+            .steps
+            .as_ref()
+            .filter(|bound| turbo.is_none() || matches!(bound.origin, Origin::Authored { .. }))
+            .and_then(|bound| u32::try_from(bound.value).ok())
+            .or_else(|| turbo.map(|recipe| recipe.steps))
+            .unwrap_or(50);
+        let veda = options
+            .h3_veda_settings(&self.model, steps)?
+            .is_some_and(|veda| veda.enabled);
+        let continuity = resolve_h3_continuity(
+            &Value::Object(bound.value.clone()),
+            H3ContinuityContext {
+                model: &self.model,
+                mode: &self.mode,
+                fps: self.fps,
+                imported: self
+                    .model_manifest_entry
+                    .get("importPlan")
+                    .and_then(|plan| plan.get("checkpointId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.trim().is_empty()),
+                has_source: self.source_clip_asset_id.is_some(),
+                render_frames: Some(render_frames),
+                steps,
+                veda,
+            },
+        )?;
+        continuity.validate_nag(options.active_nag()?.is_some())?;
+        Ok(Some(continuity))
+    }
+
+    pub fn ltx_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<LtxContinuityOptions>, String> {
+        let options = self.options();
+        let Some(bound) = options.ltx_continuity.as_ref() else {
+            return Ok(None);
+        };
+        sceneworks_options::ltx_continuity::validate_ltx_continuity_guides(
+            &self.mode,
+            !self.source_clip_asset_ids.is_empty(),
+        )?;
+        sceneworks_options::ltx_continuity::resolve_ltx_continuity(
+            &Value::Object(bound.value.clone()),
+            self.mode == "extend_clip",
+            render_frames,
+            self.fps,
+            !options
+                .no_audio
+                .as_ref()
+                .is_some_and(|setting| setting.value),
+        )
+        .map(Some)
+    }
+
+    pub fn video_windows(&self) -> Result<Option<VideoWindowOptions>, String> {
+        use sceneworks_options::video_windows::{
+            effective_h3_window_steps, resolve_video_windows_for, VideoWindowFamily,
+            VIDEO_WINDOWS_NAG_REFUSAL,
+        };
+        let options = self.options();
+        let Some(bound) = options.video_windows.as_ref() else {
+            return Ok(None);
+        };
+        if options.active_nag()?.is_some() {
+            return Err(VIDEO_WINDOWS_NAG_REFUSAL.to_owned());
+        }
+        let steps = options
+            .steps
+            .as_ref()
+            .and_then(|bound| u32::try_from(bound.value).ok());
+        let authored = options
+            .steps
+            .as_ref()
+            .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
+            .and(steps);
+        let (family, steps, audio_enabled) = if sceneworks_options::ltx_continuity::is_catalog_ltx23(
+            &self.model,
+            &self.model_manifest_entry,
+        ) {
+            (
+                VideoWindowFamily::Ltx23,
+                steps.unwrap_or(8),
+                !options
+                    .no_audio
+                    .as_ref()
+                    .is_some_and(|setting| setting.value),
+            )
+        } else {
+            (
+                VideoWindowFamily::H3,
+                effective_h3_window_steps(&self.model, &self.loras, authored, steps)?,
+                true,
+            )
+        };
+        resolve_video_windows_for(
+            &Value::Object(bound.value.clone()),
+            steps,
+            self.seed.and_then(|seed| u64::try_from(seed).ok()),
+            family,
+            self.fps,
+            audio_enabled,
+        )
+        .map(Some)
     }
 
     /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.
@@ -697,6 +834,64 @@ impl VideoRequest {
             composition.trim_overlap.as_ref(),
         )
     }
+}
+
+pub use sceneworks_options::ltx_continuity::LtxContinuityOptions;
+pub use sceneworks_options::video_windows::{VideoWindowFamily, VideoWindowOptions};
+
+/// Bind a portable plan to the job's authorized storage. The strict native resume assertion
+/// belongs to the caller's durable recovery, never to authored options.
+pub fn native_video_window_request(
+    options: &VideoWindowOptions,
+    workspace: std::path::PathBuf,
+    checkpoint_byte_limit: Option<u64>,
+) -> gen_core::video_windows::VideoWindowRequest {
+    use gen_core::video_windows::{VideoWindowBlend, VideoWindowOverride, VideoWindowRequest};
+    use sceneworks_options::video_windows::VideoWindowBlend as PortableBlend;
+    VideoWindowRequest {
+        total_frames: options.total_frames as usize,
+        window_frames: options.window_frames as usize,
+        overlap_frames: options.overlap_frames as usize,
+        handoff_step: options.handoff_step as usize,
+        blend: match options.blend {
+            PortableBlend::Uniform => VideoWindowBlend::Uniform,
+            PortableBlend::Linear => VideoWindowBlend::Linear,
+            PortableBlend::Cosine => VideoWindowBlend::Cosine,
+        },
+        blend_strength: options.blend_strength,
+        seed: options.seed,
+        windows: options
+            .windows
+            .iter()
+            .map(|window| VideoWindowOverride {
+                window: window.window as usize,
+                prompt: window.prompt.clone(),
+                seed: window.seed,
+            })
+            .collect(),
+        workspace,
+        checkpoint_byte_limit,
+        pause_after_window: options.pause_after_window.map(|window| window as usize),
+        pause_after_blend_step: options.pause_after_blend_step.map(|step| step as usize),
+        require_resume_after_blend_step: None,
+        preview_on_pause: options.preview_on_pause,
+    }
+}
+
+/// Continuous scene protection uses the logical timeline's own clean origin at the handoff.
+pub fn h3_video_window_protection(
+    options: &VideoWindowOptions,
+) -> Option<Box<gen_core::h3_protection::H3Protection>> {
+    use gen_core::h3_protection::{H3Protection, H3SceneAnchor, H3SceneFrame};
+    (options.family == VideoWindowFamily::H3 && options.preserve_scene).then(|| {
+        Box::new(H3Protection {
+            front: Some(H3SceneAnchor {
+                frame: H3SceneFrame::Origin,
+                start_step: options.handoff_step as usize,
+            }),
+            ..H3Protection::default()
+        })
+    })
 }
 
 /// The catalog model id a payload renders under — the value [`VideoRequest::model`] resolves to,
@@ -801,21 +996,7 @@ pub fn is_minimax_h3_model(model: &str) -> bool {
 
 /// LTX-2.3 temporal stride: frames snap to the nearest `8k + 1`, minimum 9. Direct
 /// port of the Python `ltx_frame_count`.
-pub fn ltx_frame_count(raw_frames: u32) -> u32 {
-    let frame_count = raw_frames.max(9);
-    let lower = frame_count - ((frame_count - 1) % 8);
-    let upper = lower + 8;
-    if lower < 9 {
-        return upper;
-    }
-    let lower_delta = frame_count - lower;
-    let upper_delta = upper - frame_count;
-    if lower_delta <= upper_delta {
-        lower
-    } else {
-        upper
-    }
-}
+pub use sceneworks_options::video_request::ltx_frame_count;
 
 /// Wan2.2 temporal stride: the VAE math `t_lat = (frames − 1) / 4 + 1` requires
 /// `frames ≡ 1 (mod 4)`. Frames floor to the largest `4k + 1` at or below `raw`,
@@ -1908,6 +2089,74 @@ mod tests {
         assert_eq!(
             request("text_to_video", json!({"nag": {"phi": 0}})).resolved_nag(None),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn resolved_video_applies_nag_compatibility_to_linked_and_continuous_takes() {
+        let request = |model: &str, mode: &str, advanced: Value| {
+            let entry = crate::registry::builtin_model_spec(model)
+                .expect("shipped video model")
+                .project(None);
+            let effective = payload(json!({
+                "model": model, "mode": mode, "prompt": "a tree", "fps": 24,
+                "sourceClipAssetId": (mode == "extend_clip").then_some("parent"),
+                "modelManifestEntry": entry,
+                "advanced": advanced,
+            }));
+            VideoRequest::from_resolved(&effective, &effective).unwrap()
+        };
+        let nag = json!({"negativePrompt":"flicker","phi":3,"tau":2,"alpha":0.5});
+        let linked = request(
+            "ltx_2_3",
+            "extend_clip",
+            json!({"nag":nag,"ltxContinuity":{}}),
+        );
+        assert!(linked.ltx_continuity(65).unwrap().is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{"preset":"gentle"}}}),
+        );
+        assert!(linked.h3_continuity(192).unwrap().is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{"preset":"strong"}}}),
+        );
+        assert!(linked
+            .h3_continuity(192)
+            .unwrap()
+            .unwrap()
+            .protection
+            .unwrap()
+            .trailing
+            .is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{
+                "preset":"strong","attention":{"balance":0.5}
+            }}}),
+        );
+        assert!(linked
+            .h3_continuity(192)
+            .unwrap_err()
+            .contains("selective scene attention"));
+        let windows = request(
+            "ltx_2_3",
+            "text_to_video",
+            json!({"nag":nag,"videoWindows":{"totalFrames":1027}}),
+        );
+        assert_eq!(
+            windows.video_windows().unwrap_err(),
+            sceneworks_options::video_windows::VIDEO_WINDOWS_NAG_REFUSAL
         );
     }
 

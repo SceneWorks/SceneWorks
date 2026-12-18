@@ -65,7 +65,24 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
         expect(Object.keys(actual.sections)).toEqual(Object.keys(expected.sections));
         for (const [sectionName, expectedControls] of Object.entries(expected.sections)) {
           const actualControls = actual.sections[sectionName];
-          expect(actualControls, `Section ${sectionName} on ${surface.id}`).toEqual(expectedControls);
+          const sectionLabel = `Section ${sectionName} on ${surface.id}`;
+          const addedLabels = sectionName === "Model & output"
+            ? surface.id === "video:minimax_h3:linux:t2v" ? ["Continuous video"]
+              : surface.model === "ltx_2_3"
+                ? ["Continuous video", ...(surface.platform === "macos" ? ["Mute generated audio"] : [])]
+                : []
+            : [];
+          // Verify newly added opt-ins as well as every historical control.
+          const isAdded = (control) => addedLabels.includes(control.label);
+          expect(actualControls.filter(isAdded), sectionLabel).toEqual(addedLabels.map((label) => ({
+            role: "checkbox",
+            label,
+            value: false,
+            disabled: false,
+            persistenceKey: expected.persistenceKey,
+          })));
+          expect(actualControls.filter((control) => !isAdded(control)), sectionLabel)
+            .toEqual(expectedControls.filter((control) => !isAdded(control)));
         }
       }
     }

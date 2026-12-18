@@ -75,6 +75,19 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
 }
 
 #[test]
+fn ltx_continuity_options_belong_to_the_video_panel_only() {
+    let full = panel_schema::schema();
+    let video = panel_schema::video_schema();
+    for id in ["advanced.ltxContinuity", "advanced.videoWindows"] {
+        assert!(video.video.iter().any(|option| option.id == id), "{id}");
+        assert!(
+            full.shared.iter().all(|option| option.id != id),
+            "{id} must not enter other domains through the shared panel"
+        );
+    }
+}
+
+#[test]
 fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosures() {
     let exported = panel_schema::schema();
     assert_eq!(exported.schema_version, panel_schema::PANEL_SCHEMA_VERSION);
