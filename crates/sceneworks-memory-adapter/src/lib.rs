@@ -270,9 +270,14 @@ pub fn provision_flux3_native(
     let receipt = convert(&source, bits, &destination)?;
     receipt.validate().map_err(|error| error.to_string())?;
     let output = receipt
-        .package_files
-        .get("model.safetensors")
-        .ok_or_else(|| "FLUX 3 conversion has no transformer output receipt".to_owned())?;
+        .components
+        .iter()
+        .find(|component| {
+            component.role == gen_core_flux3::conversion::ComponentRole::Dit
+                && component.placement == gen_core_flux3::conversion::ComponentPlacement::Owned
+        })
+        .and_then(|component| component.files.get("model.safetensors"))
+        .ok_or_else(|| "FLUX 3 conversion has no owned transformer output receipt".to_owned())?;
     if request.get("weightsBytes").and_then(Value::as_u64) != Some(output.bytes)
         || request.get("weightsSha256").and_then(Value::as_str) != Some(output.sha256.as_str())
     {
@@ -1141,6 +1146,86 @@ pub fn open_resident_phase_window<C: ResidencyCounters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_flux3_provision_verifies_the_owned_dit_component_identity() {
+        use gen_core_flux3::conversion::{
+            ComponentInventory, ComponentPlacement, ComponentRole, ConversionReceipt, OutputFile,
+        };
+        use std::collections::BTreeMap;
+
+        let repository = gen_core_flux3::DISTILLED_WEIGHTS_REPO;
+        let revision = gen_core_flux3::DISTILLED_WEIGHTS_REVISION;
+        let hash = "a".repeat(64);
+        let file = OutputFile {
+            bytes: 42,
+            sha256: hash.clone(),
+        };
+        let source_artifacts = BTreeMap::from([("model.safetensors".to_owned(), hash.clone())]);
+        let files = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), file.clone()))
+                .collect()
+        };
+        let component = |role, placement, names: &[&str]| ComponentInventory {
+            role,
+            placement,
+            source_repository: repository.to_owned(),
+            source_revision: revision.to_owned(),
+            source_artifacts: source_artifacts.clone(),
+            representation: "fixture".to_owned(),
+            files: files(names),
+            quantized_targets: Vec::new(),
+            dense_targets: Vec::new(),
+        };
+        let receipt = ConversionReceipt {
+            source_repository: repository.to_owned(),
+            source_revision: revision.to_owned(),
+            source_artifacts: source_artifacts.clone(),
+            algorithm: "ggml-q4_1".to_owned(),
+            algorithm_version: 1,
+            bits: Some(4),
+            group_size: Some(32),
+            components: vec![
+                component(
+                    ComponentRole::Dit,
+                    ComponentPlacement::Owned,
+                    &["model.safetensors"],
+                ),
+                component(
+                    ComponentRole::TextEncoder,
+                    ComponentPlacement::External,
+                    &[
+                        "text_encoder/config.json",
+                        "text_encoder/tokenizer.json",
+                        "text_encoder/tokenizer_config.json",
+                        "text_encoder/model.safetensors",
+                    ],
+                ),
+                component(
+                    ComponentRole::Autoencoder,
+                    ComponentPlacement::External,
+                    &["ae.safetensors"],
+                ),
+            ],
+            package_files: files(&["config.json", "LICENSE.md", "NOTICE.md"]),
+        };
+        let scratch = tempfile::tempdir().expect("private fixture directory");
+        let mut request = json!({
+            "source": scratch.path(), "destination": scratch.path().join("derived"),
+            "tier": "q4", "repository": repository, "revision": revision,
+            "weightsBytes": file.bytes, "weightsSha256": hash,
+        });
+        assert_eq!(
+            provision_flux3_native(&request, |_, _, _| Ok(receipt.clone())).unwrap(),
+            json!({"tier": "q4", "verified": true})
+        );
+        request["weightsSha256"] = json!("b".repeat(64));
+        assert!(provision_flux3_native(&request, |_, _, _| Ok(receipt))
+            .unwrap_err()
+            .contains("differs from its pinned manifest identity"));
+    }
 
     #[derive(Default)]
     struct FakeState {
