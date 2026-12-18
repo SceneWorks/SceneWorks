@@ -252,10 +252,7 @@ pub(super) fn preferred_tier(bits: Option<i64>, floor: Option<&str>, nvfp4: bool
     }
     crate::payload::tier_for_bits(
         bits,
-        match floor {
-            Some(f) if tier_quality_rank(f) > tier_quality_rank("q8") => tier_static_name(f),
-            _ => "q8",
-        },
+        sceneworks_core::image_request::default_mlx_image_tier(floor),
     )
 }
 

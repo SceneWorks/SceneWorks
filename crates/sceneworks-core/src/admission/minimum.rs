@@ -858,7 +858,14 @@ impl MinimumProvider for ImageMinimumProvider {
                     "moss_image_base" | "moss_image_sft" => Some("default".to_owned()),
                     "anima_base" | "anima_aesthetic" | "anima_turbo" => Some(
                         if normalize_backend(ctx.backend) == Some("mlx") {
-                            "bf16"
+                            let floor = ctx
+                                .payload
+                                .get("modelManifestEntry")
+                                .and_then(|entry| entry.get("mlx"))
+                                .and_then(|mlx| mlx.get("minQualityTier"))
+                                .and_then(Value::as_str)
+                                .map(str::trim);
+                            crate::image_request::default_mlx_image_tier(floor)
                         } else {
                             "default"
                         }
@@ -4676,6 +4683,58 @@ mod tests {
                     assert!(pair.interim_source.is_some());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn anima_submission_uses_the_same_mlx_default_tier_as_the_worker() {
+        use crate::memory_anchor::AnchorRole;
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        let template = store
+            .optimized_anchor_for(&ModelQuantKey::image(
+                "minimax_h3_image",
+                AnchorBackend::Mlx,
+                "q4",
+            ))
+            .expect("image fixture")
+            .clone();
+        for (tier, peak) in [("bf16", 16 * BYTES_PER_GIB), ("q8", 8 * BYTES_PER_GIB)] {
+            let mut anchor = template.clone();
+            anchor.id = format!("anima_base:{tier}:mlx:fixture");
+            anchor.model_id = "anima_base".to_owned();
+            anchor.tier = tier.to_owned();
+            anchor.anchor_role = Some(AnchorRole::Optimized);
+            anchor.geometry.width = 1024;
+            anchor.geometry.height = 1024;
+            anchor.phase_active_peak_bytes.denoise = peak;
+            anchor.overall_allocator_envelope_bytes = peak;
+            store.regime_anchors.push(anchor);
+        }
+        let registry = MinimumRegistry::default_providers();
+        for (model_id, floor, expected) in [
+            ("anima_base", "q8", "q8"),
+            ("anima_aesthetic", "q8", "q8"),
+            ("anima_turbo", "q4", "q8"),
+            ("anima_base", "bf16", "bf16"),
+        ] {
+            let payload = json_obj(json!({
+                "model": model_id, "mode": "text_to_image", "width": 1024, "height": 1024,
+                "modelManifestEntry": { "downloads": [{"repo": "anima-source"}], "mlx": {"minQualityTier": floor} }
+            }));
+            let decision = registry.compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &payload,
+                "mlx",
+                Some(&store),
+            ));
+            let minimum = decision
+                .resolved()
+                .expect("Anima default resolves a planned anchor");
+            assert_eq!(minimum.tier, expected, "{model_id}/{floor}");
+            assert_eq!(
+                minimum.source_anchor_id.as_deref(),
+                Some(format!("anima_base:{expected}:mlx:fixture").as_str())
+            );
         }
     }
 

@@ -324,6 +324,16 @@ pub struct ImageAdvanced {
     pub memory_strategy: Option<Bound<crate::resolved_options::RouteMemoryStrategy>>,
 }
 
+/// Default for a locally quantizable image model. A model's quality floor may raise the app-wide
+/// Q8 default to BF16; explicit requested tiers are handled separately by the caller.
+pub fn default_mlx_image_tier(min_quality_tier: Option<&str>) -> &'static str {
+    if min_quality_tier == Some("bf16") {
+        "bf16"
+    } else {
+        "q8"
+    }
+}
+
 /// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).
 pub(crate) fn standard_tier_bits(tier: &str) -> Option<i64> {
     match tier {
