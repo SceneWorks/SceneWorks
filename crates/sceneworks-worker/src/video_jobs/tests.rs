@@ -14132,6 +14132,140 @@ fn ltx_with_hermetic_cache<T>(hub: &Path, body: impl FnOnce() -> T) -> T {
     )
 }
 
+/// A native capture using the normal (non-portable) model must not stage a missing Q8 tier.
+/// Exercise the generation entry, so a future reintroduced legacy ensure call fails before load.
+#[cfg(native_lane)]
+#[test]
+fn native_ltx_capture_requires_the_installed_tier_without_fetching() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let model = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == "ltx_2_3")
+        .unwrap();
+    let payload = json!({
+        "projectId": "p", "model": "ltx_2_3", "modelManifestEntry": model,
+        "mode": "text_to_video", "prompt": "x", "width": 256, "height": 256,
+        "fps": 24, "duration": 65.0 / 24.0,
+        "advanced": { "mlxQuantize": 8, "ltxContinuity": { "captureTailFrames": 17 } }
+    });
+    let request = request(payload.clone());
+    assert!(!request.portable_aux.frozen_sources());
+    assert!(request.ltx_continuity(65).unwrap().is_some());
+    let mut job = reference_audio_job_snapshot("job-native-ltx-missing-tier");
+    job.project_id = Some("p".into());
+    job.payload = payload.as_object().unwrap().clone();
+
+    let bundle = hub.path().join(format!(
+        "models--{}",
+        sceneworks_core::hf_home::safe_repo_dir_name(LTX_BUNDLE_REPO).unwrap()
+    ));
+    let q4 = bundle
+        .join("snapshots")
+        .join(LTX_BUNDLE_REVISION)
+        .join("q4");
+    std::fs::create_dir_all(&q4).unwrap();
+    for file in [
+        "connector.safetensors",
+        "transformer.safetensors",
+        "upsampler.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "audio_vae.safetensors",
+        "vocoder.safetensors",
+    ] {
+        std::fs::write(q4.join(file), b"x").unwrap();
+    }
+    std::fs::write(
+        q4.join("split_model.json"),
+        br#"{"quantized":true,"quantization_bits":4}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(bundle.join("refs")).unwrap();
+    std::fs::write(bundle.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(twin) = candle_ltx_twin_source(&request, "ltx_2_3_distilled") {
+        let twin_root = hub
+            .path()
+            .join(format!(
+                "models--{}",
+                sceneworks_core::hf_home::safe_repo_dir_name(&twin.repo).unwrap()
+            ))
+            .join("snapshots")
+            .join(&twin.revision);
+        std::fs::create_dir_all(twin_root.join("q4")).unwrap();
+    }
+
+    let api = ApiClient::new(&settings);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let error = temp_env_vars(
+        &[
+            ("HF_HUB_CACHE", hub.path().to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+            ("SCENEWORKS_MLX_LTX_DIR", ""),
+            ("LTX_GEMMA_DIR", ""),
+            ("HF_HUB_OFFLINE", "1"),
+        ],
+        || {
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(resolve_ltx_model_dir(&settings, &request).unwrap(), q4);
+                runtime
+                    .block_on(generate_ltx(
+                        &api,
+                        &settings,
+                        &job,
+                        &request,
+                        data.path(),
+                        "ltx_2_3",
+                        "mlx",
+                    ))
+                    .err()
+                    .expect("missing native Q8 tier must refuse")
+            }
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            {
+                runtime
+                    .block_on(generate_candle_video_using(
+                        &api,
+                        &settings,
+                        &job,
+                        &request,
+                        data.path(),
+                        "candle",
+                        |_, _| {
+                            panic!(
+                                "missing native Q8 tier must refuse before provider construction"
+                            )
+                        },
+                    ))
+                    .err()
+                    .expect("missing native Q8 tier must refuse")
+            }
+        },
+    );
+    assert!(matches!(error, WorkerError::InvalidPayload(_)));
+    assert!(
+        error.to_string().contains("Model Manager")
+            && (error.to_string().contains("packed tier")
+                || error.to_string().contains("requested tier")),
+        "expected installed-tier refusal rather than a legacy fetch error: {error}"
+    );
+}
+
 /// Drive the production resolver over the split cache, rather than only testing its helper.
 #[cfg(target_os = "macos")]
 #[test]
@@ -14612,21 +14746,30 @@ fn generate_ltx_validates_and_stages_the_selector_before_side_effects() {
         .split_once("pub(super) async fn generate_ltx(")
         .expect("generate_ltx exists")
         .1;
-    let selector = generate
-        .find("resolve_ltx_text_encoder_for_model(")
-        .expect("selector resolution");
+    let (generate, helpers) = generate
+        .split_once("struct PreparedMlxLtxConditioning")
+        .expect("ordinary entry and shared input helpers");
+    let prepare = generate
+        .find("prepare_mlx_ltx_conditioning(")
+        .expect("conditioning preparation");
     for side_effect in [
-        "resolve_video_clip_conditioning(",
         "ensure_ltx_q8_present(",
         "ensure_ltx_bf16_present(",
         "ensure_ltx_gemma_present(",
     ] {
         assert!(
-            selector < generate.find(side_effect).expect("side-effect call"),
-            "selector validation must precede {side_effect}"
+            prepare < generate.find(side_effect).expect("legacy side-effect call"),
+            "selector and conditioning validation must precede {side_effect}"
         );
     }
-    let input = generate
+    let selector = helpers
+        .find("resolve_ltx_text_encoder_for_model(")
+        .expect("selector resolution");
+    assert!(
+        selector < helpers.find("resolve_video_clip_conditioning(").unwrap(),
+        "selector validation must precede expensive guide decoding"
+    );
+    let input = helpers
         .split_once("let input = VideoGenInput {")
         .expect("engine input")
         .1;
@@ -16536,12 +16679,7 @@ fn candle_ltx_twin_load_plan_reaches_older_catalog_gemma() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(prepare_candle_video_route(
-            &ApiClient::new(&settings),
-            &settings,
-            &job,
-            &request,
-        ))
+        .block_on(prepare_candle_video_route(&settings, &job, &request))
         .expect("the offline generation load plan resolves");
     let spec = video_load_spec(&VideoGenInput {
         engine_id: engine,

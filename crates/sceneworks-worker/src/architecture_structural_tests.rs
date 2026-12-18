@@ -1432,7 +1432,7 @@ fn new_copies_of_shared_core_helpers_are_rejected_even_when_renamed() {
             "safe_lora_filename",
         ),
         (
-            "crates/sceneworks-core/src/video_request.rs",
+            "crates/sceneworks-options/src/video_request.rs",
             "ltx_frame_count",
         ),
         (
