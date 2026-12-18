@@ -1467,6 +1467,8 @@ mod tests {
             "ltx_2_3" => &["ltx_2_3", "ltx_2_3_distilled"],
             "ltx_2_5" => &["ltx_2_5", "ltx_2_5_distilled"],
             "ltx_2_3_eros" => &["ltx_2_3"],
+            // Both H3 catalog partitions resolve to the same native video provider.
+            "minimax_h3" | "minimax_h3_ref" => &["minimax_h3"],
             // Mochi 1 (sc-11991): the sceneworks id IS the engine id, and BOTH backends register it,
             // so one entry resolves the descriptor on either lane.
             "mochi_1" => &["mochi_1"],
@@ -2279,11 +2281,24 @@ mod tests {
     #[test]
     fn native_h3_window_capability_follows_the_active_video_provider() {
         let mlx = cfg!(target_os = "macos");
-        let descriptor =
-            video_descriptor("minimax_h3").expect("registered native MiniMax-H3 provider");
-        assert_eq!(descriptor.id, "minimax_h3");
-        assert_eq!(descriptor.backend, if mlx { "mlx" } else { "candle" });
-        assert_eq!(descriptor.modality, gen_core::Modality::Video);
+        for (model, mode) in [
+            ("minimax_h3", "text_to_video"),
+            ("minimax_h3", "extend_clip"),
+            ("minimax_h3_ref", "reference_to_video"),
+            ("minimax_h3_ref", "extend_clip"),
+        ] {
+            // The real worker route projection, not only this module's manifest-test lookup.
+            assert_eq!(
+                crate::video_jobs::runtime_descriptor_engine_ids(model, mode),
+                ["minimax_h3"],
+                "{model}/{mode}"
+            );
+            let descriptor =
+                video_descriptor(model).expect("registered native MiniMax-H3 provider");
+            assert_eq!(descriptor.id, "minimax_h3");
+            assert_eq!(descriptor.backend, if mlx { "mlx" } else { "candle" });
+            assert_eq!(descriptor.modality, gen_core::Modality::Video);
+        }
 
         let enabled = registry_capabilities(&settings_with_backends(mlx, !mlx));
         assert!(enabled.contains(&Cap::VideoGenerate));
