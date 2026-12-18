@@ -221,7 +221,7 @@ pub(crate) fn predicted_sequential_peak_gb(
     measured_sequential_peak_gb(manifest_entry, tier_key).map(|gb| gb + HEADROOM_GB)
 }
 
-pub(crate) use crate::admission::image::measured_sequential_peak_gb;
+pub(crate) use sceneworks_core::admission::measured_sequential_peak_gb;
 
 /// Sequential prediction with the same adapter residency charged in every lifecycle policy.
 pub(crate) fn predicted_sequential_peak_gb_with_adapter_bytes(

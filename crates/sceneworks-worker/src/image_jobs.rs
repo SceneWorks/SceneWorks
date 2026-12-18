@@ -4429,13 +4429,6 @@ pub(crate) mod minimax_h3_image;
 // warnings, adapter apply reports), resolved identically by both arms (sc-25681).
 #[cfg(native_lane)]
 pub(crate) mod lane_controls;
-// The Candle shared-ladder selector reads the declared activation term so it never prices the same
-// batch and area twice (sc-25690, `candle_memory_strategy::law_geometry`).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) use lane_controls::{
-    declared_activation_gb_per_megapixel, DECLARED_ACTIVATION_FLOOR_PIXELS,
-};
-
 #[cfg(native_lane)]
 mod tier_resolver;
 /// The engine's standard-tier resolution, for portable-binding tests outside this module.

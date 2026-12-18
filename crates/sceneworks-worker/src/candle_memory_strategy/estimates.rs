@@ -27,10 +27,10 @@ pub(super) fn law_geometry(
     manifest: &JsonObject<String, Value>,
     geometry: MemoryGeometry,
 ) -> MemoryGeometry {
-    if crate::image_jobs::declared_activation_gb_per_megapixel(manifest).is_none() {
+    if sceneworks_core::admission::declared_activation_gb_per_megapixel(manifest).is_none() {
         return geometry;
     }
-    let floor_pixels = crate::image_jobs::DECLARED_ACTIVATION_FLOOR_PIXELS;
+    let floor_pixels = sceneworks_core::admission::DECLARED_ACTIVATION_FLOOR_PIXELS;
     let pixels = u64::from(geometry.width) * u64::from(geometry.height);
     let (width, height) = if pixels > floor_pixels {
         let edge = u32::try_from(floor_pixels.isqrt())
@@ -247,7 +247,7 @@ pub(super) fn synthesize_estimate_floors(
     } else {
         None
     };
-    let declared_area_floor = crate::admission::image::declared_staged_area_floor_bytes(
+    let declared_area_floor = sceneworks_core::admission::declared_staged_area_floor_bytes(
         anchors.store,
         model_id,
         manifest,

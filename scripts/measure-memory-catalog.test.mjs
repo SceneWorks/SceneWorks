@@ -2794,6 +2794,41 @@ test("a CURRENT exceeded bound is a captured cell; a stale bound leaves the anch
   );
 });
 
+test("a planned exceeded bound retains currency through its logical case strategy identity", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-planned-bound-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "config"), { recursive: true });
+  const source = "docs/calibration/sw-f398/flux2-dev-bf16-mlx-exceeded-evidence.json";
+  const bundle = JSON.parse(await readFile(path.join(ROOT, source), "utf8"));
+  const record = bundle.exceededBounds[0];
+  const key = "flux2_dev:bf16:mlx";
+  const row = (await readPlan()).anchors[key];
+  assert.equal(record.strategy, undefined, "the real bound schema does not serialize a strategy");
+  const digest = "a".repeat(64);
+  await mkdir(path.dirname(path.join(root, source)), { recursive: true });
+  await writeFile(path.join(root, source), JSON.stringify(bundle));
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({
+    anchors: [],
+    exceededBounds: [{
+      modelId: "flux2_dev", tier: "bf16", backend: "mlx",
+      observedFootprintBytes: record.observedFootprintBytes,
+      source: { path: source, recordId: record.id, loaderClosureDigest: digest },
+    }],
+  }));
+  await writeFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), JSON.stringify({ models: { "flux2_dev:mlx": { digest } } }));
+  const currency = async (planned) => {
+    await writeFile(path.join(root, PLAN_PATH), JSON.stringify({ anchors: { [key]: planned } }));
+    return (await readExceededBounds(root)).get(key).current;
+  };
+  assert.equal(await currency(row), true, "a matching actual planned bound is current");
+  assert.equal(await currency({
+    ...row,
+    strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"], parameters: {} },
+  }), false, "changing the requested strategy makes the bound stale");
+  assert.equal(await currency({ ...row, geometry: { ...row.geometry, width: 256 } }), false,
+    "a larger-geometry bound cannot cover a smaller request");
+});
+
 // The same question against the REAL committed store, through the walk that schedules the captures:
 // a cell whose bound is current is never in the runnable set — with or without `--skip-current`,
 // because there is nothing left for a re-run to establish.

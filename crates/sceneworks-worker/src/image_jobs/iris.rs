@@ -1701,6 +1701,30 @@ mod tests {
         };
         let small = estimate(1024, 0.0);
         let large = estimate(2048, 18.0);
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors().expect("anchors");
+        let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+        for (size, worker_minimum) in [(1024, &small), (2048, &large)] {
+            let payload = json!({
+                "model": "iris_3b", "variant": "bf16", "mode": "text_to_image",
+                "width": size, "height": size, "modelManifestEntry": manifest,
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            let submitted = registry
+                .compute(&sceneworks_core::admission::MinimumLookupContext::new(
+                    &sceneworks_core::contracts::JobType::ImageGenerate,
+                    &payload,
+                    "candle",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("Iris submission minimum")
+                .clone();
+            assert_eq!(submitted.minimum_bytes, worker_minimum.minimum_bytes);
+            assert_eq!(submitted.reserve_rule, worker_minimum.reserve_rule);
+            assert_eq!(submitted.basis, worker_minimum.basis);
+        }
         let total = |min: &sceneworks_core::admission::ComputedMinimum| {
             min.minimum_bytes + min.reserve_rule.resolve_reserve_bytes(0)
         };

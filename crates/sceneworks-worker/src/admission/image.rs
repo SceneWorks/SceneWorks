@@ -12,7 +12,7 @@ use gen_core::{
     MemoryStrategy, MemoryStrategyParameters,
 };
 use sceneworks_core::admission::{
-    compute_image_cell_minimum, extract_imported_checkpoint_family,
+    compute_image_cell_minimum_with_manifest, extract_imported_checkpoint_family,
     extract_imported_checkpoint_weight_bytes, is_imported_checkpoint_transformer_only,
     strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
     AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
@@ -330,55 +330,6 @@ pub struct MinimumAwareAdmission {
     pub warning: Option<MemoryWarning>,
 }
 
-pub(crate) fn declared_activation_gb_per_megapixel(manifest: &JsonObject) -> Option<f64> {
-    manifest
-        .get("candle")
-        .and_then(|candle| candle.get("imageActivationGbPerMegapixel"))
-        .and_then(serde_json::Value::as_f64)
-        .filter(|gb| gb.is_finite() && *gb > 0.0)
-}
-
-/// The raw measured sequential row, or the conservative Q8 row for an unmeasured NVFP4 tier.
-pub(crate) fn measured_sequential_peak_gb(manifest: &JsonObject, tier: &str) -> Option<f64> {
-    let rows = manifest.get("candle")?.get("sequentialPeakGb")?;
-    let measured = |key: &str| rows.get(key).and_then(crate::payload::json_f64);
-    measured(tier).or_else(|| (tier == "nvfp4").then(|| measured("q8")).flatten())
-}
-
-/// Preserve the measured staged working set plus the declared pixel activation overlay until a
-/// fully optimized endpoint establishes the saving of deeper compositions. An existing manifest
-/// row supplies the working-set floor when no staged measurement is retained. Headroom is charged
-/// by the selector or minimum gate.
-pub(crate) fn declared_staged_area_floor_bytes(
-    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
-    model_id: &str,
-    manifest: &JsonObject,
-    tier: &str,
-    overlay_bytes: u64,
-) -> Option<u64> {
-    use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
-    declared_activation_gb_per_megapixel(manifest)?;
-    let anchors = store.map(|store| {
-        store.anchors_for_model_quant(&ModelQuantKey::image(model_id, AnchorBackend::Candle, tier))
-    });
-    if anchors
-        .as_ref()
-        .is_some_and(|pair| pair.optimized.is_some())
-    {
-        return None;
-    }
-    let measured = anchors
-        .and_then(|pair| pair.interim_source)
-        .filter(|row| row.measured_regime.staged)
-        .map(|row| row.measured_peak_bytes());
-    measured
-        .or_else(|| {
-            measured_sequential_peak_gb(manifest, tier)
-                .map(crate::admission::budget::gib_to_bytes_rounded)
-        })
-        .map(|bytes| bytes.saturating_add(overlay_bytes))
-}
-
 /// Compute the catalog-only minimum for an image route cell from the packaged anchor store with
 /// zero model-file reads (`SW-7419` / `MMA-3`, `E1`, `E2`, `D5`, `E7`).
 #[allow(clippy::too_many_arguments)]
@@ -404,7 +355,7 @@ pub fn image_cell_minimum_for_manifest(
     let imported_family = extract_imported_checkpoint_family(&wrapper);
     let imported_weight_bytes = extract_imported_checkpoint_weight_bytes(&wrapper);
     let imported_transformer_only = is_imported_checkpoint_transformer_only(&wrapper);
-    match compute_image_cell_minimum(
+    match compute_image_cell_minimum_with_manifest(
         &ImageCellMinimumRequest {
             model_id,
             imported_family: imported_family.as_deref(),
@@ -422,30 +373,9 @@ pub fn image_cell_minimum_for_manifest(
             unpriced_overlay: false,
         },
         store,
+        Some(manifest_entry),
     ) {
-        MinimumResolution::Resolved(mut min) => {
-            if backend == "candle" {
-                if let Some(floor) = declared_staged_area_floor_bytes(
-                    Some(store),
-                    model_id,
-                    manifest_entry,
-                    tier,
-                    overlay_bytes,
-                ) {
-                    if floor > min.minimum_bytes {
-                        min.minimum_bytes = floor;
-                        min.basis = EvidenceBasis::Floor;
-                        min.source_anchor_id = None;
-                    }
-                    min.reserve_rule = sceneworks_core::admission::MinimumReserveRule::AtLeastBytes(
-                        crate::admission::budget::gib_to_bytes_rounded(
-                            crate::fit_gate::dedicated_vram_reserve().gb,
-                        ),
-                    );
-                }
-            }
-            Some(min)
-        }
+        MinimumResolution::Resolved(min) => Some(min),
         MinimumResolution::None { .. } => None,
     }
 }

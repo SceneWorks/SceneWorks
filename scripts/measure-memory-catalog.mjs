@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { ENGINES_THAT_ALWAYS_STAGE, metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
 import { calibrationEndpointKeys, calibrationInventory, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -2369,8 +2369,25 @@ function captureMatchesPlannedRow(record, planned, backend, lowerBound = false) 
     : (target.geometry?.[axis] ?? 1) !== (planned.geometry?.[axis] ?? 1))) return false;
   if (planned.referenceCount !== undefined && (target.referenceCount ?? record.referenceCount ?? record.diagnostics?.referenceImages ?? record.diagnostics?.referenceCount ?? 0) !== planned.referenceCount) return false;
   if ((target.transformerVariant ?? null) !== (planned.transformerVariant ?? null) || (target.decoder ?? null) !== (planned.decoder ?? null)) return false;
-  const actual = record.strategy ?? {};
   const expected = plannedAnchorStrategy(planned, backend);
+  // A stopped capture has no provider strategy attestation. Its logical case ID
+  // binds the requested strategy, parameters, fixture and target at the geometry
+  // where it stopped. Compare that identity instead of requiring a completed record.
+  if (lowerBound) {
+    return record.logicalCaseId === logicalCaseId({
+      harnessVersion: record.harnessVersion,
+      evidenceScope: planned.evidenceScope,
+      backend,
+      loadShape: planned.loadShape,
+      target,
+      strategy: expected,
+      sourceProvenance: planned.sourceProvenance,
+      calibrationFingerprint: planned.calibrationFingerprint,
+      fixture: planned.fixture,
+      negative: false,
+    });
+  }
+  const actual = record.strategy ?? {};
   const normalizedParameters = (parameters) => {
     const normalized = { ...(parameters ?? {}) };
     if (normalized.transformerWindowSize !== undefined) normalized.transformerWindowComponent ??= "dit";
