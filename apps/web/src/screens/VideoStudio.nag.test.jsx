@@ -50,7 +50,6 @@ function baseContext(videoModels = [ltx]) {
     purgeAsset: vi.fn(),
     gpuOptions: [],
     importAsset: vi.fn(),
-    latestVideoAssets: [],
     recentVideoAssets: [],
     studioLaunch: null,
     loras: [],

@@ -62,6 +62,29 @@ export class PrefixKvCacheDetailBoundary extends React.Component {
   }
 }
 
+// Visible active job cards share a clock, starting and stopping it with the first
+// and last subscriber. Each card still owns its saved display time while hidden.
+const elapsedClockSubscribers = new Set();
+let elapsedClockTimer = null;
+
+function subscribeElapsedClock(listener) {
+  elapsedClockSubscribers.add(listener);
+  listener(Date.now());
+  if (elapsedClockTimer === null) {
+    elapsedClockTimer = window.setInterval(() => {
+      const now = Date.now();
+      for (const subscriber of elapsedClockSubscribers) subscriber(now);
+    }, 1000);
+  }
+  return () => {
+    elapsedClockSubscribers.delete(listener);
+    if (!elapsedClockSubscribers.size && elapsedClockTimer !== null) {
+      window.clearInterval(elapsedClockTimer);
+      elapsedClockTimer = null;
+    }
+  };
+}
+
 // Live-ticking elapsed seconds for in-flight jobs. Re-exported here after the
 // sc-2093 cleanup deleted the legacy JobProgress.jsx that originally housed it.
 export function useLiveJobElapsedSeconds(job) {
@@ -77,9 +100,7 @@ export function useLiveJobElapsedSeconds(job) {
     }
     // Snap to the current time immediately so a card that just became visible again
     // shows the correct elapsed value without waiting for the first 1s tick.
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    return subscribeElapsedClock(setNowMs);
   }, [active, screenActive, job.startedAt]);
 
   return liveElapsedSeconds(job, nowMs);

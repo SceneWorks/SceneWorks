@@ -70,7 +70,6 @@ function baseContext(overrides = {}) {
     imageModels: [TURBO, BASE],
     models: [TURBO, REWRITE_T2I, REWRITE_I2I],
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

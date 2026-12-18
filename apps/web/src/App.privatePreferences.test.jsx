@@ -40,7 +40,7 @@ function stubServer({ authRequired, simpleUi, holdPrivateRead = false }) {
     if (path.endsWith("/files/ticket")) return response({ ticket: "media-ticket", expiresInSeconds: 300 });
     if (path === PRIVATE_PATH) {
       if (authRequired && token !== "remote-token") {
-        return { ok: false, status: 401, json: async () => ({ detail: "SceneWorks access token required", authRequired: true }) };
+        return new Response(JSON.stringify({ detail: "SceneWorks access token required", authRequired: true }), { status: 401 });
       }
       await privateRead;
       return response(STORED);

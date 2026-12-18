@@ -65,7 +65,6 @@ function baseContext(overrides = {}) {
     purgeAsset: vi.fn(),
     gpuOptions: [],
     importAsset: vi.fn(),
-    latestVideoAssets: [],
     recentVideoAssets: [],
     studioLaunch: null,
     loras: [],

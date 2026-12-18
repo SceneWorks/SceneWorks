@@ -1072,6 +1072,31 @@ describe("useLiveJobElapsedSeconds keep-alive gating (sc-11961)", () => {
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("shares one interval across visible cards and disposes it after the last one hides", () => {
+    const setIntervalSpy = vi.spyOn(window, "setInterval");
+    const clearIntervalSpy = vi.spyOn(window, "clearInterval");
+    const first = mount(true);
+    const second = mount(true);
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(elapsed(first)).toBe(7);
+    expect(elapsed(second)).toBe(7);
+    const hide = (entry) => act(() => {
+      entry.root.render(
+        <ScreenActiveContext.Provider value={false}>
+          <ElapsedProbe job={runningJob} />
+        </ScreenActiveContext.Provider>,
+      );
+    });
+    hide(first);
+    expect(clearIntervalSpy).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(elapsed(first)).toBe(7);
+    expect(elapsed(second)).toBe(8);
+    hide(second);
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("starts an interval when a hidden screen becomes active again (resume on re-show)", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

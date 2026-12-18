@@ -4,6 +4,7 @@ import {
   capTerminalJobs,
   insertNewest,
   sortNewest,
+  takeNewest,
   upsertJobNewest,
 } from "./sorters.js";
 
@@ -19,6 +20,18 @@ const job = (id, createdAt, status = "queued") => ({ id, createdAt, status });
 // The pre-fix expression, kept here as the oracle every new path must match.
 const legacyUpsert = (items, incoming) =>
   [incoming, ...items.filter((item) => item.id !== incoming.id)].sort(sortNewest);
+
+describe("takeNewest", () => {
+  it("matches stable sort and slice over unsorted catalogs with tied timestamps", () => {
+    const items = Array.from({ length: 257 }, (_, i) =>
+      job(String(i), `2026-07-01T00:${String((i * 17) % 60).padStart(2, "0")}:00Z`));
+    const expected = [...items].sort(sortNewest);
+    expect(takeNewest(items, 20)).toEqual(expected.slice(0, 20));
+    expect(takeNewest(expected, 20)).toEqual(expected.slice(0, 20));
+    expect(takeNewest(items.slice(0, 3), 20)).toEqual([...items.slice(0, 3)].sort(sortNewest));
+    expect(takeNewest(items, 0)).toEqual([]);
+  });
+});
 
 describe("insertNewest (sc-8860)", () => {
   it("keeps the list newest-first, matching the old copy-sort output", () => {

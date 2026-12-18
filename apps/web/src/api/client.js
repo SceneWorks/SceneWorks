@@ -105,21 +105,24 @@ export async function apiFetch(path, token, options = {}) {
 
   const { responseType, ...fetchOptions } = options;
   const response = await fetchResource(`${API_BASE_URL}${path}`, { ...fetchOptions, headers });
-  const payload = response.status === 204 ? null : response.ok && responseType === "blob"
-    ? await response.blob() : await response.json().catch((error) => {
-      // An empty or non-JSON body reads as no payload. A body that could not be READ is a
-      // failed request, not an empty answer: a large 2xx response whose connection dropped (or
-      // whose request was aborted) mid-body must never reach a caller as a successful `null`.
-      if (response.ok && error?.name !== "SyntaxError") throw error;
-      return null;
-    });
   if (!response.ok) {
+    // Read this body only once. A proxy or server can return diagnostic text instead of the
+    // ordinary JSON error envelope; keep a bounded excerpt when it cannot be parsed.
+    const body = await response.text().catch(() => "");
+    let payload = null;
+    let excerpt = "";
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      const text = body.trim();
+      excerpt = text.length > 512 ? `${text.slice(0, 512)}…` : text;
+    }
     const detail = payload?.detail;
     const message =
       typeof detail === "string"
         ? detail
         : detail === undefined || detail === null
-          ? `Request failed with ${response.status}`
+          ? `Request failed with ${response.status}${excerpt ? `: ${excerpt}` : ""}`
           : JSON.stringify(detail);
     const error = new ApiError(message, {
       status: response.status,
@@ -150,7 +153,15 @@ export async function apiFetch(path, token, options = {}) {
     }
     throw error;
   }
-  return payload;
+  if (response.status === 204) return null;
+  if (responseType === "blob") return response.blob();
+  return response.json().catch((error) => {
+    // An empty or non-JSON body reads as no payload. A body that could not be READ is a
+    // failed request, not an empty answer: a large 2xx response whose connection dropped (or
+    // whose request was aborted) mid-body must never reach a caller as a successful `null`.
+    if (error?.name !== "SyntaxError") throw error;
+    return null;
+  });
 }
 
 export function eventUrl(path, ticket) {

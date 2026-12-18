@@ -61,7 +61,6 @@ function baseContext(overrides = {}) {
     models: [MODEL, KANDINSKY],
     macCapabilities: { features: { imageUpscaleKandinskyImagesr: { supported: true } } },
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

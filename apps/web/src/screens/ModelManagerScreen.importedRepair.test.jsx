@@ -66,17 +66,16 @@ beforeEach(() => {
     }] };
     if (options.method === "POST" && url.endsWith("/download")) {
       const body = JSON.parse(options.body);
-      return { ok: Boolean(body.componentId), status: body.componentId ? 200 : 400,
-        json: async () => body.componentId ? { id: "repair-job", createdAt: "2026-10-24T00:00:00Z", type: "model_download", status: "queued", payload: { modelId: "my_h3" } }
-          : { detail: "Imported model is not downloadable" } };
+      return new Response(JSON.stringify(body.componentId
+        ? { id: "repair-job", createdAt: "2026-10-24T00:00:00Z", type: "model_download", status: "queued", payload: { modelId: "my_h3" } }
+        : { detail: "Imported model is not downloadable" }), { status: body.componentId ? 200 : 400 });
     }
     if (options.method === "POST" && url.endsWith("/my_h3/repair")) {
-      return { ok: !repairFailure, status: repairFailure ? 409 : 201,
-        json: async () => repairFailure ? { detail: "Repair selection changed" }
-          : { id: "import-job", createdAt: "2026-10-25T00:00:00Z", type: "model_import", status: "queued", payload: { modelId: "my_h3" } } };
+      return new Response(JSON.stringify(repairFailure ? { detail: "Repair selection changed" }
+        : { id: "import-job", createdAt: "2026-10-25T00:00:00Z", type: "model_import", status: "queued", payload: { modelId: "my_h3" } }), { status: repairFailure ? 409 : 201 });
     }
     if (options.method === "POST" && url.endsWith("/import")) {
-      return { ok: false, status: 409, json: async () => ({ detail: "Existing selections require stable-ID repair" }) };
+      return new Response(JSON.stringify({ detail: "Existing selections require stable-ID repair" }), { status: 409 });
     }
     if (url.endsWith("/rescan")) payload = { checkpointId: "linked/r/h3", state: "ready" };
     if (url.endsWith("/host-capabilities")) payload = { totalMemoryBytes: 32 * 1024 ** 3 };
