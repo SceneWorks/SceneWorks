@@ -88,6 +88,7 @@ import {
   providerFamily,
   anchorParts,
   anchorSlug,
+  provisionIdentityBundles,
   appendPackagedSource,
   rustfmtMaxWidth,
   writePackagedSource,
@@ -549,6 +550,44 @@ function tinySafetensors() {
   prefix.writeBigUInt64LE(BigInt(header.length));
   return Buffer.concat([prefix, header, Buffer.alloc(4)]);
 }
+
+test("identity campaign provisions the exact pinned loose files and shares the face snapshot", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-identity-provision-"));
+  const hub = path.join(root, "hub");
+  const workDir = path.join(root, "work");
+  await mkdir(workDir);
+  const names = ["SCENEWORKS_PULID_WEIGHTS", "SCENEWORKS_INSTANTID_WEIGHTS", "SCENEWORKS_INSTANTID_CONTROLNET"];
+  const previous = new Map(names.map(name => [name, process.env[name]]));
+  for (const name of names) delete process.env[name];
+  const calls = [];
+  try {
+    const rows = [{ modelId: "pulid_flux_dev" }, { modelId: "instantid_realvisxl" }];
+    const fetch = async (_cli, argv) => {
+      const repo = argv[1];
+      const revision = argv[argv.indexOf("--revision") + 1];
+      const file = argv[argv.indexOf("--include") + 1];
+      calls.push({ repo, revision, file });
+      const target = snapshotPath(hub, repo, revision, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, file.endsWith(".safetensors") ? tinySafetensors() : "{}");
+      return { ok: true };
+    };
+    const staged = await provisionIdentityBundles(rows, { workDir, downloadMissing: true }, [hub], fetch);
+    assert.deepEqual([...staged.failures], []);
+    assert.deepEqual(new Set(staged.bound), new Set(names));
+    assert.equal(calls.length, 8, "the shared face weights are fetched only once");
+    assert.ok(calls.every(call => /^[0-9a-f]{40}$/.test(call.revision)));
+    assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_PULID_WEIGHTS, "eva02_clip_l_336.safetensors")), tinySafetensors());
+    assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_WEIGHTS, "ip-adapter.safetensors")), tinySafetensors());
+    assert.equal(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_CONTROLNET, "config.json"), "utf8"), "{}");
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("SenseNova preflight detects config-only and truncated weights before capture", async () => {
   const modelId = "sensenova_u1_8b_infographic_v3";

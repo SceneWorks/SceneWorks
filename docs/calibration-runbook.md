@@ -264,9 +264,9 @@ every routed lane. Two engine-side facts keep some of them from being CAPTURABLE
 (`tokenizer_clip_l`, `tokenizer_clip_bigg`, `vae_fp16_fix`) are REQUIRED by `candle-gen-sdxl` at
 exact upstream revisions, and the catalog binds them from each model's own manifest corequisites as
 `SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_L` / `_TOKENIZER_CLIP_BIGG` / `_VAE_FP16_FIX`. InstantID
-additionally needs its identity stack, which the worker fetches on FIRST USE rather than declaring
-as a manifest download — so there is nothing for the harness to resolve and the operator stages it,
-exactly as `image_jobs/instantid.rs` reads it: `SCENEWORKS_INSTANTID_WEIGHTS` (a directory holding
+additionally needs its identity stack, which the worker fetches on first use. The campaign stages
+these pinned files from the hub cache, or downloads them when `--download-missing` is set. An operator
+may also supply the directories used by `image_jobs/instantid.rs`: `SCENEWORKS_INSTANTID_WEIGHTS` (a directory holding
 `ip-adapter.safetensors`, `scrfd_10g.safetensors`, `arcface_iresnet100.safetensors`) and
 `SCENEWORKS_INSTANTID_CONTROLNET` (the IdentityNet `ControlNetModel` directory). `--list` reports an
 unset or absent one as `weights_missing` naming the variable.
@@ -1949,14 +1949,11 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   it is the one the argparse CLI keeps. `scripts/hash-artifact-inventory.mjs` ignores dotfiles for
   the same reason — a receipt must not depend on how the operator obtained the snapshot.
 
-**The three identity stacks `--download-missing` cannot fetch, and how to stage them on the CUDA
-box (sc-22738).** `instantid_realvisxl` and `pulid_flux` load identity stacks the worker fetches on
-FIRST USE rather than declaring as manifest downloads, so there is no repository for the walk to
-resolve and `--list` reports them by variable name. Run 34356681566 planned all four of those cells
-`weights_missing` for exactly that reason. There is **no staging script** — the files are three
-loose bundles, listed with their upstream repositories in the *Adapter environment for the SDXL
-family* note above and in the `SCENEWORKS_PULID_WEIGHTS` block of the adapter-environment listing.
-Stage them anywhere on the box and name the directories at dispatch:
+**Identity bundle provisioning.** The campaign automatically stages the pinned InstantID face,
+IdentityNet and PuLID bundles in private campaign storage from the hub cache. With
+`--download-missing`, it fetches absent files at their exact source revisions. A missing or
+incomplete bundle is reported by name. To use operator-staged bundles, supply their directories at
+dispatch:
 
 ```bash
 gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
@@ -2007,7 +2004,7 @@ copy its `docs/calibration/...` tree into the checkout before ingest. Both `chec
 the provider log, exact request, and selected/reference output bytes for every `physical_mlx` session;
 a missing or altered file fails closed.
 
-**`mlx:z_image_turbo`** — `run_five_rung_reference` on the **same** workflow (macos-mlx.yml:150-163,
+**`mlx:z_image`** — `run_five_rung_reference` on the **same** workflow (macos-mlx.yml:150-163,
 832-868):
 
 ```bash
@@ -2015,11 +2012,11 @@ gh workflow run macos-mlx.yml --ref main \
   -f run_five_rung_reference=true \
   -f provision_z_image_snapshot=false \
   -f inference_revision=<exact adapter INFERENCE_PIN> \
-  -f z_image_repository=SceneWorks/z-image-turbo-mlx \
+  -f z_image_repository=SceneWorks/z-image-mlx \
   -f z_image_revision=<exact 40-hex artifact revision>
 ```
 
-No tier input — the anchor is fixed at `z_image_turbo:q4:mlx`. It captures that one anchor,
+No tier input — the anchor is fixed at `z_image:q4:mlx`. It captures that one anchor,
 schema-checks it, and uploads `sc-16059-mlx-anchor-{run_id}` containing the bundle.
 
 **`candle:krea_2_turbo`** — `run_five_rung_reference` on `windows-candle.yml` (:134-163, 460-476):

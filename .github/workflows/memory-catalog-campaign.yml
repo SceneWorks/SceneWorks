@@ -258,16 +258,17 @@ on:
         description: >-
           Absolute path on the runner to the InstantID identity bundle DIRECTORY holding
           ip-adapter.safetensors, scrfd_10g.safetensors and arcface_iresnet100.safetensors. Not a
-          manifest download on either lane -- the worker fetches it on first use -- so
-          --download-missing cannot supply it and the operator stages it. Empty keeps whatever the
-          runner already exports as $SCENEWORKS_INSTANTID_WEIGHTS.
+          manifest download on either lane. Empty keeps $SCENEWORKS_INSTANTID_WEIGHTS if set;
+          otherwise the campaign stages the pinned bundle from the hub cache, fetching missing
+          files when download_missing is enabled.
         required: false
         type: string
         default: ""
       instantid_controlnet:
         description: >-
           Absolute path on the runner to the InstantID IdentityNet `ControlNetModel` directory
-          (diffusion_pytorch_model.safetensors). Empty keeps $SCENEWORKS_INSTANTID_CONTROLNET.
+          (diffusion_pytorch_model.safetensors and config.json). Empty uses the pinned campaign
+          provisioning when $SCENEWORKS_INSTANTID_CONTROLNET is unset.
         required: false
         type: string
         default: ""
@@ -275,7 +276,8 @@ on:
         description: >-
           Absolute path on the runner to the PuLID-FLUX bundle DIRECTORY holding all five loose
           files (pulid_flux_v0.9.1, eva02_clip_l_336, bisenet_parsing, scrfd_10g,
-          arcface_iresnet100). Empty keeps $SCENEWORKS_PULID_WEIGHTS.
+          arcface_iresnet100). Empty uses the pinned campaign provisioning when
+          $SCENEWORKS_PULID_WEIGHTS is unset.
         required: false
         type: string
         default: ""
