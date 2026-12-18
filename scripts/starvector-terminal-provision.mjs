@@ -505,7 +505,23 @@ export async function assembleMetrics({ sceneWorksRoot, metricsRoot, python, cli
   for (const entry of [manifest.weights.lpips_linear, manifest.weights.alexnet, manifest.clip.checkpoint]) {
     const info = await lstat(path.join(metricsRoot, ...entry.path.split("/"))).catch(() => null); if (!info?.isFile() || info.isSymbolicLink() || sha(await readFile(path.join(metricsRoot, ...entry.path.split("/")))) !== entry.sha256) die(`metric checkpoint missing or drifted: ${entry.path}`);
   }
-  await writeExact(path.join(metricsRoot, "starvector-terminal-metrics-environment-v1.json"), Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)); return manifest;
+  await writeMetricsRecord(path.join(metricsRoot, "starvector-terminal-metrics-environment-v1.json"), Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`), manifest.metrics_lock_sha256); return manifest;
+}
+
+// The record is derived from the metrics lock. A record written for an older lock is replaced (the
+// metrics root is not lock-keyed, so a lock upgrade would otherwise block every later provision);
+// a record for the current lock must still match byte for byte.
+export async function writeMetricsRecord(file, bytes, lockSha256) {
+  const existing = await lstat(file).catch(() => null);
+  if (existing?.isFile() && !existing.isSymbolicLink()) {
+    const recorded = await readFile(file, "utf8").then((text) => JSON.parse(text).metrics_lock_sha256, () => null);
+    if (recorded && recorded !== lockSha256) {
+      const staging = `${file}.staging-${process.pid}`;
+      await writeFile(staging, bytes, { flag: "w" }); await rename(staging, file);
+      return;
+    }
+  }
+  await writeExact(file, bytes);
 }
 
 export async function prepareUpstreamSource(source, lock) {
