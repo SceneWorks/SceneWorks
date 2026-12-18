@@ -291,7 +291,7 @@ pub(super) const LTX_BUNDLE_PRE_BF16_REVISION: &str = "254989c3ca7ee691187647f35
 /// carry the audio `vocoder` + I2V `vae_encoder` + single `upsampler`/`vae_decoder` the
 /// engine `load()` reads. Older conversions (`spatial_/temporal_upscaler_*`, no vocoder)
 /// fail this, so a stale local dir is skipped in favour of the turnkey snapshot.
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 pub(super) fn ltx_dir_is_complete(dir: &Path) -> bool {
     [
         "connector.safetensors",
@@ -449,15 +449,9 @@ fn resolve_ltx_model_dir_with_tier(
     request: &VideoRequest,
     native_take: bool,
 ) -> WorkerResult<PathBuf> {
-    let exact_quant = if native_take {
-        request.resolved_quant_bits().map(|bits| match bits {
-            ..=0 => None,
-            8.. => Some(Quant::Q8),
-            _ => Some(Quant::Q4),
-        })
-    } else {
-        None
-    };
+    let exact_quant = native_take
+        .then(|| native_ltx23_requested_quant(request))
+        .transpose()?;
     let compatible_ltx_dir = |dir: &Path| {
         ltx_dir_is_complete(dir)
             && exact_quant.is_none_or(|quant| {
@@ -569,15 +563,15 @@ fn resolve_ltx_model_dir_with_tier(
     if !eros {
         if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO) {
             let tiers = ltx_bundle_tier_order(request);
-            let tiers = if native_take && exact_quant.is_some() {
+            let tiers = if exact_quant.is_some() {
                 &tiers[..1]
             } else {
                 tiers
             };
-            if let Some(dir) = ltx_bundle_subdir_across_revisions(&root, tiers) {
-                if compatible_ltx_dir(&dir) {
-                    return Ok(dir);
-                }
+            if let Some(dir) = ltx_bundle_subdir_across_revisions(&root, tiers)
+                .filter(|dir| compatible_ltx_dir(dir))
+            {
+                return Ok(dir);
             }
         }
     }
@@ -2336,6 +2330,31 @@ pub(super) fn ltx_audio_mode(request: &VideoRequest) -> Option<String> {
         .then(|| "no_audio".to_owned())
 }
 
+#[cfg(native_lane)]
+pub(super) fn native_ltx23_requested_quant(request: &VideoRequest) -> WorkerResult<Option<Quant>> {
+    use sceneworks_core::payload_util::ResolvedQuantSelection;
+    let selection = sceneworks_core::payload_util::resolved_quant_selection(
+        request.options().mlx_quantize.as_ref(),
+        request.portable_aux.bound_tier(),
+    );
+    match selection {
+        ResolvedQuantSelection::Unselected => Ok(Some(Quant::Q4)),
+        ResolvedQuantSelection::Null => Err(WorkerError::InvalidPayload(
+            "Native LTX-2.3 requires a supported checkpoint tier (Q4, Q8 or BF16).".into(),
+        )),
+        ResolvedQuantSelection::Explicit(bits) | ResolvedQuantSelection::Bound(bits) => {
+            match bits {
+                ..=0 => Ok(None),
+                4 => Ok(Some(Quant::Q4)),
+                8 => Ok(Some(Quant::Q8)),
+                _ => Err(WorkerError::InvalidPayload(
+                    "Native LTX-2.3 requires a supported checkpoint tier (Q4, Q8 or BF16).".into(),
+                )),
+            }
+        }
+    }
+}
+
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn candle_ltx23_quant(model_dir: &Path) -> WorkerResult<Option<gen_core::Quant>> {
     let config = model_dir.join("quantize_config.json");
@@ -2355,6 +2374,25 @@ pub(super) fn candle_ltx23_quant(model_dir: &Path) -> WorkerResult<Option<gen_co
             "The selected LTX-2.3 tier does not declare a supported quantization width.".into(),
         )),
     }
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn require_native_candle_ltx23_tier(
+    request: &VideoRequest,
+    model_dir: &Path,
+) -> WorkerResult<Option<Quant>> {
+    let expected = native_ltx23_requested_quant(request)?;
+    let actual = candle_ltx23_quant(model_dir).map_err(|error| {
+        WorkerError::InvalidPayload(format!(
+            "LTX-2.3 could not verify its installed tier. Repair it in Model Manager: {error}"
+        ))
+    })?;
+    if expected.is_none() || actual != expected || !ltx_dir_is_complete(model_dir) {
+        return Err(WorkerError::InvalidPayload(
+            "LTX-2.3 needs a complete installed Candle Q4 or Q8 tier with the requested quantization. Install or repair that tier in Model Manager.".into(),
+        ));
+    }
+    Ok(actual)
 }
 
 #[cfg(native_lane)]
@@ -2423,27 +2461,16 @@ pub(super) async fn generate_ltx_windows(
         ));
     }
     #[cfg(target_os = "macos")]
-    let (input, mut raw, adapter) = {
-        let prepared = prepare_mlx_ltx_conditioning(
-            api,
-            settings,
-            job,
-            request,
-            project_path,
-            Some(options),
-            None,
-        )
-        .await?;
-        let (input, _) = resolve_prepared_mlx_ltx_input(
-            settings,
-            request,
-            engine_id,
-            Some(options),
-            None,
-            prepared,
-        )?;
-        (input, ltx_raw_settings(request), LTX_ADAPTER)
-    };
+    let (input, mut raw, adapter) = prepare_mlx_ltx_windows_input(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        options,
+    )
+    .await?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (input, mut raw, adapter) = super::candle::prepare_candle_ltx_windows_input(
         api,
@@ -2477,6 +2504,37 @@ pub(super) async fn generate_ltx_windows(
         ));
     };
     Ok((*output, raw, adapter))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn prepare_mlx_ltx_windows_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
+    let prepared = prepare_mlx_ltx_conditioning(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        Some(options),
+        None,
+    )
+    .await?;
+    let (input, _) = resolve_prepared_mlx_ltx_input(
+        settings,
+        request,
+        engine_id,
+        Some(options),
+        None,
+        prepared,
+    )?;
+    Ok((input, ltx_raw_settings(request), LTX_ADAPTER))
 }
 
 /// Raw-settings recorded on a real MLX LTX asset (`advanced` knobs + real-inference markers).
