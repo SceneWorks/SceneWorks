@@ -17767,6 +17767,75 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
+      "id": "regime:anima_base:mlx:q4:base:base:optimized:anima-mlx-cosmos-shared-ladder-v1:imc-b723cd440fc82e195eab",
+      "modelQuantId": "anima_base:mlx:q4",
+      "modelId": "anima_base",
+      "modelFamily": "anima",
+      "route": "anima_base",
+      "provider": "anima_base",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-optimized-evidence.json",
+        "sha256": "4449267216ad8c312a7fa2cc29ed670aecd2b37a3f7ea12fa1ce10e0a5664c3d",
+        "recordId": "imc-b723cd440fc82e195eab",
+        "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+        "loaderClosureDigest": "ad194f0c57e0c5f236034871295783c7750688e2b0cae047eb9bf6be9899cab3"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1256827476,
+        "denoise": 1556374862,
+        "decode": 5352896838
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1256827476,
+        "denoise": 1556374862,
+        "decode": 5352896838
+      },
+      "overallAllocatorEnvelopeBytes": 5352896838,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1461427200,
+        "transformer": 1100701696,
+        "decoder": 253785062
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux2_dev:candle:bf16:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-1c5f91133319700d7152",
       "modelQuantId": "flux2_dev:candle:bf16",
       "modelId": "flux2_dev",
