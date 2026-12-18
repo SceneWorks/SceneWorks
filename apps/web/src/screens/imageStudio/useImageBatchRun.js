@@ -26,12 +26,12 @@ export function useImageBatchRun(options) {
 }
 
 function batchRequestPlan({
-  BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
+  BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope, batchMegapixels,
   structuredPromptModel, batchJobCount, selectedModel, token,
   buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob,
   datasetBatch, batchNegativePrompts,
 }) {
-  return { BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
+  return { BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope, batchMegapixels,
     structuredPromptModel, batchJobCount, selectedModel, token,
     buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob, datasetBatch, batchNegativePrompts, loadRuntime };
 }

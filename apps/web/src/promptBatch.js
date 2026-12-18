@@ -282,20 +282,20 @@ export function leadingResolutionTemplate(prompt) {
 }
 
 // A leading `[WxH]` renders a prompt at an exact size, overriding the Studio Aspect
-// (sc-10063); `[W:H]` instead selects the largest size the model renders at that aspect ratio.
+// (sc-10063); `[W:H]` instead selects that aspect ratio at the Studio's Megapixels selector.
 // Non-numeric brackets stay literal. Returns the stripped prompt and {width,height} (or null for
 // no directive / no numeric options). The caller validates exact dimensions against the selected
 // model's range and stride.
 //
 // Given the Studio's size `envelope` (aspectResolution.js `resolutionEnvelope`), a ratio resolves
-// exactly as the ratio + megapixel picker does at its ceiling: that shape, at the model's maximum
-// megapixels, on its grid and inside its side and area bounds — Krea 2's [21:9] is 3120x1344, not
-// the 2048x1152 (16:9) the preset ladder's nearest bucket gave. Without one (callers outside Image
-// Studio), the largest preset near the ratio is used, as before.
+// exactly as the ratio + megapixel picker does: that shape, at the selected `megapixels`, on the
+// model's grid and inside its side and area bounds — Krea 2's [1:1] is 2048x2048 at 4 MP and
+// 4096x4096 at 16 MP. Omitted megapixels mean the model's maximum. Without an envelope (callers
+// outside Image Studio), the largest preset near the ratio is used.
 const RESOLUTION_DIRECTIVE = /^\s*\[\s*(\d{2,5})\s*[x×X]\s*(\d{2,5})\s*\]\s*/;
 const RATIO_DIRECTIVE = /^\s*\[\s*([1-9]\d{0,4})\s*:\s*([1-9]\d{0,4})\s*\]\s*/;
 
-// Shared by prompt-ratio directives and dataset image edits. Prefer the largest supported
+// Shared by envelope-less prompt-ratio directives and dataset image edits. Prefer the largest supported
 // pixel area within 10% of the source ratio; otherwise the closest ratio, with area breaking ties.
 // Log distance treats portrait and landscape symmetrically. Use the effective, memory-gated sizes.
 export function largestResolutionForRatio(width, height, options = []) {
@@ -320,16 +320,16 @@ export function largestResolutionForRatio(width, height, options = []) {
   return best;
 }
 
-// The largest size the envelope draws at `width:height`, or null when there is no envelope.
-function envelopeResolutionForRatio(width, height, envelope) {
+// The size the envelope draws at `width:height` and `megapixels`, or null when there is no envelope.
+function envelopeResolutionForRatio(width, height, envelope, megapixels) {
   if (!envelope) return null;
   const value = envelope.fixed
     ? envelope.fixedResolution
-    : resolutionFor({ width, height }, envelope.maxMegapixels, envelope);
+    : resolutionFor({ width, height }, megapixels ?? envelope.maxMegapixels, envelope);
   return parseResolution(value);
 }
 
-export function parsePromptResolution(text, resolutionOptions = [], envelope = null) {
+export function parsePromptResolution(text, resolutionOptions = [], envelope = null, megapixels = null) {
   if (typeof text !== "string") return { prompt: "", resolution: null };
   const match = RESOLUTION_DIRECTIVE.exec(text);
   if (!match) {
@@ -338,7 +338,7 @@ export function parsePromptResolution(text, resolutionOptions = [], envelope = n
     const [width, height] = [Number(ratio[1]), Number(ratio[2])];
     return {
       prompt: text.slice(ratio[0].length),
-      resolution: envelopeResolutionForRatio(width, height, envelope)
+      resolution: envelopeResolutionForRatio(width, height, envelope, megapixels)
         ?? largestResolutionForRatio(width, height, resolutionOptions),
     };
   }

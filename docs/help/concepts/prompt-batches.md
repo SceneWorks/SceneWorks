@@ -26,8 +26,8 @@ prompt:
 - `{{red|blue|green}}` is an inline choice; each option makes a version.
 - `{{color:red|blue}}` is a linked choice. Choices with the same label change together, so they
   must have the same number of options.
-- `[1024x768]` or `[16:9]` at the start of a line sets the size for that prompt: exactly, or the
-  largest size close to that ratio.
+- `[1024x768]` or `[16:9]` at the start of a line sets the size for that prompt: exactly, or
+  that aspect ratio at the size chosen in **Megapixels**.
 - A line of `---` switches to prompts that span several lines, separated by `---`.
 
 Every combination becomes its own image. **First prompt preview** shows the first prompt as it

@@ -448,8 +448,9 @@ describe("parsePromptResolution", () => {
     }
   });
 
-  // With Image Studio's size envelope, a ratio is the picker's ceiling for that shape: the exact
-  // shape at the model's maximum megapixels, inside its sides and on its grid — not a preset.
+  // With Image Studio's size envelope, a ratio is drawn as the picker draws it: the exact shape at
+  // the selected megapixels (the model's maximum when none are given), inside its sides and on its
+  // grid — not a preset.
   describe("with the Studio's size envelope", () => {
     const manifest = JSON5.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../config/manifests/builtin.models.jsonc"), "utf8"));
     const shipped = (id) => (Array.isArray(manifest) ? manifest : manifest.models).find((entry) => entry.id === id);
@@ -470,6 +471,20 @@ describe("parsePromptResolution", () => {
       expect(fiveFour.width * fiveFour.height).toBeLessThanOrEqual(4096 * 4096);
     });
 
+    it.each([
+      [4, "1:1", 2048, 2048],
+      [8, "1:1", 2896, 2896],
+      [16, "1:1", 4096, 4096],
+      [4, "3:4", 1776, 2368],
+      [4, "16:9", 2736, 1536],
+      // Outside the model's range, the selection clamps as the picker does.
+      [99, "1:1", 4096, 4096],
+    ])("sizes Krea 2 at the selected %s MP for [%s]", (megapixels, ratio, width, height) => {
+      const krea = shipped("krea_2_turbo");
+      expect(parsePromptResolution(`[${ratio}] scene`, krea.limits.resolutions, envelopeOf(krea), megapixels).resolution)
+        .toEqual({ width, height });
+    });
+
     it("gives MiniMax-H3-Image its 24 MP ceiling, never the old 16 MP preset", () => {
       const h3 = shipped("minimax_h3_image");
       const at = (ratio) => parsePromptResolution(`[${ratio}] scene`, h3.limits.resolutions, envelopeOf(h3)).resolution;
@@ -485,7 +500,7 @@ describe("parsePromptResolution", () => {
 
     it("keeps exact [WxH] directives exact", () => {
       const krea = shipped("krea_2_turbo");
-      expect(parsePromptResolution("[768x1024] portrait", krea.limits.resolutions, envelopeOf(krea)).resolution)
+      expect(parsePromptResolution("[768x1024] portrait", krea.limits.resolutions, envelopeOf(krea), 4).resolution)
         .toEqual({ width: 768, height: 1024 });
     });
   });
