@@ -194,7 +194,7 @@ import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
 import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
-import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
+import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope, selectedMegapixels } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
@@ -1629,6 +1629,9 @@ export function ImageStudio() {
     () => resolutionEnvelope(selectedModel, resolutionOptions),
     [selectedModel, resolutionOptions],
   );
+  // The size picker's last request, and the Megapixels it shows: batch `[W:H]` prompts render at it.
+  const [sizeRequest, setSizeRequest] = useState(null);
+  const batchMegapixels = selectedMegapixels(sizeRequest, resolution, sizeEnvelope);
   // Accepting a size the prompt expander/rewriter proposes. Width/Height overrides outrank the
   // Aspect preset, so a preset must clear them or the accepted size would silently not render; a
   // size that is not a preset lands in the override fields instead (mirrors Simple Studio).
@@ -3178,17 +3181,17 @@ export function ImageStudio() {
         resolutions: datasetBatchMode
           ? datasetBatchState.items.map((item) => largestResolutionForRatio(Number(item.width), Number(item.height), resolutionOptions))
           : batchMode
-          ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope).resolution)
+          ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope, batchMegapixels).resolution)
           : [],
       }),
-    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
+    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope, batchMegapixels],
   );
   const batchMissingKeys = missingKeys(batchPrompts, batchVariables);
   const batchGroupIssues = linkedGroupIssues(batchPrompts);
   let batchDimensionAdvice = null;
   if (uiOnlyDimensionAdvice && batchMode && !datasetBatchMode && batchTotal > 0) {
     for (const { prompt: directive } of iterateBatch(batchPrompts.map(leadingResolutionTemplate), batchVariables)) {
-      const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope);
+      const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope, batchMegapixels);
       const evaluation = evaluateModelDimensions({
         model: selectedModel,
         resolution: `${itemResolution?.width ?? width}x${itemResolution?.height ?? height}`,
@@ -3373,7 +3376,7 @@ export function ImageStudio() {
   if (batchMode && !datasetBatchMode && selectedModel && !structuredPromptModel && batchTotal > 0) {
     try {
       portableBatchRevision = JSON.stringify({
-        common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
+        common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope, batchMegapixels,
       });
     } catch { /* The server checks requests built from this draft. */ }
   }
@@ -3383,7 +3386,7 @@ export function ImageStudio() {
     function* batchRequests() {
       for (const { prompt: resolvedPrompt } of iterateBatch(batchPrompts, batchVariables)) {
         const { prompt: cleanPrompt, resolution: itemResolution } =
-          parsePromptResolution(resolvedPrompt, resolutionOptions, sizeEnvelope);
+          parsePromptResolution(resolvedPrompt, resolutionOptions, sizeEnvelope, batchMegapixels);
         yield buildBatchJobRequest(cleanPrompt, { resolution: itemResolution });
       }
     },
@@ -3441,6 +3444,7 @@ export function ImageStudio() {
   batchVariables,
   resolutionOptions,
   sizeEnvelope,
+  batchMegapixels,
   structuredPromptModel,
   batchJobCount: datasetBatchMode ? datasetBatchState.items.length : batchJobCount,
   datasetBatch: datasetBatchMode ? {
@@ -3666,6 +3670,7 @@ export function ImageStudio() {
             setBatchTagsText={setBatchTagsText}
             resolutionOptions={resolutionOptions}
             sizeEnvelope={sizeEnvelope}
+            batchMegapixels={batchMegapixels}
             setBatchPromptsText={setBatchPromptsText}
             batchVariableValues={batchVariableValues}
             setBatchVariableValues={setBatchVariableValues}
@@ -4152,6 +4157,8 @@ export function ImageStudio() {
                     handleResolutionChange={handleResolutionChange}
                     resolution={resolution}
                     sizeEnvelope={sizeEnvelope}
+                    sizeRequest={sizeRequest}
+                    setSizeRequest={setSizeRequest}
                     patchGridNotice={patchGridNotice}
                     nativeResolutionNotice={nativeResolutionNotice}
                     setCount={setCount}

@@ -49,6 +49,8 @@ function AspectResolutionRenderer({ binding }) {
       envelope={binding.envelope}
       info={binding.info}
       onChange={binding.onChange}
+      onRequestChange={binding.onRequestChange}
+      request={binding.request}
       resolution={binding.value}
     />
   );

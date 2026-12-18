@@ -267,6 +267,21 @@ export function fitResolutionToEnvelope(resolution, envelope) {
   );
 }
 
+// The megapixels the picker shows for `resolution`: what the user last ASKED for, while `request`
+// still describes this size on this envelope, else the size's own area. A capped or gridded size can
+// be far below its request (Krea 2's 21:9 at 16 MP is a 6.9 MP 4096x1760), so batch `[W:H]` prompts
+// size from this rather than from the resulting pixels.
+export function activeSizeRequest(request, resolution, envelope) {
+  return request?.resolution === resolution && request.envelope === envelope ? request : null;
+}
+
+export function selectedMegapixels(request, resolution, envelope) {
+  const active = activeSizeRequest(request, resolution, envelope);
+  if (active) return active.megapixels;
+  const size = parseResolution(resolution);
+  return size ? megapixelsOf(size.width, size.height) : 1;
+}
+
 // The megapixel stepper's increment, scaled to the model's range so a 1 MP model and a 36 MP one
 // both take a sensible number of clicks end to end.
 export function megapixelStep(maxMegapixels) {
