@@ -92,6 +92,34 @@ describe("explicit studio launches are consumed once", () => {
     expect(props.setMode).toHaveBeenCalledTimes(2);
   });
 
+  it("applies Image and Video launches after an asynchronous preference restore remount", async () => {
+    const image = imageProps();
+    const video = videoProps();
+    const imageLaunch = { id: "image-preference-restore", view: "Image", assetId: asset.id, mode: "edit_image", model: flux.id };
+    const videoLaunch = { id: "video-preference-restore", view: "Video", assetId: asset.id, mode: "image_to_video" };
+    const render = (preferencesHydrated) => act(async () => root.render(<>
+      <ImageProbe {...image} studioLaunch={imageLaunch} preferencesHydrated={preferencesHydrated}
+        selectedAsset={asset} selectedAssetEditableSourceId={asset.id} />
+      <VideoProbe {...video} launchRequest={videoLaunch} preferencesHydrated={preferencesHydrated} selectedAsset={asset} />
+    </>));
+    await render(false);
+    expect(image.setMode).not.toHaveBeenCalled();
+    expect(image.setSelectedPoseIds).not.toHaveBeenCalled();
+    expect(video.setMode).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    expect(image.setMode).toHaveBeenCalledExactlyOnceWith("edit_image");
+    expect(image.setModel).toHaveBeenCalledExactlyOnceWith(flux.id);
+    expect(image.changeSourceAssetId).toHaveBeenCalledExactlyOnceWith(asset.id, false);
+    expect(video.setMode).toHaveBeenCalledExactlyOnceWith("image_to_video");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    expect(image.setMode).toHaveBeenCalledTimes(1);
+    expect(video.setMode).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves deferred FLUX.3 catalog binding without replaying the source launch", async () => {
     const props = imageProps();
     const launch = { id: "image-catalog-once", view: "Image", assetId: asset.id, mode: "edit_image", model: flux.id };

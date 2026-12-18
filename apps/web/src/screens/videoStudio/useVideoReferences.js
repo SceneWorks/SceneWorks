@@ -13,6 +13,7 @@ export function useVideoReferences({
   setSourceAssetId,
   setSourceClipAssetId,
   launchRequest,
+  preferencesHydrated = true,
   setMode,
   setModel,
   setSelectedPresetId,
@@ -142,7 +143,7 @@ export function useVideoReferences({
       setSourceAssetOrigin("explicit");
       setSourceAssetId(selectedAsset.id);
     }
-  }, { consumer: "video-launch-apply", ready: readyToApply });
+  }, { consumer: "video-launch-apply", ready: preferencesHydrated && readyToApply });
 
   // Restore-time validation of the persisted asset selections (sc-11964). The snapshot seeds
   // sourceAssetId / referenceAssetIds / etc. at mount, but the asset catalog resolves

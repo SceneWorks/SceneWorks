@@ -7,7 +7,7 @@ import { normalizeImageMode } from "./imageModes.js";
 import { nagDefaults } from "./samplingControls.js";
 
 export function useImageLaunch({
-  launchRequest, models, model, mode,
+  launchRequest, models, model, mode, preferencesHydrated = true,
   sourceAssetId, selectedAsset, selectedAssetEditableSourceId, changeSourceAssetId,
   requestEditAspectSnap, setSelectedPoseIds, setWorkflowPoses, setPoseLibraryReplayOpen,
   setFaceRestore, setFlux3Layout, setFlux3ReferenceSlots, setOrderedCharacterReferences,
@@ -38,7 +38,7 @@ export function useImageLaunch({
     setReferenceDimensionIntent(null);
     setNag(nagDefaults());
     pendingFlux3Binding.current = null;
-  }, { consumer: "image-launch-reset" });
+  }, { consumer: "image-launch-reset", ready: preferencesHydrated });
   const readyToApply = Boolean(launchRequest?.characterId || (
     launchRequest?.assetId && launchRequest.assetId === selectedAsset?.id &&
     (launchRequest.mode !== "edit_image" || selectedAssetEditableSourceId)
@@ -78,7 +78,7 @@ export function useImageLaunch({
       }
     }
     // The pending binding below finishes the loading-catalog case without re-running the launch.
-  }, { consumer: "image-launch-apply", ready: readyToApply });
+  }, { consumer: "image-launch-apply", ready: preferencesHydrated && readyToApply });
   useEffect(() => {
     const pending = pendingFlux3Binding.current;
     if (!pending) return;

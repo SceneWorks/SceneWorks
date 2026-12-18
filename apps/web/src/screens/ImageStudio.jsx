@@ -810,7 +810,7 @@ export function ImageStudio() {
   }, [mode, selectedAssetEditableSourceId, changeSourceAssetId]);
 
   useImageLaunch({
-    launchRequest, models, model, mode,
+    launchRequest, models, model, mode, preferencesHydrated,
     sourceAssetId, selectedAsset, selectedAssetEditableSourceId, changeSourceAssetId,
     requestEditAspectSnap, setSelectedPoseIds, setWorkflowPoses, setPoseLibraryReplayOpen,
     setFaceRestore, setFlux3Layout, setFlux3ReferenceSlots, setOrderedCharacterReferences,
