@@ -217,10 +217,15 @@ import mossImageSftApache from "../../../desktop/licenses/moss-image-sft/Apache-
 import mossImageProvenance from "../../../desktop/licenses/moss-image-base/PROVENANCE.txt?url&no-inline";
 import mossImageDmdDeclaration from "../../../desktop/licenses/moss-image-sft-8-steps-dmd/DMD-LICENSE-DECLARATION.txt?url&no-inline";
 
+import cargoDependencyNotices from "../../../desktop/licenses/cargo-dependencies/CARGO_THIRD_PARTY_NOTICES.txt?url&no-inline";
+import npmDependencyNotices from "../../../desktop/licenses/npm-dependencies/NPM_THIRD_PARTY_NOTICES.txt?url&no-inline";
+
 // Maps each manifest document key to its bundled text asset URL. New components: add the
 // files under apps/desktop/licenses/<id>/, list them in manifest.json, and wire
 // their keys here. Vite emits these with the app instead of embedding the full corpus in JavaScript.
 const DOCUMENT_URL = {
+  "cargo-dependencies-notices": cargoDependencyNotices,
+  "npm-dependencies-notices": npmDependencyNotices,
   "moss-image-base-apache": mossImageBaseApache,
   "moss-image-sft-apache": mossImageSftApache,
   "moss-image-turbo4-declaration": mossTurbo4Declaration,
