@@ -167,7 +167,6 @@ export const defaultCaptionSettings = {
   topP: "0.9",
   maxNewTokens: "256",
   captionPrompt: "",
-  lowVram: false,
 };
 
 // Build the JoyCaption instruction prompt from the chosen type/length + extra

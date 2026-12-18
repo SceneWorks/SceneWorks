@@ -1494,7 +1494,8 @@ async fn training_dataset_routes_persist_and_validate_project_assets() {
                 "nameInput": "Mira",
                 "temperature": 0.5,
                 "topP": 0.8,
-                "maxNewTokens": 128
+                "maxNewTokens": 128,
+                "lowVram": true
             }
         }),
     )
@@ -1502,6 +1503,7 @@ async fn training_dataset_routes_persist_and_validate_project_assets() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(caption_job["type"], "training_caption");
     assert_eq!(caption_job["payload"]["captioner"], "joy_caption");
+    assert!(caption_job["payload"]["options"].get("lowVram").is_none());
     assert_eq!(
         caption_job["payload"]["modelNameOrPath"],
         "fancyfeast/llama-joycaption-beta-one-hf-llava"
