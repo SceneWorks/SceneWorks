@@ -8,6 +8,11 @@ use super::*;
 /// opaque option back into a host path and would let replay clients persist server-private
 /// metadata. Keep the stored row intact and remove only that private resolution from public clones.
 pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
+    if let Some(pending) = job.result.get_mut("personTrackWrite") {
+        // The worker's orphan reclaimer must see pending publication, without exposing the
+        // unaccepted sidecar or staged attempt identity to ordinary clients.
+        *pending = Value::Bool(true);
+    }
     if job.job_type == JobType::ImageAiAnalysis {
         job.payload
             .remove(sceneworks_core::image_ai_analysis::INPUT_KEY);
