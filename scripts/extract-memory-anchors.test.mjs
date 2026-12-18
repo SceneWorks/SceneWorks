@@ -32,6 +32,7 @@ import {
   envelopeEvidence,
   identityKey,
   implementedMeasuresByLane,
+  implementedMeasuresForCandidate,
   classifyAnchorRole,
   inferencePin,
   isDerivable,
@@ -2158,6 +2159,28 @@ test("every packaged image and video anchor carries model-quant identity, role, 
       }
     }
   }
+});
+
+test("LTX-2.5 optimized evidence is classified against its exact transformer and decoder", async () => {
+  const plan = JSON.parse(await readFile(path.join(ROOT, "config/memory-calibration-plan.json"), "utf8"));
+  const candidate = { modelId: "ltx_2_5", backend: "candle", tier: "bf16", transformerVariant: "dev", decoder: "diffvae", provider: "ltx_2_5_distilled", mode: "text_to_video" };
+  const measuredRegime = { staged: true, attentionChunked: true, decodeTiled: false, transformerWindowed: false };
+  const byLane = implementedMeasuresByLane(matrix);
+  const role = axes => classifyAnchorRole({
+    measuredRegime,
+    regime: "optimized",
+    implementedMeasures: implementedMeasuresForCandidate({ ...candidate, ...axes }, plan, byLane),
+  });
+  assert.equal(role({}), "optimized");
+  assert.equal(role({ decoder: "conv" }), "interim");
+  assert.equal(role({ transformerVariant: "distilled" }), "interim");
+  assert.equal(role({ transformerVariant: null, decoder: null }), "interim");
+  assert.equal(role({ backend: "mlx", provider: "ltx_2_5" }), "optimized");
+  assert.equal(classifyAnchorRole({
+    measuredRegime: { ...measuredRegime, transformerWindowed: true },
+    regime: "optimized",
+    implementedMeasures: implementedMeasuresForCandidate(candidate, plan, byLane),
+  }), "interim");
 });
 
 test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", () => {

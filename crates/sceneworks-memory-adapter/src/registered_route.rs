@@ -280,6 +280,8 @@ pub struct PlannedTarget {
     pub tier: String,
     pub mode: String,
     pub overlay: String,
+    pub transformer_variant: Option<String>,
+    pub decoder: Option<String>,
     pub geometry: PlannedGeometry,
     pub strategy_rung: MemoryStrategy,
     pub strategy_parameters: Map<String, Value>,
@@ -707,6 +709,14 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
     let tier = crate::target_str(target, "tier")?.to_owned();
     let mode = crate::target_str(target, "mode")?.to_owned();
     let overlay = crate::target_overlay(request)?;
+    let transformer_variant = target
+        .get("transformerVariant")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let decoder = target
+        .get("decoder")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let geometry_map = target
         .get("geometry")
         .and_then(Value::as_object)
@@ -768,6 +778,8 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
         tier,
         mode,
         overlay,
+        transformer_variant,
+        decoder,
         geometry: PlannedGeometry {
             width,
             height,
@@ -888,6 +900,52 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         env,
         env_keys,
     )?;
+    if target.model_id == "ltx_2_5" {
+        if let Some(variant) = target.transformer_variant.as_deref() {
+            if !matches!(variant, "dev" | "distilled")
+                || artifact
+                    .weights_path()
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|part| part.to_str())
+                    != Some(variant)
+            {
+                return Err(format!("LTX-2.5 calibration weights must belong to the selected {variant} transformer directory"));
+            }
+        }
+        let diffusion = artifact
+            .components
+            .iter()
+            .find(|(name, _)| name == "diffusion_video_vae");
+        match target.decoder.as_deref() {
+            Some("diffvae") => {
+                let expected = WeightsSource::File(
+                    artifact
+                        .weights_path()
+                        .join("vae_diffusion_decoder.safetensors"),
+                );
+                if let Some((_, source)) = diffusion {
+                    if source != &expected {
+                        return Err(
+                            "LTX-2.5 DiffVAE binding must point to the selected tier's decoder"
+                                .to_owned(),
+                        );
+                    }
+                } else {
+                    artifact
+                        .components
+                        .push(("diffusion_video_vae".to_owned(), expected));
+                }
+            }
+            Some("conv") if diffusion.is_some() => {
+                return Err(
+                    "LTX-2.5 ConvVAE calibration cannot bind the diffusion decoder".to_owned(),
+                )
+            }
+            Some("conv") | None => {}
+            Some(other) => return Err(format!("unsupported LTX-2.5 calibration decoder {other}")),
+        }
+    }
     if let Some(component) = ideogram_source {
         if !matches!(artifact.components.as_slice(), [(name, WeightsSource::Dir(_))] if name == component)
         {
@@ -2092,6 +2150,10 @@ fn build_generation_request(
             .flatten(),
         ..Default::default()
     };
+    if target.model_id == "ltx_2_5" && target.transformer_variant.as_deref() == Some("dev") {
+        req.steps = Some(30);
+        req.guidance = None;
+    }
 
     let accepts = |kind: ConditioningKind| caps.conditioning.contains(&kind);
     let default_strength = route.and_then(|r| r.defaults.strength);
@@ -3168,6 +3230,8 @@ mod tests {
                 tier: "bf16".to_owned(),
                 mode: "upscale".to_owned(),
                 overlay: "none".to_owned(),
+                transformer_variant: None,
+                decoder: None,
                 geometry: PlannedGeometry {
                     width,
                     height,
@@ -3539,6 +3603,30 @@ mod tests {
             WeightsSource::Dir(PathBuf::from("/weights/ltx25/dev/q4"))
         );
         assert_eq!(ltx_plan.artifact.repository, "SceneWorks/ltx-2.5-mlx");
+
+        let mut diffusion_req = ltx_req.clone();
+        diffusion_req["planned"]["target"]["transformerVariant"] = json!("dev");
+        diffusion_req["planned"]["target"]["decoder"] = json!("diffvae");
+        let diffusion = resolve_planned_route_with_env(&mlx_catalog, &diffusion_req, &|name| {
+            ltx_env.get(name).map(|v| (*v).to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            diffusion.load_spec.components.get("diffusion_video_vae"),
+            Some(&WeightsSource::File(
+                "/weights/ltx25/dev/q4/vae_diffusion_decoder.safetensors".into()
+            ))
+        );
+        assert!(
+            matches!(&diffusion.request, Some(SynthesizedRequest::Generation(request)) if request.steps == Some(30) && request.guidance.is_none())
+        );
+        diffusion_req["planned"]["target"]["transformerVariant"] = json!("distilled");
+        assert!(
+            resolve_planned_route_with_env(&mlx_catalog, &diffusion_req, &|name| ltx_env
+                .get(name)
+                .map(|v| (*v).to_owned()))
+            .is_err()
+        );
 
         // 2. Compact-digit + backend-qualified legacy stems for Wan 2.2 on MLX and Candle.
         let wan_mlx_req =

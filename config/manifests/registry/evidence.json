@@ -26456,8 +26456,8 @@
       "memoryStrategyCapabilities": {
         "bounded_decode": {
           "parameters": {
-            "decodeTileEdge": 512,
-            "decodeOverlap": 128
+            "decodeTileEdge": 192,
+            "decodeOverlap": 48
           },
           "overlays": [
             "none"
@@ -26674,8 +26674,8 @@
               "bounded_decode"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48
             },
             "parameterRanges": {
               "decodeTileEdges": [
@@ -26750,8 +26750,8 @@
               "bounded_attention"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128,
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48,
               "attentionChunkSize": 1048576
             },
             "parameterRanges": {
@@ -26833,8 +26833,8 @@
               "bounded_transformer_residency"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128,
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48,
               "attentionChunkSize": 1048576,
               "transformerWindowSize": 1,
               "transformerWindowComponent": "Dit"
@@ -26929,8 +26929,8 @@
       "memoryStrategyCapabilities": {
         "bounded_decode": {
           "parameters": {
-            "decodeTileEdge": 512,
-            "decodeOverlap": 128
+            "decodeTileEdge": 192,
+            "decodeOverlap": 48
           },
           "overlays": [
             "none"
@@ -27147,8 +27147,8 @@
               "bounded_decode"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48
             },
             "parameterRanges": {
               "decodeTileEdges": [
@@ -27223,8 +27223,8 @@
               "bounded_attention"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128,
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48,
               "attentionChunkSize": 1048576
             },
             "parameterRanges": {
@@ -27306,8 +27306,8 @@
               "bounded_transformer_residency"
             ],
             "parameters": {
-              "decodeTileEdge": 512,
-              "decodeOverlap": 128,
+              "decodeTileEdge": 192,
+              "decodeOverlap": 48,
               "attentionChunkSize": 1048576,
               "transformerWindowSize": 1,
               "transformerWindowComponent": "Dit"

@@ -125275,9 +125275,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
-        "has_memory_contract": false,
-        "has_memory_fixture": false,
+        "has_memory_behavior": true,
+        "has_memory_contract": true,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,

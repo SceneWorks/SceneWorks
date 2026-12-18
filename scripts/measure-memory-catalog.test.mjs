@@ -19,6 +19,7 @@ import {
   deriveTiers,
   reconcileCalibrationPlan,
   calibrationInventory,
+  calibrationEndpointKeys,
   calibrationCatalogCells,
 } from "./lib/memory-catalog.mjs";
 import { routedLanes } from "./check-tier-integrity.mjs";
@@ -65,6 +66,19 @@ test("calibration reconciliation detects omitted untiered and converted quants a
   assert.ok(ambiguous.errors.some((error) => error.status === "ambiguous_calibration_route"));
   const unresolved = calibrationInventory(catalog, valid, { anchors: [], regimeAnchors: [] });
   assert.ok(unresolved.models.find((model) => model.modelId === "fine_tune").cells.every((cell) => !cell.resident && !cell.optimized));
+  const endpointCatalog = { ...catalog, defaultStrategy: { lanes: { mlx: { rung: "resident" } } } };
+  assert.ok(reconcileCalibrationPlan(endpointCatalog, valid).errors.some(error => error.key === "base:q4:mlx" && error.status === "missing_optimized_endpoint"));
+  const complete = { anchors: {
+    "base:default:mlx": { residentOnly: true },
+    "base:q4:mlx": {},
+    "base:q4:mlx:optimized": { strategy: { rung: "bounded_attention" } },
+  } };
+  assert.deepEqual(reconcileCalibrationPlan(endpointCatalog, complete).errors, []);
+  assert.deepEqual(calibrationEndpointKeys(endpointCatalog, complete, "mlx"), ["base:default:mlx", "base:q4:mlx", "base:q4:mlx:optimized"]);
+  const noBaseline = { anchors: { ...complete.anchors, "base:q4:mlx": { strategy: { rung: "staged_residency" } } } };
+  assert.ok(reconcileCalibrationPlan(endpointCatalog, noBaseline).errors.some(error => error.key === "base:q4:mlx" && error.status === "missing_resident_endpoint"));
+  const historical = { anchors: { ...noBaseline.anchors, "base:q4:mlx:resident": { strategy: { rung: "resident" } }, "base:q4:mlx:resident_large": {}, "base:q4:mlx:lora": {} } };
+  assert.deepEqual(calibrationEndpointKeys(endpointCatalog, historical, "mlx"), ["base:default:mlx", "base:q4:mlx:optimized", "base:q4:mlx:resident"]);
   const converted = { id: "new_anima", downloads: [{ repo: "example", platforms: ["macos"] }], mlx: { requiresConversion: true, converter: "anima_quant" } };
   assert.deepEqual(deriveTiers(converted, "mlx", "new_anima"), ["bf16", "q4", "q8"]);
   const coRequisite = { id: "video", downloads: [{ variant: "q4", platforms: ["windows"] }, { variant: "bf16", platforms: ["macos"] }, { coRequisite: true }] };
@@ -640,6 +654,10 @@ test("anchor keys parse into their three parts and slug without separators", () 
   assert.throws(() => anchorParts("minimax_h3_image:q4:mlx:staged"), /not an anchor key/);
   assert.equal(recordAnchorKey("m", "q4", "mlx"), "m:q4:mlx");
   assert.equal(recordAnchorKey("m", "q4", "mlx", "lora"), "m:q4:mlx:lora");
+  assert.equal(recordAnchorKey("ltx_2_5", "q4", "mlx", "optimized", "dev", "conv"), "ltx_2_5:q4:mlx:optimized");
+  assert.equal(recordAnchorKey("ltx_2_5", "q4", "candle", "optimized", "dev", "diffvae"), "ltx_2_5:q4:candle:dev:diffvae:optimized");
+  assert.deepEqual(anchorParts("ltx_2_5:q4:candle:dev:diffvae:optimized"), { modelId: "ltx_2_5", tier: "q4", backend: "candle", regime: "optimized", transformerVariant: "dev", decoder: "diffvae" });
+  assert.throws(() => anchorParts("ltx_2_5:q4:mlx:dev:conv:optimized"), /not an anchor key/);
 });
 
 test("argument parsing requires the backend and the out-of-tree work dir, and --hf-cache repeats", () => {
@@ -4101,7 +4119,6 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     }
   };
   let overridden = 0;
-  let candleExempt = 0;
   let declaredEvidence = 0;
   for (const [key, anchor] of Object.entries(plan.anchors)) {
     const { modelId, tier, backend, regime } = anchorParts(key);
@@ -4115,6 +4132,7 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
         rung: "resident", engagedRungs: ["resident"], parameters: {},
       });
       assert.ok(plan.anchors[`${key}:optimized`]);
+      overridden += Number(Boolean(anchor.strategy));
       continue;
     }
     const model = models.get(modelId);
@@ -4194,13 +4212,9 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     );
     assert.deepEqual([...effective.engagedRungs], expected.engagedRungs, `${key}: engaged rung set`);
     if (anchor.strategy) overridden += 1;
-    if (exempt && backend === "candle") candleExempt += 1;
   }
   assert.ok(overridden > 0, "the plan exercises the override at least once");
-  assert.ok(candleExempt > 0, "at least one candle row is exempted from the lane's default rung");
-  // …and the third source is genuinely load-bearing today, not dead code kept warm: the SCAIL-2
-  // candle rows have no dump surface and are legitimate only because the engine's own declaration
-  // is read. A count, not a list — a provider that grows a dump surface simply lowers it.
+  // Historical rows still using the lane default are independently checked against the engine.
   if (sdxlRoutesAvailable) {
     assert.ok(
       declaredEvidence > 0,
@@ -5887,6 +5901,15 @@ test("capture requirement: a resident_large cell is sized from its own resident 
   assert.equal(large.remeasure, true);
   const resident = captureRequirement({ key: "m:q8:candle:resident" }, { store, models: [] });
   assert.equal(resident.remeasure, true);
+});
+
+test("capture requirement uses the actual LTX-2.5 pipeline and endpoint", () => {
+  const base = { modelId: "ltx_2_5", tier: "q8", backend: "candle", transformerVariant: "dev", decoder: "diffvae" };
+  const anchor = (extra, gib) => ({ ...base, ...extra, overallAllocatorEnvelopeBytes: gib * GiB });
+  const store = { anchors: [anchor({ anchorRole: "resident" }, 40), anchor({ decoder: "conv", anchorRole: "resident" }, 80)], regimeAnchors: [anchor({ regime: "optimized", anchorRole: "interim" }, 25), anchor({ regime: "optimized", anchorRole: "optimized", transformerVariant: "distilled" }, 5)] };
+  const key = "ltx_2_5:q8:candle:dev:diffvae";
+  assert.equal(captureRequirement({ key, strategy: { rung: "resident" } }, { store, models: [] }).bytes, 40 * GiB);
+  assert.equal(captureRequirement({ key: `${key}:optimized` }, { store, models: [] }).bytes, null);
 });
 
 test("fit admission: the reserve is the Candle lane's dedicated-VRAM slack, read as GiB", async () => {

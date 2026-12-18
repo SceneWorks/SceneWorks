@@ -19,6 +19,13 @@ export const SGA_CAPABILITY_PATHS = Object.freeze({
 /** Video models tracked on their own campaign rather than the anchor catalog. */
 export const OUT_OF_CATALOG_VIDEO_MODELS = new Set(["minimax_h3", "minimax_h3_ref"]);
 
+// Preserve the historical unqualified plan key for each lane's original
+// calibration pipeline. Other LTX-2.5 weights/decoder pairs have their own key.
+export function ltx25CalibrationSuffix(backend, variant, decoder) {
+  const baseline = backend === "mlx" ? "dev" : "distilled";
+  return variant && decoder && (variant !== baseline || decoder !== "conv") ? `:${variant}:${decoder}` : "";
+}
+
 /** Prebuilt transformer-only Krea tiers excluded from the standard quant-tier axis. */
 const PREBUILT_DIT_TIERS = new Set(["int8-convrot", "w4a8"]);
 
@@ -340,7 +347,52 @@ export function calibrationCatalogCells(catalog) {
       parentKey: model.calibrationParent
         ? `${model.calibrationParent.modelId}:${model.calibrationParent.tierMap?.[tier] ?? tier}:${backend}`
         : null,
-    }))));
+    })))).flatMap(cell => {
+      if (cell.modelId !== "ltx_2_5") return [cell];
+      const manifestModel = catalog.manifest.models.find(model => model.id === cell.modelId);
+      const platforms = cell.backend === "mlx" ? ["macos"] : ["windows", "linux"];
+      const downloads = manifestModel.downloads.filter(download => !download.coRequisite && download.variant === cell.tier &&
+        (!download.platforms || platforms.some(platform => download.platforms.includes(platform))));
+      const route = catalog.capabilities[cell.backend].routes[cell.route];
+      const decoders = route?.capabilities?.supports_diffusion_decoder ? ["conv", "diffvae"] : ["conv"];
+      // Both product lanes accept dev and distilled explicitly. The manifest
+      // must ship the selected variant's tier; an absent download is a gap.
+      return ["dev", "distilled"].flatMap(transformerVariant => decoders.map(decoder => ({
+        ...cell, key: cell.key + ltx25CalibrationSuffix(cell.backend, transformerVariant, decoder), transformerVariant, decoder,
+        artifactDeclared: downloads.some(download => download.files?.some(file => file.startsWith(`${transformerVariant}/${cell.tier}/`))),
+      })));
+    });
+}
+
+function plannedEndpoints(catalog, key, planRows) {
+  const backend = key.split(":")[2];
+  const residentRows = planRows.filter(([slot, row]) => slot.endsWith(":resident") ||
+    (slot === key && ((row.strategy?.rung ?? catalog.defaultStrategy?.lanes?.[backend]?.rung) === "resident" ||
+      catalog.defaultStrategy?.enginesThatAlwaysStage?.[backend]?.includes(row.provider))));
+  return {
+    plannedResident: residentRows.length > 0,
+    plannedOptimized: planRows.some(([slot]) => slot.endsWith(":optimized")) ||
+      residentRows.some(([, row]) => row.residentOnly === true),
+  };
+}
+
+/** Default campaigns execute one resident and one optimized endpoint per
+ * canonical quant. Historical intermediate and optional witnesses remain
+ * addressable by explicit key for diagnostics.
+ */
+export function calibrationEndpointKeys(catalog, plan, backend, { missingOnly = false, store } = {}) {
+  const cells = missingOnly
+    ? calibrationInventory(catalog, plan, store).models.filter(model => model.status === "canonical").flatMap(model => model.cells)
+    : calibrationCatalogCells(catalog).filter(cell => !cell.parentKey);
+  const keys = [];
+  for (const cell of cells.filter(cell => cell.backend === backend)) {
+    const resident = plan.anchors[`${cell.key}:resident`] ? `${cell.key}:resident` : cell.key;
+    if ((!missingOnly || !cell.resident) && plan.anchors[resident]) keys.push(resident);
+    const optimized = `${cell.key}:optimized`;
+    if ((!missingOnly || !cell.optimized) && plan.anchors[optimized]) keys.push(optimized);
+    if (missingOnly && cell.resident && !cell.optimized && plan.anchors[resident]?.residentOnly) keys.push(resident);
+  }
+  return keys.sort();
 }
 
 /** Reconcile every canonical model quant, including ones with no plan row. */
@@ -363,11 +415,14 @@ export function reconcileCalibrationPlan(catalog, plan) {
     }
   }
   for (const [key, row] of Object.entries(plan.anchors)) {
-    const coordinate = key.split(":").slice(0, 3).join(":");
+    const coordinate = key.replace(/:(resident|optimized|lora|resident_large)$/, "");
     const cell = byKey.get(coordinate);
     if (!cell) {
       errors.push({ key, status: "unsupported_plan_cell", reason: "no supported catalog quant" });
       continue;
+    }
+    if (cell.transformerVariant && (row.transformerVariant !== cell.transformerVariant || row.decoder !== cell.decoder)) {
+      errors.push({ key, status: "mismatched_pipeline", reason: "plan row must bind the exact catalog transformer and decoder" });
     }
     if (catalog.anchorClosures && !catalog.anchorClosures[`${cell.modelId}:${cell.backend}`]) {
       errors.push({ key, status: "lane_undeclared", reason: "missing calibration loader closure declaration" });
@@ -381,6 +436,7 @@ export function reconcileCalibrationPlan(catalog, plan) {
   }
   for (const cell of cells) {
     const slots = planned.get(cell.key) ?? [];
+    if (cell.artifactDeclared === false) errors.push({ ...cell, status: "missing_variant_artifact", reason: "routed LTX-2.5 transformer variant has no published tier artifact" });
     if (cell.parentKey) {
       const parent = byKey.get(cell.parentKey);
       if (!parent || parent.parentKey || parent.family !== cell.family || parent.modality !== cell.modality) {
@@ -389,6 +445,10 @@ export function reconcileCalibrationPlan(catalog, plan) {
       if (slots.length) errors.push({ ...cell, status: "duplicate_calibration", reason: `derive from ${cell.parentKey}: ${slots.join(", ")}` });
     } else if (!slots.length) {
       errors.push({ ...cell, status: "missing_plan_anchor", reason: "supported canonical quant has no plan slots" });
+    } else if (catalog.defaultStrategy) {
+      const endpoints = plannedEndpoints(catalog, cell.key, slots.map(slot => [slot, plan.anchors[slot]]));
+      if (!endpoints.plannedResident) errors.push({ ...cell, status: "missing_resident_endpoint", reason: "canonical quant has no resident or always-staged baseline" });
+      if (!endpoints.plannedOptimized) errors.push({ ...cell, status: "missing_optimized_endpoint", reason: "canonical quant has no fully optimized endpoint or native-proven resident-only declaration" });
     }
   }
   return { cells, errors };
@@ -528,8 +588,7 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
       optimized: optimizedEvidence.length > 0,
       residentEvidence: residentEvidence.map(row => row.id),
       optimizedEvidence: optimizedEvidence.map(row => row.id),
-      plannedResident: planRows.some(([slot, row]) => slot.endsWith(":resident") || (slot === key && ((row.strategy?.rung ?? catalog.defaultStrategy?.lanes?.[backend]?.rung) === "resident" || catalog.defaultStrategy?.enginesThatAlwaysStage?.[backend]?.includes(row.provider)))),
-      plannedOptimized: planRows.some(([slot]) => slot.endsWith(":optimized")),
+      ...plannedEndpoints(catalog, key, planRows),
       measuredLowerBounds: (store.exceededBounds ?? []).filter(matches).map(row => row.id),
       ...((taskRouteCurrency.has(key) || planRows.some(([slot]) => taskRouteCurrency.has(slot))) ? {
         separateTaskCaptures: planRows.map(([slot]) => ({
@@ -545,7 +604,7 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
       modelId: model.id,
       type: model.type,
       status: cells[0].parentKey ? "derived" : "canonical",
-      cells: cells.map((cell) => ({ ...cell, ...endpoints(cell.parentKey ?? cell.key) })),
+      cells: cells.map((cell) => ({ ...cell, ...endpoints(cell.parentKey ?? cell.key, cell.transformerVariant, cell.decoder) })),
       // Named execution components (including MOSS DMD/FP32 and decoder
       // alternatives) remain visible as separate workload obligations.
       conditionalComponents: (model.conditionalComponents ?? []).map(component => ({
@@ -558,12 +617,10 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
         stagedGb: catalog.evidence[model.id]?.candle?.sequentialPeakGb?.[tier],
       })) } : {}),
       ...(model.id === "ltx_2_5" ? {
-        pipelineCells: cells.flatMap(cell => (cell.backend === "mlx" ? ["dev", "distilled"] : ["distilled"])
-          .flatMap(transformerVariant => (cell.backend === "mlx" ? ["conv", "diffvae"] : ["conv"])
-            .map(decoder => ({ key: cell.key, transformerVariant, decoder,
-              ...endpoints(cell.key, transformerVariant, decoder),
-              componentDeltaEvidence: (store.componentDeltas ?? []).filter(row => row.modelId === model.id && row.backend === cell.backend && row.tier === cell.tier && [transformerVariant, decoder].includes(row.to)).map(row => row.id),
-            })))),
+        pipelineCells: cells.map(cell => ({ key: cell.key, transformerVariant: cell.transformerVariant, decoder: cell.decoder,
+          ...endpoints(cell.key, cell.transformerVariant, cell.decoder),
+          componentDeltaEvidence: (store.componentDeltas ?? []).filter(row => row.modelId === model.id && row.backend === cell.backend && row.tier === cell.tier && [cell.transformerVariant, cell.decoder].includes(row.to)).map(row => row.id),
+        })),
       } : {}),
     };
     if (COMPONENT_CONSUMERS[model.id]) return { modelId: model.id, type: model.type,

@@ -15,6 +15,7 @@ import { providerClosureDigest } from "./inference-closure-digest.mjs";
 import { connectWatchdogCompletion } from "./lib/watchdog-completion.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { OWNED_ACCOUNTING_KIND, validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
+import { ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CALIBRATION_SCHEMA = JSON.parse(
@@ -1620,21 +1621,23 @@ export const ENGINES_THAT_ALWAYS_STAGE = loadEnginesThatAlwaysStage();
  * so a regime grid is as unwritable as a rung grid.
  */
 export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora", "resident_large"]);
-const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(default|q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/;
+const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(default|q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(dev|distilled):(conv|diffvae))?(?::(resident|optimized|lora|resident_large))?$/;
 
 export function parseAnchorKey(key) {
   const match = ANCHOR_KEY.exec(typeof key === "string" ? key : "");
   if (!match || (["fp8", "nf4", "int8-convrot"].includes(match[2])
-      && (match[1] !== "ideogram_4_6_dev" || match[3] !== "candle"))) {
-    fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>[:<regime>]`);
+      && (match[1] !== "ideogram_4_6_dev" || match[3] !== "candle")) ||
+      (match?.[4] && (match[1] !== "ltx_2_5" || !ltx25CalibrationSuffix(match[3], match[4], match[5])))) {
+    fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>[:<transformerVariant>:<decoder>][:<regime>]`);
   }
-  return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
+  return { modelId: match[1], tier: match[2], backend: match[3], regime: match[6] ?? null,
+    ...(match[4] ? { transformerVariant: match[4], decoder: match[5] } : {}) };
 }
 
 /** The base (cell) key a regime key belongs to; a base key is its own. */
 export function baseAnchorKey(key) {
-  const { modelId, tier, backend } = parseAnchorKey(key);
-  return `${modelId}:${tier}:${backend}`;
+  const { modelId, tier, backend, transformerVariant, decoder } = parseAnchorKey(key);
+  return `${modelId}:${tier}:${backend}${ltx25CalibrationSuffix(backend, transformerVariant, decoder)}`;
 }
 
 /**
@@ -1838,6 +1841,9 @@ export function validatePlan(plan) {
     if (modelId === "ltx_2_5" && (!anchor.transformerVariant || !anchor.decoder)) {
       fail(`${key}: an LTX-2.5 anchor requires transformerVariant and decoder`);
     }
+    if (modelId === "ltx_2_5" && baseAnchorKey(key) !== `${modelId}:${tier}:${backend}${ltx25CalibrationSuffix(backend, anchor.transformerVariant, anchor.decoder)}`) {
+      fail(`${key}: LTX-2.5 calibration key must identify its exact transformer and decoder`);
+    }
     if (modelId !== "ltx_2_5" && (anchor.transformerVariant || anchor.decoder)) {
       fail(`${key}: transformerVariant/decoder are LTX-2.5 axes only`);
     }
@@ -1856,6 +1862,13 @@ export function validatePlan(plan) {
       }
     }
     validateStrategyParameters(key, plannedAnchorStrategy(anchor, backend));
+    if (anchor.residentOnly && (
+      ![null, "resident"].includes(regime) ||
+      plannedAnchorStrategy(anchor, backend).rung !== "resident" ||
+      plan.anchors[`${baseAnchorKey(key)}:optimized`]
+    )) {
+      fail(`${key}: a resident-only provider has one resident endpoint and no optimized row`);
+    }
     // SW-F363: a row of an always-staging engine records the staging it renders under.
     if (
       ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)
@@ -2180,6 +2193,7 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
     "SCENEWORKS_ADAPTER_REPOSITORY",
     "SCENEWORKS_ADAPTER_REVISION",
     "SCENEWORKS_ADAPTER_COMPONENT_ENHANCER",
+    "SCENEWORKS_ADAPTER_COMPONENT_DIFFUSION_VIDEO_VAE",
     "SCENEWORKS_ADAPTER_ADAPTERS_JSON",
     "SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON",
     "SCENEWORKS_MEMORY_MODEL_BYTES",
@@ -2200,6 +2214,9 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
     if (!artifact) fail(`LTX-2.5 prepared snapshot has no inventory for ${key}`);
     environment.SCENEWORKS_LTX25_ROOT = artifact.root;
     environment.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = artifact.root;
+    if (planned.target.decoder === "diffvae") {
+      environment.SCENEWORKS_ADAPTER_COMPONENT_DIFFUSION_VIDEO_VAE = path.join(artifact.root, "vae_diffusion_decoder.safetensors");
+    }
     environment.SCENEWORKS_MEMORY_MODEL_BYTES = String(artifact.bytes);
     environment.SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256 = artifact.sha256;
     if (prepared.enhancer) {
@@ -2221,11 +2238,8 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
       // (candle.rs `ltx25_official_dev_adapter` → `SCENEWORKS_LTX25_DISTILL_LORA_ROOT`, joined with
       // `distilled_lora/…`), where the MLX arm takes the file's bytes/digest.
       //
-      // Reachability, stated plainly: NO plan row is served by this line today. The variable is read
-      // only by the Candle arm, and only a `dev` anchor binds it — but every candle plan row is
-      // `distilled` and every mlx plan row is `dev` (where mlx ignores the variable). The binding is
-      // in place so that a future candle `dev` anchor is served by the same prepared, re-hashed
-      // snapshot as the mlx one; adding that plan row is what would first exercise it.
+      // Both lanes bind the selected dev refinement adapter from the same
+      // prepared, re-hashed snapshot.
       environment.SCENEWORKS_LTX25_DISTILL_LORA_ROOT = prepared.snapshotRoot;
       if (prepared.devAdapter.path) {
         environment.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([

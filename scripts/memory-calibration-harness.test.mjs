@@ -2792,6 +2792,28 @@ test("the LTX-2.5 anchor capture injects the selected root only after the hardwa
 // are identical. These cases prove the candle plan rows reach the adapter's `run` action with the
 // LTX-2.5 environment bound, and that the widened refusal is still a refusal.
 // -----------------------------------------------------------------------------------------------
+test("every LTX-2.5 transformer and decoder pipeline gets its own pair and exact load binding", async () => {
+  const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
+  const keys = Object.keys(plan.anchors).filter(key => key.startsWith("ltx_2_5:") && key.endsWith(":optimized"));
+  assert.equal(keys.length, 24);
+  const snapshot = await ltx25FixtureSnapshot();
+  const pipelines = new Set();
+  for (const key of keys) {
+    const planned = planAnchor(plan, key);
+    const { transformerVariant, decoder, tier } = planned.target;
+    pipelines.add(`${planned.backend}:${tier}:${transformerVariant}:${decoder}`);
+    const prepared = await prepareLtx25CaptureArtifacts(snapshot, [planned]);
+    const env = ltx25ProviderEnvironment(prepared, planned, {});
+    assert.equal(env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, path.join(snapshot, transformerVariant, tier));
+    assert.equal(env.SCENEWORKS_ADAPTER_COMPONENT_DIFFUSION_VIDEO_VAE, decoder === "diffvae" ? path.join(snapshot, transformerVariant, tier, "vae_diffusion_decoder.safetensors") : undefined);
+    assert.equal(Boolean(env.SCENEWORKS_ADAPTER_ADAPTERS_JSON), transformerVariant === "dev");
+    const resident = plan.anchors[`${baseAnchorKey(key)}:resident`] ?? plan.anchors[baseAnchorKey(key)];
+    assert.equal(resident.transformerVariant, transformerVariant);
+    assert.equal(resident.decoder, decoder);
+  }
+  assert.equal(pipelines.size, 24);
+});
+
 test("the LTX-2.5 candle anchors bind the same prepared snapshot and reach the adapter's run action", async () => {
   const plan = JSON.parse(
     await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)),

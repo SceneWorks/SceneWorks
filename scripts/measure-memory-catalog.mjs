@@ -91,8 +91,8 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
-import { calibrationInventory, loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+import { ENGINES_THAT_ALWAYS_STAGE, metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { calibrationEndpointKeys, calibrationInventory, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
@@ -2219,8 +2219,9 @@ export function anchorParts(key) {
  * (`target.anchorRegime`, SW-F363). A base-row record carries no regime and keys on its cell, so a
  * regime capture can never mark its base row captured or current, nor the reverse.
  */
-export function recordAnchorKey(modelId, tier, backend, regime = null) {
-  return `${modelId}:${tier}:${backend}${regime ? `:${regime}` : ""}`;
+export function recordAnchorKey(modelId, tier, backend, regime = null, transformerVariant, decoder) {
+  const pipeline = modelId === "ltx_2_5" ? ltx25CalibrationSuffix(backend, transformerVariant, decoder) : "";
+  return `${modelId}:${tier}:${backend}${pipeline}${regime ? `:${regime}` : ""}`;
 }
 
 /** `--adapter` is a binary path, or a JSON array command (the way the harness fixtures are driven). */
@@ -2417,7 +2418,7 @@ export async function readMatrixCurrency(root = ROOT) {
   for (const anchor of store.anchors ?? []) {
     if (!anchor.modelId || !anchor.tier || !anchor.backend) continue;
     const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
-    const key = `${anchor.modelId}:${anchor.tier}:${anchor.backend}`;
+    const key = recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, null, anchor.transformerVariant, anchor.decoder);
     current.set(key, current.get(key) === true || (declared !== undefined && declared === anchor.source?.loaderClosureDigest && await context.matches(anchor, key)));
   }
   return current;
@@ -2445,7 +2446,7 @@ export async function readRegimeAnchorCurrency(root = ROOT) {
   for (const anchor of store.regimeAnchors ?? []) {
     if (!anchor.modelId || !anchor.tier || !anchor.backend || !anchor.regime) continue;
     const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
-    const key = recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, anchor.regime);
+    const key = recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, anchor.regime, anchor.transformerVariant, anchor.decoder);
     current.set(key, current.get(key) === true || (declared !== undefined && declared === anchor.source?.loaderClosureDigest && await context.matches(anchor, key)));
   }
   return current;
@@ -2514,7 +2515,7 @@ export async function readTaskRouteCurrency(root = ROOT) {
         if (!ids.has(target.modelId) || !target.tier || !record.backend) continue;
         const declared = providers[`${record.backend}:${target.provider}`]?.digest;
         const measured = record.repositories?.inference?.closureDigest;
-        const key = recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime);
+        const key = recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime, target.transformerVariant, target.decoder);
         const isCurrent = typeof declared === "string" && declared === measured && captureMatchesPlannedRow(record, plan.anchors[key], record.backend);
         if (current.get(key) === true && !isCurrent) continue;
         current.set(key, isCurrent);
@@ -2556,7 +2557,7 @@ export async function readExceededBounds(root = ROOT) {
     if (!bound.modelId || !bound.tier || !bound.backend) continue;
     const declared = closures.models?.[`${bound.modelId}:${bound.backend}`]?.digest;
     // SW-F363: a regime row's stop classifies that regime row, never its cell's base row.
-    const key = recordAnchorKey(bound.modelId, bound.tier, bound.backend, bound.regime);
+    const key = recordAnchorKey(bound.modelId, bound.tier, bound.backend, bound.regime, bound.transformerVariant, bound.decoder);
     const current = declared !== undefined && declared === bound.source?.loaderClosureDigest && await context.matches(bound, key, true);
     // A cell can carry more than one bound (stops at more than one geometry, or a stale stop
     // beside the current one that superseded it at a wider geometry). The cell is `exceeded_current`
@@ -3374,6 +3375,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   const parts = anchorParts(key);
   const row = {
     key, ...parts, provider: planned.provider, status: "runnable", reason: null, env: {}, roots: [],
+    ...(planned.transformerVariant ? { transformerVariant: planned.transformerVariant, decoder: planned.decoder } : {}),
     // SW-F363: what this row RENDERS beyond its cell — the overlay it loads, its load shape and the
     // one composition (rung, engaged set, exact parameters) `planAnchor` will send — so `--dry-run`
     // states it for every row and the overlay artifact below can be resolved from the row alone.
@@ -3507,12 +3509,19 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     // the missing tier.
     const tierBase = tierArtifact?.root ?? snapshot;
     const tierRepo = tierArtifact?.repository ?? family.repo;
-    const tierDir = path.join(tierBase, "distilled", parts.tier);
+    const transformerVariant = planned.transformerVariant ?? "distilled";
+    const tierDir = path.join(tierBase, transformerVariant, parts.tier);
     if (!(await firstExistingDirectory([tierDir])) || !(await directoryHasFiles(tierDir))) {
       return {
         ...row, status: "weights_missing",
-        reason: `${tierRepo} snapshot ${tierBase} is missing distilled/${parts.tier}, which the ${backend} arm opens as this tier's weights`,
+        reason: `${tierRepo} snapshot ${tierBase} is missing ${transformerVariant}/${parts.tier}, which the ${backend} arm opens as this tier's weights`,
       };
+    }
+    if (planned.decoder) {
+      const decoderFile = planned.decoder === "diffvae" ? "vae_diffusion_decoder.safetensors" : "vae_decoder.safetensors";
+      if (!(await isFile(path.join(tierDir, decoderFile)))) {
+        return { ...row, status: "weights_missing", reason: `${tierDir} is missing ${decoderFile} for ${planned.decoder}` };
+      }
     }
     const missingLtx25Shards = await missingIndexedShards(tierDir);
     if (missingLtx25Shards.length > 0) {
@@ -3526,7 +3535,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       return {
         ...row, status: "weights_missing",
         corruptFiles: corruptLtx25Weights.map((entry) => entry.absolute),
-        reason: `${tierRepo} snapshot ${tierBase} has corrupt safetensors weights in distilled/${parts.tier}: ${corruptLtx25Weights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+        reason: `${tierRepo} snapshot ${tierBase} has corrupt safetensors weights in ${transformerVariant}/${parts.tier}: ${corruptLtx25Weights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
       };
     }
     row.ltx25SnapshotRoot = snapshot;
@@ -4690,7 +4699,7 @@ export async function capturedInCampaign(root, campaignDir) {
       const target = record.target ?? {};
       if (target.modelId && target.tier && record.backend) {
         captured.set(
-          recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime),
+          recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime, target.transformerVariant, target.decoder),
           `${campaignDir}/${name}`,
         );
       }
@@ -5897,16 +5906,23 @@ export async function cardCensus(gpu, { env = process.env, runCommand = run, clo
  */
 export function captureRequirement(row, { store, models }) {
   const parts = anchorParts(row.key);
+  const transformerVariant = row.transformerVariant ?? parts.transformerVariant ??
+    (parts.modelId === "ltx_2_5" ? (parts.backend === "mlx" ? "dev" : "distilled") : null);
+  const decoder = row.decoder ?? parts.decoder ?? (parts.modelId === "ltx_2_5" ? "conv" : null);
   const allAnchors = [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]
-    .filter((anchor) => anchor.modelId === parts.modelId && anchor.tier === parts.tier && anchor.backend === parts.backend);
+    .filter((anchor) => anchor.modelId === parts.modelId && anchor.tier === parts.tier && anchor.backend === parts.backend &&
+      (!transformerVariant || (anchor.transformerVariant === transformerVariant && anchor.decoder === decoder)));
   const matchesRegime = (anchor, regime) => {
-    if (anchor.regime === regime) return true;
+    if (!anchor.anchorRole && anchor.regime === regime) return true;
     if (regime === "optimized") return anchor.anchorRole === "optimized" || anchor.anchorRole === "resident_and_optimized";
     if (regime === "resident") return anchor.anchorRole === "resident" || anchor.anchorRole === "resident_and_optimized";
-    return false;
+    return anchor.regime === regime;
   };
-  const matching = parts.regime
-    ? allAnchors.filter((anchor) => matchesRegime(anchor, parts.regime))
+  const residentBase = row.strategy?.rung === "resident" ||
+    (ENGINES_THAT_ALWAYS_STAGE[parts.backend]?.has(row.provider) && row.strategy?.rung === "staged_residency");
+  const regime = parts.regime ?? (residentBase ? "resident" : null);
+  const matching = regime
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, regime))
     : allAnchors.filter((anchor) => !anchor.regime && anchor.anchorRole !== "resident");
   // A second resident size has no anchor of its own until measured; its nearest measurement is the
   // cell's resident anchor (the same composition at a smaller size), not the cell's other regimes.
@@ -5917,7 +5933,7 @@ export function captureRequirement(row, { store, models }) {
   // optimized anchor has been measured yet; fall through to the manifest minimum instead.
   const anchors = matching.length > 0
     ? matching
-    : residentForLarge.length > 0 ? residentForLarge : (parts.regime === "optimized" ? [] : allAnchors);
+    : residentForLarge.length > 0 ? residentForLarge : (regime === "optimized" ? [] : allAnchors);
   const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
   // `remeasure`: the figure is this cell's own earlier measurement of the composition being
   // captured, so an implausible value must not block the capture that replaces it.
@@ -6750,11 +6766,14 @@ function canProvisionIdeogramAffine(row, skipCurrent) {
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  const coverage = calibrationInventory(await loadMemoryCatalog(), await readPlan(),
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const coverage = calibrationInventory(catalog, plan,
     JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteCurrency());
   if (coverage.errors.length && !args.list && !args.dryRun) {
     fail(`calibration catalog reconciliation refused dispatch:\n${table(coverage.errors, ["key", "status", "reason"])}`);
   }
+  if (!args.anchors) args.anchors = calibrationEndpointKeys(catalog, plan, args.backend);
   let { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
 
   if (coverage.errors.length) {

@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "9829c6cdcdd264e8d280d93243eac0acc1174fb0",
+  "inferenceRevision": "f691172f7478710f7a199e16f3910c8b0f8aa90f",
   "models": {
     "anima_base:candle": {
       "entryPoints": [
@@ -20477,7 +20477,7 @@
         "crates/media/candle-gen/candle-gen-instantid/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-instantid/src/model.rs"
       ],
-      "digest": "c1a262ea761160b3e9e41f60c0bd5f6a670836a11ec529dc66b4e42f80125de8",
+      "digest": "2f8d1684e64b29a262e8f9780c3762d96c4cffabd3c068f22553ff8e46b89570",
       "closureFileCount": 880,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -21368,7 +21368,7 @@
         "crates/media/mlx-gen/mlx-gen-instantid/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-instantid/src/model.rs"
       ],
-      "digest": "5ebaff21bc49e8a18033e5618d25a3d11a7e1bcb62852f35585b2a48e7a73a9a",
+      "digest": "b9ffb458dcc6c49351b5736a4bd9385f71febe0c535fbf97e78d2c2dc87ce76b",
       "closureFileCount": 731,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -57812,7 +57812,7 @@
         "crates/media/candle-gen/candle-gen-scail2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "36ca1575350b86df9d66c2928d48a556286f0677ed1dcecd0d412501f4f448f1",
+      "digest": "2acf95392dfdb589eb99bffe0d031cc84f349f0e3dbd93404dcd9e21bf50c5eb",
       "closureFileCount": 757,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -69936,7 +69936,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/memory_strategy.rs"
       ],
-      "digest": "b6104d2ad783f776e954d7226c7daea19076b648c039680992cfb839177fbf8e",
+      "digest": "e9b3f1f6f18c0ab8e7f5ac4e1b1c5ee73de43d3875d7dd01ecc4e778b48acb2c",
       "closureFileCount": 743,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -71407,7 +71407,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "a2d1a18ffb541e20a0d5c4c22a1f8a671012e8165e1d3f5713cc04ec7b8a1461",
+      "digest": "56973ba5880d2007f900da6a99d5f9311d2010eff48b270823c36cef5685e35b",
       "closureFileCount": 743,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -72878,7 +72878,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "de780585e7412c5720c504f0bfd92c0bd6ddad5d69eb4ea576f89ad9cb63a580",
+      "digest": "a55df21666b0dc936f1cc84f60f233ef1325f3e487977772ee1293e0f2311f83",
       "closureFileCount": 743,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -74349,7 +74349,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-wan/src/model_vace_fun.rs"
       ],
-      "digest": "bdcd9bc69d8585a8a789b59855d69c10a4ffbba9779e4bb40dda101c109bb3ab",
+      "digest": "4aa6adb4621ef87ce417093526c06089bb8dc9361221a94e741c3b6e5d50bd6e",
       "closureFileCount": 743,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
