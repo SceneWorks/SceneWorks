@@ -33,7 +33,9 @@ pub(super) fn build_generated_asset_sidecar(
                 "image".to_owned()
             }
         });
+    let is_media_utility = matches!(media_type.as_str(), "frame" | "render");
     let (file, recipe, lineage) = match media_type.as_str() {
+        "frame" | "render" => build_media_utility_sidecar_parts(job_id, fact),
         "video" => build_video_sidecar_parts(job_id, fact),
         "audio" => build_audio_sidecar_parts(job_id, fact),
         "document" => build_document_sidecar_parts(job_id, fact),
@@ -45,7 +47,7 @@ pub(super) fn build_generated_asset_sidecar(
         "schemaVersion": 1,
         "id": get("assetId"),
         "projectId": project_id,
-        "generationSetId": generation_set_id,
+        "generationSetId": if is_media_utility { Value::Null } else { json!(generation_set_id) },
         "type": media_type,
         "displayName": get("displayName"),
         "createdAt": get("createdAt"),
@@ -63,8 +65,10 @@ pub(super) fn build_generated_asset_sidecar(
     // Record the originating studio so the Asset Library can exclude Character
     // Studio test outputs (sc-2024). Derived from recipe mode + media type.
     let origin = asset_origin(&asset);
-    if let Some(object) = asset.as_object_mut() {
-        object.insert("origin".to_owned(), Value::String(origin));
+    if !is_media_utility {
+        if let Some(object) = asset.as_object_mut() {
+            object.insert("origin".to_owned(), Value::String(origin));
+        }
     }
     if let Some(extra) = fact.get("extra") {
         if let Some(object) = asset.as_object_mut() {
@@ -142,6 +146,49 @@ pub(super) fn build_generated_asset_sidecar(
         }
     }
     asset
+}
+
+/// Frame extraction, representative person frames and timeline exports are utility results,
+/// with no generation set. Preserve the existing native envelope while the worker reports facts.
+fn build_media_utility_sidecar_parts(job_id: &str, fact: &Value) -> (Value, Value, Value) {
+    let get = |key: &str| fact.get(key).cloned().unwrap_or(Value::Null);
+    let mut file = json!({
+        "path": get("mediaPath"),
+        "mimeType": get("mimeType"),
+        "width": get("width"),
+        "height": get("height"),
+        "duration": get("duration"),
+        "fps": get("fps"),
+    });
+    if let Some(has_audio) = fact.get("hasAudio") {
+        file["hasAudio"] = has_audio.clone();
+    }
+    let mut recipe = json!({
+        "mode": get("mode"),
+        "model": get("model"),
+        "adapter": get("adapter"),
+        "prompt": get("prompt"),
+        "negativePrompt": get("negativePrompt"),
+        "seed": get("seed"),
+        "loras": get("loras"),
+        "normalizedSettings": get("normalizedSettings"),
+        "rawAdapterSettings": get("rawAdapterSettings"),
+    });
+    if let Some(style_preset) = fact.get("stylePreset") {
+        recipe["stylePreset"] = style_preset.clone();
+    }
+    let mut lineage = json!({
+        "parents": get("parents"),
+        "sourceAssetId": get("sourceAssetId"),
+        "sourceTimestamp": get("sourceTimestamp"),
+        "jobId": job_id,
+    });
+    for key in ["timelineId", "timelineItemId", "intendedUse"] {
+        if let Some(value) = fact.get(key) {
+            lineage[key] = value.clone();
+        }
+    }
+    (file, recipe, lineage)
 }
 
 /// `(file, recipe, lineage)` for a depth-map asset (Iris-3B, sc-25682). The file is the raw `.npy`
@@ -710,8 +757,10 @@ impl ProjectStore {
         if let Some(sidecar_path) = existing_sidecar {
             let existing = read_json(&sidecar_path)?;
             if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
-                && existing.get("generationSetId").and_then(Value::as_str)
+                && (existing.get("generationSetId").and_then(Value::as_str)
                     == Some(generation_set_id)
+                    || (generation_set_id.is_empty()
+                        && existing.get("generationSetId") == Some(&Value::Null)))
                 && (existing.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
                     || existing.pointer("/file/path").and_then(Value::as_str) != Some(media_rel))
             {

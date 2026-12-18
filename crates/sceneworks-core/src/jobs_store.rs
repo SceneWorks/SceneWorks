@@ -6380,6 +6380,49 @@ impl JobsStore {
                 }
             }
         }
+        if let Some(write) = update
+            .result
+            .as_ref()
+            .and_then(|result| result.get("personTrackWrite"))
+        {
+            if current.job_type != JobType::PersonTrack || update.status != JobStatus::Completed {
+                return Err(JobsStoreError::InvalidResultItem(
+                    "Person track facts require completed person_track progress".to_owned(),
+                ));
+            }
+            let Some(attempt_id) = stored_attempt_id.as_deref() else {
+                return Err(JobsStoreError::InvalidResultItem(
+                    "Person track write requires a claimed attempt".to_owned(),
+                ));
+            };
+            if attempt_binding.attempt_id != Some(attempt_id) {
+                return Err(JobsStoreError::AttemptSuperseded {
+                    job_id: job_id.to_owned(),
+                    attempt_id: attempt_binding.attempt_id.map(str::to_owned),
+                    reason: "staged_attempt_binding_required".to_owned(),
+                });
+            }
+            let (track, _) = crate::attempt_staging::validate_person_track_write(
+                write,
+                current.project_id.as_deref().unwrap_or_default(),
+                job_id,
+                attempt_id,
+            )
+            .map_err(|error| JobsStoreError::InvalidResultItem(error.to_string()))?;
+            if track.get("sourceAssetId") != current.payload.get("sourceAssetId")
+                || track
+                    .get("representativeFrameAssetId")
+                    .filter(|value| !value.is_null())
+                    != current
+                        .payload
+                        .get("representativeFrameAssetId")
+                        .filter(|value| !value.is_null())
+            {
+                return Err(JobsStoreError::InvalidResultItem(
+                    "Person track source differs from job payload".to_owned(),
+                ));
+            }
+        }
         if current.job_type == JobType::ImageAiAnalysis
             && update.status == JobStatus::Completed
             && update.result.is_none()

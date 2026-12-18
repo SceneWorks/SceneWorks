@@ -2778,3 +2778,98 @@ async fn sw7063_m11_audio_stems_and_depth_companion_staged_commit_and_redelivery
     );
     assert_eq!(project_db_asset_count(&state, &project_id), 4);
 }
+
+/// A preview or model-backed person track is only made visible after its accepted attempt.
+/// Exercise the same private mask path contract with a tiny PNG fixture and a durable redelivery.
+#[tokio::test]
+async fn media_utility_person_track_publication_is_attempt_owned_and_recoverable() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "Track publication").await;
+    let (status, queued) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/person-tracks/jobs"),
+        json!({"sourceAssetId":"source-video", "representativeFrameAssetId":"source-frame",
+               "detection":{"id":"person_1", "box":{"x":0.2,"y":0.2,"width":0.2,"height":0.4}},
+               "preview":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    let job_id = queued["id"].as_str().unwrap();
+    let (status, registration) = request(app.clone(), "POST", "/api/v1/workers/register",
+        json!({"workerId":"track-worker", "gpuId":"cpu", "capabilities":["person_track_preview"], "loadedModels":[]})).await;
+    assert_eq!(status, StatusCode::OK, "{registration}");
+    let (status, claimed) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs/claim",
+        json!({"workerId":"track-worker"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    assert_eq!(claimed["job"]["id"], job_id);
+    let attempt = claimed[ATTEMPT_ID_KEY].as_str().unwrap();
+    let token = claimed[ATTEMPT_TOKEN_KEY].as_str().unwrap();
+    let mask = "person-tracks/track_new/masks/frame_000001.png";
+    let staged = project_path.join(format!(".staging/attempts/{job_id}/{attempt}/{mask}"));
+    write_attempt_marker(
+        &project_path,
+        &AttemptStagingMarker {
+            job_id: job_id.into(),
+            attempt_id: attempt.into(),
+            worker_id: "track-worker".into(),
+            created_at: "2026-12-18T00:00:00Z".into(),
+        },
+    )
+    .unwrap();
+    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    let pixels = minimal_png_bytes(42);
+    std::fs::write(&staged, &pixels).unwrap();
+    let sidecar = project_path.join("person-tracks/track_new.sceneworks.person-track.json");
+    let progress = json!({"status":"completed", "stage":"completed", "progress":1,
+        "message":"track saved", "workerId":"track-worker", ATTEMPT_ID_KEY:attempt,
+        ATTEMPT_TOKEN_KEY:token, FINALIZATION_KEY_KEY:"track-final",
+        "result":{"personTrackWrite":{"attemptId":attempt,"track":{
+            "schemaVersion":1,"id":"track_new","projectId":project_id,"name":"Hero",
+            "sourceAssetId":"source-video","representativeFrameAssetId":"source-frame",
+            "frames":[{"timestamp":0,"mask":mask}],"corrections":[],
+            "lineage":{"jobId":job_id}}}}});
+    let path = format!("/api/v1/jobs/{job_id}/progress");
+    let mut wrong = progress.clone();
+    wrong["result"]["personTrackWrite"]["attemptId"] = json!("other-attempt");
+    let (status, error) = request(app.clone(), "POST", &path, wrong).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(!sidecar.exists());
+    assert!(!project_path.join(mask).exists());
+    let mut wrong_mask = progress.clone();
+    wrong_mask["result"]["personTrackWrite"]["track"]["frames"][0]["mask"] = json!("project.json");
+    let (status, error) = request(app.clone(), "POST", &path, wrong_mask).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(!sidecar.exists());
+    assert!(staged.exists());
+    // Fail the accepting request after its durable terminal progress CAS, before project publication.
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (status, error) = request(app.clone(), "POST", &path, progress.clone()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{error}");
+    assert!(!sidecar.exists());
+    assert!(staged.exists());
+    let (status, done) = request(app.clone(), "POST", &path, progress.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["result"]["trackId"], "track_new");
+    assert_eq!(done["result"]["track"]["frames"][0]["mask"], mask);
+    assert!(done["result"].get("personTrackWrite").is_none());
+    assert!(sidecar.is_file());
+    assert_eq!(std::fs::read(project_path.join(mask)).unwrap(), pixels);
+    assert!(!staged.exists());
+    let (status, repeated) = request(app.clone(), "POST", &path, progress).await;
+    assert_eq!(status, StatusCode::OK, "{repeated}");
+    assert_eq!(repeated["result"]["trackId"], "track_new");
+    assert_eq!(
+        state
+            .project_store
+            .list_person_tracks(&project_id)
+            .unwrap()
+            .len(),
+        1
+    );
+}
