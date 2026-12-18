@@ -46,9 +46,10 @@ export function acceptsJobUpdate(items, job) {
     current &&
     currentRevision !== null &&
     incomingRevision !== null &&
-    currentRevision > incomingRevision
+    currentRevision !== incomingRevision
   ) {
-    return false;
+    // A durable revision establishes order even when the API host clock moves backward.
+    return incomingRevision > currentRevision;
   }
   return !current || jobFreshnessMs(current) <= jobFreshnessMs(job);
 }

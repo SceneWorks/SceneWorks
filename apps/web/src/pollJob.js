@@ -3,6 +3,7 @@ import { jobsApi } from "./api/jobsResources.js";
 
 import { errorStatuses } from "./jobTypes.js";
 import { observeJobProgress } from "./jobProgressEvents.js";
+import { isPageJobSummary } from "./pageJobState.js";
 
 // Resolve after `ms`, or reject with an AbortError if `signal` fires (or is already
 // aborted). Shared by the poll-to-completion runners so a caller's AbortController
@@ -125,11 +126,14 @@ export async function pollJobToCompletion({
     try {
       while (Date.now() < pollDeadline) {
         let job = await updates.wait(requestSignal, Math.min(fallbackDelay, pollDeadline - Date.now()));
-        if (!job) {
+        if (!job || (job.status === "completed" && isPageJobSummary(job))) {
+          // A terminal event may precede the creation receipt. The App can retain
+          // only a page summary by then, so recover the actual utility result once.
           job = await pollUntilEvent(updates, requestSignal);
         }
         requestSignal?.throwIfAborted();
         if (job.status === "completed") {
+          if (isPageJobSummary(job)) continue;
           terminal = true;
           return resolveResult(job);
         }

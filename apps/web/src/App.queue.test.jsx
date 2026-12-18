@@ -77,6 +77,49 @@ describe("SceneWorks app shell", () => {
     expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/jobs/refine-event-job"))).toBe(false);
   });
 
+  it("recovers an early utility completion whose result was compacted on Video Studio", async () => {
+    const initialFetch = global.fetch.getMockImplementation();
+    let sendCreationReceipt;
+    const finished = {
+      id: "early-video-refine", type: "prompt_refine", status: "completed", stage: "completed",
+      createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:01:00Z", revision: 2,
+      result: { refinedPrompt: "a misty dawn" },
+    };
+    global.fetch.mockImplementation((url, options) => {
+      const route = new URL(url).pathname;
+      if (route.endsWith("/prompts/refine")) {
+        return new Promise((resolve) => { sendCreationReceipt = resolve; });
+      }
+      if (route.endsWith("/jobs/early-video-refine")) return Promise.resolve(response(finished));
+      return initialFetch(url, options);
+    });
+    root = createRoot(container);
+    await act(async () => root.render(<App />));
+    await settle();
+    await act(async () => {
+      [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Video").click();
+    });
+    await settle();
+    const source = FakeEventSource.instances[0];
+    let completed;
+    await act(async () => {
+      source.onopen();
+      completed = pollJobToCompletion({
+        createPath: "/api/v1/prompts/refine", body: { prompt: "mist" }, token: "",
+        deadlineMs: 120000, resolveResult: (job) => job.result.refinedPrompt,
+      });
+    });
+    await act(async () => {
+      source.listeners["job.updated"]({ data: JSON.stringify(finished) });
+    });
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/jobs/early-video-refine"))).toBe(false);
+    await act(async () => {
+      sendCreationReceipt(response({ id: finished.id, status: "queued", revision: 1 }));
+    });
+    await expect(completed).resolves.toBe("a misty dawn");
+    expect(global.fetch.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs/early-video-refine"))).toHaveLength(1);
+  });
+
   it("uses one worker-canonical quality enum across studios (no draft/final drift)", () => {
     // sc-1657: PresetManager previously used draft/balanced/final while VideoStudio
     // and the worker (video_adapters.py step maps) use fast/balanced/best, so saved

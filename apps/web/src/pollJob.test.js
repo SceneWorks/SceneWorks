@@ -179,6 +179,24 @@ describe("pollJobToCompletion (sc-8856)", () => {
     }
   });
 
+  it("accepts REST completion with a higher revision after an API clock correction", async () => {
+    const feed = registerJobProgressFeed("tok", () => null);
+    feed.setConnected(true);
+    stubApi({
+      created: { id: "job-clock", status: "queued", revision: 1, updatedAt: "2026-12-18T00:02:00Z" },
+      pollResponses: [{ id: "job-clock", status: "completed", revision: 3, updatedAt: "2026-12-18T00:01:00Z", result: { refinedPrompt: "done" } }],
+    });
+    try {
+      const completed = pollJobToCompletion({ ...baseArgs });
+      await vi.advanceTimersByTimeAsync(0);
+      feed.publish({ id: "job-clock", status: "running", revision: 2, updatedAt: "2026-12-18T00:03:00Z" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(completed).resolves.toBe("done");
+    } finally {
+      feed.close();
+    }
+  });
+
   it("throws the caller's startError when the POST returns no job id", async () => {
     stubApi({ created: {}, pollResponses: [] });
 
