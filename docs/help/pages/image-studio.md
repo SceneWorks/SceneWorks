@@ -414,8 +414,8 @@ In Text and With character modes, a batch runs a list of prompts with the curren
 - **Prompts — one per line** holds the prompts. Use `{{name}}` to make a value box under
   **Variables**, `{{red|blue|green}}` for inline choices, and linked groups such as
   `{{p:he|she}}` for options that must change together. Start a line with `[WxH]` for an exact
-  size or `[16:9]` for the largest size near that aspect ratio. Use `---` to write a prompt over
-  several lines.
+  size or `[16:9]` for that aspect ratio at the size chosen in **Megapixels**. Use `---` to write a
+  prompt over several lines.
 - **Tags for generated images** adds tags to every image in the batch.
 - **First prompt preview** shows the first prompt as it will be sent, and the total shows how
   many images the batch makes (prompts × variations × variable values).

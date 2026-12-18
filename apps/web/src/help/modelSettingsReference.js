@@ -48,6 +48,7 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     lists: ["shared", "image"],
     panels: [
       "screens/ImageStudio.jsx",
+      "screens/imageStudio/ImageCharacterReferences.jsx",
       "screens/imageStudio/ImageModelSettings.jsx",
       "screens/imageStudio/ImageSamplingSettings.jsx",
       "screens/imageStudio/ImageFinishSettings.jsx",

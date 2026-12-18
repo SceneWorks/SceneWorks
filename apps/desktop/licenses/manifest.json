@@ -1,6 +1,6 @@
 {
   "_comment": "Source of truth for the in-app About → Licenses screen (sc-3778). License text lives alongside each entry in this directory; build-sidecar.mjs stages the bundled-binary files (ffmpeg/onnxruntime/cuda) next to the corresponding binaries in the packaged app. Model entries (sc-5604) are notice-only — they record the upstream license + attribution for AI model weights SceneWorks downloads at runtime, whether from upstream or a SceneWorks re-host; they are not staged as binaries. The `description` below is shown to end users — keep it user-facing.",
-  "description": "SceneWorks bundles the third-party binaries listed below and records the licenses of AI model weights acquired at runtime, whether downloaded from upstream or from a SceneWorks repository. The upstream attributions, license notices, and any written offers are reproduced here.",
+  "description": "SceneWorks records third-party binary, Rust and web dependency notices, along with the licenses of AI model weights acquired at runtime. The upstream attributions, license notices, and any written offers are reproduced here.",
   "components": [
     {
       "id": "ffmpeg",
@@ -93,6 +93,42 @@
         {
           "label": "FlashAttention authors",
           "key": "flash-attention-authors"
+        }
+      ]
+    },
+    {
+      "id": "cargo-dependencies",
+      "models": [],
+      "name": "Rust dependencies",
+      "license": "Multiple licenses",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Locked native and WebAssembly dependency notices, including the package versions, applicable target platforms, declared terms, and license text. The union includes build dependencies; an individual installer may contain a subset.",
+      "documents": [
+        {
+          "label": "Cargo third-party notices",
+          "key": "cargo-dependencies-notices"
+        }
+      ]
+    },
+    {
+      "id": "npm-dependencies",
+      "models": [],
+      "name": "Embedded web dependencies",
+      "license": "Multiple licenses",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Locked production npm dependencies used by the browser interface, including package versions, declared terms, and vendor notices.",
+      "documents": [
+        {
+          "label": "npm third-party notices",
+          "key": "npm-dependencies-notices"
         }
       ]
     },

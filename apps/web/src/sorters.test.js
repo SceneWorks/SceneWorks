@@ -176,6 +176,13 @@ describe("upsertJobNewest (sc-8860)", () => {
     expect(current[0].status).toBe("completed");
   });
 
+  it("accepts a higher durable revision after the host clock moves backward", () => {
+    const current = [{ ...job("a", "2026-07-01T01:00:00Z", "running"), updatedAt: "2026-07-01T01:02:00Z", revision: 2 }];
+    const completed = { ...current[0], status: "completed", updatedAt: "2026-07-01T01:01:00Z", revision: 3 };
+    expect(upsertJobNewest(current, completed)).toEqual([completed]);
+    expect(upsertJobNewest([completed], current[0])).toEqual([completed]);
+  });
+
   it("uses durable per-job revision before equal-second timestamp ordering", () => {
     const current = [{
       ...job("a", "2026-07-01T01:00:00Z", "completed"),

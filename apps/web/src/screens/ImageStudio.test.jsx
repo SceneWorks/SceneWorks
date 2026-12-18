@@ -169,20 +169,39 @@ describe("ImageStudio Save as Preset", () => {
     expect(container.textContent).not.toContain("4 prompts");
   });
 
-  // A [W:H] directive takes that exact shape at the model's largest size (the ratio + megapixel
-  // picker's ceiling: here the 1408x2048 preset's 2.75 MP, inside the 768..2048 preset sides), not
-  // the nearest preset bucket. [16:9] is bound by the 2048 edge; an exact [WxH] stays exact.
-  it("previews and submits ratio batches at the model's largest size for that ratio", async () => {
+  // A [W:H] directive takes that exact shape at the Megapixels selector's value (its ceiling here is
+  // the 1408x2048 preset's 2.75 MP, inside the 768..2048 preset sides), not the nearest preset
+  // bucket. [16:9] is bound by the 2048 edge; an exact [WxH] stays exact.
+  it("previews and submits ratio batches at the selected megapixels", async () => {
     window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
       model: Z_IMAGE.id, count: 1, batchMode: true,
       batchPromptsText: "[10:8] first prompt\n[16:9] second prompt\n[832x1216] exact prompt\n[3:4] large portrait",
     }));
     let sequence = 0;
     const createImageJob = vi.fn(async () => ({ id: `ratio-${sequence++}` }));
-    await render(baseContext({ createImageJob, imageModels: [{ ...Z_IMAGE, limits: {
+    const studioContext = () => baseContext({ createImageJob, imageModels: [{ ...Z_IMAGE, limits: {
       resolutions: ["1024x1024", "1280x1024", "1600x1280", "1920x1080", "768x1024", "896x1152", "1408x2048"],
-    } }] }));
-    expect(container.querySelector(".batch-preview-res")?.textContent).toBe("1896×1520");
+    } }] });
+    await render(studioContext());
+    // The studio opens at 1024x1024, so ratios start at 1 MP.
+    const previewSize = () => container.querySelector(".batch-preview-res")?.textContent;
+    expect(previewSize()).toBe("1144×912");
+    await setImageSize(container, { megapixels: 2.75 });
+    expect(previewSize()).toBe("1896×1520");
+    // A wide Aspect cannot reach 2.75 MP inside the 2048 edge (2048x1152 is 2.25 MP), but the
+    // selector still reads 2.75 and the batch follows it — also after leaving and reopening the tab.
+    await setImageSize(container, { ratio: "16:9" });
+    expect(imageSize(container)).toBe("2048x1152");
+    await openSettingsTab("Sampling");
+    await openSettingsTab("Model & output");
+    expect(field(container, "Megapixels").value).toBe("2.75");
+    expect(previewSize()).toBe("1896×1520");
+    // Leaving and reopening the studio restores the same request, not the capped 2.25 MP.
+    await act(async () => root.render(null));
+    await render(studioContext());
+    expect(imageSize(container)).toBe("2048x1152");
+    expect(field(container, "Megapixels").value).toBe("2.75");
+    expect(previewSize()).toBe("1896×1520");
     expect(container.querySelector(".batch-preview-text")?.textContent).toBe("first prompt");
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(4));
@@ -3230,7 +3249,7 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       try {
         await render(context);
         await render({ ...context, selectedAsset: portrait, studioLaunch: {
-          id: "new-edit-target", view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
+          id: `new-edit-target-${initialMode}`, view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
         } });
         const active = probes.filter((probe) => typeof probe.onload === "function");
         expect(active).toHaveLength(1);

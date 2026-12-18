@@ -766,8 +766,6 @@ pub(crate) struct TrainingCaptionOptions {
     pub(crate) max_new_tokens: u32,
     #[serde(default)]
     pub(crate) caption_prompt: String,
-    #[serde(default)]
-    pub(crate) low_vram: bool,
 }
 
 impl Default for TrainingCaptionOptions {
@@ -781,7 +779,6 @@ impl Default for TrainingCaptionOptions {
             top_p: default_training_caption_top_p(),
             max_new_tokens: default_training_caption_max_new_tokens(),
             caption_prompt: String::new(),
-            low_vram: false,
         }
     }
 }

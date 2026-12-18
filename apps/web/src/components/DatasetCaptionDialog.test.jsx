@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatasetCaptionDialog } from "./DatasetCaptionDialog.jsx";
+import { trainingCaptionJobPayload } from "../training/trainingCaptionJob.js";
 
 const baseSettings = {
   captioner: "joy_caption",
@@ -14,7 +15,6 @@ const baseSettings = {
   temperature: 0.6,
   topP: 0.9,
   maxNewTokens: 256,
-  lowVram: false,
   recaption: false,
   extraOptions: [],
 };
@@ -94,6 +94,22 @@ describe("DatasetCaptionDialog", () => {
 
     expect(document.body.querySelector(".caption-missing-model")).toBeNull();
     expect(buttonByText(container, "Caption missing").disabled).toBe(false);
+  });
+
+  it("uses automatic memory admission even with legacy Low VRAM settings", () => {
+    const settings = { ...baseSettings, lowVram: true };
+    render(
+      <DatasetCaptionDialog
+        settings={settings}
+        onChange={vi.fn()}
+        onRun={vi.fn()}
+        onToggleExtra={vi.fn()}
+        onClose={vi.fn()}
+        scope={{ type: "all" }}
+      />,
+    );
+    expect(document.body.textContent).not.toContain("Low VRAM");
+    expect(trainingCaptionJobPayload(settings).options).not.toHaveProperty("lowVram");
   });
 
   // SW-7471: the caption-mismatch set is "mismatched", never "flagged" (the Flagged tile counts

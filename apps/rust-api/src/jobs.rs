@@ -4679,7 +4679,7 @@ async fn apply_progress_side_effects(
     let terminal_publication =
         sceneworks_core::job_classification::classify_job_type(&job.job_type).execution_class
             == sceneworks_core::job_classification::JobExecutionClass::GenerationLane
-            || sceneworks_core::h3_sequence::is_linked_sequence_export(&job);
+            || sceneworks_core::attempt_staging::is_staged_media_utility(&job.job_type);
     if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
             if clear_terminal_side_effects
@@ -4697,6 +4697,48 @@ async fn apply_progress_side_effects(
                 return fail_unpublished_movie(state, job, error.detail).await;
             }
             return Err(error);
+        }
+    }
+    if job.job_type == JobType::PersonTrack && job.status == JobStatus::Completed {
+        if let Some(write) = result.remove("personTrackWrite") {
+            let project_id = job
+                .project_id
+                .clone()
+                .ok_or_else(|| ApiError::bad_request("Person track project is required"))?;
+            let job_id = job_id.clone();
+            let attempt_id = store_call(state.clone(), {
+                let job_id = job_id.clone();
+                move |store, _timeout| store.job_attempt_id(&job_id)
+            })
+            .await?
+            .ok_or_else(|| ApiError::bad_request("Person track attempt is required"))?;
+            let track = project_call(state.clone(), move |store| {
+                let track = store.persist_reported_person_track(
+                    &project_id,
+                    &job_id,
+                    &attempt_id,
+                    &write,
+                )?;
+                let project = store.get_project(&project_id)?;
+                let _ = sceneworks_core::attempt_staging::cleanup_attempt_staging(
+                    &PathBuf::from(project.path),
+                    &job_id,
+                    &attempt_id,
+                );
+                Ok(track)
+            })
+            .await?;
+            let track_id = track["id"]
+                .as_str()
+                .ok_or_else(|| ApiError::internal("Person track id missing"))?;
+            result.insert("trackId".to_owned(), json!(track_id));
+            result.insert(
+                "path".to_owned(),
+                json!(format!(
+                    "person-tracks/{track_id}.sceneworks.person-track.json"
+                )),
+            );
+            result.insert("track".to_owned(), track);
         }
     }
     // YuE2 (sc-22999): a finished plan becomes a score version; a score-version render — completed
@@ -5102,12 +5144,19 @@ pub(crate) async fn persist_reported_assets(
         Ok(built)
     })
     .await?;
-    let asset_ids: Vec<Value> = built
-        .iter()
-        .filter_map(|asset| asset.get("id").cloned())
-        .collect();
-    result.insert("assets".to_owned(), Value::Array(built));
-    result.insert("assetIds".to_owned(), Value::Array(asset_ids));
+    if job.job_type == JobType::PersonDetect {
+        if let Some(frame) = built.into_iter().next() {
+            result.insert("frameAssetId".to_owned(), frame["id"].clone());
+            result.insert("frameAsset".to_owned(), frame);
+        }
+    } else {
+        let asset_ids: Vec<Value> = built
+            .iter()
+            .filter_map(|asset| asset.get("id").cloned())
+            .collect();
+        result.insert("assets".to_owned(), Value::Array(built));
+        result.insert("assetIds".to_owned(), Value::Array(asset_ids));
+    }
     result.remove("assetWrites");
     result.remove("generationSet");
     Ok(())

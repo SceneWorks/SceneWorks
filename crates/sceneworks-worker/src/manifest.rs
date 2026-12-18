@@ -277,7 +277,7 @@ fn manifest_lock_path(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name(name)
 }
 
-/// Blocking sibling of [`write_json_value`]: atomic temp-write + rename. Used inside
+/// Atomic temp-write + rename. Used inside
 /// the manifest lock's critical section (which is already off the async runtime).
 fn write_json_value_blocking(path: &Path, value: &Value) -> WorkerResult<()> {
     write_json_value_blocking_with_check(path, value, || Ok(()))
@@ -293,14 +293,6 @@ fn write_json_value_blocking_with_check(
     // This call stays inside the manifest lock. The shared writer checks AFTER
     // staging I/O, immediately before publication, preserving the claim fence.
     sceneworks_core::fsutil::write_atomic_with(path, &output, Default::default(), check)
-}
-
-pub(crate) async fn write_json_value(path: &Path, value: &Value) -> WorkerResult<()> {
-    let path = path.to_path_buf();
-    let value = value.clone();
-    crate::load_progress::spawn_blocking(move || write_json_value_blocking(&path, &value))
-        .await
-        .map_err(|error| task_join_error("manifest write", error))?
 }
 
 #[cfg(test)]

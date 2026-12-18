@@ -3,6 +3,10 @@ import { isAudioGenerationJob, isImageGenerationJob, isInterleaveJob, isVideoGen
 import { isEditorJob, terminalStatuses } from "./jobTypes.js";
 
 const EMPTY_DETAIL = Object.freeze({});
+
+export function isPageJobSummary(job) {
+  return job?.result === EMPTY_DETAIL;
+}
 const DOWNLOAD_TYPES = new Set(["model_download", "model_import", "model_convert", "lora_download", "lora_import", "ref_mod_import"]);
 
 function shellPayload(job) {

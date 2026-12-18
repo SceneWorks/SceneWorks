@@ -1,10 +1,12 @@
 import { useState } from "react";
 import {
+  activeSizeRequest,
   aspectRatioById,
   formatMegapixels,
   megapixelsOf,
   nearestAspectRatio,
   resolutionFor,
+  selectedMegapixels,
   stepMegapixels,
 } from "../../aspectResolution.js";
 import { parseResolution } from "../../resolutionMatch.js";
@@ -15,7 +17,7 @@ import { InfoTip } from "../../components/InfoTip.jsx";
 // aspectResolution.js) — changing either writes a new resolution through `onChange`; nothing here
 // holds a second copy of the size. The megapixel range is the selected model's own (`envelope`).
 // `info` (notes about how this model treats the size) opens from an (i) beside the first label.
-export function AspectResolutionPicker({ resolution, onChange, envelope, info, children }) {
+export function AspectResolutionPicker({ resolution, onChange, envelope, request, onRequestChange, info, children }) {
   const tip = info ? <InfoTip help="image-model-settings#resolution" label="About the image size">{info}</InfoTip> : null;
   const size = parseResolution(resolution);
   // What the user ASKED for (ratio + megapixels), remembered against the size it produced. The box
@@ -25,11 +27,12 @@ export function AspectResolutionPicker({ resolution, onChange, envelope, info, c
   // back to reading the size itself.
   // Tied to the envelope as well as the size: a model switch that keeps the same pixels can change
   // the ratio menu (Mage-Flow's 4:1 is not on Krea's), so the remembered shape is dropped with it.
-  const [requested, setRequested] = useState(null);
-  const current = requested?.resolution === resolution && requested.envelope === envelope ? requested : null;
+  // The studio holds it (`request`), so it outlives this tab, is saved with the draft, and
+  // sizes batch `[W:H]` prompts too.
+  const current = activeSizeRequest(request, resolution, envelope);
   const ratio = current?.ratio ??
     (size ? nearestAspectRatio(size.width, size.height, envelope.availableRatios) : envelope.availableRatios[0]);
-  const megapixels = current?.megapixels ?? (size ? megapixelsOf(size.width, size.height) : 1);
+  const megapixels = selectedMegapixels(request, resolution, envelope);
   // The typed value is a draft until Enter/blur, so a half-typed "4." never resizes the image. It is
   // tagged with the resolution it was typed against, so any outside change to the size drops it.
   const [typed, setTyped] = useState(null);
@@ -54,7 +57,7 @@ export function AspectResolutionPicker({ resolution, onChange, envelope, info, c
     const next = shape && resolutionFor(shape, nextMegapixels, envelope);
     if (!next) return;
     const clamped = Math.min(Math.max(nextMegapixels, envelope.minMegapixels), envelope.maxMegapixels);
-    setRequested({ resolution: next, envelope, ratio: shape, megapixels: clamped });
+    onRequestChange({ resolution: next, envelopeKey: envelope.key, ratio: shape, megapixels: clamped });
     if (next !== resolution) onChange(next);
   };
   const commitDraft = () => {
