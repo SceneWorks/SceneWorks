@@ -748,6 +748,8 @@ pub(crate) const VIDEO_ENGINE_IDS: &[&str] = &[
     "ltx_2_3_distilled",
     "ltx_2_5",
     "ltx_2_5_distilled",
+    // Both native MiniMax-H3 video providers register this exact engine id.
+    "minimax_h3",
     "svd_xt",
     // Mochi 1 (epic 1788 / sc-11991). ONE id covers BOTH backends — unlike LTX above, `mlx-gen-mochi`
     // and `candle-gen-mochi` both register `MODEL_ID = "mochi_1"`, so a single row is correct and a
@@ -2275,6 +2277,24 @@ mod tests {
 
     #[cfg(native_lane)]
     #[test]
+    fn native_h3_window_capability_follows_the_active_video_provider() {
+        let mlx = cfg!(target_os = "macos");
+        let descriptor =
+            video_descriptor("minimax_h3").expect("registered native MiniMax-H3 provider");
+        assert_eq!(descriptor.id, "minimax_h3");
+        assert_eq!(descriptor.backend, if mlx { "mlx" } else { "candle" });
+        assert_eq!(descriptor.modality, gen_core::Modality::Video);
+
+        let enabled = registry_capabilities(&settings_with_backends(mlx, !mlx));
+        assert!(enabled.contains(&Cap::VideoGenerate));
+        assert!(enabled.contains(&Cap::VideoWindows));
+
+        let disabled = registry_capabilities(&settings_with_backends(false, false));
+        assert!(!disabled.contains(&Cap::VideoWindows));
+    }
+
+    #[cfg(native_lane)]
+    #[test]
     fn native_ltx_workflow_capabilities_follow_the_active_video_provider() {
         let mlx = cfg!(target_os = "macos");
         let expected = if mlx { "ltx_2_3" } else { "ltx_2_3_distilled" };
@@ -2572,6 +2592,51 @@ mod tests {
             required_components: &[],
             control_kinds: None,
         }
+    }
+
+    fn stub_mlx_minimax_h3_descriptor() -> gen_core::ModelDescriptor {
+        gen_core::ModelDescriptor {
+            backend: "mlx",
+            ..stub_minimax_h3_descriptor()
+        }
+    }
+
+    #[test]
+    fn h3_windows_require_an_enabled_minimax_h3_video_registration() {
+        let text = gen_core::core_llm::TextLlmRegistryBuilder::new()
+            .build()
+            .expect("empty LLM registry");
+        for (mlx, descriptor) in [
+            (
+                true,
+                stub_mlx_minimax_h3_descriptor as fn() -> gen_core::ModelDescriptor,
+            ),
+            (false, stub_minimax_h3_descriptor),
+        ] {
+            let media = gen_core::ProviderRegistryBuilder::new()
+                .register_generator(gen_core::ModelRegistration {
+                    descriptor,
+                    load: stub_candle_load,
+                    footprint: None,
+                })
+                .build()
+                .expect("test H3 media registry");
+            let enabled =
+                registry_capabilities_from(&settings_with_backends(mlx, !mlx), &media, &text);
+            assert!(enabled.contains(&Cap::VideoGenerate));
+            assert!(enabled.contains(&Cap::VideoWindows));
+            for (allow_mlx, allow_candle) in [(!mlx, mlx), (false, false)] {
+                let disabled = registry_capabilities_from(
+                    &settings_with_backends(allow_mlx, allow_candle),
+                    &media,
+                    &text,
+                );
+                assert!(!disabled.contains(&Cap::VideoGenerate));
+                assert!(!disabled.contains(&Cap::VideoWindows));
+            }
+        }
+        let absent = registry_capabilities_with_stubs(&settings_with_backends(true, true));
+        assert!(!absent.contains(&Cap::VideoWindows));
     }
 
     #[test]
