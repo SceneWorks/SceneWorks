@@ -29797,7 +29797,7 @@
       }
     },
     {
-      "id": "regime:scail2_14b:candle:q8:base:base:resident:scail2-14b-q8-candle-resident-eager-v1:imc-bb4ca06550046e7ffbb8",
+      "id": "regime:scail2_14b:candle:q8:base:base:resident:scail2-14b-q8-candle-resident-eager-v1:imc-b3d39f0afb14afbb4b0a",
       "modelQuantId": "scail2_14b:candle:q8",
       "modelId": "scail2_14b",
       "modelFamily": "scail2",
@@ -29826,11 +29826,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/scail2-14b-q8-candle-evidence.json",
-        "sha256": "63934ca93230fc9ec41708c2413af6413f00fdd9a0a8e337fa905cc7de13d066",
-        "recordId": "imc-bb4ca06550046e7ffbb8",
+        "path": "docs/calibration/sw-f398/scail2-14b-q8-candle-resident-evidence.json",
+        "sha256": "819dc732c7ec263f7a681af263d64ba485d72359009418b2732c62f5855bf624",
+        "recordId": "imc-b3d39f0afb14afbb4b0a",
         "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
-        "loaderClosureDigest": "9f9cf0723b20193e0d70159454891dcea838d728bca67da719828f87d8353f88"
+        "loaderClosureDigest": "9e61dad31bbcb4bcdc4b11847912cd8a93b9c57554382f0064922b2c83671077"
       },
       "geometry": {
         "width": 832,
@@ -29839,16 +29839,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 67650977792,
-        "denoise": 67692920832,
-        "decode": 67642589184
+        "conditioning": 66016247808,
+        "denoise": 66034073600,
+        "decode": 66016247808
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 67650977792,
-        "denoise": 67692920832,
-        "decode": 67642589184
+        "conditioning": 66016247808,
+        "denoise": 66034073600,
+        "decode": 66016247808
       },
-      "overallAllocatorEnvelopeBytes": 67692920832,
+      "overallAllocatorEnvelopeBytes": 66034073600,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 9467707366,
