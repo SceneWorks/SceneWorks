@@ -6295,6 +6295,65 @@ fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_unde
         };
         let pair = packaged.anchors_for_model_quant(&key);
         let summary = packaged.cell_minimum(&key);
+        if let Some(estimates) = packaged.calibration_estimates(&key) {
+            assert_ne!(
+                summary.basis,
+                CellMinimumBasis::Measured,
+                "{}: a derived checkpoint cannot claim an independent measurement",
+                key.canonical_id()
+            );
+            let derived_pair = estimates.anchors();
+            let canonical =
+                crate::registry::calibration_parent(key.model_id).expect("canonical binding");
+            for endpoint in [
+                derived_pair.resident,
+                derived_pair.optimized,
+                derived_pair.interim_source,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert_eq!(endpoint.model_id, canonical.model_id);
+                assert_eq!(endpoint.tier, canonical.tier(key.tier));
+                for history in packaged
+                    .anchors
+                    .iter()
+                    .chain(&packaged.regime_anchors)
+                    .filter(|history| {
+                        history.model_id == key.model_id
+                            && history.backend == key.backend
+                            && history.tier == key.tier
+                            && history.geometry == endpoint.geometry
+                            && history.measured_regime == endpoint.measured_regime
+                            && history.load_shape == endpoint.load_shape
+                            && history.regime != Some(AnchorRegime::ResidentLarge)
+                            && (history.overlay.is_none()
+                                || (key.model_id == "qwen_image_edit_2511_lightning"
+                                    && history.overlay.as_deref() == Some("lora")))
+                    })
+                {
+                    assert!(
+                        endpoint.phase_active_peak_bytes.conditioning
+                            >= history.phase_active_peak_bytes.conditioning,
+                        "{} conditioning",
+                        history.id
+                    );
+                    assert!(
+                        endpoint.phase_active_peak_bytes.denoise
+                            >= history.phase_active_peak_bytes.denoise,
+                        "{} denoise",
+                        history.id
+                    );
+                    assert!(
+                        endpoint.phase_active_peak_bytes.decode
+                            >= history.phase_active_peak_bytes.decode,
+                        "{} decode",
+                        history.id
+                    );
+                }
+            }
+            continue;
+        }
         if let Some(opt) = pair.optimized {
             assert_eq!(
                 summary.basis,
@@ -7174,6 +7233,63 @@ fn every_packaged_resident_large_anchor_pairs_and_reproduces_its_measurements() 
                 priced_large >= measured_large,
                 "{label} {phase}: priced {priced_large} under the large measurement {measured_large}"
             );
+        }
+    }
+}
+
+/// The default Eros product is a local Q4 conversion of a checkpoint with the
+/// same LTX shape, with its required auto-distill adapter charged separately.
+#[test]
+fn eros_uses_q4_base_evidence_and_charges_the_pinned_adapter() {
+    let store = store();
+    let parent = ModelQuantKey::video("ltx_2_3", AnchorBackend::Mlx, "q4", None, None);
+    let alias = ModelQuantKey::video("ltx_2_3_eros", AnchorBackend::Mlx, "default", None, None);
+    let base = store.anchors_for_model_quant(&parent).resident.unwrap();
+    let estimates = store
+        .calibration_estimates(&alias)
+        .expect("Eros derives its base");
+    let derived = estimates.anchors().resident.unwrap();
+    assert_eq!(derived.id, base.id);
+    assert_eq!(
+        crate::registry::calibration_parent_adapter_bytes(alias.model_id),
+        662_072_824
+    );
+    assert_eq!(
+        derived.phase_active_peak_bytes.denoise,
+        base.phase_active_peak_bytes.denoise + 662_072_824
+    );
+}
+
+#[test]
+fn lightning_preserves_executed_overlay_observations_without_promoting_them() {
+    let observations = qwen_lightning_candle_observations();
+    assert_eq!(observations.len(), 6);
+    let store = store();
+    for tier in ["q4", "q8", "bf16"] {
+        let key = ModelQuantKey::image(
+            "qwen_image_edit_2511_lightning",
+            AnchorBackend::Candle,
+            tier,
+        );
+        let estimates = store.calibration_estimates(&key).unwrap();
+        let pair = estimates.anchors();
+        assert!(pair.resident.is_some());
+        for anchor in [pair.resident, pair.interim_source, pair.optimized]
+            .into_iter()
+            .flatten()
+        {
+            assert_eq!(anchor.model_id, "qwen_image_edit_2511");
+            assert!(anchor.overlay.is_none());
+            for history in observations.iter().filter(|row| {
+                row.tier == tier
+                    && row.geometry == anchor.geometry
+                    && row.regime == anchor.measured_regime
+                    && row.shape == anchor.load_shape
+            }) {
+                assert!(anchor.phase_active_peak_bytes.conditioning >= history.active.conditioning);
+                assert!(anchor.phase_active_peak_bytes.denoise >= history.active.denoise);
+                assert!(anchor.phase_active_peak_bytes.decode >= history.active.decode);
+            }
         }
     }
 }

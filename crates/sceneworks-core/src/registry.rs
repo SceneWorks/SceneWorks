@@ -12,7 +12,7 @@ pub use spec::{supports_hires_fix, ModelSpec, PagSpec, RoutePolicy};
 #[allow(dead_code)]
 // Build-time parser validates the serialized policy; runtime reads that projection.
 mod memory_route_policy;
-pub use memory_route_policy::DeclaredMemoryRoute;
+pub use memory_route_policy::{CalibrationParent, DeclaredMemoryRoute};
 mod exceptions;
 pub use exceptions::{approved_backend_exceptions, ApprovedBackendException};
 mod trainer_routes;
@@ -78,6 +78,47 @@ pub fn builtin_model_specs() -> impl Iterator<Item = &'static ModelSpec> {
 /// Declaration-owned load selectors, checked against native routes and memory evidence at build.
 pub fn declared_memory_routes() -> &'static [DeclaredMemoryRoute] {
     &MEMORY_ROUTE_POLICY.declared_routes
+}
+
+impl CalibrationParent {
+    pub fn tier<'a>(&'a self, tier: &'a str) -> &'a str {
+        self.tier_map.get(tier).map(String::as_str).unwrap_or(tier)
+    }
+}
+
+pub fn calibration_parent(model_id: &str) -> Option<&'static CalibrationParent> {
+    MEMORY_ROUTE_POLICY.calibration_parents.get(model_id)
+}
+
+/// The pinned download for a built-in adapter required by the checkpoint recipe.
+/// User-provided adapters are charged by the ordinary request overlay accounting.
+pub fn calibration_parent_adapter_bytes(model_id: &str) -> u64 {
+    let Some(parent) = calibration_parent(model_id) else {
+        return 0;
+    };
+    if let Some(bytes) = parent.required_adapter_bytes {
+        return bytes;
+    }
+    let Some(repo) = parent.required_adapter_repository.as_deref() else {
+        return 0;
+    };
+    crate::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .ok()
+        .and_then(|manifest| manifest["models"].as_array())
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|model| model["id"].as_str() == Some(model_id))
+        })
+        .and_then(|model| model["downloads"].as_array())
+        .and_then(|downloads| {
+            downloads.iter().find(|download| {
+                download["repo"].as_str() == Some(repo)
+                    && download["coRequisite"].as_bool() == Some(true)
+            })
+        })
+        .and_then(|download| download["estimatedSizeBytes"].as_u64())
+        .unwrap_or(0)
 }
 
 /// The preview feature export includes registered builtins and historical job aliases that have

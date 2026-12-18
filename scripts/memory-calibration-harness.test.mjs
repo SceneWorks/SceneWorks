@@ -1427,7 +1427,7 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // that rode the pinned engine's own `Missing` declaration; SW-7541 removed them.)
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   for (const key of [
-    ...["minimax_h3", "minimax_h3_ref", "scail2_14b", "ltx_2_5"].flatMap((model) =>
+    ...["scail2_14b", "ltx_2_5"].flatMap((model) =>
       ["bf16", "q4", "q8"].map((tier) => `${model}:${tier}:candle`),
     ),
     // LTX-2.3 ships only the two quantized tiers on candle; Supra2-IMG ships bf16.
@@ -1450,10 +1450,14 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   for (const key of ["iris_3b_depth:bf16:candle", "iris_3b_restore:bf16:candle"]) {
     assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
   }
-  assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
-    ...["bf16", "fp8", "int8-convrot", "nf4", "q4", "q8"]
-      .map(tier => `ideogram_4_6_dev:${tier}:candle`),
-  ]);
+  for (const key of residentCandle.filter(key => !ridesManifestExemption(key))) {
+    assert.ok(plan.anchors[`${key}:optimized`], `${key}: resident base requires optimized endpoint`);
+  }
+  for (const tier of ["bf16", "q4", "q8"]) {
+    assert.ok(plan.anchors[`minimax_h3:${tier}:candle:resident`]);
+    assert.ok(plan.anchors[`minimax_h3:${tier}:candle:optimized`]);
+    assert.equal(plan.anchors[`minimax_h3_ref:${tier}:candle`], undefined);
+  }
 });
 
 // sc-22514 / epic acceptance test 1, second half: ONE command captures ONE anchor and writes ONE

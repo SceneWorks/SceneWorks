@@ -3900,20 +3900,59 @@ impl OwnedProcessAccountingEvidence {
         if self.schema_version != 1
             || self.kind != "flux3_owned_process_memory_accounting_v1"
             || self.source != "Windows GPU Process Memory performance counters"
-            || self.semantics != "sampled per-process dedicated/shared/total-committed accounting; not physical residency or CUDA active/reserved allocator bytes"
-            || self.attribution != "own PID/start-time/executable and CUDA adapter LUID; includes any cross-process-shared allocations charged to this process"
-            || self.physical_residency_claim || self.allocator_activity_claim
-            || self.device_total_delta_attribution_claim || self.exclusive_throughput_claim
-            || self.sampling.interval_ms != 200 || self.sampling.max_allowed_gap_ms != 1500
-            || self.sampling.max_allowed_read_skew_ms != 250 || self.sampling.max_observed_read_skew_ms > 250 || self.sampling.lossless_peak_claim
-            || identity.pid == 0 || identity.logical_cuda_ordinal != 0 || !luid_valid
+            || self.semantics
+                != "sampled per-process dedicated/shared/total-committed accounting; not physical residency or CUDA active/reserved allocator bytes"
+            || self.attribution
+                != "own PID/start-time/executable and CUDA adapter LUID; includes any cross-process-shared allocations charged to this process"
+            || self.physical_residency_claim
+            || self.allocator_activity_claim
+            || self.device_total_delta_attribution_claim
+            || self.exclusive_throughput_claim
+            || self.sampling.interval_ms != 200
+            || self.sampling.max_allowed_gap_ms != 1500
+            || self.sampling.max_allowed_read_skew_ms != 250
+            || self.sampling.max_observed_read_skew_ms > 250
+            || self.sampling.lossless_peak_claim
+            || identity.pid == 0
+            || identity.logical_cuda_ordinal != 0
+            || !luid_valid
             || !matches!(identity.physical_gpu_id.as_str(), "0" | "1")
-            || !identity.gpu_uuid.strip_prefix("GPU-").is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
-            || identity.pci_bus_id.len() != 16 || !identity.pci_bus_id.bytes().enumerate().all(|(index, byte)| match index { 8 | 11 => byte == b':', 14 => byte == b'.', 15 => (b'0'..=b'7').contains(&byte), _ => byte.is_ascii_hexdigit() })
+            || !identity
+                .gpu_uuid
+                .strip_prefix("GPU-")
+                .is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+                })
+            || identity.pci_bus_id.len() != 16
+            || !identity
+                .pci_bus_id
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| match index {
+                    8 | 11 => byte == b':',
+                    14 => byte == b'.',
+                    15 => (b'0'..=b'7').contains(&byte),
+                    _ => byte.is_ascii_hexdigit(),
+                })
             || !accounting_timestamp_valid(&identity.started_at)
-            || [&identity.executable, &identity.physical_gpu_id, &identity.gpu_uuid, &identity.pci_bus_id].iter().any(|value| value.trim().is_empty())
+            || [
+                &identity.executable,
+                &identity.physical_gpu_id,
+                &identity.gpu_uuid,
+                &identity.pci_bus_id,
+            ]
+            .iter()
+            .any(|value| value.trim().is_empty())
             || self.physical_nodes.is_empty()
-            || self.physical_nodes.iter().collect::<std::collections::BTreeSet<_>>().len() != self.physical_nodes.len()
+            || self
+                .physical_nodes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.physical_nodes.len()
         {
             return Err("invalid owned-process accounting semantics, sampling or identity".into());
         }
@@ -5393,13 +5432,26 @@ fn validate_anchor_with_sources(
     // Overlay and reference shape are identity conjuncts of both anchor lookups (`krea_store_anchor`
     // and `candle_image_anchor` refuse an overlaid or reference-bearing anchor), so they are bound
     // to the record rather than stored and trusted. The corpora spell "no overlay" as the string
-    // `"none"`, and a record with no `referenceCount` measured a reference-free render.
+    // `"none"`. Older adapter records carry the actual reference count in their diagnostic
+    // measurements rather than in target.referenceCount.
     let record_overlay = str_at(target, "overlay")
         .filter(|overlay| overlay != "none")
         .filter(|overlay| !overlay.is_empty());
     let record_reference_count = target
         .get("referenceCount")
         .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            let measurements = record.pointer("/diagnostics/measurements")?.as_array()?;
+            ["referenceImages", "referenceCount"]
+                .iter()
+                .find_map(|name| {
+                    measurements.iter().find_map(|measurement| {
+                        (measurement.get("name")?.as_str()? == *name)
+                            .then(|| measurement.get("value")?.as_u64())
+                            .flatten()
+                    })
+                })
+        })
         .unwrap_or(0);
     if record_overlay != anchor.overlay
         || record_reference_count != u64::from(anchor.reference_count)
@@ -6005,6 +6057,23 @@ impl MemoryAnchorStore {
     /// Compute the canonical anchor-geometry minimum summary for one model quant (`SW-7418`,
     /// `E1`, `D5`, `AC2`, `AC3`).
     pub fn cell_minimum(&self, key: &ModelQuantKey<'_>) -> CellMinimumSummary {
+        if let Some(estimates) = self.calibration_estimates(key) {
+            let mut summary = estimates.anchors().minimum_at_anchor_geometry();
+            if summary.basis == CellMinimumBasis::Measured {
+                summary.basis = CellMinimumBasis::AnchorDerived;
+            }
+            let historical = self.anchors_for_model_quant(key);
+            if let (Some(minimum), Some(resident)) = (summary.minimum_bytes, historical.resident) {
+                if estimates
+                    .anchors()
+                    .resident
+                    .is_some_and(|derived| derived.geometry == resident.geometry)
+                {
+                    summary.minimum_bytes = Some(minimum.min(resident.measured_peak_bytes()));
+                }
+            }
+            return summary;
+        }
         self.anchors_for_model_quant(key)
             .minimum_at_anchor_geometry()
     }
@@ -6145,6 +6214,324 @@ pub struct ModelQuantAnchors<'a> {
     /// The resident composition measured again at a strictly larger geometry (`regime:
     /// resident_large`). Never a minimum anchor; see [`MemoryAnchorStore::resident_growth`].
     pub resident_large: Option<&'a MemoryAnchor>,
+}
+
+/// Qwen Lightning's Candle overlay witnesses were retained as executed gated
+/// records rather than as independent overlay-free anchors. Read them directly
+/// from the packaged corpus and use only matching-composition phase floors.
+/// They cannot supply a calibration fingerprint or load authorization.
+#[derive(Debug)]
+struct CheckpointPhaseObservation {
+    tier: String,
+    geometry: AnchorGeometry,
+    shape: AnchorLoadShape,
+    regime: AnchorMeasuredRegime,
+    active: AnchorPhaseBytes,
+    allocator: AnchorPhaseBytes,
+    overall: u64,
+}
+
+fn qwen_lightning_candle_observations() -> &'static [CheckpointPhaseObservation] {
+    static OBSERVATIONS: std::sync::OnceLock<Vec<CheckpointPhaseObservation>> =
+        std::sync::OnceLock::new();
+    OBSERVATIONS.get_or_init(|| {
+        PACKAGED_MEMORY_ANCHOR_SOURCES
+            .iter()
+            .filter(|(path, _)| {
+                path.starts_with("docs/calibration/sw-f398/qwen-image-edit-2511-lightning-")
+                    && path.contains("-candle")
+            })
+            .flat_map(|(_, raw)| {
+                let bundle: serde_json::Value =
+                    serde_json::from_str(raw).expect("packaged calibration corpus");
+                bundle["records"].as_array().cloned().unwrap_or_default()
+            })
+            .filter_map(|record| {
+                let target = &record["target"];
+                if record["backend"] != "candle"
+                    || target["modelId"] != "qwen_image_edit_2511_lightning"
+                    || target["provider"] != "qwen_image_edit"
+                    || target["overlay"] != "lora"
+                    || target["mode"] != "edit_image"
+                    || !matches!(
+                        record["evidenceScope"].as_str(),
+                        Some("authoritative" | "candidate")
+                    )
+                    || record["loadability"]["result"] != "passed"
+                    || record["diagnostics"]["execution"] != "executed"
+                {
+                    return None;
+                }
+                let engaged = record["strategy"]["engagedRungs"].as_array()?;
+                let has = |rung: &str| engaged.iter().any(|entry| entry.as_str() == Some(rung));
+                let bytes = |phase: &str, field: &str| {
+                    record["observedMemory"][phase][field]
+                        .as_u64()
+                        .filter(|b| *b > 0)
+                };
+                let phases = |field| {
+                    Some(AnchorPhaseBytes {
+                        conditioning: bytes("conditioning", field)?,
+                        denoise: bytes("denoise", field)?,
+                        decode: bytes("decode", field)?,
+                    })
+                };
+                Some(CheckpointPhaseObservation {
+                    tier: target["tier"].as_str()?.to_owned(),
+                    geometry: AnchorGeometry {
+                        width: u32::try_from(target["geometry"]["width"].as_u64()?).ok()?,
+                        height: u32::try_from(target["geometry"]["height"].as_u64()?).ok()?,
+                        frames: u32::try_from(target["geometry"]["frames"].as_u64()?).ok()?,
+                        fps: None,
+                    },
+                    shape: serde_json::from_value(record["loadShape"].clone()).ok()?,
+                    regime: AnchorMeasuredRegime {
+                        staged: has("staged_residency"),
+                        decode_tiled: has("bounded_decode"),
+                        attention_chunked: has("bounded_attention"),
+                        transformer_windowed: has("bounded_transformer_residency"),
+                    },
+                    active: phases("activeBytes")?,
+                    allocator: phases("allocatorBytes")?,
+                    overall: bytes("overall", "allocatorBytes")?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Runtime-only, base-derived estimates. The source IDs remain those of the
+/// canonical model's measured anchors. These values must not be serialized as
+/// independently measured anchors or used as artifact authorization receipts.
+#[derive(Debug)]
+pub struct CalibrationEstimates {
+    resident: Option<MemoryAnchor>,
+    optimized: Option<MemoryAnchor>,
+    interim_source: Option<MemoryAnchor>,
+}
+
+impl CalibrationEstimates {
+    pub fn anchors(&self) -> ModelQuantAnchors<'_> {
+        ModelQuantAnchors {
+            resident: self.resident.as_ref(),
+            optimized: self.optimized.as_ref(),
+            interim_source: self.interim_source.as_ref(),
+            resident_large: None,
+        }
+    }
+}
+
+impl MemoryAnchorStore {
+    /// Derive a built-in checkpoint's endpoints from its canonical model. Keep
+    /// component accounting and measured mode/adapter overhead from retained
+    /// compatible evidence, without using its measurements as another base pair.
+    pub fn calibration_estimates(&self, key: &ModelQuantKey<'_>) -> Option<CalibrationEstimates> {
+        let parent = crate::registry::calibration_parent(key.model_id)?;
+        let parent_key = ModelQuantKey {
+            model_id: &parent.model_id,
+            backend: key.backend,
+            tier: parent.tier(key.tier),
+            transformer_variant: key.transformer_variant,
+            decoder: key.decoder,
+        };
+        let mut anchors = self.anchors_for_model_quant(&parent_key);
+        // Untagged, dense deployments are keyed as `default` in the catalog,
+        // while a loaded BF16 provider reports its concrete precision.
+        if anchors.resident.is_none()
+            && anchors.optimized.is_none()
+            && anchors.interim_source.is_none()
+            && parent_key.tier == "bf16"
+        {
+            anchors = self.anchors_for_model_quant(&ModelQuantKey {
+                tier: "default",
+                ..parent_key
+            });
+        }
+        if anchors.resident.is_none()
+            && anchors.optimized.is_none()
+            && anchors.interim_source.is_none()
+        {
+            return None;
+        }
+        let child = self
+            .anchors
+            .iter()
+            .chain(&self.regime_anchors)
+            .filter(|anchor| {
+                anchor.model_id == key.model_id
+                    && anchor.backend == key.backend
+                    && anchor.tier == key.tier
+                    && anchor.transformer_variant == key.transformer_variant
+                    && anchor.decoder == key.decoder
+                    && anchor.regime != Some(AnchorRegime::ResidentLarge)
+                    && (anchor.overlay.is_none()
+                        || (key.model_id == "qwen_image_edit_2511_lightning"
+                            && anchor.overlay.as_deref() == Some("lora")))
+            })
+            .collect::<Vec<_>>();
+        let required_adapter_bytes =
+            crate::registry::calibration_parent_adapter_bytes(key.model_id);
+        let estimate = |anchor: &MemoryAnchor| {
+            let mut derived = anchor.clone();
+            if required_adapter_bytes > 0 {
+                let add_adapter = |peaks: &mut AnchorPhaseBytes| {
+                    peaks.denoise = peaks.denoise.saturating_add(required_adapter_bytes);
+                    if !anchor.measured_regime.staged {
+                        peaks.conditioning =
+                            peaks.conditioning.saturating_add(required_adapter_bytes);
+                        peaks.decode = peaks.decode.saturating_add(required_adapter_bytes);
+                    }
+                };
+                add_adapter(&mut derived.phase_active_peak_bytes);
+                if let Some(peaks) = derived.phase_allocator_envelope_bytes.as_mut() {
+                    add_adapter(peaks);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .saturating_add(required_adapter_bytes);
+            }
+            let compatible = child.iter().copied().filter(|historical| {
+                historical.geometry == anchor.geometry
+                    && historical.measured_regime == anchor.measured_regime
+                    && historical.load_shape == anchor.load_shape
+            });
+            if let (Some(base), Some(target)) = (
+                anchor.resolved_component_bytes(),
+                child
+                    .iter()
+                    .find_map(|history| history.resolved_component_bytes()),
+            ) {
+                let delta = ComponentBytes {
+                    conditioning: target.conditioning.saturating_sub(base.conditioning),
+                    transformer: target.transformer.saturating_sub(base.transformer),
+                    decoder: target.decoder.saturating_sub(base.decoder),
+                };
+                let bytes = if anchor.measured_regime.staged {
+                    AnchorPhaseBytes {
+                        conditioning: delta.conditioning,
+                        denoise: delta.transformer,
+                        decode: delta.decoder,
+                    }
+                } else {
+                    AnchorPhaseBytes {
+                        conditioning: delta.total(),
+                        denoise: delta.total(),
+                        decode: delta.total(),
+                    }
+                };
+                let add = |phase: &mut AnchorPhaseBytes| {
+                    phase.conditioning = phase.conditioning.saturating_add(bytes.conditioning);
+                    phase.denoise = phase.denoise.saturating_add(bytes.denoise);
+                    phase.decode = phase.decode.saturating_add(bytes.decode);
+                };
+                add(&mut derived.phase_active_peak_bytes);
+                if let Some(phase) = &mut derived.phase_allocator_envelope_bytes {
+                    add(phase);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .saturating_add(bytes.conditioning.max(bytes.denoise).max(bytes.decode));
+                derived.component_bytes = Some(ComponentBytes {
+                    conditioning: base.conditioning.saturating_add(delta.conditioning),
+                    transformer: base.transformer.saturating_add(delta.transformer),
+                    decoder: base.decoder.saturating_add(delta.decoder),
+                });
+            }
+            // Qwen 2.1 Turbo loads the same MLX tower and DiT, and half-width
+            // decoder weights. Only subtract that proven resident difference
+            // during phases whose decoder is definitely co-resident. Retained
+            // measurements below can still establish a larger phase floor.
+            if key.model_id == "qwen_image_2_1_turbo" && key.backend == AnchorBackend::Mlx {
+                if let Some(components) = derived.component_bytes.as_mut() {
+                    const BASE_DECODER_BYTES: u64 = 1_350_961_616;
+                    const TURBO_DECODER_BYTES: u64 = 675_480_808;
+                    if components.decoder == BASE_DECODER_BYTES {
+                        components.decoder = TURBO_DECODER_BYTES;
+                        let reduction = BASE_DECODER_BYTES - TURBO_DECODER_BYTES;
+                        let reduce = |peaks: &mut AnchorPhaseBytes| {
+                            peaks.decode = peaks.decode.saturating_sub(reduction);
+                            if !anchor.measured_regime.staged {
+                                peaks.conditioning = peaks.conditioning.saturating_sub(reduction);
+                                peaks.denoise = peaks.denoise.saturating_sub(reduction);
+                            }
+                        };
+                        reduce(&mut derived.phase_active_peak_bytes);
+                        if let Some(peaks) = &mut derived.phase_allocator_envelope_bytes {
+                            reduce(peaks);
+                        }
+                        if !anchor.measured_regime.staged {
+                            derived.overall_allocator_envelope_bytes = derived
+                                .overall_allocator_envelope_bytes
+                                .saturating_sub(reduction);
+                        }
+                    }
+                }
+            }
+            for history in compatible {
+                // A mode/adapter can have additional non-weight working storage.
+                // Retain its measured positive phase delta at a matched composition;
+                // the ordinary geometry law then scales from this reference point.
+                let envelope = |base: &mut AnchorPhaseBytes, observed: AnchorPhaseBytes| {
+                    base.conditioning = base.conditioning.max(observed.conditioning);
+                    base.denoise = base.denoise.max(observed.denoise);
+                    base.decode = base.decode.max(observed.decode);
+                };
+                envelope(
+                    &mut derived.phase_active_peak_bytes,
+                    history.phase_active_peak_bytes,
+                );
+                if let (Some(base), Some(observed)) = (
+                    &mut derived.phase_allocator_envelope_bytes,
+                    history.phase_allocator_envelope_bytes,
+                ) {
+                    envelope(base, observed);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .max(history.overall_allocator_envelope_bytes);
+                derived.mode = history.mode.clone();
+                derived.reference_count = history.reference_count;
+                if let Some(mode_components) = &history.mode_component_bytes {
+                    derived
+                        .mode_component_bytes
+                        .get_or_insert_with(BTreeMap::new)
+                        .extend(mode_components.clone());
+                }
+            }
+            if key.model_id == "qwen_image_edit_2511_lightning"
+                && key.backend == AnchorBackend::Candle
+            {
+                for history in qwen_lightning_candle_observations()
+                    .iter()
+                    .filter(|history| {
+                        history.tier == key.tier
+                            && history.geometry == anchor.geometry
+                            && history.shape == anchor.load_shape
+                            && history.regime == anchor.measured_regime
+                    })
+                {
+                    let envelope = |base: &mut AnchorPhaseBytes, observed: AnchorPhaseBytes| {
+                        base.conditioning = base.conditioning.max(observed.conditioning);
+                        base.denoise = base.denoise.max(observed.denoise);
+                        base.decode = base.decode.max(observed.decode);
+                    };
+                    envelope(&mut derived.phase_active_peak_bytes, history.active);
+                    if let Some(allocator) = derived.phase_allocator_envelope_bytes.as_mut() {
+                        envelope(allocator, history.allocator);
+                    }
+                    derived.overall_allocator_envelope_bytes = derived
+                        .overall_allocator_envelope_bytes
+                        .max(history.overall);
+                }
+            }
+            derived
+        };
+        Some(CalibrationEstimates {
+            resident: anchors.resident.map(estimate),
+            optimized: anchors.optimized.map(estimate),
+            interim_source: anchors.interim_source.map(estimate),
+        })
+    }
 }
 
 /// Resident activation growth measured between two resident renders of one model at two sizes
@@ -7574,6 +7961,16 @@ impl MemoryAnchor {
         };
         let req_refs = ref_pixels_iter(request.reference_count, &request.reference_sizes);
         let anc_refs = vec![anc_pixels; self.reference_count as usize];
+        // Z-Image Edit's reference encoder and reference workspace use FP32
+        // even when the denoiser uses BF16. Keep this multiplier confined to
+        // reference tensors; an exact observed edit coordinate still has zero delta.
+        let ref_width_ratio = if matches!(self.provider.as_str(), "z_image" | "z_image_turbo") {
+            4u128.div_ceil(dtype_bytes)
+        } else {
+            1
+        };
+        let reference_denoise_bytes =
+            |pixels| ref_width_ratio * (latent_bytes(pixels) + token_state_bytes(pixels));
 
         let prompt_tokens = u128::from(
             request
@@ -7597,9 +7994,9 @@ impl MemoryAnchor {
 
         // Conditioning phase: prompt embeddings + vision-encoded reference tokens.
         let req_cond_geo = batch * prompt_tokens * hidden_dim * dtype_bytes
-            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>() * ref_width_ratio;
         let anc_cond_geo = anc_prompt_tokens * hidden_dim * dtype_bytes
-            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>() * ref_width_ratio;
 
         // Denoise phase: latent trajectory copies (noisy, velocity, residual) + packed hidden
         // state stream across the windowed transformer block, plus reference latents/tokens.
@@ -7608,13 +8005,13 @@ impl MemoryAnchor {
             + req_refs
                 .iter()
                 .copied()
-                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .map(reference_denoise_bytes)
                 .sum::<u128>();
         let anc_denoise_geo = (3 * latent_bytes(anc_pixels) + 2 * token_state_bytes(anc_pixels))
             + anc_refs
                 .iter()
                 .copied()
-                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .map(reference_denoise_bytes)
                 .sum::<u128>();
 
         // Decode phase: when `decode_tiled` is engaged, decode tile activations stay bounded and
@@ -7670,12 +8067,12 @@ impl MemoryAnchor {
                 let req_ref_den = req_refs
                     .iter()
                     .copied()
-                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .map(reference_denoise_bytes)
                     .sum::<u128>();
                 let anc_ref_den = anc_refs
                     .iter()
                     .copied()
-                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .map(reference_denoise_bytes)
                     .sum::<u128>();
                 apply_delta(derived.denoise, req_ref_den, anc_ref_den)
             } else {

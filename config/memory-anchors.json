@@ -6907,6 +6907,450 @@
       }
     },
     {
+      "id": "minimax_h3:candle:bf16:base:base:minimax-h3-bf16-candle-staged-joint-av-v1:imc-f95e9231292a2d0ecf59",
+      "modelQuantId": "minimax_h3:candle:bf16",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-bf16-candle-evidence.json",
+        "sha256": "dfaf823213ed82421cd229a301b44dbcc879a5792c24571233b54e66b0dcfb48",
+        "recordId": "imc-f95e9231292a2d0ecf59",
+        "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "da24ac284dd644bd5687def947382ef34346d1f129d3c907ebcfb1a8f2e82f23"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67030220800,
+        "denoise": 44282413056,
+        "decode": 8412725248
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67030220800,
+        "denoise": 44282413056,
+        "decode": 8412725248
+      },
+      "overallAllocatorEnvelopeBytes": 67030220800,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3:candle:q4:base:base:minimax-h3-q4-candle-staged-joint-av-v1:imc-a5141a2a79902efab9c3",
+      "modelQuantId": "minimax_h3:candle:q4",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-q4-candle-evidence.json",
+        "sha256": "a33057662d9e392ec213fe690f7f439ecaf474727fa4bee1da60d5074646c8ba",
+        "recordId": "imc-a5141a2a79902efab9c3",
+        "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "3e0cb9fc34bae98c841ab22188a9617771d3cf35b5aef060a33a7c82cb7ba069"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 40059797504,
+        "denoise": 24356323328,
+        "decode": 7379877888
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 40059797504,
+        "denoise": 24356323328,
+        "decode": 7379877888
+      },
+      "overallAllocatorEnvelopeBytes": 40059797504,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8883945461,
+        "transformer": 9624274250,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3:candle:q8:base:base:minimax-h3-q8-candle-staged-joint-av-v1:imc-79e00d45e3be34b593a6",
+      "modelQuantId": "minimax_h3:candle:q8",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-q8-candle-evidence.json",
+        "sha256": "3f54d686bd74f27885f0d19a67f1536dd40ea8686196a5211e55d4323aeda261",
+        "recordId": "imc-79e00d45e3be34b593a6",
+        "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "3e0cb9fc34bae98c841ab22188a9617771d3cf35b5aef060a33a7c82cb7ba069"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 74687971328,
+        "denoise": 35462840320,
+        "decode": 7480541184
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 74687971328,
+        "denoise": 35462840320,
+        "decode": 7480541184
+      },
+      "overallAllocatorEnvelopeBytes": 74687971328,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823165946,
+        "transformer": 17141763109,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3:mlx:bf16:base:base:minimax-h3-mlx-staged-joint-av-eager-abi3-v1:imc-1955ab6ff60af8194a1e",
+      "modelQuantId": "minimax_h3:mlx:bf16",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-bf16-mlx-evidence.json",
+        "sha256": "24909705dac311fab03d3ba726594c8e319883fd02a1454bc76016405dbae9e7",
+        "recordId": "imc-1955ab6ff60af8194a1e",
+        "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "377398f1ce1be60eb5d8664765b30253628d6402831617cc5820aceef69f987b"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 52284270652,
+        "denoise": 42004800034,
+        "decode": 11230641220
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 52284270804,
+        "denoise": 42004800034,
+        "decode": 11236015172
+      },
+      "overallAllocatorEnvelopeBytes": 52289644604,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3:mlx:q4:base:base:minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1:imc-cadca5bc2a8799843b67",
+      "modelQuantId": "minimax_h3:mlx:q4",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-q4-mlx-evidence.json",
+        "sha256": "0ab14e8a39e27756001d270771117a92e809f5e6df8fcfbd59f9e9e3b465b462",
+        "recordId": "imc-cadca5bc2a8799843b67",
+        "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "2046b4cc0a1299f86f172064920cfad3ee11fbe099a30c1b740e33498697cad0"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 14444373056,
+        "denoise": 13355484832,
+        "decode": 6502294480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 14444373208,
+        "denoise": 13355484832,
+        "decode": 6507668432
+      },
+      "overallAllocatorEnvelopeBytes": 14449747008,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7892704516,
+        "transformer": 8550429892,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3:mlx:q8:base:base:minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1:imc-20e6774cea320ff74953",
+      "modelQuantId": "minimax_h3:mlx:q8",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-q8-mlx-evidence.json",
+        "sha256": "ca12a5e8308d70ab8bfc3630faf7c20c479c8049b62b375381cf403c864acbb1",
+        "recordId": "imc-20e6774cea320ff74953",
+        "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "2046b4cc0a1299f86f172064920cfad3ee11fbe099a30c1b740e33498697cad0"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 27006215232,
+        "denoise": 23374623904,
+        "decode": 6502294736
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 27006215384,
+        "denoise": 23374623904,
+        "decode": 6507668688
+      },
+      "overallAllocatorEnvelopeBytes": 27011589184,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823242711,
+        "transformer": 17141846271,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "minimax_h3_image:candle:bf16:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-12ab0ab21550238c38d1",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
@@ -7334,6 +7778,438 @@
         "activationDtypeWidth": 2
       },
       "stagedResidencyUnconditional": true
+    },
+    {
+      "id": "minimax_h3_ref:candle:bf16:base:base:minimax-h3-bf16-candle-staged-joint-av-v1:imc-f36dfec7ddac0967b746",
+      "modelQuantId": "minimax_h3_ref:candle:bf16",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-ref-bf16-candle-evidence.json",
+        "sha256": "105a987cdf3f51c4e3a72ca32057c58aa21473cf3daac35ddb558414e7c1e75f",
+        "recordId": "imc-f36dfec7ddac0967b746",
+        "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "bf05acc26c20a190ae07cc14e725f1c1f4c9d590435ef23344c28ff71b54e030"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 74555850752,
+        "denoise": 53651439616,
+        "decode": 7346323456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 74555850752,
+        "denoise": 53651439616,
+        "decode": 7346323456
+      },
+      "overallAllocatorEnvelopeBytes": 74555850752,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3_ref:candle:q4:base:base:minimax-h3-q4-candle-staged-joint-av-v1:imc-73e577b93fe810898d9f",
+      "modelQuantId": "minimax_h3_ref:candle:q4",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-ref-q4-candle-evidence.json",
+        "sha256": "8907c309ed7d0593c1c3cfc16c2819ae27b247229468d1aab0ab84e130adb6d3",
+        "recordId": "imc-73e577b93fe810898d9f",
+        "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "16fd2db75ec6dcce1b1660d9d8b2dec1e30735b88c294975288052f3b12713ec"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 40197160960,
+        "denoise": 27345813504,
+        "decode": 7615807488
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 40197160960,
+        "denoise": 27345813504,
+        "decode": 7615807488
+      },
+      "overallAllocatorEnvelopeBytes": 40197160960,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8883945461,
+        "transformer": 9624274250,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3_ref:candle:q8:base:base:minimax-h3-q8-candle-staged-joint-av-v1:imc-947c8ba7bbd491989831",
+      "modelQuantId": "minimax_h3_ref:candle:q8",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-ref-q8-candle-evidence.json",
+        "sha256": "e04d66122bb63ea5ce12da0a85e7800da857524f3ac748af0304eec156ccb5cc",
+        "recordId": "imc-947c8ba7bbd491989831",
+        "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "16fd2db75ec6dcce1b1660d9d8b2dec1e30735b88c294975288052f3b12713ec"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 74892443648,
+        "denoise": 37915459584,
+        "decode": 7649361920
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 74892443648,
+        "denoise": 37915459584,
+        "decode": 7649361920
+      },
+      "overallAllocatorEnvelopeBytes": 74892443648,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823165946,
+        "transformer": 17141763109,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3_ref:mlx:bf16:base:base:minimax-h3-mlx-staged-joint-av-eager-abi3-v1:imc-ee80733bd63533610778",
+      "modelQuantId": "minimax_h3_ref:mlx:bf16",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-evidence.json",
+        "sha256": "f68cd59842ded1240e2f301fa35befbd7461d461c7fd2c882a91508fd866e550",
+        "recordId": "imc-ee80733bd63533610778",
+        "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "024b2fac3405184a0f22ff01cebe7598368525a4ffe7ba349804745b9ea5ea29"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 52453883192,
+        "denoise": 42097026290,
+        "decode": 11230788676
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 52453883192,
+        "denoise": 42097026290,
+        "decode": 11236310084
+      },
+      "overallAllocatorEnvelopeBytes": 52459404600,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3_ref:mlx:q4:base:base:minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1:imc-a860b5c62fea8dcbbaae",
+      "modelQuantId": "minimax_h3_ref:mlx:q4",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-ref-q4-mlx-evidence.json",
+        "sha256": "d57a1c5147b69a0ffd1560405d651bc4764f3b1f6ade1060ac1805c1fccfc042",
+        "recordId": "imc-a860b5c62fea8dcbbaae",
+        "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "842714b0b0b20661efc02778f5bbcb404321fac89f8b63f117f08672cdf4bb56"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 58718087180,
+        "denoise": 17023597482,
+        "decode": 6505489628
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 58718087180,
+        "denoise": 17023597482,
+        "decode": 6514058460
+      },
+      "overallAllocatorEnvelopeBytes": 58726656012,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7892704516,
+        "transformer": 8550429892,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "minimax_h3_ref:mlx:q8:base:base:minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1:imc-1fe61810eb5afc302049",
+      "modelQuantId": "minimax_h3_ref:mlx:q8",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/minimax-h3-ref-q8-mlx-evidence.json",
+        "sha256": "6f974df516c5f8ff1637d147032f4aec5982b7bef687ce26c43113e91a41d8ec",
+        "recordId": "imc-1fe61810eb5afc302049",
+        "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "842714b0b0b20661efc02778f5bbcb404321fac89f8b63f117f08672cdf4bb56"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 58866722828,
+        "denoise": 27042740394,
+        "decode": 6505489244
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 58866722828,
+        "denoise": 27042740394,
+        "decode": 6514058076
+      },
+      "overallAllocatorEnvelopeBytes": 58875291660,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823242711,
+        "transformer": 17141846271,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
     },
     {
       "id": "qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-610d97db76b2ccf55586",
@@ -8006,9 +8882,9 @@
       },
       "overallAllocatorEnvelopeBytes": 42441527184,
       "componentBytes": {
-        "conditioning": 11802581716,
-        "transformer": 20982367496,
-        "decoder": 350000000
+        "conditioning": 15136811008,
+        "transformer": 14230249472,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8077,9 +8953,9 @@
       },
       "overallAllocatorEnvelopeBytes": 23575786864,
       "componentBytes": {
-        "conditioning": 4524884409,
-        "transformer": 8044238950,
-        "decoder": 350000000
+        "conditioning": 5152270336,
+        "transformer": 4002275328,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8148,9 +9024,9 @@
       },
       "overallAllocatorEnvelopeBytes": 30606226800,
       "componentBytes": {
-        "conditioning": 7055843096,
-        "transformer": 12543721059,
-        "decoder": 350000000
+        "conditioning": 8625154048,
+        "transformer": 7559831552,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8432,9 +9308,9 @@
       },
       "overallAllocatorEnvelopeBytes": 39540483116,
       "componentBytes": {
-        "conditioning": 11571597845,
-        "transformer": 20571729503,
-        "decoder": 350000000
+        "conditioning": 15136811008,
+        "transformer": 14230249472,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8503,9 +9379,9 @@
       },
       "overallAllocatorEnvelopeBytes": 22913771048,
       "componentBytes": {
-        "conditioning": 4280111069,
-        "transformer": 7609086346,
-        "decoder": 350000000
+        "conditioning": 5152270336,
+        "transformer": 4002275328,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8574,9 +9450,9 @@
       },
       "overallAllocatorEnvelopeBytes": 29944210984,
       "componentBytes": {
-        "conditioning": 6811069756,
-        "transformer": 12108568455,
-        "decoder": 350000000
+        "conditioning": 8625154048,
+        "transformer": 7559831552,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -8612,7 +9488,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -8682,7 +9558,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -8752,7 +9628,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -8822,7 +9698,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -8893,7 +9769,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -8964,7 +9840,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -10405,7 +11281,7 @@
       },
       "mode": "animation",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14670,7 +15546,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14708,7 +15584,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -14740,7 +15616,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14778,7 +15654,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -14810,7 +15686,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14848,7 +15724,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -14880,7 +15756,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14918,7 +15794,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -14950,7 +15826,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -14988,7 +15864,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -15020,7 +15896,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -15058,7 +15934,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -15706,28 +16582,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:flux3_klein:mlx:fp8r",
-      "modelId": "flux3_klein",
-      "modelFamily": "flux3",
-      "route": "flux3_klein",
-      "backend": "mlx",
-      "tier": "fp8r",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:flux3_klein:mlx:nvfp4",
-      "modelId": "flux3_klein",
-      "modelFamily": "flux3",
-      "route": "flux3_klein",
-      "backend": "mlx",
-      "tier": "nvfp4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:flux3_klein:mlx:q4",
       "modelId": "flux3_klein",
       "modelFamily": "flux3",
@@ -15816,28 +16670,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:flux3_klein_base:mlx:fp8r",
-      "modelId": "flux3_klein_base",
-      "modelFamily": "flux3",
-      "route": "flux3_klein_base",
-      "backend": "mlx",
-      "tier": "fp8r",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:flux3_klein_base:mlx:nvfp4",
-      "modelId": "flux3_klein_base",
-      "modelFamily": "flux3",
-      "route": "flux3_klein_base",
-      "backend": "mlx",
-      "tier": "nvfp4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:flux3_klein_base:mlx:q4",
       "modelId": "flux3_klein_base",
       "modelFamily": "flux3",
@@ -15915,12 +16747,45 @@
       "evidence": null
     },
     {
-      "id": "analytic:ltx_2_3:candle:bf16",
-      "modelId": "ltx_2_3",
-      "modelFamily": "ltx-video",
-      "route": "ltx_2_3_distilled",
+      "id": "analytic:iris_3b:candle:q4",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
       "backend": "candle",
-      "tier": "bf16",
+      "tier": "q4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:iris_3b:candle:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "backend": "candle",
+      "tier": "q8",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:iris_3b:mlx:q4",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "backend": "mlx",
+      "tier": "q4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:iris_3b:mlx:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "backend": "mlx",
+      "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
@@ -16288,12 +17153,34 @@
       "evidence": null
     },
     {
-      "id": "analytic:wan_2_2_vace_fun_14b:mlx:default",
+      "id": "analytic:wan_2_2_vace_fun_14b:candle:bf16",
+      "modelId": "wan_2_2_vace_fun_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_vace_fun_14b",
+      "backend": "candle",
+      "tier": "bf16",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:wan_2_2_vace_fun_14b:mlx:q4",
       "modelId": "wan_2_2_vace_fun_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_vace_fun_14b",
       "backend": "mlx",
-      "tier": "default",
+      "tier": "q4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:wan_2_2_vace_fun_14b:mlx:q8",
+      "modelId": "wan_2_2_vace_fun_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_vace_fun_14b",
+      "backend": "mlx",
+      "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
@@ -24834,6 +25721,456 @@
       }
     },
     {
+      "id": "regime:minimax_h3:candle:bf16:base:base:resident:minimax-h3-bf16-candle-staged-joint-av-v1:imc-71481396ab03a82f9c1e",
+      "modelQuantId": "minimax_h3:candle:bf16",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-bf16-candle-resident-evidence.json",
+        "sha256": "b2e412c4082344262cc1d95369b22610a28cf5acd2318a9d87e22411926cbb2a",
+        "recordId": "imc-71481396ab03a82f9c1e",
+        "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "da24ac284dd644bd5687def947382ef34346d1f129d3c907ebcfb1a8f2e82f23"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67030220800,
+        "denoise": 44315967488,
+        "decode": 8412725248
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67030220800,
+        "denoise": 44315967488,
+        "decode": 8412725248
+      },
+      "overallAllocatorEnvelopeBytes": 67030220800,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3:candle:q4:base:base:resident:minimax-h3-q4-candle-staged-joint-av-v1:imc-daed1a7fee1d26e71fa9",
+      "modelQuantId": "minimax_h3:candle:q4",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-q4-candle-resident-evidence.json",
+        "sha256": "ec155ba07c4cd84bb29d5df07c01693814c3cb3927ab4db709c3a5473c3bf2c4",
+        "recordId": "imc-daed1a7fee1d26e71fa9",
+        "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "da24ac284dd644bd5687def947382ef34346d1f129d3c907ebcfb1a8f2e82f23"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 38409338880,
+        "denoise": 32572964864,
+        "decode": 37606129664
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 38409338880,
+        "denoise": 32572964864,
+        "decode": 37606129664
+      },
+      "overallAllocatorEnvelopeBytes": 38409338880,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8883945461,
+        "transformer": 9624274250,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3:candle:q8:base:base:resident:minimax-h3-q8-candle-staged-joint-av-v1:imc-31375b36fad9582b601c",
+      "modelQuantId": "minimax_h3:candle:q8",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-q8-candle-resident-evidence.json",
+        "sha256": "4fda8b8a0e299ab68ad0b58ae6a801205075c9e0545a7c8ce434bbff028a94a3",
+        "recordId": "imc-31375b36fad9582b601c",
+        "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "da24ac284dd644bd5687def947382ef34346d1f129d3c907ebcfb1a8f2e82f23"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 63540559872,
+        "denoise": 52369031168,
+        "decode": 56831770624
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 63540559872,
+        "denoise": 52369031168,
+        "decode": 56831770624
+      },
+      "overallAllocatorEnvelopeBytes": 63540559872,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823165946,
+        "transformer": 17141763109,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3:mlx:bf16:base:base:optimized:minimax-h3-mlx-staged-joint-av-eager-abi3-v1:imc-e5370ee7561b2d2f80ec",
+      "modelQuantId": "minimax_h3:mlx:bf16",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-bf16-mlx-optimized-evidence.json",
+        "sha256": "8610d6c2810cdc5fb7c08f912821eb5806b2d2512ad94e673f68149fa8cba84b",
+        "recordId": "imc-e5370ee7561b2d2f80ec",
+        "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "377398f1ce1be60eb5d8664765b30253628d6402831617cc5820aceef69f987b"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 52284270652,
+        "denoise": 42004800034,
+        "decode": 11230641220
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 52284270804,
+        "denoise": 42004800034,
+        "decode": 11236015172
+      },
+      "overallAllocatorEnvelopeBytes": 52289644604,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3:mlx:q4:base:base:optimized:minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1:imc-16d0db5e3bc65a021495",
+      "modelQuantId": "minimax_h3:mlx:q4",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-q4-mlx-optimized-evidence.json",
+        "sha256": "1e2bed800d015435c6105e77463809ed8a548af3e74f74e196e6bbe8aa85ec18",
+        "recordId": "imc-16d0db5e3bc65a021495",
+        "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "377398f1ce1be60eb5d8664765b30253628d6402831617cc5820aceef69f987b"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 14233040956,
+        "denoise": 13228384800,
+        "decode": 11230641220
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 14233041108,
+        "denoise": 13228384800,
+        "decode": 11236015172
+      },
+      "overallAllocatorEnvelopeBytes": 14238414908,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7892704516,
+        "transformer": 8550429892,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3:mlx:q8:base:base:optimized:minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1:imc-a4ed6ea5dd093f5068e2",
+      "modelQuantId": "minimax_h3:mlx:q8",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-q8-mlx-optimized-evidence.json",
+        "sha256": "c24d47caf84bc91847f88e35d1011883525a33e0d5a0136c7b38255d16c9f878",
+        "recordId": "imc-a4ed6ea5dd093f5068e2",
+        "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "377398f1ce1be60eb5d8664765b30253628d6402831617cc5820aceef69f987b"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 26812190780,
+        "denoise": 23247607328,
+        "decode": 11230641220
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 26812190932,
+        "denoise": 23247607328,
+        "decode": 11236015172
+      },
+      "overallAllocatorEnvelopeBytes": 26817564732,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823242711,
+        "transformer": 17141846271,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ee36de7651c9ca8dd41a",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
@@ -25631,6 +26968,444 @@
         "activationDtypeWidth": 2
       },
       "stagedResidencyUnconditional": true
+    },
+    {
+      "id": "regime:minimax_h3_ref:candle:bf16:base:base:resident:minimax-h3-bf16-candle-staged-joint-av-v1:imc-d0da09f5d829bfcd4c31",
+      "modelQuantId": "minimax_h3_ref:candle:bf16",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-resident-evidence.json",
+        "sha256": "bd202c0844d838f7691754b7626f389d8e6ae53ba8082befccc3ae03a830fc26",
+        "recordId": "imc-d0da09f5d829bfcd4c31",
+        "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "6deb2fd4f7ad2baa72e26fe66e6423d6c63e95e2d24f997e0b2273a8f70aef5a"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67021832192,
+        "denoise": 44339036160,
+        "decode": 8435793920
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67021832192,
+        "denoise": 44339036160,
+        "decode": 8435793920
+      },
+      "overallAllocatorEnvelopeBytes": 67021832192,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_ref:candle:q4:base:base:resident:minimax-h3-q4-candle-staged-joint-av-v1:imc-80b23f3cb7aff81e61a8",
+      "modelQuantId": "minimax_h3_ref:candle:q4",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-q4-candle-resident-evidence.json",
+        "sha256": "11b68ae1d6a982656a1c60d38ab6647712b1f9061423cdaa18e5feb1247023e2",
+        "recordId": "imc-80b23f3cb7aff81e61a8",
+        "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "6deb2fd4f7ad2baa72e26fe66e6423d6c63e95e2d24f997e0b2273a8f70aef5a"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 45658144768,
+        "denoise": 39618347008,
+        "decode": 38108397568
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 45658144768,
+        "denoise": 39618347008,
+        "decode": 38108397568
+      },
+      "overallAllocatorEnvelopeBytes": 45658144768,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8883945461,
+        "transformer": 9624274250,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_ref:candle:q8:base:base:resident:minimax-h3-q8-candle-staged-joint-av-v1:imc-33b651e4ae0609057072",
+      "modelQuantId": "minimax_h3_ref:candle:q8",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-q8-candle-resident-evidence.json",
+        "sha256": "bf9c82c672d2379b21bb98322170e4aade301fd08d903b239848b91bb449ab16",
+        "recordId": "imc-33b651e4ae0609057072",
+        "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "6deb2fd4f7ad2baa72e26fe66e6423d6c63e95e2d24f997e0b2273a8f70aef5a"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 70622642176,
+        "denoise": 59381907456,
+        "decode": 57402195968
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 70622642176,
+        "denoise": 59381907456,
+        "decode": 57402195968
+      },
+      "overallAllocatorEnvelopeBytes": 70622642176,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823165946,
+        "transformer": 17141763109,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_ref:mlx:bf16:base:base:optimized:minimax-h3-mlx-staged-joint-av-eager-abi3-v1:imc-66e471b42f0035af9f8e",
+      "modelQuantId": "minimax_h3_ref:mlx:bf16",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-optimized-evidence.json",
+        "sha256": "994806f35bc8133a203d4af0ce8dead754f46953ad97311087ca86ec6628d096",
+        "recordId": "imc-66e471b42f0035af9f8e",
+        "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "024b2fac3405184a0f22ff01cebe7598368525a4ffe7ba349804745b9ea5ea29"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 52453883192,
+        "denoise": 42097026290,
+        "decode": 11230788676
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 52453883192,
+        "denoise": 42097026290,
+        "decode": 11236310084
+      },
+      "overallAllocatorEnvelopeBytes": 52459404600,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_ref:mlx:q4:base:base:optimized:minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1:imc-5e6c9b998e732b68b0cc",
+      "modelQuantId": "minimax_h3_ref:mlx:q4",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-q4-mlx-optimized-evidence.json",
+        "sha256": "08e5db005e290a0bb0ec7d5942408b2b3fbd08185b64d2ee23e960f09c23cc9a",
+        "recordId": "imc-5e6c9b998e732b68b0cc",
+        "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "024b2fac3405184a0f22ff01cebe7598368525a4ffe7ba349804745b9ea5ea29"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 14370733368,
+        "denoise": 13321954544,
+        "decode": 11230788676
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 14370733368,
+        "denoise": 13321954544,
+        "decode": 11236310084
+      },
+      "overallAllocatorEnvelopeBytes": 14376254776,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7892704516,
+        "transformer": 8550429892,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_ref:mlx:q8:base:base:optimized:minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1:imc-01fa370a31f47894b7ac",
+      "modelQuantId": "minimax_h3_ref:mlx:q8",
+      "modelId": "minimax_h3_ref",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "reference_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-ref-q8-mlx-optimized-evidence.json",
+        "sha256": "8028c68c7f1573a54e9c2d2b0bc83dc7f92361a44e62cae18efc04497d1442ad",
+        "recordId": "imc-01fa370a31f47894b7ac",
+        "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
+        "loaderClosureDigest": "024b2fac3405184a0f22ff01cebe7598368525a4ffe7ba349804745b9ea5ea29"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 26950073656,
+        "denoise": 23341177072,
+        "decode": 11230788676
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 26950073656,
+        "denoise": 23341177072,
+        "decode": 11236310084
+      },
+      "overallAllocatorEnvelopeBytes": 26955595064,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15823242711,
+        "transformer": 17141846271,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
     },
     {
       "id": "regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
@@ -26586,9 +28361,9 @@
       "overallAllocatorEnvelopeBytes": 24130808988,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 11802581716,
-        "transformer": 20982367496,
-        "decoder": 350000000
+        "conditioning": 15136811008,
+        "transformer": 14230249472,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -26659,9 +28434,9 @@
       "overallAllocatorEnvelopeBytes": 17251162108,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 4524884409,
-        "transformer": 8044238950,
-        "decoder": 350000000
+        "conditioning": 5152270336,
+        "transformer": 4002275328,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -26732,9 +28507,9 @@
       "overallAllocatorEnvelopeBytes": 20808718332,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 7055843096,
-        "transformer": 12543721059,
-        "decoder": 350000000
+        "conditioning": 8625154048,
+        "transformer": 7559831552,
+        "decoder": 1350961616
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -27021,9 +28796,9 @@
       "overallAllocatorEnvelopeBytes": 22464039800,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 11571597845,
-        "transformer": 20571729503,
-        "decoder": 350000000
+        "conditioning": 15136811008,
+        "transformer": 14230249472,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -27094,9 +28869,9 @@
       "overallAllocatorEnvelopeBytes": 16589272564,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 4280111069,
-        "transformer": 7609086346,
-        "decoder": 350000000
+        "conditioning": 5152270336,
+        "transformer": 4002275328,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -27167,9 +28942,9 @@
       "overallAllocatorEnvelopeBytes": 20146828788,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
-        "conditioning": 6811069756,
-        "transformer": 12108568455,
-        "decoder": 350000000
+        "conditioning": 8625154048,
+        "transformer": 7559831552,
+        "decoder": 675480808
       },
       "modeComponentBytes": {
         "edit_image": 350000000,
@@ -27206,7 +28981,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27277,7 +29052,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -27348,7 +29123,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27419,7 +29194,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -27490,7 +29265,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27561,7 +29336,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -27703,7 +29478,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27775,7 +29550,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27847,7 +29622,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -27919,7 +29694,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -27990,7 +29765,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -28061,7 +29836,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "eager_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -28132,7 +29907,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -28204,7 +29979,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -28276,7 +30051,7 @@
       },
       "mode": "edit_image",
       "overlay": "lora",
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33197,7 +34972,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33235,7 +35010,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33268,7 +35043,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -33306,7 +35081,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33339,7 +35114,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33377,7 +35152,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33410,7 +35185,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": false,
@@ -33448,7 +35223,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33481,7 +35256,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33519,7 +35294,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33590,7 +35365,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33661,7 +35436,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33694,7 +35469,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33733,7 +35508,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33766,7 +35541,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33805,7 +35580,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -33838,7 +35613,7 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 0,
+      "referenceCount": 1,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
@@ -33877,7 +35652,7 @@
         "decoder": 160000000
       },
       "modeComponentBytes": {
-        "image_to_image": 160000000
+        "image_to_image": 137096832
       },
       "architectureFacts": {
         "attentionHeads": 30,

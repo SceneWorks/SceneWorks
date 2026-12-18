@@ -972,7 +972,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             "q8" => Some(gen_core::Quant::Q8),
             "fp8r" => Some(gen_core::Quant::Fp8Rowwise),
             "nvfp4" => Some(gen_core::Quant::Nvfp4),
-            "bf16" => None,
+            "bf16" | "default" => None,
             "fp8" | "nf4" | "int8-convrot"
                 if provider == "ideogram_4_6_dev" && lane == "candle" =>
             {
@@ -982,6 +982,12 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         };
         if let Some(quant) = quant {
             base_spec = base_spec.with_quant(quant);
+        }
+        if provider == "moss_image_base" {
+            base_spec = base_spec.with_component(
+                "moss-shared-snapshot",
+                WeightsSource::Dir(std::path::PathBuf::from("fixture-moss-shared")),
+            );
         }
         if provider == "ideogram_4_6_dev" {
             let components: &[&str] = match tier {
@@ -1040,36 +1046,18 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             ),
         }
 
-        // sc-22729: InstantID registers no memory-strategy registration in the shared registry
-        // yet; its adapter drives `InstantId::load_with_memory_context` from resolved paths rather
-        // than a weights-free fixture `LoadSpec`. Skipping silently would let a genuinely
-        // registered provider take the same exit and lose its coverage, so the absence is ASSERTED
-        // here rather than assumed, and the lane is not counted toward `checked`.
-        // (Candle PuLID-FLUX now publishes a registered memory-strategy contract under ENG-7 /
-        // SW-6982 and is verified by the normal weights-free path below.)
-        const BESPOKE_PROVIDERS: [(&str, &str); 2] =
-            [("mlx", "instantid"), ("candle", "instantid")];
-        if BESPOKE_PROVIDERS.contains(&(lane, provider)) {
-            assert!(
-                registry
-                    .memory_strategy_registrations()
-                    .all(|registration| registration.provider_id != provider),
-                "planned {lane} lane {provider}/{mode} IS registered in the shipped runtime \
-                 registry, so it must resolve a weights-free contract like every other lane \
-                 instead of taking the bespoke exit"
-            );
-            continue;
-        }
-
+        // InstantID's request-scoped native loader is resolved from its declared
+        // RouteRecord contract. Validate it alongside registered providers.
         let registration = registry
             .memory_strategy_registrations()
-            .find(|registration| registration.provider_id == provider)
-            .unwrap_or_else(|| {
-                panic!(
-                    "planned {lane} lane {provider}/{mode} has no memory-strategy registration in \
-                     the shipped runtime registry"
-                )
-            });
+            .find(|registration| registration.provider_id == provider);
+        assert!(
+            registration.is_some()
+                || registry
+                    .route_record(provider)
+                    .is_some_and(|route| route.structure.memory_contract.is_some()),
+            "planned {lane} lane {provider}/{mode} has no native memory contract"
+        );
         // Mirror `sceneworks-memory-adapter::registered_route::offload_policy_for_strategy`:
         // routes declaring `RouteStagedResidencyMode::FromResidencySurface` (e.g. LTX-2.5 / LTX-2.3
         // Candle after SW-F398) expose staged residency when loaded with `OffloadPolicy::Sequential`.
@@ -1092,7 +1080,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                     )
                 })
                 .unwrap_or_else(|| {
-                    (registration.contract)(spec).unwrap_or_else(|error| {
+                    (registration.expect("provider with no declarative contract must register one").contract)(spec).unwrap_or_else(|error| {
                         panic!(
                             "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
                              contract: {error}"
@@ -1233,16 +1221,17 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             checked += 1;
             continue;
         }
-        // Ideogram 4.6 Dev explicitly measures the resident and fully optimized compositions.
-        // The optimized row has its own contract check above.
-        if provider == sceneworks_core::image_request::ideogram46::ID {
+        // A resident base paired with an explicit optimized row is a two-endpoint
+        // campaign, including lanes whose historical default was an intermediate.
+        // The optimized row has its contract check above.
+        if planned_rung == "resident" && anchors.contains_key(&format!("{key}:optimized")) {
             assert_eq!(
                 planned_rung, "resident",
-                "{key}: the Dev base measures resident"
+                "{key}: the base measures resident"
             );
             assert!(
                 anchors.contains_key(&format!("{key}:optimized")),
-                "{key}: the Dev base requires its paired optimized endpoint"
+                "{key}: the base requires its paired optimized endpoint"
             );
             checked += 1;
             overridden += usize::from(override_rung.is_some());

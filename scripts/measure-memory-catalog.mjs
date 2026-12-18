@@ -80,7 +80,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, mkdtemp, cp, rm, realpath, stat, lstat, readlink, readdir, open } from "node:fs/promises";
+import { readFile, writeFile, mkdir, mkdtemp, cp, rm, realpath, stat, lstat, readlink, readdir, open, symlink } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
@@ -92,6 +92,7 @@ import { createHash } from "node:crypto";
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
 import { metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { calibrationInventory, loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
@@ -1613,6 +1614,25 @@ export async function prepareFlux3ResourceCases(cases, { root }) {
 export const PACKED_DIT_COMPONENTS = Object.freeze(["text_encoder", "transformer", "vae"]);
 
 export const PROVIDER_FAMILIES = Object.freeze({
+  anima_base: {
+    env: "ANIMA_BASE", repo: "circlestone-labs/Anima", arms: ["mlx", "candle"],
+    layout: "subdir", subdir: "split_files",
+    requiredTierFiles: ["diffusion_models/anima-base-v1.0.safetensors",
+      "text_encoders/qwen_3_06b_base.safetensors", "vae/qwen_image_vae.safetensors"],
+    anima: true,
+  },
+  moss_image_base: {
+    env: "MOSS_IMAGE_BASE", repo: "OpenMOSS-Team/MOSS-Image-Base", arms: ["mlx", "candle"],
+    layout: "flat", requiredTensorComponents: ["transformer"],
+    components: [{ env: "SCENEWORKS_ADAPTER_COMPONENT_MOSS_SHARED_SNAPSHOT",
+      repo: "OpenMOSS-Team/MOSS-Image-SFT", files: ["model_index.json", "text_encoder/config.json",
+        "text_encoder/model.safetensors.index.json", "tokenizer/tokenizer.json",
+        "vae/config.json", "vae/diffusion_pytorch_model.safetensors"] }],
+  },
+  wan2_2_vace_fun_14b: {
+    env: "WAN22_VACE_FUN", repo: "linoyts/Wan2.2-VACE-Fun-14B-diffusers", arms: ["mlx", "candle"],
+    layout: "flat", vaceFun: true, requiredTensorComponents: ["transformer", "transformer_2"],
+  },
   flux3_klein_base: {
     env: "FLUX3_KLEIN", repo: FLUX3_BASE_REPOSITORY, arms: ["mlx", "candle"],
     layout: "flat", flux3: true,
@@ -2336,6 +2356,51 @@ export async function readDeclaredProviders(root = ROOT) {
   return new Set(Object.keys(config.providers ?? {}));
 }
 
+function captureMatchesPlannedRow(record, planned, backend, lowerBound = false) {
+  if (!planned) return true;
+  if (record.calibrationFingerprint !== planned.calibrationFingerprint || record.loadShape !== planned.loadShape) return false;
+  const target = record.target ?? {};
+  if (target.provider !== planned.provider || target.mode !== planned.mode || (target.overlay ?? "none") !== planned.overlay) return false;
+  if (["width", "height", "frames", "batch"].some(axis => lowerBound
+    ? (target.geometry?.[axis] ?? 1) > (planned.geometry?.[axis] ?? 1)
+    : (target.geometry?.[axis] ?? 1) !== (planned.geometry?.[axis] ?? 1))) return false;
+  if (planned.referenceCount !== undefined && (target.referenceCount ?? record.referenceCount ?? record.diagnostics?.referenceImages ?? record.diagnostics?.referenceCount ?? 0) !== planned.referenceCount) return false;
+  if ((target.transformerVariant ?? null) !== (planned.transformerVariant ?? null) || (target.decoder ?? null) !== (planned.decoder ?? null)) return false;
+  const actual = record.strategy ?? {};
+  const expected = plannedAnchorStrategy(planned, backend);
+  const normalizedParameters = (parameters) => {
+    const normalized = { ...(parameters ?? {}) };
+    if (normalized.transformerWindowSize !== undefined) normalized.transformerWindowComponent ??= "dit";
+    if (normalized.stageResidency === false) delete normalized.stageResidency;
+    return normalized;
+  };
+  const actualParameters = normalizedParameters(actual.parameters);
+  const expectedParameters = normalizedParameters(expected.parameters);
+  return expected.rung === actual.rung && expected.engagedRungs.length === actual.engagedRungs?.length
+    && expected.engagedRungs.every(rung => actual.engagedRungs.includes(rung))
+    && Object.keys(expectedParameters).length === Object.keys(actualParameters).length
+    && Object.entries(expectedParameters).every(([key, value]) => actualParameters[key] === value);
+}
+
+async function captureCurrencyContext(root) {
+  const plan = await readPlan(root).catch(() => ({ anchors: {} }));
+  const bundles = new Map();
+  return {
+    plan,
+    async matches(anchor, key, lowerBound = false) {
+      const planned = plan.anchors[key];
+      if (!planned) return true;
+      if (!lowerBound && key.endsWith(":optimized") && !["optimized", "resident_and_optimized"].includes(anchor.anchorRole)) return false;
+      const source = anchor.source?.path;
+      if (!source) return false;
+      if (!bundles.has(source)) bundles.set(source, readFile(path.join(root, source), "utf8").then(JSON.parse).catch(() => null));
+      const bundle = await bundles.get(source);
+      const record = (lowerBound ? bundle?.exceededBounds : bundle?.records)?.find(record => record.id === anchor.source.recordId);
+      return Boolean(record && captureMatchesPlannedRow(record, planned, anchor.backend, lowerBound));
+    },
+  };
+}
+
 export async function readMatrixCurrency(root = ROOT) {
   const current = new Map();
   let store;
@@ -2346,13 +2411,12 @@ export async function readMatrixCurrency(root = ROOT) {
   } catch {
     return current;
   }
+  const context = await captureCurrencyContext(root);
   for (const anchor of store.anchors ?? []) {
     if (!anchor.modelId || !anchor.tier || !anchor.backend) continue;
     const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
-    current.set(
-      `${anchor.modelId}:${anchor.tier}:${anchor.backend}`,
-      declared !== undefined && declared === anchor.source?.loaderClosureDigest,
-    );
+    const key = `${anchor.modelId}:${anchor.tier}:${anchor.backend}`;
+    current.set(key, current.get(key) === true || (declared !== undefined && declared === anchor.source?.loaderClosureDigest && await context.matches(anchor, key)));
   }
   return current;
 }
@@ -2375,13 +2439,12 @@ export async function readRegimeAnchorCurrency(root = ROOT) {
   } catch {
     return current;
   }
+  const context = await captureCurrencyContext(root);
   for (const anchor of store.regimeAnchors ?? []) {
     if (!anchor.modelId || !anchor.tier || !anchor.backend || !anchor.regime) continue;
     const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
-    current.set(
-      recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, anchor.regime),
-      declared !== undefined && declared === anchor.source?.loaderClosureDigest,
-    );
+    const key = recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, anchor.regime);
+    current.set(key, current.get(key) === true || (declared !== undefined && declared === anchor.source?.loaderClosureDigest && await context.matches(anchor, key)));
   }
   return current;
 }
@@ -2427,6 +2490,7 @@ export async function readTaskRouteCurrency(root = ROOT) {
     return current;
   }
   if (ids.size === 0) return current;
+  const plan = await readPlan(root).catch(() => ({ anchors: {} }));
   for (const campaign of campaigns) {
     if (!campaign.isDirectory()) continue;
     let names;
@@ -2448,8 +2512,8 @@ export async function readTaskRouteCurrency(root = ROOT) {
         if (!ids.has(target.modelId) || !target.tier || !record.backend) continue;
         const declared = providers[`${record.backend}:${target.provider}`]?.digest;
         const measured = record.repositories?.inference?.closureDigest;
-        const key = `${target.modelId}:${target.tier}:${record.backend}`;
-        const isCurrent = typeof declared === "string" && declared === measured;
+        const key = recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime);
+        const isCurrent = typeof declared === "string" && declared === measured && captureMatchesPlannedRow(record, plan.anchors[key], record.backend);
         if (current.get(key) === true && !isCurrent) continue;
         current.set(key, isCurrent);
       }
@@ -2485,12 +2549,13 @@ export async function readExceededBounds(root = ROOT) {
   } catch {
     return bounds;
   }
+  const context = await captureCurrencyContext(root);
   for (const bound of store.exceededBounds ?? []) {
     if (!bound.modelId || !bound.tier || !bound.backend) continue;
     const declared = closures.models?.[`${bound.modelId}:${bound.backend}`]?.digest;
-    const current = declared !== undefined && declared === bound.source?.loaderClosureDigest;
     // SW-F363: a regime row's stop classifies that regime row, never its cell's base row.
     const key = recordAnchorKey(bound.modelId, bound.tier, bound.backend, bound.regime);
+    const current = declared !== undefined && declared === bound.source?.loaderClosureDigest && await context.matches(bound, key, true);
     // A cell can carry more than one bound (stops at more than one geometry, or a stale stop
     // beside the current one that superseded it at a wider geometry). The cell is `exceeded_current`
     // if ANY of them is current — the adapter's seam consults only the current bounds, so this
@@ -2976,7 +3041,7 @@ export async function missingIndexedShards(tierRoot) {
  */
 // Resolve only caller-provisioned local installs; never download or convert during a
 // probe. Missing originals and missing derivations are host conditions, not missing arms.
-async function classifyFlux3Anchor(row, parts, models, hubs) {
+async function classifyFlux3Anchor(row, parts, models, hubs, nativeRoots) {
   const { backend, tier } = parts;
   const base = parts.modelId === "flux3_klein_base";
   const repository = base ? FLUX3_BASE_REPOSITORY : FLUX3_REPOSITORY;
@@ -2989,23 +3054,24 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   if (download.revision !== revision) {
     return { ...row, status: "harness_unsupported", reason: "FLUX3 original revision differs from the pinned native provider" };
   }
-  if (base && conversion) {
+  let nativeDownload;
+  if (conversion) {
     const rows = models.find(model => model.id === parts.modelId)?.downloads ?? [];
-    const pinned = rows.some(entry => entry.variant === tier
+    nativeDownload = rows.find(entry => entry.variant === tier
       && entry.repo === repository && entry.revision === revision
       && (!entry.platforms || entry.platforms.includes(backend === "mlx" ? "macos" : "windows") || (backend === "candle" && entry.platforms.includes("linux")))
       && entry.localDerivation?.conversion === conversion
       && Number.isSafeInteger(entry.localDerivation?.weightsBytes) && entry.localDerivation.weightsBytes > 0
       && /^[0-9a-f]{64}$/.test(entry.localDerivation?.weightsSha256 ?? ""));
-    if (!pinned) {
-      row.roots.push({ label: "FLUX3 base required pinned original (unverified/unavailable)", path: snapshotPath(hubs[0], repository, revision) });
-      return { ...row, status: "weights_missing", reason: `base ${backend}:${tier} requires verified conversion output size and SHA-256 pins; base file access is HTTP 403. Distilled pins, self-reported receipts and dense fallback are not substitutes` };
+    if (!nativeDownload) {
+      row.roots.push({ label: "FLUX3 required pinned original (unverified/unavailable)", path: snapshotPath(hubs[0], repository, revision) });
+      return { ...row, status: "weights_missing", reason: `${base ? "base " : ""}${backend}:${tier} requires verified conversion output size and SHA-256 pins; unrelated pins, self-reported receipts and dense fallback are invalid substitutes` };
     }
   }
   const expected = snapshotPath(hubs[0], repository, revision);
   const original = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, repository, revision)));
   row.roots.push({ label: "FLUX3 pinned original (external TE/AE)", path: original ?? expected });
-  if (!original) return { ...row, status: "weights_missing", reason: `no ${repository}@${revision} original snapshot; provision the pinned original including text_encoder/ and ae.safetensors${base ? "; base file access is HTTP 403 and requires user authorization" : ""}` };
+  if (!original) return { ...row, status: "weights_missing", reason: `no ${repository}@${revision} original snapshot; provision the pinned original including text_encoder/ and ae.safetensors` };
   const originals = ["config.json", "ae.safetensors", "text_encoder/config.json", "text_encoder/tokenizer.json", "text_encoder/tokenizer_config.json"];
   const missing = [];
   for (const file of originals) if (!(await isFile(path.join(original, file)))) missing.push(file);
@@ -3021,8 +3087,10 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
     const data = process.env.SCENEWORKS_DATA_DIR;
     const derived = process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT
       ?? (data ? path.join(data, "models", "derived", parts.modelId) : null);
-    if (!derived) return { ...row, status: "weights_missing", reason: `FLUX3 ${backend}:${tier} requires a local ${conversion} package; set SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT to models/derived/${parts.modelId} or provide SCENEWORKS_DATA_DIR (no snapshot tier-directory fallback)` };
-    root = path.resolve(derived, tier, conversion);
+    const coordinate = `${parts.modelId}:${tier}:${backend}`;
+    row.nativeProvision = { coordinate, source: original, action: "provision_flux3_native", tier, repository, revision, weightsBytes: nativeDownload.localDerivation.weightsBytes, weightsSha256: nativeDownload.localDerivation.weightsSha256 };
+    root = nativeRoots?.get(coordinate) ?? (derived ? path.resolve(derived, tier, conversion) : null);
+    if (!root) return { ...row, status: "weights_missing", reason: `FLUX3 ${backend}:${tier} requires a verified local ${conversion} package; native conversion is available from the pinned original` };
   } else if (tier !== "bf16") root = path.join(original, "variants", tier);
   row.roots.push({ label: `FLUX3 ${backend}:${tier} native package`, path: root });
   const required = ["config.json", "model.safetensors", ...(conversion ? ["flux3-conversion-receipt.json", "LICENSE.md", "NOTICE.md"] : tier === "bf16" ? [] : ["hf_quant_config.json", "manifest.json"])];
@@ -3031,6 +3099,7 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   if (absent.length) return { ...row, status: "weights_missing", reason: `FLUX3 ${backend}:${tier} package ${root} is missing ${absent.join(", ")}; install/derive this exact native tier, never substitute dense weights` };
   // This binding is not an integrity attestation: the native loader full-hash verifies
   // the conversion receipt AND its external components before loading any tensors.
+  delete row.nativeProvision;
   row.tierRoot = root;
   row.inventoryFiles = required;
   const trustedOriginal = path.dirname(path.dirname(original));
@@ -3049,6 +3118,61 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER = path.join(original, "text_encoder");
   row.env.SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER = path.join(original, "ae.safetensors");
   row.artifact = { repository: repository, resolvedRevision: revision, variant: tier };
+  return row;
+}
+
+const VACE_FUN_BASE_REPO = "SceneWorks/wan2.2-t2v-a14b-mlx";
+const VACE_FUN_BASE_REVISION = "991eb255c544bbb2e1f1e07da4355c2f0a5337b7";
+const VACE_FUN_BASE_FILES = ["t5_encoder.safetensors", "vae.safetensors", "tokenizer.json"];
+
+const VACE_FUN_CANDLE_BASE_REPO = "Wan-AI/Wan2.1-T2V-14B-Diffusers";
+const VACE_FUN_CANDLE_BASE_REVISION = "38ec498cb3208fb688890f8cc7e94ede2cbd7f68";
+const VACE_FUN_TOKENIZER_REPO = "google/umt5-xxl";
+const VACE_FUN_TOKENIZER_REVISION = "66cb9e7e85526fe440a945569e42c72fb6cbc0ad";
+
+async function classifyVaceFunAnchor(row, models, hubs, nativeRoots) {
+  const repo = "linoyts/Wan2.2-VACE-Fun-14B-diffusers";
+  const revision = tierDownload(models, row.modelId, repo, row.tier).revision;
+  const candle = row.backend === "candle";
+  const baseRepo = candle ? VACE_FUN_CANDLE_BASE_REPO : VACE_FUN_BASE_REPO;
+  const baseRevision = candle ? VACE_FUN_CANDLE_BASE_REVISION : VACE_FUN_BASE_REVISION;
+  const baseSubdir = candle ? [] : ["q4"];
+  const original = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, repo, revision)));
+  const base = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, baseRepo, baseRevision, ...baseSubdir)));
+  const tokenizer = candle ? await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, VACE_FUN_TOKENIZER_REPO, VACE_FUN_TOKENIZER_REVISION))) : null;
+  row.roots.push({ label: "VACE-Fun experts", path: original ?? snapshotPath(hubs[0], repo, revision) },
+    { label: "Wan shared components", path: base ?? snapshotPath(hubs[0], baseRepo, baseRevision, ...baseSubdir) });
+  if (candle) row.roots.push({ label: "UMT5 tokenizer", path: tokenizer ?? snapshotPath(hubs[0], VACE_FUN_TOKENIZER_REPO, VACE_FUN_TOKENIZER_REVISION) });
+  if (!original || !base || (candle && !tokenizer)) return { ...row, status: "weights_missing", reason: "VACE-Fun requires the pinned experts and base-Wan shared components" };
+  for (const dir of ["transformer", "transformer_2"]) {
+    if (!(await isFile(path.join(original, dir, "config.json"))) || !(await hasComponentWeights(path.join(original, dir)))) return { ...row, status: "weights_missing", reason: `VACE-Fun source lacks ${dir} weights/config` };
+  }
+  if (candle) {
+    for (const dir of ["text_encoder", "vae"]) {
+      if (!(await isFile(path.join(base, dir, "config.json"))) || !(await hasComponentWeights(path.join(base, dir)))) return { ...row, status: "weights_missing", reason: `VACE-Fun shared base lacks ${dir} weights/config` };
+    }
+    if (!(await isFile(path.join(tokenizer, "tokenizer.json")))) return { ...row, status: "weights_missing", reason: "VACE-Fun lacks the exact UMT5 tokenizer" };
+  } else {
+    for (const file of VACE_FUN_BASE_FILES) if (!(await isFile(path.join(base, file)))) return { ...row, status: "weights_missing", reason: `VACE-Fun shared base lacks ${file}` };
+  }
+  const missing = [...await missingIndexedShards(original), ...(candle ? await missingIndexedShards(base) : [])];
+  if (missing.length) return { ...row, status: "weights_missing", reason: `VACE-Fun missing shards ${missing.join(", ")}` };
+  const coordinate = `wan_2_2_vace_fun_14b:assembled:${row.backend}`;
+  const root = nativeRoots?.get(coordinate);
+  if (!root) return { ...row, status: "weights_missing", reason: "VACE-Fun requires the load-ready linked expert/shared-component snapshot and source receipt", nativeProvision: { coordinate, action: "provision_vace_fun", tier: "assembled", source: original, base, ...(candle ? { tokenizer } : {}) } };
+  row.tierRoot = root;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = root;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = revision;
+  row.artifact = { repository: repo, resolvedRevision: revision, variant: row.tier };
+  row.vaceInventory = [
+    { label: "experts", root: original, trustedRoot: path.dirname(path.dirname(original)) },
+    ...(candle ? [
+      ...["text_encoder", "vae"].map(label => ({ label, root: path.join(base, label), trustedRoot: path.dirname(path.dirname(base)) })),
+      { label: "tokenizer", root: tokenizer, files: ["tokenizer.json"], trustedRoot: path.dirname(path.dirname(tokenizer)) },
+    ] : [{ label: "shared-components", root: base, files: VACE_FUN_BASE_FILES, trustedRoot: path.dirname(path.dirname(path.dirname(base))) }]),
+    { label: "source-receipt", root, files: ["wan-vace-fun-source-receipt.json"] },
+  ];
   return row;
 }
 
@@ -3160,11 +3284,27 @@ async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
 // Existing families keep their byte-for-byte inventory semantics. FLUX3's split
 // packages additionally bind the external components actually opened by the loader.
 export async function hashAnchorInventory(row) {
-  if (row.modelId === "ideogram_4_6_dev" && row.ideogram46Inventory) {
-    const hash = createHash("sha256").update("sceneworks-ideogram46-inventory-v1\0");
+  if (row.identityInventory) {
+    const base = await hashArtifactInventory(row.tierRoot);
+    const hash = createHash("sha256").update("sceneworks-identity-inventory-v1\0")
+      .update(`${base.files}\0${base.bytes}\0${base.sha256}\n`);
+    let { files, bytes } = base;
+    for (const component of row.identityInventory) {
+      for (const name of component.files) {
+        const resolved = await realpath(path.join(component.root, name));
+        const inventory = await hashArtifactInventory(path.dirname(resolved), { includeFiles: [path.basename(resolved)] });
+        hash.update(`${component.label}\0${name}\0${inventory.bytes}\0${inventory.sha256}\n`);
+        files += inventory.files;
+        bytes += inventory.bytes;
+      }
+    }
+    return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
+  }
+  if (row.ideogram46Inventory || row.vaceInventory) {
+    const hash = createHash("sha256").update(row.vaceInventory ? "sceneworks-vace-fun-inventory-v1\0" : "sceneworks-ideogram46-inventory-v1\0");
     let bytes = 0;
     let files = 0;
-    for (const source of row.ideogram46Inventory) {
+    for (const source of row.ideogram46Inventory ?? row.vaceInventory) {
       const inventory = await hashArtifactInventory(source.root, {
         includeFiles: source.files, trustedRoot: source.trustedRoot,
       });
@@ -3218,7 +3358,7 @@ export async function hashAnchorInventory(row) {
   return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
 }
 
-export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES, affineRoots }) {
+export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES, affineRoots, nativeRoots }) {
   const parts = anchorParts(key);
   const row = {
     key, ...parts, provider: planned.provider, status: "runnable", reason: null, env: {}, roots: [],
@@ -3313,7 +3453,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   if (current.get(key) === true) row.current = true;
 
   if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs, affineRoots);
-  if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
+  if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs, nativeRoots);
+  if (family.vaceFun) return classifyVaceFunAnchor(row, models, hubs, nativeRoots);
 
   if (family.ltx25) {
     // SW-7285: off-Mac the packed q4/q8 LTX-2.5 tiers install from the Candle-native GGML twin, while
@@ -3404,7 +3545,20 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   if (!resolved.root) {
     return { ...row, status: "weights_missing", reason: resolved.reason };
   }
-  const tierRoot = resolved.root;
+  let tierRoot = resolved.root;
+  if (family.anima) {
+    const files = family.requiredTierFiles;
+    for (const file of files) if (!(await isFile(path.join(tierRoot, file)))) {
+      return { ...row, status: "weights_missing", reason: `Anima source is missing ${file}` };
+    }
+    if (backend === "mlx" && ["q4", "q8"].includes(parts.tier)) {
+      const coordinate = `${parts.modelId}:${parts.tier}:${backend}`;
+      const converted = nativeRoots?.get(coordinate);
+      if (!converted) return { ...row, status: "weights_missing", reason: `Anima ${parts.tier} requires a native local quantized transformer`,
+        nativeProvision: { coordinate, source: tierRoot, action: "provision_anima_native", tier: parts.tier } };
+      tierRoot = converted;
+    }
+  }
   row.env[`SCENEWORKS_${artifact.env}_REPOSITORY`] = artifact.repo;
   row.env[`SCENEWORKS_${artifact.env}_REVISION`] = resolved.revision;
   row.env[`SCENEWORKS_${artifact.env}_ROOT`] = tierRoot;
@@ -3416,6 +3570,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // snapshot root beside the `depth/` and `upscaler/` task exports) inventories only its own
   // declared files — see the `iris_3b` family row.
   if (family.inventoryFiles) row.inventoryFiles = [...family.inventoryFiles];
+  if (family.anima) row.inventoryFiles = [...family.requiredTierFiles];
   // A converter-written file the ENGINE requires INSIDE the resolved tier root, beyond the weights
   // the manifest download ships (sc-22734 review). The SenseNova `_fast` rehosts are the live case:
   // `mlx-gen-sensenova`'s `production_calibration_identity` and `candle-gen-sensenova`'s
@@ -3500,6 +3655,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       return { ...row, status: "weights_missing", reason: `${family.bundle.env} bundle ${bundleRoot} is missing ${missing.join(", ")}` };
     }
     row.env[family.bundle.env] = bundleRoot;
+    row.env.SCENEWORKS_ADAPTER_IDENTITY_ENCODER = path.join(bundleRoot, "pulid_flux_v0.9.1.safetensors");
+    row.env.SCENEWORKS_ADAPTER_IDENTITY_EVA = path.join(bundleRoot, "eva02_clip_l_336.safetensors");
+    row.env.SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR = bundleRoot;
+    row.identityInventory = [{ label: "pulid identity", root: bundleRoot, files: family.bundle.files }];
   }
   // A directory of the artifact's OWN snapshot that the adapter binds through its own env var,
   // beside the tier root (sc-22737, LTX-2.3's dense Gemma text encoder). Unlike `upstream` it is
@@ -3671,6 +3830,21 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.env[name] = root;
+    row.identityInventory ??= [];
+    row.identityInventory.push({ label: name, root, files: staging.files });
+    if (name === "SCENEWORKS_INSTANTID_WEIGHTS") {
+      row.env.SCENEWORKS_ADAPTER_IP_ADAPTER_PATH = path.join(root, "ip-adapter.safetensors");
+      row.env.SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR = root;
+    } else if (name === "SCENEWORKS_INSTANTID_CONTROLNET") {
+      row.env.SCENEWORKS_ADAPTER_CONTROL_PATH = root;
+    }
+  }
+  if (row.identityInventory?.length) {
+    row.identityInventory.push({
+      label: "identity reference fixture",
+      root: path.join(ROOT, "tests", "fixtures", "describer-compare"),
+      files: ["pulid-flux-portrait.png"],
+    });
   }
   // A member-specific artifact the manifest does not ship (the Qwen edit Lightning distill LoRA), or
   // the overlay artifact this row's declared overlay installs (SW-F363): its repository and revision
@@ -3830,6 +4004,17 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   if (!family) return { targets, unfetchable: [`no artifact family declares ${row.modelId} on provider ${row.provider}`] };
 
   const repositories = [];
+  if (family.vaceFun) {
+    const download = tierDownload(models, row.modelId, family.repo, row.tier);
+    targets.push({ label: "experts", repo: family.repo, revision: download.revision, include: ["transformer/*", "transformer_2/*"], estimatedBytes: download.estimatedSizeBytes });
+    if (row.backend === "candle") {
+      targets.push({ label: "shared base", repo: VACE_FUN_CANDLE_BASE_REPO, revision: VACE_FUN_CANDLE_BASE_REVISION, include: ["text_encoder/*", "vae/*"] });
+      targets.push({ label: "tokenizer", repo: VACE_FUN_TOKENIZER_REPO, revision: VACE_FUN_TOKENIZER_REVISION, include: ["tokenizer.json"] });
+    } else {
+      targets.push({ label: "shared base", repo: VACE_FUN_BASE_REPO, revision: VACE_FUN_BASE_REVISION, include: VACE_FUN_BASE_FILES.map(file => `q4/${file}`) });
+    }
+    return { targets, unfetchable };
+  }
   if (family.ideogram46) {
     const { original, selected } = ideogram46Source(models, row);
     if (!original || !selected) {
@@ -6314,7 +6499,7 @@ export async function planRun(args, root = ROOT) {
   for (const model of args.models ?? []) {
     if (!keys.some((key) => anchorParts(key).modelId === model)) fail(`--model ${model} matches no plan anchor`);
   }
-  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed, affineRoots: args.affineRoots };
+  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed, affineRoots: args.affineRoots, nativeRoots: args.nativeRoots };
   // Everything the classifier states about one row AFTER `classifyAnchor` returns it, so a
   // re-classification following a fetch reaches exactly the same status a first pass would have.
   const settle = (row) => {
@@ -6350,7 +6535,7 @@ export async function planRun(args, root = ROOT) {
   // `weights_missing` rows need, then asks the classifier again. Nothing else is touched: a
   // `runnable` row is never re-fetched, and a row refused for any other reason (no adapter arm, an
   // undeclared lane, an exceeded bound) is not a weights problem and gets no download.
-  if (args.downloadMissing && rows.some(row => row.status === "weights_missing" && !row.affineProvision)) {
+  if (args.downloadMissing && rows.some(row => row.status === "weights_missing" && !row.affineProvision && !row.nativeProvision)) {
     // The FIRST --hf-cache root is the destination, because that is the root the operator named
     // for this box; with no --hf-cache at all it is whatever `hubRoots()` puts first, which is the
     // HF env convention and the same place the CLI would write on its own.
@@ -6367,7 +6552,7 @@ export async function planRun(args, root = ROOT) {
     let fetchedAny = false;
     for (const [index, row] of rows.entries()) {
       if (row.status !== "weights_missing") continue;
-      if (row.affineProvision) continue; // The exact BF16 source is already on this host.
+      if (row.affineProvision || row.nativeProvision) continue; // The exact BF16 source is already on this host.
       if (!args.dryRun && !cli) {
         row.reason = `${row.reason} (download unavailable: ${DOWNLOAD_UNAVAILABLE_REASON})`;
         continue;
@@ -6454,6 +6639,87 @@ export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
   return { scratch, roots, failures };
 }
 
+// Match the shipped identity loaders' immutable revisions (image_jobs/instantid.rs
+// and pulid_candle.rs). Their first-use components are not backbone downloads.
+const IDENTITY_SOURCES = Object.freeze({
+  face: { repo: "SceneWorks/instantid-mlx", revision: "bca0cacf8e5e04529bb2b326a521361b02be84fd" },
+  controlnet: { repo: "InstantX/InstantID", revision: "57b32dfee076092ad2930c71fd6d439c2c3b1820" },
+  pulid: { repo: "guozinan/PuLID", revision: "492b1451255dc9d9bc3c857259690b5f8b998d4a" },
+  pulidVision: { repo: "SceneWorks/pulid-flux-mlx", revision: "78ef91f977eae16d66fb191caf003154b7a0a0b8" },
+});
+
+export async function provisionIdentityBundles(rows, args, hubs, fetch = runHubFetch) {
+  if (args.dryRun || args.list) return null;
+  const models = new Set(rows.filter(row => !(args.skipCurrent && row.current)).map(row => row.modelId));
+  const bundles = [];
+  if (models.has("instantid_realvisxl")) {
+    bundles.push(["SCENEWORKS_INSTANTID_WEIGHTS", [[IDENTITY_SOURCES.face, INSTANTID_IDENTITY_BUNDLE_FILES]]]);
+    bundles.push(["SCENEWORKS_INSTANTID_CONTROLNET", [[IDENTITY_SOURCES.controlnet, ["ControlNetModel/config.json", `ControlNetModel/${INSTANTID_CONTROLNET_WEIGHT_FILE}`]]]]);
+  }
+  if (models.has("pulid_flux_dev")) bundles.push(["SCENEWORKS_PULID_WEIGHTS", [
+    [IDENTITY_SOURCES.pulid, ["pulid_flux_v0.9.1.safetensors"]],
+    [IDENTITY_SOURCES.pulidVision, ["eva02_clip_l_336.safetensors", "bisenet_parsing.safetensors"]],
+    [IDENTITY_SOURCES.face, ["scrfd_10g.safetensors", "arcface_iresnet100.safetensors"]],
+  ]]);
+  const missing = bundles.filter(([name]) => !process.env[name]);
+  if (!missing.length) return null;
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "identity-calibration-"));
+  const bound = [], failures = new Map();
+  for (const [name, sources] of missing) {
+    try {
+      const destination = path.join(scratch, name);
+      await mkdir(destination);
+      for (const [source, files] of sources) for (const file of files) {
+        let input = null;
+        for (const hub of hubs) {
+          const candidate = snapshotPath(hub, source.repo, source.revision, file);
+          if (await isFile(candidate)) { input = candidate; break; }
+        }
+        if (!input && args.downloadMissing) {
+          const result = await fetch(HF_CLI_CANDIDATES, hfDownloadArgv(source, hubs[0], file));
+          if (!result.ok) throw new Error(`${source.repo}@${source.revision} ${file}: ${result.reason}`);
+          input = snapshotPath(hubs[0], source.repo, source.revision, file);
+        }
+        if (!input || !(await isFile(input))) throw new Error(`${source.repo}@${source.revision} is missing ${file}`);
+        if (file.endsWith(".safetensors") && await validateSafetensorsHeader(input) !== null) throw new Error(`${file}: corrupt identity weights`);
+        const output = path.join(destination, path.basename(file));
+        // Use the immutable cache file directly wherever links are supported.
+        // An unprivileged Windows runner may need a private, disposable copy.
+        try { await symlink(await realpath(input), output, "file"); }
+        catch (error) {
+          if (process.platform !== "win32" || !["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error;
+          await cp(input, output, { dereference: true });
+        }
+      }
+      process.env[name] = destination;
+      bound.push(name);
+    } catch (error) { failures.set(name, failureReason(error)); }
+  }
+  return { scratch, bound, failures };
+}
+
+/** Derive only missing native checkpoint packages, once per model/tier/backend. */
+export async function provisionNativeCampaign(rows, args, invoke = run) {
+  if (args.dryRun || args.list) return null;
+  const pending = new Map(rows.filter(row => row.status === "weights_missing" && row.nativeProvision && !(args.skipCurrent && row.current))
+    .map(row => [row.nativeProvision.coordinate, row.nativeProvision]));
+  if (!pending.size) return null;
+  const [command, ...argv] = providerCommand(args.adapter);
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "native-calibration-"));
+  const roots = new Map(), failures = new Map();
+  for (const [coordinate, { coordinate: _, ...request }] of pending) {
+    const destination = path.join(scratch, coordinate.replaceAll(":", "-"));
+    process.stdout.write(`provision: deriving ${coordinate} from pinned source in private campaign storage\n`);
+    try {
+      const { stdout } = await invoke(command, argv, { input: JSON.stringify({ ...request, destination }) });
+      const receipt = JSON.parse(stdout);
+      if (receipt.tier !== request.tier || receipt.verified !== true) throw new Error("native conversion did not return a verified receipt");
+      roots.set(coordinate, destination);
+    } catch (error) { failures.set(coordinate, failureReason(error)); }
+  }
+  return { scratch, roots, failures };
+}
+
 function missingIdeogramAffine(row) {
   return row.status === "weights_missing" && row.modelId === "ideogram_4_6_dev"
     && (row.tier === "q4" || row.tier === "q8");
@@ -6465,15 +6731,39 @@ function canProvisionIdeogramAffine(row, skipCurrent) {
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
+  const coverage = calibrationInventory(await loadMemoryCatalog(), await readPlan(),
+    JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteCurrency());
+  if (coverage.errors.length && !args.list && !args.dryRun) {
+    fail(`calibration catalog reconciliation refused dispatch:\n${table(coverage.errors, ["key", "status", "reason"])}`);
+  }
   let { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
+
+  if (coverage.errors.length) {
+    process.stdout.write(`\nCalibration catalog reconciliation:\n${table(coverage.errors, ["key", "status", "reason"])}\n`);
+  }
 
   if (args.list) {
     process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n`);
+    const incomplete = coverage.models.filter((model) => ["canonical", "derived"].includes(model.status)).flatMap((model) => model.cells
+      .filter((cell) => cell.backend === args.backend && (!cell.resident || !cell.optimized))
+      .map((cell) => ({ key: cell.key, resident: cell.resident ? "measured" : cell.plannedResident ? "planned" : "missing plan/evidence", optimized: cell.optimized ? "measured" : cell.plannedOptimized ? "planned" : "missing plan/evidence", source: cell.parentKey ?? cell.key })));
+    process.stdout.write(`\nCanonical endpoint coverage (including derived checkpoints):\n${table(incomplete, ["key", "resident", "optimized", "source"])}\n`);
+    const variants = coverage.models.flatMap(model => model.pipelineCells ?? []);
+    process.stdout.write(`\nVideo pipeline variants and decoders:\n${table(variants, ["key", "transformerVariant", "decoder", "resident", "optimized", "componentDeltaEvidence"])}\n`);
+    const separate = coverage.models.filter((model) => ["separate_evidence", "component_only"].includes(model.status));
+    process.stdout.write(`\nCatalog entries with separate calibration or component evidence:\n${table(separate, ["modelId", "type", "status", "reason"])}\n`);
+    const separateCells = separate.flatMap((model) => model.cells.map((cell) => ({ modelId: model.modelId, ...cell })));
+    process.stdout.write(`\nSeparate calibration lane evidence:\n${table(separateCells, ["modelId", "backend", "tier", "execution", "resident", "optimized", "catalogEvidence"])}\n`);
+    const namedTiers = coverage.models.flatMap(model => (model.namedTiers ?? []).map(cell => ({ modelId: model.modelId, ...cell })));
+    process.stdout.write(`\nNamed transformer tiers with separate evidence:\n${table(namedTiers, ["modelId", "backend", "tier", "residentGb", "stagedGb", "source"])}\n`);
+    process.stdout.write(`\nNative training registrations:\n${table(coverage.training, ["provider", "backend", "modes", "evidence"])}\n`);
+    if (coverage.errors.length) process.exitCode = 2;
     return;
   }
 
   const inferencePin = await compiledInferencePin();
   const preflight = [];
+  if (coverage.errors.length) preflight.push(`${coverage.errors.length} unresolved calibration catalog coordinates; reconcile the plan before dispatch`);
   const inferenceRepo = path.resolve(args.inferenceRepo);
   const inferenceHead = await git(["rev-parse", "HEAD"], inferenceRepo).catch((error) => { preflight.push(`inference repo: ${error.message}`); return null; });
   if (inferenceHead && inferenceHead !== inferencePin) {
@@ -6503,6 +6793,8 @@ export async function main(argv = process.argv.slice(2)) {
     const runnable = rows.filter(row => row.status === "runnable");
     const affine = new Set(rows.filter(row => canProvisionIdeogramAffine(row, args.skipCurrent)).map(row => row.tier));
     for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU from installed BF16 after preflight\n`);
+    const native = new Set(rows.filter(row => row.nativeProvision && !(args.skipCurrent && row.current)).map(row => row.nativeProvision.coordinate));
+    for (const coordinate of native) process.stdout.write(`would provision ${coordinate} from its pinned source after preflight\n`);
     for (const row of runnable) {
       process.stdout.write(`${row.key}\n  sourceCapture=${row.sourceCapture} physical=${row.physical} ltx25=${Boolean(row.ltx25SnapshotRoot)} budget=${probeBudgetMinutes(row, args.probeBudgetMinutes)}m\n`);
       for (const root of row.roots) process.stdout.write(`  ${root.label}: ${root.path}\n`);
@@ -6510,35 +6802,46 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (preflight.length > 0) process.stdout.write(`\npreflight would refuse:\n- ${preflight.join("\n- ")}\n`);
     process.stdout.write(`\ndry run: ${runnable.length} anchor(s) would be captured, nothing executed\n`);
+    if (coverage.errors.length) process.exitCode = 2;
     return;
   }
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
   const provisioned = await provisionIdeogram46Campaign(rows, args);
+  let native, identity;
   try {
-    if (provisioned) {
-      ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned.roots }));
+    native = await provisionNativeCampaign(rows, args);
+    identity = await provisionIdentityBundles(rows, args, hubs);
+    if (provisioned || native || identity) {
+      ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned?.roots, nativeRoots: native?.roots }));
     }
-    await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned });
+    await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity });
   } finally {
+    if (identity) {
+      for (const key of identity.bound) delete process.env[key];
+      await rm(identity.scratch, { recursive: true, force: true });
+    }
+    if (native) await rm(native.scratch, { recursive: true, force: true });
     if (provisioned) await rm(provisioned.scratch, { recursive: true, force: true });
   }
 }
 
-async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned }) {
+async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity }) {
   const provisioningFailures = rows.flatMap(row => {
     if (args.skipCurrent && row.current) return [];
-    if (!missingIdeogramAffine(row) || (!args.downloadMissing && !row.affineProvision)) return [];
+    if (row.nativeProvision && row.status === "weights_missing") {
+      return [{ key: row.key, status: "weights_missing", seconds: 0, reason: native?.failures.get(row.nativeProvision.coordinate) ?? row.reason }];
+    }
+    if (!missingIdeogramAffine(row) || (!args.downloadMissing && !row.affineProvision)) {
+      if (row.status !== "weights_missing" && !["no_adapter_arm", "harness_unsupported", "lane_undeclared", "provider_undeclared"].includes(row.status)) return [];
+      return [{ key: row.key, status: row.status, seconds: 0, reason: row.reason }];
+    }
     const failure = provisioned?.failures.get(row.tier);
     const reason = failure ?? row.reason;
     process.stderr.write(`provision: ${row.key} unavailable: ${reason}\n`);
     return [{ key: row.key, status: "weights_missing", seconds: 0, reason }];
   });
   const runnable = rows.filter(row => row.status === "runnable");
-  if (runnable.length === 0) {
-    process.stdout.write("nothing runnable on this host for this backend\n");
-    if (provisioningFailures.length) process.exitCode = 2;
-    return;
-  }
+  if (runnable.length === 0) process.stdout.write("nothing runnable on this host for this backend\n");
 
   for (const sub of ["logs", "captures", "raw"]) await mkdir(path.join(args.workDir, sub), { recursive: true });
   const state = { commits: [], halt: null, stopRequested: false, metalRefusedLast: null };
@@ -6554,7 +6857,10 @@ async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir
   // sc-22738: the consecutive-contamination discriminator, over ATTEMPTS rather than over the run.
   const contamination = { streak: 0, signature: null, processes: null };
   const summaryPath = path.join(args.workDir, `summary-${stamp()}.json`);
-  const writeSummary = () => writeFile(summaryPath, JSON.stringify({ campaign, backend: args.backend, inferencePin, results, commits: state.commits, rows }, null, 2));
+  const writeSummary = async () => {
+    const coverage = calibrationInventory(await loadMemoryCatalog(), await readPlan(), JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteCurrency());
+    await writeFile(summaryPath, JSON.stringify({ campaign, backend: args.backend, inferencePin, results, commits: state.commits, rows, coverage, identityProvisioningFailures: identity ? Object.fromEntries(identity.failures) : {} }, null, 2));
+  };
   await walkAnchors(runnable, {
     measure: (row) => measureAnchor(row, { args, inferencePin, campaignDir, campaignPrefix, workDir: args.workDir, state }),
     state,

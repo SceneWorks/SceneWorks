@@ -426,6 +426,26 @@ struct CandleAdapterHooks<'a> {
     closures: &'a sceneworks_core::memory_anchor::AnchorLoaderClosures,
 }
 
+fn project_instantid_context(
+    spec: &LoadSpec,
+    context: &mut MemoryRunContext,
+) -> Result<runtime_cuda::calibration::instantid::memory_strategy::InstantIdMemoryIdentity, String>
+{
+    use runtime_cuda::calibration::instantid::memory_strategy::{
+        InstantIdMemoryIdentity, InstantIdRoute, REQUEST_EVIDENCE_REVISION,
+    };
+    let identity = InstantIdMemoryIdentity {
+        route: InstantIdRoute::Identity,
+        adapter_count: spec.adapters.len(),
+        use_pid: false,
+        face_restore: false,
+        artifact_fingerprint: protocol::instantid_artifact_fingerprint(spec)?,
+    };
+    context.overlay = Some(identity.overlay_key());
+    context.evidence_revision = REQUEST_EVIDENCE_REVISION.into();
+    Ok(identity)
+}
+
 impl BackendAdapterHooks for CandleAdapterHooks<'_> {
     fn backend_name(&self) -> &'static str {
         runtime_cuda::BACKEND
@@ -472,9 +492,27 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         }
     }
 
+    fn load_generator(
+        &self,
+        registry: &runtime_cuda::gen_core::ProviderRegistry,
+        route_id: &str,
+        spec: &LoadSpec,
+        mut context: MemoryRunContext,
+    ) -> Result<Box<dyn runtime_cuda::gen_core::Generator>, String> {
+        if route_id != "instantid" {
+            return registry
+                .load(route_id, spec)
+                .map_err(|error| error.to_string());
+        }
+        use runtime_cuda::calibration::instantid::load_instantid_with_memory_context;
+        let identity = project_instantid_context(spec, &mut context)?;
+        load_instantid_with_memory_context(spec, identity, context)
+            .map_err(|error| error.to_string())
+    }
+
     fn prepare_load_spec(&self, route_id: &str, spec: &mut LoadSpec) -> Result<(), String> {
         match route_id {
-            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" | "wan2_2_vace_fun_14b" => {
                 spec.resolved_route = Some(route_id.to_owned());
                 runtime_cuda::calibration::wan::i2v_memory_strategy::prepare_load_spec(
                     spec, route_id,
@@ -494,7 +532,8 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         context: &mut MemoryRunContext,
     ) -> Result<(), String> {
         match route_id {
-            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+            "instantid" => project_instantid_context(spec, context).map(|_| ()),
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" | "wan2_2_vace_fun_14b" => {
                 let prepared =
                     runtime_cuda::calibration::wan::i2v_memory_strategy::prepare(spec, route_id)
                         .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
@@ -610,7 +649,24 @@ fn main() {
     let request = protocol::request_from_stdin().unwrap_or_else(|error| protocol::fail(error));
     let response = match protocol::action(&request).unwrap_or_else(|error| protocol::fail(error)) {
         "probe" => probe(),
+        "provision_vace_fun" => protocol::provision_candle_vace_fun(&request),
         "provision_ideogram46_affine" => protocol::provision_ideogram46_affine(&request),
+        "provision_flux3_native" => {
+            protocol::provision_flux3_native(&request, |source, bits, destination| {
+                let storage = match bits {
+                    4 => gen_core_flux3::artifacts::NativeDitStorage::GgmlQ4_1,
+                    8 => gen_core_flux3::artifacts::NativeDitStorage::GgmlQ8_0,
+                    _ => return Err("unsupported FLUX 3 GGML tier".into()),
+                };
+                runtime_cuda::converters::flux3::convert::convert_ggml(
+                    source,
+                    storage,
+                    destination,
+                    &runtime_cuda::gen_core::CancelFlag::new(),
+                )
+                .map_err(|error| error.to_string())
+            })
+        }
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),

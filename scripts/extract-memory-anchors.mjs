@@ -88,7 +88,7 @@ import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
-import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+import { calibrationCatalogCells, loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import { validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
 import { ENGINES_THAT_ALWAYS_STAGE } from "./memory-calibration-harness.mjs";
 import {
@@ -386,7 +386,7 @@ export function anchorCandidate(record, corpus) {
         : target.overlay,
     referenceCount: Number.isInteger(target.referenceCount)
       ? target.referenceCount
-      : 0,
+      : measured.get("referenceImages") ?? measured.get("referenceCount") ?? 0,
     loadShape,
     // All FOUR declared rungs, not just the two the video law reads: `staged` decides whether the
     // text encoder was still co-resident through conditioning and `attentionChunked` decides the
@@ -792,6 +792,15 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
           if (rung) set.add(rung);
         }
       }
+    }
+  }
+  // H3 video has its own native joint A/V contract. The SGA feature inventory
+  // lists the attention primitive on MLX even though its memory strategy is
+  // structurally not applicable there. Candle implements the complete ladder.
+  if (resolvedMatrix?.manifest) {
+    for (const id of ["minimax_h3", "minimax_h3_ref"]) {
+      const candle = ensureLane(`${id}:candle`);
+      for (const rung of ["staged_residency", "bounded_decode", "bounded_attention", "bounded_transformer_residency"]) candle.add(rung);
     }
   }
   for (const candidates of byRegimeIdentity.values()) {
@@ -1270,6 +1279,14 @@ export function underivedReasonFor(candidate, alwaysStagingMlx = ENGINES_THAT_AL
  * universe that could drift from the published one.
  */
 export async function catalogCells(matrix) {
+  if (matrix.manifest && matrix.calibrationParents) {
+    return calibrationCatalogCells(matrix).filter(({ modelId }) => !["iris_3b_depth", "iris_3b_restore"].includes(modelId)).map(({ modelId, family, route, modality, backend, tier }) => ({
+      modelId, modelFamily: family, route, modality, backend, tier,
+    })).sort((left, right) => compareText(
+      cellKey(left.modelId, left.backend, left.tier),
+      cellKey(right.modelId, right.backend, right.tier),
+    ));
+  }
   const cells = [];
   for (const model of matrix.models) {
     for (const backend of model.backends) {

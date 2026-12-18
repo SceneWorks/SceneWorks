@@ -181,9 +181,8 @@ export function routedLanes({
     const specs = typeof registrySpecs === "string" ? JSON.parse(registrySpecs) : registrySpecs;
     for (const [id, spec] of Object.entries(specs)) {
       if (
-        spec?.product?.family === "scail2" &&
         Array.isArray(spec?.videoRoutes?.candle) &&
-        spec.videoRoutes.candle.length > 0
+        spec.videoRoutes.candle.some((route) => route.engines?.some((engine) => engine.backend === "candle"))
       ) {
         add(id, "candle");
       }

@@ -1049,21 +1049,6 @@
       "calibrationFingerprint": "flux1-schnell-q8-mlx-shared-ladder-v1",
       "fixture": "flux1-schnell-mlx-q8-1024-seed22726-step2"
     },
-    "ideogram_4:bf16:candle": {
-      "provider": "ideogram_4",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-bf16",
-      "fixture": "fresh-five-rung-ideogram-4-bf16-1024-seed16402-step2"
-    },
     "ideogram_4:bf16:mlx": {
       "provider": "ideogram_4",
       "mode": "text_to_image",
@@ -1078,21 +1063,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "ideogram-4-bf16-mlx-shared-ladder-v1",
       "fixture": "ideogram-4-mlx-bf16-1024-seed22732-step2"
-    },
-    "ideogram_4:q4:candle": {
-      "provider": "ideogram_4",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q4",
-      "fixture": "fresh-five-rung-ideogram-4-q4-1024-seed16402-step2"
     },
     "ideogram_4:q4:mlx": {
       "provider": "ideogram_4",
@@ -1109,21 +1079,6 @@
       "calibrationFingerprint": "ideogram-4-q4-mlx-shared-ladder-v1",
       "fixture": "ideogram-4-mlx-q4-1024-seed22732-step2"
     },
-    "ideogram_4:q8:candle": {
-      "provider": "ideogram_4",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q8",
-      "fixture": "fresh-five-rung-ideogram-4-q8-1024-seed16402-step2"
-    },
     "ideogram_4:q8:mlx": {
       "provider": "ideogram_4",
       "mode": "text_to_image",
@@ -1138,21 +1093,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "ideogram-4-q8-mlx-shared-ladder-v1",
       "fixture": "ideogram-4-mlx-q8-1024-seed22732-step2"
-    },
-    "ideogram_4_turbo:bf16:candle": {
-      "provider": "ideogram_4_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16",
-      "fixture": "fresh-five-rung-ideogram-4-turbo-bf16-1024-seed16402-step2"
     },
     "ideogram_4_turbo:bf16:mlx": {
       "provider": "ideogram_4_turbo",
@@ -1169,21 +1109,6 @@
       "calibrationFingerprint": "ideogram-4-turbo-bf16-mlx-shared-ladder-v1",
       "fixture": "ideogram-4-turbo-mlx-bf16-1024-seed22732-step2"
     },
-    "ideogram_4_turbo:q4:candle": {
-      "provider": "ideogram_4_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4",
-      "fixture": "fresh-five-rung-ideogram-4-turbo-q4-1024-seed16402-step2"
-    },
     "ideogram_4_turbo:q4:mlx": {
       "provider": "ideogram_4_turbo",
       "mode": "text_to_image",
@@ -1198,21 +1123,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "ideogram-4-turbo-q4-mlx-shared-ladder-v1",
       "fixture": "ideogram-4-turbo-mlx-q4-1024-seed22732-step2"
-    },
-    "ideogram_4_turbo:q8:candle": {
-      "provider": "ideogram_4_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8",
-      "fixture": "fresh-five-rung-ideogram-4-turbo-q8-1024-seed16402-step2"
     },
     "ideogram_4_turbo:q8:mlx": {
       "provider": "ideogram_4_turbo",
@@ -1242,7 +1152,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
-      "fixture": "fresh-five-rung-iris-3b-bf16-1024-seed16402-step2"
+      "fixture": "fresh-five-rung-iris-3b-bf16-1024-seed16402-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "iris_3b:bf16:mlx": {
       "provider": "iris_3b",
@@ -1257,7 +1173,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
-      "fixture": "iris-3b-mlx-bf16-1024-seed22732-step2"
+      "fixture": "iris-3b-mlx-bf16-1024-seed22732-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "iris_3b_depth:bf16:candle": {
       "provider": "iris_3b_depth",
@@ -1977,21 +1899,6 @@
         }
       }
     },
-    "pulid_flux_dev:bf16:candle": {
-      "provider": "pulid_flux",
-      "mode": "character_image",
-      "overlay": "identity",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
-      "fixture": "pulid-flux-face-sc16956-candle-bf16-1024-seed22726-step2"
-    },
     "pulid_flux_dev:bf16:mlx": {
       "provider": "pulid_flux",
       "mode": "character_image",
@@ -2007,21 +1914,6 @@
       "calibrationFingerprint": "pulid-flux-dev-bf16-mlx-shared-ladder-v1",
       "fixture": "pulid-flux-mlx-bf16-1024-seed22726-step2"
     },
-    "pulid_flux_dev:q4:candle": {
-      "provider": "pulid_flux",
-      "mode": "character_image",
-      "overlay": "identity",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
-      "fixture": "pulid-flux-face-sc16956-candle-q4-1024-seed22726-step2"
-    },
     "pulid_flux_dev:q4:mlx": {
       "provider": "pulid_flux",
       "mode": "character_image",
@@ -2036,21 +1928,6 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "pulid-flux-dev-q4-mlx-shared-ladder-2026-08-04-v1",
       "fixture": "pulid-flux-mlx-q4-1024-seed22726-step2"
-    },
-    "pulid_flux_dev:q8:candle": {
-      "provider": "pulid_flux",
-      "mode": "character_image",
-      "overlay": "identity",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
-      "fixture": "pulid-flux-face-sc16956-candle-q8-1024-seed22726-step2"
     },
     "pulid_flux_dev:q8:mlx": {
       "provider": "pulid_flux",
@@ -2270,96 +2147,6 @@
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-q8-2048-seed22732-step2"
     },
-    "qwen_image_2_1_turbo:bf16:candle": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-bf16-2048-seed16402-step2"
-    },
-    "qwen_image_2_1_turbo:bf16:mlx": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-bf16-2048-seed22732-step2"
-    },
-    "qwen_image_2_1_turbo:q4:candle": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-q4-2048-seed16402-step2"
-    },
-    "qwen_image_2_1_turbo:q4:mlx": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-q4-2048-seed22732-step2"
-    },
-    "qwen_image_2_1_turbo:q8:candle": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-q8-2048-seed16402-step2"
-    },
-    "qwen_image_2_1_turbo:q8:mlx": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-q8-2048-seed22732-step2"
-    },
     "qwen_image_edit_2511:bf16:candle": {
       "provider": "qwen_image_edit",
       "mode": "edit_image",
@@ -2471,96 +2258,6 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-mlx-q8-seed16353-step2"
     },
-    "qwen_image_edit_2511_lightning:bf16:candle": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-bf16-seed15817-step4"
-    },
-    "qwen_image_edit_2511_lightning:bf16:mlx": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-bf16-seed16353-step4"
-    },
-    "qwen_image_edit_2511_lightning:q4:candle": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-q4-seed15817-step4"
-    },
-    "qwen_image_edit_2511_lightning:q4:mlx": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-q4-seed16353-step4"
-    },
-    "qwen_image_edit_2511_lightning:q8:candle": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-q8-seed15817-step4"
-    },
-    "qwen_image_edit_2511_lightning:q8:mlx": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-q8-seed16353-step4"
-    },
     "sd3_5_large:bf16:candle": {
       "provider": "sd3_5_large",
       "mode": "text_to_image",
@@ -2650,96 +2347,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "sd3-5-large-q8-mlx-shared-ladder-v1",
       "fixture": "sd3-5-large-mlx-q8-1024-seed22730-step2"
-    },
-    "sd3_5_large_turbo:bf16:candle": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-bf16-1024-seed16402-step2"
-    },
-    "sd3_5_large_turbo:bf16:mlx": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-bf16-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-bf16-1024-seed22730-step2"
-    },
-    "sd3_5_large_turbo:q4:candle": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-q4-1024-seed16402-step2"
-    },
-    "sd3_5_large_turbo:q4:mlx": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-q4-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-q4-1024-seed22730-step2"
-    },
-    "sd3_5_large_turbo:q8:candle": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-q8-1024-seed16402-step2"
-    },
-    "sd3_5_large_turbo:q8:mlx": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-q8-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-q8-1024-seed22730-step2"
     },
     "sd3_5_medium:bf16:candle": {
       "provider": "sd3_5_medium",
@@ -3001,132 +2608,6 @@
       },
       "calibrationFingerprint": "sensenova-u1-infographic3-q8-mlx-shared-ladder-v1",
       "fixture": "infographic-v3-mlx-q8-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:bf16:candle": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-bf16-candle-request-memory-ladder-v1",
-      "fixture": "infographic-v3-fast-candle-bf16-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:bf16:mlx": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-bf16-mlx-shared-ladder-v1",
-      "fixture": "infographic-v3-fast-mlx-bf16-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:q4:candle": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-q4-candle-request-memory-ladder-v1",
-      "fixture": "infographic-v3-fast-candle-q4-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:q4:mlx": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-q4-mlx-shared-ladder-v1",
-      "fixture": "infographic-v3-fast-mlx-q4-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:q8:candle": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-q8-candle-request-memory-ladder-v1",
-      "fixture": "infographic-v3-fast-candle-q8-1024-seed22734-step2"
-    },
-    "sensenova_u1_8b_infographic_v3_fast:q8:mlx": {
-      "provider": "sensenova_u1_8b_fast",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
-      "calibrationFingerprint": "sensenova-u1-infographic3-fast-q8-mlx-shared-ladder-v1",
-      "fixture": "infographic-v3-fast-mlx-q8-1024-seed22734-step2"
     },
     "scail2_14b:bf16:candle": {
       "provider": "scail2_14b",
@@ -3599,228 +3080,6 @@
       "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
       "fixture": "fresh-five-rung-z-image-base-q8-768-seed16402-step2"
     },
-    "z_image_edit:bf16:candle": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-bf16-1024-seed16402-step4"
-    },
-    "z_image_edit:bf16:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-bf16-768-seed16402-step4"
-    },
-    "z_image_edit:q4:candle": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q4-1024-seed16402-step4"
-    },
-    "z_image_edit:q4:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-q4-768-seed16402-step4"
-    },
-    "z_image_edit:q8:candle": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4"
-    },
-    "z_image_edit:q8:candle:resident_large": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4-resident_large",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_edit:q8:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-q8-768-seed16402-step4"
-    },
-    "z_image_turbo:bf16:candle": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-bf16-1024-seed16402-step2"
-    },
-    "z_image_turbo:bf16:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-bf16-768-seed16402-step2"
-    },
-    "z_image_turbo:q4:candle": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q4-1024-seed16402-step2"
-    },
-    "z_image_turbo:q4:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-q4-768-seed16402-step2"
-    },
-    "z_image_turbo:q8:candle": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2"
-    },
-    "z_image_turbo:q8:candle:resident_large": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2-resident_large",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_turbo:q8:mlx": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-q8-768-seed16402-step2"
-    },
     "sdxl:q4:candle": {
       "provider": "sdxl",
       "mode": "text_to_image",
@@ -3866,366 +3125,6 @@
       "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
       "fixture": "sdxl-base-candle-bf16-1024-seed18379-step2"
     },
-    "realvisxl:q4:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-q4-768-seed18379-step2"
-    },
-    "realvisxl:q8:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-q8-1024-seed18379-step2"
-    },
-    "realvisxl:bf16:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-bf16-1024-seed18379-step2"
-    },
-    "realvisxl:q4:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-q4-768-seed18379-step2"
-    },
-    "realvisxl:q8:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-q8-1024-seed18379-step2"
-    },
-    "realvisxl:bf16:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-bf16-1024-seed18379-step2"
-    },
-    "realvisxl_lightning:q4:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-q4-768-seed18379-step2"
-    },
-    "realvisxl_lightning:q8:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-q8-1024-seed18379-step2"
-    },
-    "realvisxl_lightning:bf16:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-bf16-1024-seed18379-step2"
-    },
-    "realvisxl_lightning:q4:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-q4-768-seed18379-step2"
-    },
-    "realvisxl_lightning:q8:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-q8-1024-seed18379-step2"
-    },
-    "realvisxl_lightning:bf16:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-bf16-1024-seed18379-step2"
-    },
-    "illustrious_xl_v1:q4:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-q4-768-seed18379-step2"
-    },
-    "illustrious_xl_v1:q8:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-q8-1024-seed18379-step2"
-    },
-    "illustrious_xl_v1:bf16:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-bf16-1024-seed18379-step2"
-    },
-    "illustrious_xl_v1:q4:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-q4-768-seed18379-step2"
-    },
-    "illustrious_xl_v1:q8:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-q8-1024-seed18379-step2"
-    },
-    "illustrious_xl_v1:bf16:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-bf16-1024-seed18379-step2"
-    },
-    "illustrious_xl_v2:q4:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-q4-768-seed18379-step2"
-    },
-    "illustrious_xl_v2:q8:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-q8-1024-seed18379-step2"
-    },
-    "illustrious_xl_v2:bf16:mlx": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-bf16-1024-seed18379-step2"
-    },
-    "illustrious_xl_v2:q4:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-q4-768-seed18379-step2"
-    },
-    "illustrious_xl_v2:q8:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-q8-1024-seed18379-step2"
-    },
-    "illustrious_xl_v2:bf16:candle": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-bf16-1024-seed18379-step2"
-    },
     "instantid_realvisxl:q4:mlx": {
       "provider": "instantid",
       "mode": "character_image",
@@ -4270,21 +3169,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "instantid-request-contract-v1",
       "fixture": "instantid-realvisxl-mlx-bf16-1024-seed18381-step2"
-    },
-    "instantid_realvisxl:bf16:candle": {
-      "provider": "instantid",
-      "mode": "character_image",
-      "overlay": "identity",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
-      "fixture": "instantid-realvisxl-candle-bf16-1024-seed18381-step2"
     },
     "sana_1600m:bf16:candle": {
       "provider": "sana_1600m",
@@ -4483,51 +3367,6 @@
       "calibrationFingerprint": "sc-20772-ltx-2-3-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-q8-768x512-f121-fps30-seed18946"
     },
-    "minimax_h3:bf16:candle": {
-      "provider": "minimax_h3",
-      "mode": "text_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-candle-bf16-576x320-f124-fps24-seed22737"
-    },
-    "minimax_h3:q4:candle": {
-      "provider": "minimax_h3",
-      "mode": "text_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-candle-q4-576x320-f124-fps24-seed22737"
-    },
-    "minimax_h3:q8:candle": {
-      "provider": "minimax_h3",
-      "mode": "text_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-candle-q8-576x320-f124-fps24-seed22737"
-    },
     "minimax_h3_image:bf16:candle": {
       "provider": "minimax_h3_image",
       "mode": "text_to_image",
@@ -4687,96 +3526,6 @@
         }
       }
     },
-    "minimax_h3_ref:bf16:candle": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-bf16-576x320-f124-fps24-seed22737"
-    },
-    "minimax_h3_ref:bf16:mlx": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-bf16-576x320-f124-fps24-seed17137"
-    },
-    "minimax_h3_ref:q4:candle": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-q4-576x320-f124-fps24-seed22737"
-    },
-    "minimax_h3_ref:q4:mlx": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-q4-576x320-f124-fps24-seed17137"
-    },
-    "minimax_h3_ref:q8:candle": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-q8-576x320-f124-fps24-seed22737"
-    },
-    "minimax_h3_ref:q8:mlx": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-q8-576x320-f124-fps24-seed17137"
-    },
     "flux3_klein:bf16:candle": {
       "provider": "flux3_klein",
       "mode": "text_to_image",
@@ -4790,7 +3539,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1",
-      "fixture": "flux3-klein-candle-bf16-1024-seed26243-step16"
+      "fixture": "flux3-klein-candle-bf16-1024-seed26243-step16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein:q8:candle": {
       "provider": "flux3_klein",
@@ -4805,7 +3560,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q8-0",
-      "fixture": "flux3-klein-candle-q8-1024-seed26243-step16"
+      "fixture": "flux3-klein-candle-q8-1024-seed26243-step16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein:q4:candle": {
       "provider": "flux3_klein",
@@ -4820,7 +3581,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q4-1",
-      "fixture": "flux3-klein-candle-q4-1024-seed26243-step16"
+      "fixture": "flux3-klein-candle-q4-1024-seed26243-step16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein:bf16:mlx": {
       "provider": "flux3_klein",
@@ -4880,7 +3647,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-fp8r",
-      "fixture": "flux3-klein-candle-fp8r-1024-seed26243-step16"
+      "fixture": "flux3-klein-candle-fp8r-1024-seed26243-step16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein:nvfp4:candle": {
       "provider": "flux3_klein",
@@ -4895,7 +3668,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-nvfp4",
-      "fixture": "flux3-klein-candle-nvfp4-1024-seed26243-step16"
+      "fixture": "flux3-klein-candle-nvfp4-1024-seed26243-step16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein_base:bf16:candle": {
       "provider": "flux3_klein_base",
@@ -4910,7 +3689,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1",
-      "fixture": "flux3-klein-base-candle-bf16-1024-seed26243-step50"
+      "fixture": "flux3-klein-base-candle-bf16-1024-seed26243-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein_base:q8:candle": {
       "provider": "flux3_klein_base",
@@ -4925,7 +3710,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q8-0",
-      "fixture": "flux3-klein-base-candle-q8-1024-seed26243-step50"
+      "fixture": "flux3-klein-base-candle-q8-1024-seed26243-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein_base:q4:candle": {
       "provider": "flux3_klein_base",
@@ -4940,7 +3731,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q4-1",
-      "fixture": "flux3-klein-base-candle-q4-1024-seed26243-step50"
+      "fixture": "flux3-klein-base-candle-q4-1024-seed26243-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein_base:bf16:mlx": {
       "provider": "flux3_klein_base",
@@ -5000,7 +3797,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-fp8r",
-      "fixture": "flux3-klein-base-candle-fp8r-1024-seed26243-step50"
+      "fixture": "flux3-klein-base-candle-fp8r-1024-seed26243-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux3_klein_base:nvfp4:candle": {
       "provider": "flux3_klein_base",
@@ -5015,7 +3818,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-nvfp4",
-      "fixture": "flux3-klein-base-candle-nvfp4-1024-seed26243-step50"
+      "fixture": "flux3-klein-base-candle-nvfp4-1024-seed26243-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "supra2_img:bf16:candle": {
       "provider": "supra2_img",
@@ -7038,159 +5847,6 @@
         }
       }
     },
-    "qwen_image_2_1_turbo:bf16:candle:resident": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-bf16-2048-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_2_1_turbo:bf16:mlx:optimized": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-bf16-2048-seed22732-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
-    "qwen_image_2_1_turbo:q4:candle:resident": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-q4-2048-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_2_1_turbo:q4:mlx:optimized": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-q4-2048-seed22732-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
-    "qwen_image_2_1_turbo:q8:candle:resident": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-      "fixture": "fresh-five-rung-qwen-image-2-1-turbo-q8-2048-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_2_1_turbo:q8:mlx:optimized": {
-      "provider": "qwen_image_2_1_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 2048,
-        "height": 2048,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-      "fixture": "qwen-image-2-1-turbo-mlx-q8-2048-seed22732-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
     "qwen_image_edit_2511:bf16:candle:resident": {
       "provider": "qwen_image_edit",
       "mode": "edit_image",
@@ -7353,168 +6009,6 @@
         }
       }
     },
-    "qwen_image_edit_2511_lightning:bf16:candle:resident": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-bf16-seed15817-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_edit_2511_lightning:bf16:mlx:optimized": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-bf16-seed16353-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "qwen_image_edit_2511_lightning:q4:candle:resident": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-q4-seed15817-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_edit_2511_lightning:q4:mlx:optimized": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-q4-seed16353-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "qwen_image_edit_2511_lightning:q8:candle:resident": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "qwen-edit-lightning-candle-q8-seed15817-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "qwen_image_edit_2511_lightning:q8:mlx:optimized": {
-      "provider": "qwen_image_edit",
-      "mode": "edit_image",
-      "overlay": "lora",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "candidate",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-      "fixture": "qwen-edit-lightning-mlx-q8-seed16353-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
     "sd3_5_large:bf16:candle:resident": {
       "provider": "sd3_5_large",
       "mode": "text_to_image",
@@ -7652,159 +6146,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "sd3-5-large-q8-mlx-shared-ladder-v1",
       "fixture": "sd3-5-large-mlx-q8-1024-seed22730-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
-    "sd3_5_large_turbo:bf16:candle:resident": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-bf16-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "sd3_5_large_turbo:bf16:mlx:optimized": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-bf16-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-bf16-1024-seed22730-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
-    "sd3_5_large_turbo:q4:candle:resident": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-q4-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "sd3_5_large_turbo:q4:mlx:optimized": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-q4-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-q4-1024-seed22730-step2-optimized",
-      "strategy": {
-        "rung": "bounded_attention",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864
-        }
-      }
-    },
-    "sd3_5_large_turbo:q8:candle:resident": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-      "fixture": "fresh-five-rung-sd3-5-large-turbo-q8-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "sd3_5_large_turbo:q8:mlx:optimized": {
-      "provider": "sd3_5_large_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sd3-5-large-turbo-q8-mlx-shared-ladder-v1",
-      "fixture": "sd3-5-large-turbo-mlx-q8-1024-seed22730-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
         "engagedRungs": [
@@ -8688,330 +7029,6 @@
         }
       }
     },
-    "z_image_edit:bf16:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-bf16-1024-seed16402-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_edit:bf16:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-bf16-768-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "z_image_edit:q4:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q4-1024-seed16402-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_edit:q4:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-q4-768-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "z_image_edit:q8:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_edit:q8:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-edit-q8-768-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "z_image_turbo:bf16:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-bf16-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_turbo:bf16:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-bf16-768-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "z_image_turbo:q4:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q4-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_turbo:q4:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-q4-768-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "z_image_turbo:q8:candle:resident": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "z_image_turbo:q8:mlx:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-      "fixture": "fresh-five-rung-z-image-q8-768-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
     "sdxl:q4:candle:resident": {
       "provider": "sdxl",
       "mode": "text_to_image",
@@ -9068,630 +7085,6 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
       "fixture": "sdxl-base-candle-bf16-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl:q4:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-q4-768-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl:q8:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-q8-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl:bf16:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-mlx-bf16-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl:q4:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-q4-768-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl:q8:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-q8-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl:bf16:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
-      "fixture": "realvisxl-candle-bf16-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl_lightning:q4:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-q4-768-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl_lightning:q8:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-q8-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl_lightning:bf16:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "realvisxl-lightning-mlx-bf16-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "realvisxl_lightning:q4:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-q4-768-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl_lightning:q8:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-q8-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "realvisxl_lightning:bf16:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
-      "fixture": "realvisxl-lightning-candle-bf16-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v1:q4:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-q4-768-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v1:q8:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-q8-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v1:bf16:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v1-mlx-bf16-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v1:q4:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-q4-768-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v1:q8:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-q8-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v1:bf16:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v1-candle-bf16-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v2:q4:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-q4-768-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v2:q8:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-q8-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v2:bf16:mlx:optimized": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
-      "fixture": "illustrious-xl-v2-mlx-bf16-1024-seed18379-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
-        }
-      }
-    },
-    "illustrious_xl_v2:q4:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-q4-768-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v2:q8:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-q8-1024-seed18379-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "illustrious_xl_v2:bf16:candle:resident": {
-      "provider": "sdxl",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
-      "fixture": "illustrious-xl-v2-candle-bf16-1024-seed18379-step2-resident",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [
@@ -10158,204 +7551,6 @@
         ]
       }
     },
-    "minimax_h3_ref:bf16:candle:resident": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-bf16-576x320-f124-fps24-seed22737-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "minimax_h3_ref:bf16:mlx:optimized": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "minimax-h3-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-bf16-576x320-f124-fps24-seed17137-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "minimax_h3_ref:q4:candle:resident": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-q4-576x320-f124-fps24-seed22737-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "minimax_h3_ref:q4:mlx:optimized": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "minimax-h3-q4-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-q4-576x320-f124-fps24-seed17137-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "minimax_h3_ref:q8:candle:resident": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
-      "fixture": "minimax-h3-ref-candle-q8-576x320-f124-fps24-seed22737-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "minimax_h3_ref:q8:mlx:optimized": {
-      "provider": "minimax_h3",
-      "mode": "reference_to_video",
-      "overlay": "none",
-      "geometry": {
-        "width": 576,
-        "height": 320,
-        "batch": 1,
-        "frames": 124
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "minimax-h3-q8-mlx-staged-joint-av-eager-abi3-v1",
-      "fixture": "minimax-h3-ref-mlx-q8-576x320-f124-fps24-seed17137-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 256,
-          "decodeOverlap": 64,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
-        }
-      }
-    },
-    "flux3_klein:q8:candle:resident": {
-      "provider": "flux3_klein",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q8-0",
-      "fixture": "flux3-klein-candle-q8-1024-seed26243-step16-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "flux3_klein:q4:candle:resident": {
-      "provider": "flux3_klein",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q4-1",
-      "fixture": "flux3-klein-candle-q4-1024-seed26243-step16-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
     "flux3_klein:bf16:mlx:optimized": {
       "provider": "flux3_klein",
       "mode": "text_to_image",
@@ -10444,48 +7639,6 @@
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
         }
-      }
-    },
-    "flux3_klein_base:q8:candle:resident": {
-      "provider": "flux3_klein_base",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q8-0",
-      "fixture": "flux3-klein-base-candle-q8-1024-seed26243-step50-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "flux3_klein_base:q4:candle:resident": {
-      "provider": "flux3_klein_base",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q4-1",
-      "fixture": "flux3-klein-base-candle-q4-1024-seed26243-step50-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
       }
     },
     "flux3_klein_base:bf16:mlx:optimized": {
@@ -11599,198 +8752,6 @@
         }
       }
     },
-    "z_image_edit:bf16:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-bf16-1024-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
-    "z_image_edit:q4:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q4-1024-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
-    "z_image_edit:q8:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "edit_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
-    "z_image_turbo:bf16:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-bf16-1024-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
-    "z_image_turbo:q4:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q4-1024-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
-    "z_image_turbo:q8:candle:optimized": {
-      "provider": "z_image_turbo",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-      "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2-optimized",
-      "strategy": {
-        "rung": "bounded_transformer_residency",
-        "engagedRungs": [
-          "resident",
-          "staged_residency",
-          "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
-        ],
-        "parameters": {
-          "stageResidency": true,
-          "decodeTileEdge": 512,
-          "decodeOverlap": 128,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
-        }
-      }
-    },
     "ltx_2_5:bf16:candle:resident": {
       "provider": "ltx_2_5_distilled",
       "mode": "text_to_video",
@@ -11965,6 +8926,1952 @@
         "engagedRungs": [
           "resident"
         ]
+      }
+    },
+    "ideogram_4:bf16:mlx:optimized": {
+      "provider": "ideogram_4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-bf16-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-mlx-bf16-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4:q4:mlx:optimized": {
+      "provider": "ideogram_4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-q4-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-mlx-q4-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4:q8:mlx:optimized": {
+      "provider": "ideogram_4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-q8-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-mlx-q8-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_turbo:bf16:mlx:optimized": {
+      "provider": "ideogram_4_turbo",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-turbo-bf16-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-turbo-mlx-bf16-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_turbo:q4:mlx:optimized": {
+      "provider": "ideogram_4_turbo",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-turbo-q4-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-turbo-mlx-q4-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_turbo:q8:mlx:optimized": {
+      "provider": "ideogram_4_turbo",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-turbo-q8-mlx-shared-ladder-v1",
+      "fixture": "ideogram-4-turbo-mlx-q8-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "sensenova_u1_8b_infographic_v3:bf16:mlx:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1",
+      "fixture": "infographic-v3-mlx-bf16-1024-seed22734-step2-optimized"
+    },
+    "sensenova_u1_8b_infographic_v3:q4:mlx:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-q4-mlx-shared-ladder-v1",
+      "fixture": "infographic-v3-mlx-q4-1024-seed22734-step2-optimized"
+    },
+    "sensenova_u1_8b_infographic_v3:q8:mlx:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-q8-mlx-shared-ladder-v1",
+      "fixture": "infographic-v3-mlx-q8-1024-seed22734-step2-optimized"
+    },
+    "sensenova_u1_8b_infographic_v3:bf16:candle:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-bf16-candle-request-memory-ladder-v1",
+      "fixture": "infographic-v3-candle-bf16-1024-seed22734-step2-optimized"
+    },
+    "sensenova_u1_8b_infographic_v3:q4:candle:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-q4-candle-request-memory-ladder-v1",
+      "fixture": "infographic-v3-candle-q4-1024-seed22734-step2-optimized"
+    },
+    "sensenova_u1_8b_infographic_v3:q8:candle:optimized": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      },
+      "calibrationFingerprint": "sensenova-u1-infographic3-q8-candle-request-memory-ladder-v1",
+      "fixture": "infographic-v3-candle-q8-1024-seed22734-step2-optimized"
+    },
+    "anima_base:bf16:mlx": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-bf16-1024-seed7549-step28",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "anima_base:bf16:mlx:optimized": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-bf16-1024-seed7549-step28-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 640,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "anima_base:q4:mlx": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-q4-1024-seed7549-step28",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "anima_base:q4:mlx:optimized": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-q4-1024-seed7549-step28-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 640,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "anima_base:q8:mlx": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-q8-1024-seed7549-step28",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "anima_base:q8:mlx:optimized": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "fixture": "sw-7549-anima_base-mlx-q8-1024-seed7549-step28-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 640,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "anima_base:default:candle:resident": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "anima-candle-request-scoped-conditioning-v1-anima-base",
+      "fixture": "sw-7549-anima_base-candle-default-1024-seed7549-step28",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "anima_base:default:candle:optimized": {
+      "provider": "anima_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "anima-candle-request-scoped-conditioning-v1-anima-base",
+      "fixture": "sw-7549-anima_base-candle-default-1024-seed7549-step28-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 640,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "moss_image_base:default:mlx": {
+      "provider": "moss_image_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "moss-image-base-mlx-v1",
+      "fixture": "sw-7549-moss_image_base-mlx-default-1024-seed7549-step20",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "moss_image_base:default:mlx:optimized": {
+      "provider": "moss_image_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "moss-image-base-mlx-v1",
+      "fixture": "sw-7549-moss_image_base-mlx-default-1024-seed7549-step20-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 768,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "moss_image_base:default:candle:resident": {
+      "provider": "moss_image_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "moss-image-base-candle-v1",
+      "fixture": "sw-7549-moss_image_base-candle-default-1024-seed7549-step20",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "moss_image_base:default:candle:optimized": {
+      "provider": "moss_image_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "moss-image-base-candle-v1",
+      "fixture": "sw-7549-moss_image_base-candle-default-1024-seed7549-step20-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 768,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "minimax_h3:bf16:candle:optimized": {
+      "provider": "minimax_h3",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "batch": 1,
+        "frames": 124
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+      "fixture": "minimax-h3-candle-bf16-576x320-f124-fps24-seed22737-resident-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 1048576,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "both"
+        }
+      }
+    },
+    "minimax_h3:q4:candle:optimized": {
+      "provider": "minimax_h3",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "batch": 1,
+        "frames": 124
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "minimax-h3-q4-candle-staged-joint-av-v1",
+      "fixture": "minimax-h3-candle-q4-576x320-f124-fps24-seed22737-resident-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 1048576,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "both"
+        }
+      }
+    },
+    "minimax_h3:q8:candle:optimized": {
+      "provider": "minimax_h3",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "batch": 1,
+        "frames": 124
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "minimax-h3-q8-candle-staged-joint-av-v1",
+      "fixture": "minimax-h3-candle-q8-576x320-f124-fps24-seed22737-resident-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 1048576,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "both"
+        }
+      }
+    },
+    "flux3_klein:bf16:candle:optimized": {
+      "provider": "flux3_klein",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1",
+      "fixture": "flux3-klein-candle-bf16-1024-seed26243-step16-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein:q4:candle:optimized": {
+      "provider": "flux3_klein",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q4-1",
+      "fixture": "flux3-klein-candle-q4-1024-seed26243-step16-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein:q8:candle:optimized": {
+      "provider": "flux3_klein",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-ggml-q8-0",
+      "fixture": "flux3-klein-candle-q8-1024-seed26243-step16-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein:fp8r:candle:optimized": {
+      "provider": "flux3_klein",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-fp8r",
+      "fixture": "flux3-klein-candle-fp8r-1024-seed26243-step16-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein:nvfp4:candle:optimized": {
+      "provider": "flux3_klein",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-nvfp4",
+      "fixture": "flux3-klein-candle-nvfp4-1024-seed26243-step16-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein_base:bf16:candle:optimized": {
+      "provider": "flux3_klein_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1",
+      "fixture": "flux3-klein-base-candle-bf16-1024-seed26243-step50-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein_base:q4:candle:optimized": {
+      "provider": "flux3_klein_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q4-1",
+      "fixture": "flux3-klein-base-candle-q4-1024-seed26243-step50-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein_base:q8:candle:optimized": {
+      "provider": "flux3_klein_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q8-0",
+      "fixture": "flux3-klein-base-candle-q8-1024-seed26243-step50-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein_base:fp8r:candle:optimized": {
+      "provider": "flux3_klein_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-fp8r",
+      "fixture": "flux3-klein-base-candle-fp8r-1024-seed26243-step50-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "flux3_klein_base:nvfp4:candle:optimized": {
+      "provider": "flux3_klein_base",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-nvfp4",
+      "fixture": "flux3-klein-base-candle-nvfp4-1024-seed26243-step50-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "wan_2_2_vace_fun_14b:q4:mlx": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-mlx-q4-v1",
+      "fixture": "sw-7549-vace-fun-mlx-q4-832x480-f45-fps16-seed7549-step40",
+      "strategy": {
+        "rung": "staged_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ]
+      }
+    },
+    "wan_2_2_vace_fun_14b:q4:mlx:optimized": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-mlx-q4-v1",
+      "fixture": "sw-7549-vace-fun-mlx-q4-832x480-f45-fps16-seed7549-step40-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 384,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "wan_2_2_vace_fun_14b:q8:mlx": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-mlx-q8-v1",
+      "fixture": "sw-7549-vace-fun-mlx-q8-832x480-f45-fps16-seed7549-step40",
+      "strategy": {
+        "rung": "staged_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ]
+      }
+    },
+    "wan_2_2_vace_fun_14b:q8:mlx:optimized": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-mlx-q8-v1",
+      "fixture": "sw-7549-vace-fun-mlx-q8-832x480-f45-fps16-seed7549-step40-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 384,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "sd3_5_large:bf16:candle:optimized": {
+      "provider": "sd3_5_large",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sd35-large-candle-resident-staged-v1",
+      "fixture": "fresh-five-rung-sd3-5-large-bf16-1024-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "sd3_5_large:q4:candle:optimized": {
+      "provider": "sd3_5_large",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sd35-large-candle-resident-staged-v1",
+      "fixture": "fresh-five-rung-sd3-5-large-q4-1024-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "sd3_5_large:q8:candle:optimized": {
+      "provider": "sd3_5_large",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sd35-large-candle-resident-staged-v1",
+      "fixture": "fresh-five-rung-sd3-5-large-q8-1024-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "qwen_image_2_1:bf16:candle:optimized": {
+      "provider": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "qwen-image-2-1-candle-derived-2026-09-22-v1",
+      "fixture": "fresh-five-rung-qwen-image-2-1-bf16-2048-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "qwen_image_2_1:q4:candle:optimized": {
+      "provider": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "qwen-image-2-1-candle-derived-2026-09-22-v1",
+      "fixture": "fresh-five-rung-qwen-image-2-1-q4-2048-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "qwen_image_2_1:q8:candle:optimized": {
+      "provider": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "qwen-image-2-1-candle-derived-2026-09-22-v1",
+      "fixture": "fresh-five-rung-qwen-image-2-1-q8-2048-seed16402-step2",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "wan_2_2_vace_fun_14b:bf16:candle": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-candle-dense-v1",
+      "fixture": "sw-7549-vace-fun-candle-bf16-832x480-f45-fps16-seed7549-step40",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "wan_2_2_vace_fun_14b:bf16:candle:optimized": {
+      "provider": "wan2_2_vace_fun_14b",
+      "mode": "replace_person",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 45
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-candle-dense-v1",
+      "fixture": "sw-7549-vace-fun-candle-bf16-832x480-f45-fps16-seed7549-step40-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 384,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "pulid_flux_dev:bf16:candle:optimized": {
+      "provider": "pulid_flux",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
+      "fixture": "pulid-flux-face-sc16956-candle-bf16-1024-seed22726-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit",
+          "attentionChunkSize": 67108864
+        }
+      }
+    },
+    "pulid_flux_dev:q4:candle:optimized": {
+      "provider": "pulid_flux",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
+      "fixture": "pulid-flux-face-sc16956-candle-q4-1024-seed22726-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit",
+          "attentionChunkSize": 67108864
+        }
+      }
+    },
+    "pulid_flux_dev:q8:candle:optimized": {
+      "provider": "pulid_flux",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "pulid-flux-cuda-identity-stack-staged-decode-attention-block-window-v1",
+      "fixture": "pulid-flux-face-sc16956-candle-q8-1024-seed22726-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit",
+          "attentionChunkSize": 67108864
+        }
+      }
+    },
+    "instantid_realvisxl:bf16:candle:optimized": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "fixture": "instantid-realvisxl-candle-bf16-1024-seed18381-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit",
+          "attentionChunkSize": 67108864
+        }
+      }
+    },
+    "instantid_realvisxl:bf16:mlx:optimized": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "instantid-request-contract-v1",
+      "fixture": "instantid-realvisxl-mlx-bf16-1024-seed18381-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "instantid_realvisxl:q4:mlx:optimized": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "instantid-request-contract-v1",
+      "fixture": "instantid-realvisxl-mlx-q4-1024-seed18381-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "instantid_realvisxl:q8:mlx:optimized": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "instantid-request-contract-v1",
+      "fixture": "instantid-realvisxl-mlx-q8-1024-seed18381-step2-fully-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 256,
+          "decodeOverlap": 64,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "iris_3b:q4:mlx": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "fixture": "iris-3b-mlx-q4-1024-seed22732-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "iris_3b:q4:mlx:optimized": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "fixture": "iris-3b-mlx-q4-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "both"
+        }
+      }
+    },
+    "iris_3b:q8:mlx": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "fixture": "iris-3b-mlx-q8-1024-seed22732-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "iris_3b:q8:mlx:optimized": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "fixture": "iris-3b-mlx-q8-1024-seed22732-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "both"
+        }
+      }
+    },
+    "iris_3b:bf16:candle:optimized": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+      "fixture": "fresh-five-rung-iris-3b-bf16-1024-seed16402-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "iris_3b:q4:candle": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+      "fixture": "fresh-five-rung-iris-3b-q4-1024-seed16402-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "iris_3b:q4:candle:optimized": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+      "fixture": "fresh-five-rung-iris-3b-q4-1024-seed16402-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "iris_3b:q8:candle": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+      "fixture": "fresh-five-rung-iris-3b-q8-1024-seed16402-step2",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "iris_3b:q8:candle:optimized": {
+      "provider": "iris_3b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+      "fixture": "fresh-five-rung-iris-3b-q8-1024-seed16402-step2-optimized",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
       }
     }
   }

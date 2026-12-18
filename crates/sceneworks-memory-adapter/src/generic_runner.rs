@@ -232,6 +232,19 @@ pub trait BackendAdapterHooks {
     fn prepare_load_spec(&self, _route_id: &str, _spec: &mut LoadSpec) -> Result<(), String> {
         Ok(())
     }
+    /// Some native providers admit the request before materializing weights.
+    /// Supply the same planned context at the normal measured load boundary.
+    fn load_generator(
+        &self,
+        registry: &gen_core::ProviderRegistry,
+        route_id: &str,
+        spec: &LoadSpec,
+        _context: MemoryRunContext,
+    ) -> Result<Box<dyn Generator>, String> {
+        registry
+            .load(route_id, spec)
+            .map_err(|error| error.to_string())
+    }
     /// Optional backend hook to project a loaded provider's sealed `MemoryRunContext` (overlay +
     /// `evidence_revision`) and derive explicit `request.memory` before `memory_strategy_safety_check`
     /// and `prepare_memory_execution` (e.g. Wan 2.2 A14B and SCAIL-2 14B).
@@ -1225,7 +1238,13 @@ fn run_registered_batch_with_env_keys(
         .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
     let mut telemetry = hooks.open_telemetry_session(&per_rung_requests[0])?;
     telemetry.begin_load_window()?;
-    let generator = match registry.load(load_id, &batch_load_spec) {
+    let initial_context = first_plan.build_memory_run_context(
+        hardware_memory_bytes(&per_rung_requests[0]),
+        MemoryCacheState::Cold,
+        first_plan.memory_contract.as_ref(),
+    );
+    let generator = match hooks.load_generator(registry, load_id, &batch_load_spec, initial_context)
+    {
         Ok(generator) => generator,
         Err(error) => {
             let _ = telemetry.end_load_window();
@@ -1402,13 +1421,19 @@ fn execute_loaded_plan(
                 None
             };
             telemetry.begin_load_window()?;
-            let generator = match registry.load(route_id, &load_spec) {
-                Ok(generator) => generator,
-                Err(error) => {
-                    let _ = telemetry.end_load_window();
-                    return Err(format!("load registered generator {route_id:?}: {error}"));
-                }
-            };
+            let initial_context = plan.build_memory_run_context(
+                hardware_memory_bytes(request),
+                MemoryCacheState::Cold,
+                plan.memory_contract.as_ref(),
+            );
+            let generator =
+                match hooks.load_generator(registry, route_id, &load_spec, initial_context) {
+                    Ok(generator) => generator,
+                    Err(error) => {
+                        let _ = telemetry.end_load_window();
+                        return Err(format!("load registered generator {route_id:?}: {error}"));
+                    }
+                };
             let load_sample = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,

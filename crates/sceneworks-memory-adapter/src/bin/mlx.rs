@@ -241,6 +241,26 @@ struct MlxAdapterHooks<'a> {
     watchdog: Option<SharedWatchdog>,
 }
 
+fn project_instantid_context(
+    spec: &LoadSpec,
+    context: &mut MemoryRunContext,
+) -> Result<runtime_macos::calibration::instantid::memory_strategy::InstantIdMemoryIdentity, String>
+{
+    use runtime_macos::calibration::instantid::memory_strategy::{
+        InstantIdMemoryIdentity, InstantIdRoute, REQUEST_EVIDENCE_REVISION,
+    };
+    let identity = InstantIdMemoryIdentity {
+        route: InstantIdRoute::Identity,
+        adapter_count: spec.adapters.len(),
+        use_pid: false,
+        face_restore: false,
+        artifact_fingerprint: protocol::instantid_artifact_fingerprint(spec)?,
+    };
+    context.overlay = Some(identity.overlay_key());
+    context.evidence_revision = REQUEST_EVIDENCE_REVISION.into();
+    Ok(identity)
+}
+
 impl BackendAdapterHooks for MlxAdapterHooks<'_> {
     fn backend_name(&self) -> &'static str {
         runtime_macos::BACKEND
@@ -283,9 +303,27 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         Ok(Some(summarize_watched_video_output(frames, fps, audio)))
     }
 
+    fn load_generator(
+        &self,
+        registry: &runtime_macos::gen_core::ProviderRegistry,
+        route_id: &str,
+        spec: &LoadSpec,
+        mut context: MemoryRunContext,
+    ) -> Result<Box<dyn runtime_macos::gen_core::Generator>, String> {
+        if route_id != "instantid" {
+            return registry
+                .load(route_id, spec)
+                .map_err(|error| error.to_string());
+        }
+        use runtime_macos::calibration::instantid::load_instantid_with_memory_context;
+        let identity = project_instantid_context(spec, &mut context)?;
+        load_instantid_with_memory_context(spec, identity, context)
+            .map_err(|error| error.to_string())
+    }
+
     fn prepare_load_spec(&self, route_id: &str, spec: &mut LoadSpec) -> Result<(), String> {
         match route_id {
-            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" | "wan2_2_vace_fun_14b" => {
                 spec.resolved_route = Some(route_id.to_owned());
                 runtime_macos::calibration::wan::i2v_memory_strategy::prepare_load_spec(
                     spec, route_id,
@@ -312,7 +350,8 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         context: &mut MemoryRunContext,
     ) -> Result<(), String> {
         match route_id {
-            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+            "instantid" => project_instantid_context(spec, context).map(|_| ()),
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" | "wan2_2_vace_fun_14b" => {
                 let prepared =
                     runtime_macos::calibration::wan::i2v_memory_strategy::prepare(spec, route_id)
                         .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
@@ -444,11 +483,107 @@ fn assess_batch(request: &Value) -> Result<Value, String> {
     assess_registered_batch(&view, request)
 }
 
+fn provision_anima_native(request: &Value) -> Result<Value, String> {
+    let absolute_directory = |field: &str| -> Result<std::path::PathBuf, String> {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("missing absolute {field}"))
+    };
+    let source = absolute_directory("source")?;
+    let destination = absolute_directory("destination")?;
+    if destination.exists() {
+        return Err("Anima conversion requires a new destination".into());
+    }
+    let tier = request
+        .get("tier")
+        .and_then(Value::as_str)
+        .ok_or("missing Anima tier")?;
+    let bits = match tier {
+        "q4" => 4,
+        "q8" => 8,
+        _ => return Err("Anima conversion requires q4 or q8".into()),
+    };
+    let dit = "diffusion_models/anima-base-v1.0.safetensors";
+    std::fs::create_dir_all(destination.join("diffusion_models")).map_err(|e| e.to_string())?;
+    for file in [
+        "text_encoders/qwen_3_06b_base.safetensors",
+        "vae/qwen_image_vae.safetensors",
+    ] {
+        let output = destination.join(file);
+        std::fs::create_dir_all(output.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::copy(source.join(file), &output).map_err(|e| e.to_string())?;
+    }
+    // A standalone adapter process performs only this CPU conversion.
+    mlx_rs::Device::set_default(&mlx_rs::Device::cpu());
+    mlx_rs::with_new_default_stream(mlx_rs::Stream::cpu(), || {
+        runtime_macos::converters::anima::quantize_anima_dit(
+            &source.join(dit),
+            &destination.join(dit),
+            bits,
+            64,
+        )
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(json!({ "tier": tier, "verified": true }))
+}
+
+/// Build the same VACE-Fun layout as the product from the pinned expert
+/// snapshot and the base Wan's installed Q4 shared components. The native
+/// packager links individual files and the sealed inventory binds their bytes.
+fn provision_vace_fun(request: &Value) -> Result<Value, String> {
+    let directory = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("missing absolute {field}"))
+    };
+    let source = directory("source")?;
+    let base = directory("base")?;
+    let destination = directory("destination")?;
+    if !source.ends_with("models--linoyts--Wan2.2-VACE-Fun-14B-diffusers/snapshots/1abfb95801b7bd8f952083ebf80b93448ddb0ce4")
+        || !base.ends_with("models--SceneWorks--wan2.2-t2v-a14b-mlx/snapshots/991eb255c544bbb2e1f1e07da4355c2f0a5337b7/q4") || destination.exists() {
+        return Err("VACE-Fun assembly requires its exact pinned expert and shared-component snapshots and a new destination".into());
+    }
+    runtime_macos::converters::wan::convert::assemble_wan_vace_fun_snapshot(
+        &destination,
+        &source.join("transformer"),
+        &source.join("transformer_2"),
+        &base,
+        true,
+    )
+    .map_err(|error| error.to_string())?;
+    gen_core_memory_wan::ensure_wan_vace_fun_source_receipt(
+        &destination,
+        gen_core_memory_wan::WanI2vBackend::Mlx,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(json!({ "tier": "assembled", "verified": true }))
+}
+
 fn main() {
     let request = protocol::request_from_stdin().unwrap_or_else(|error| protocol::fail(error));
     let response = match protocol::action(&request).unwrap_or_else(|error| protocol::fail(error)) {
         "probe" => probe(),
         "provision_ideogram46_affine" => protocol::provision_ideogram46_affine(&request),
+        "provision_anima_native" => provision_anima_native(&request),
+        "provision_vace_fun" => provision_vace_fun(&request),
+        "provision_flux3_native" => {
+            protocol::provision_flux3_native(&request, |source, bits, destination| {
+                gen_core_flux3::native_convert::convert_affine(
+                    source,
+                    bits,
+                    64,
+                    destination,
+                    &runtime_macos::gen_core::CancelFlag::new(),
+                )
+                .map_err(|error| error.to_string())
+            })
+        }
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),

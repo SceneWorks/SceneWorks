@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 use gen_core::{
     AcceptedControlKinds, AdapterKind, AdapterSpec, AudioParams, AudioTarget, AudioTrack,
     AudioTransformDescriptor, AudioTransformKind, AudioTransformRequest, ComponentPrecisionFloor,
-    Conditioning, ConditioningKind, ControlKind, GenerationRequest, Image, InputSizing, LoadShape,
-    LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
-    MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext, MemorySelection,
-    MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor, OffloadPolicy, Precision,
-    ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode, RouteRecord,
-    RouteStagedResidencyMode, StepSupport, TargetSize, TransformDescriptor, TransformRequest,
-    TransformerComponent, VideoMode, WeightsSource,
+    Conditioning, ConditioningKind, ControlKind, GenerationRequest, IdentityWeights, Image,
+    InputSizing, LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode,
+    MemoryNumericTier, MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext,
+    MemorySelection, MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor,
+    OffloadPolicy, Precision, ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode,
+    RouteRecord, RouteStagedResidencyMode, StepSupport, TargetSize, TransformDescriptor,
+    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
 };
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
@@ -298,6 +298,8 @@ pub struct ResolvedArtifactSource {
     pub resolved_revision: String,
     pub text_encoder: Option<WeightsSource>,
     pub control: Option<WeightsSource>,
+    pub ip_adapter: Option<WeightsSource>,
+    pub identity: Option<IdentityWeights>,
     pub components: Vec<(String, WeightsSource)>,
     pub adapters: Vec<AdapterSpec>,
 }
@@ -581,7 +583,7 @@ pub const fn modality_name(modality: Modality) -> &'static str {
 
 pub fn parse_tier_precision_quant(tier: &str) -> Result<(Precision, Option<Quant>), String> {
     match tier {
-        "bf16" | "dense" | "f16" | "fp16" => Ok((Precision::Bf16, None)),
+        "default" | "bf16" | "dense" | "f16" | "fp16" => Ok((Precision::Bf16, None)),
         "f32" | "fp32" => Ok((Precision::Fp32, None)),
         "q4" | "int4" => Ok((Precision::Bf16, Some(Quant::Q4))),
         "q8" | "int8" => Ok((Precision::Bf16, Some(Quant::Q8))),
@@ -1516,6 +1518,27 @@ fn resolve_artifact_source(
     ])
     .map(|path| path_to_weights_source(&path));
 
+    let identity_source = |field: &str, suffix: &str| {
+        first_nonempty([
+            request_string(request, &format!("/artifact/identity/{field}")),
+            env(&format!("SCENEWORKS_ADAPTER_IDENTITY_{suffix}")),
+        ])
+        .map(|path| path_to_weights_source(&path))
+    };
+    let identity = IdentityWeights {
+        encoder: identity_source("encoder", "ENCODER"),
+        eva: identity_source("eva", "EVA"),
+        face_dir: identity_source("faceDir", "FACE_DIR"),
+    };
+    let identity =
+        (identity.encoder.is_some() || identity.eva.is_some() || identity.face_dir.is_some())
+            .then_some(identity);
+    let ip_adapter = first_nonempty([
+        request_string(request, "/artifact/ipAdapterPath"),
+        env("SCENEWORKS_ADAPTER_IP_ADAPTER_PATH"),
+    ])
+    .map(|path| path_to_weights_source(&path));
+
     let mut components_map: BTreeMap<String, WeightsSource> = BTreeMap::new();
     if let Some(map) = request
         .get("components")
@@ -1538,17 +1561,24 @@ fn resolve_artifact_source(
         .map(|name| (*name).to_owned())
         .collect();
     if let Some(keys) = env_keys {
+        let component_name = |suffix: &str| {
+            required_components
+                .iter()
+                .find(|name| env_stem(name) == suffix)
+                .map(|name| (*name).to_owned())
+                .unwrap_or_else(|| suffix.to_ascii_lowercase())
+        };
         for key in keys {
             if let Some(suffix) = key.strip_prefix("SCENEWORKS_ADAPTER_COMPONENT_") {
                 if !suffix.is_empty() {
-                    candidate_components.insert(suffix.to_ascii_lowercase());
+                    candidate_components.insert(component_name(suffix));
                 }
             }
             for stem in &explicit_stems {
                 let prefix = format!("SCENEWORKS_{stem}_COMPONENT_");
                 if let Some(suffix) = key.strip_prefix(&prefix) {
                     if !suffix.is_empty() {
-                        candidate_components.insert(suffix.to_ascii_lowercase());
+                        candidate_components.insert(component_name(suffix));
                     }
                 }
             }
@@ -1658,6 +1688,8 @@ fn resolve_artifact_source(
         resolved_revision,
         text_encoder,
         control,
+        ip_adapter,
+        identity,
         components,
         adapters,
     })
@@ -1689,6 +1721,8 @@ fn build_load_spec(
     if let Some(control) = &artifact.control {
         spec.control = Some(control.clone());
     }
+    spec.ip_adapter = artifact.ip_adapter.clone();
+    spec.identity = artifact.identity.clone();
     for (name, source) in &artifact.components {
         spec = spec.with_component(name.clone(), source.clone());
     }
@@ -2114,7 +2148,7 @@ fn build_generation_request(
         descriptor,
         accepts,
         default_strength,
-    );
+    )?;
 
     Ok(req)
 }
@@ -2170,6 +2204,48 @@ fn attach_animation_carrier(req: &mut GenerationRequest, width: u32, height: u32
     });
 }
 
+/// Wan's replacement carrier is distinct from SCAIL's animation carrier: the
+/// clip is first, then references without per-image strengths, and the ordered
+/// pixels bind a synthetic calibration fixture's replacement identity.
+fn attach_wan_replacement_carrier(
+    req: &mut GenerationRequest,
+    width: u32,
+    height: u32,
+    frames: u32,
+) {
+    use sha2::{Digest, Sha256};
+    let clip: Vec<_> = (0..frames)
+        .map(|index| synthetic_animation_plane(width, height, 100 + index))
+        .collect();
+    let masks: Vec<_> = (0..frames)
+        .map(|index| synthetic_animation_plane(width, height, 5_000 + index))
+        .collect();
+    let reference = synthetic_animation_plane(width, height, 2);
+    let mut digest = Sha256::new();
+    digest.update(b"sceneworks-calibration-wan-replacement-v1");
+    digest.update(width.to_le_bytes());
+    digest.update(height.to_le_bytes());
+    digest.update(frames.to_le_bytes());
+    for plane in clip.iter().chain(&masks).chain(std::iter::once(&reference)) {
+        digest.update(&plane.pixels);
+    }
+    req.video_mode = Some(VideoMode::from_name(&format!(
+        "replace_person@{:x}",
+        digest.finalize()
+    )));
+    req.conditioning.push(Conditioning::ControlClip {
+        frames: clip,
+        mask: masks,
+        masking_strength: 1.0,
+        start_frame: 0,
+        mode: ReplacementMode::default(),
+    });
+    req.conditioning.push(Conditioning::Reference {
+        image: reference,
+        strength: None,
+    });
+}
+
 fn attach_mode_conditioning(
     req: &mut GenerationRequest,
     target: &PlannedTarget,
@@ -2177,13 +2253,32 @@ fn attach_mode_conditioning(
     descriptor: &ModelDescriptor,
     accepts: impl Fn(ConditioningKind) -> bool,
     default_strength: Option<f32>,
-) {
+) -> Result<(), String> {
     let w = target.geometry.width.max(64);
     let h = target.geometry.height.max(64);
 
     match target.mode.as_str() {
         "image_to_image" | "edit_image" | "edit" | "upscale" | "character_image" => {
-            let image = synthetic_image(w, h);
+            let image = if target.mode == "character_image"
+                && matches!(target.provider.as_str(), "pulid_flux" | "instantid")
+            {
+                // Both native identity branches detect a face before computing
+                // conditioning. A generated RGB pattern can never exercise that
+                // route. Reuse the repository's existing PuLID portrait fixture.
+                let rgb = image::load_from_memory(include_bytes!(
+                    "../../../tests/fixtures/describer-compare/pulid-flux-portrait.png"
+                ))
+                .map_err(|error| format!("decode identity calibration portrait: {error}"))?
+                .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
+                .to_rgb8();
+                Image {
+                    width: w,
+                    height: h,
+                    pixels: rgb.into_raw(),
+                }
+            } else {
+                synthetic_image(w, h)
+            };
             let strength = if target.provider == "ideogram_4_6_dev" {
                 None
             } else {
@@ -2290,6 +2385,11 @@ fn attach_mode_conditioning(
         "animation" => {
             attach_animation_carrier(req, w, h, target.geometry.frames.max(1));
         }
+        "replace_person"
+            if matches!(target.provider.as_str(), "wan_vace" | "wan2_2_vace_fun_14b") =>
+        {
+            attach_wan_replacement_carrier(req, w, h, target.geometry.frames.max(1));
+        }
         "video_to_video" | "extend_clip" | "video_bridge" | "animate_character"
         | "replace_person" => {
             if matches!(target.mode.as_str(), "animate_character" | "replace_person")
@@ -2345,6 +2445,7 @@ fn attach_mode_conditioning(
             scale: default_strength,
         });
     }
+    Ok(())
 }
 
 fn build_transform_request(
@@ -2568,6 +2669,23 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn wan_replacement_fixture_binds_exact_ordered_control_clip_and_reference() {
+        let mut request = GenerationRequest::default();
+        attach_wan_replacement_carrier(&mut request, 832, 480, 45);
+        let mode = request.video_mode.as_deref().unwrap();
+        assert_eq!(mode.strip_prefix("replace_person@").unwrap().len(), 64);
+        assert!(
+            matches!(request.conditioning.as_slice(), [Conditioning::ControlClip { frames, mask, .. }, Conditioning::Reference { strength: None, .. }] if frames.len() == 45 && mask.len() == 45)
+        );
+        let clip = request.control_clip().unwrap();
+        assert!(clip
+            .frames
+            .iter()
+            .chain(clip.mask)
+            .all(|plane| plane.width == 832 && plane.height == 480));
     }
 
     #[test]
@@ -3211,6 +3329,13 @@ mod tests {
             "resident",
             json!({}),
         );
+        let identity_dir = tempfile::tempdir().unwrap();
+        let encoder = identity_dir.path().join("encoder.safetensors");
+        let eva = identity_dir.path().join("eva.safetensors");
+        let ip_adapter = identity_dir.path().join("ip-adapter.safetensors");
+        for file in [&encoder, &eva, &ip_adapter] {
+            std::fs::write(file, b"fixture").unwrap();
+        }
         let env_map: BTreeMap<&str, &str> = BTreeMap::from([
             ("SCENEWORKS_CUSTOM_FAM_ROOT", "/weights/family-fallback"),
             (
@@ -3229,6 +3354,20 @@ mod tests {
                 "SCENEWORKS_MY_CUSTOM_MODEL_COMPONENT_AUX_NET",
                 "/weights/model-aux",
             ),
+            (
+                "SCENEWORKS_ADAPTER_IDENTITY_ENCODER",
+                encoder.to_str().unwrap(),
+            ),
+            ("SCENEWORKS_ADAPTER_IDENTITY_EVA", eva.to_str().unwrap()),
+            (
+                "SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR",
+                identity_dir.path().to_str().unwrap(),
+            ),
+            (
+                "SCENEWORKS_ADAPTER_IP_ADAPTER_PATH",
+                ip_adapter.to_str().unwrap(),
+            ),
+            ("SCENEWORKS_ADAPTER_CONTROL_PATH", "/weights/controlnet"),
         ]);
         let keys: Vec<String> = env_map.keys().map(|k| (*k).to_owned()).collect();
         let plan = resolve_planned_route_with_env_keys(
@@ -3255,6 +3394,21 @@ mod tests {
         assert_eq!(
             plan.load_spec.components.get("aux_net"),
             Some(&WeightsSource::Dir(PathBuf::from("/weights/model-aux")))
+        );
+        let identity = plan.load_spec.identity.as_ref().unwrap();
+        assert_eq!(identity.encoder, Some(WeightsSource::File(encoder.clone())));
+        assert_eq!(identity.eva, Some(WeightsSource::File(eva.clone())));
+        assert_eq!(
+            identity.face_dir,
+            Some(WeightsSource::Dir(identity_dir.path().to_owned()))
+        );
+        assert_eq!(
+            plan.load_spec.ip_adapter,
+            Some(WeightsSource::File(ip_adapter.clone()))
+        );
+        assert_eq!(
+            plan.load_spec.control,
+            Some(WeightsSource::Dir(PathBuf::from("/weights/controlnet")))
         );
 
         // Request components override env vars.

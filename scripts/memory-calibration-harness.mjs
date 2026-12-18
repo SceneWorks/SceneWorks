@@ -1620,7 +1620,7 @@ export const ENGINES_THAT_ALWAYS_STAGE = loadEnginesThatAlwaysStage();
  * so a regime grid is as unwritable as a rung grid.
  */
 export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora", "resident_large"]);
-const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/;
+const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(default|q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/;
 
 export function parseAnchorKey(key) {
   const match = ANCHOR_KEY.exec(typeof key === "string" ? key : "");
@@ -1701,8 +1701,10 @@ const REGIME_SHARED_FIELDS = Object.freeze([
 function validateRegimeRow(plan, key, regime, backend) {
   const anchor = plan.anchors[key];
   const baseKey = baseAnchorKey(key);
-  const base = plan.anchors[baseKey];
-  if (!base) fail(`anchor plan is invalid: ${key}: a regime row needs its base row ${baseKey}`);
+  // A cell can retain its explicit resident record as the request baseline when
+  // the former lane-default row was only an intermediate composition.
+  const base = plan.anchors[baseKey] ?? plan.anchors[`${baseKey}:resident`];
+  if (!base) fail(`anchor plan is invalid: ${key}: a regime row needs its base row ${baseKey} or explicit resident baseline`);
   for (const field of REGIME_SHARED_FIELDS) {
     if (regime === "resident_large" && field === "geometry") continue;
     if (!equal(anchor[field], base[field])) {
@@ -1751,7 +1753,7 @@ function validateRegimeRow(plan, key, regime, backend) {
     if (!equal(strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} })) {
       fail(`anchor plan is invalid: ${key}: the resident regime engages the resident rung alone`);
     }
-    if (baseStrategy.rung === "resident") {
+    if (base !== anchor && baseStrategy.rung === "resident") {
       fail(`anchor plan is invalid: ${key}: the base row ${baseKey} already plans the resident composition`);
     }
     return;
@@ -1816,6 +1818,7 @@ export function validatePlan(plan) {
   const errors = schemaErrors(plan, ANCHOR_PLAN_SCHEMA);
   if (errors.length) fail(`anchor plan is invalid: ${errors.slice(0, 8).join("; ")}`);
   const knownModelIds = catalogModelIds();
+  const calibrationParents = JSON.parse(readFileSync(path.join(ROOT, "config/manifests/registry/memory-route-policy.json"), "utf8")).calibrationParents ?? {};
   for (const [key, anchor] of Object.entries(plan.anchors)) {
     const { modelId, tier, backend, regime } = parseAnchorKey(key);
     // Synthetic plans used by the test suites are exempt, and can only be exempt while they are
@@ -1828,6 +1831,9 @@ export function validatePlan(plan) {
           "config/manifests/registry/{specs,evidence}.json; an invented model id is a " +
           "second measurement of an existing cell wearing a new name",
       );
+    }
+    if (!syntheticFixture && calibrationParents[modelId]) {
+      fail(`${key}: checkpoint derives calibration from ${calibrationParents[modelId].modelId}; remove the independent capture`);
     }
     if (modelId === "ltx_2_5" && (!anchor.transformerVariant || !anchor.decoder)) {
       fail(`${key}: an LTX-2.5 anchor requires transformerVariant and decoder`);

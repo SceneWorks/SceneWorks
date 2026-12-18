@@ -538,6 +538,52 @@ pub fn compute_image_cell_minimum(
     request: &ImageCellMinimumRequest<'_>,
     store: &MemoryAnchorStore,
 ) -> MinimumResolution {
+    let mut result = compute_image_cell_minimum_inner(request, store, true);
+    if crate::registry::calibration_parent(request.model_id).is_some() {
+        if let (MinimumResolution::Resolved(derived), MinimumResolution::Resolved(historical)) = (
+            &mut result,
+            compute_image_cell_minimum_inner(request, store, false),
+        ) {
+            if derived.source_anchor_id != historical.source_anchor_id {
+                // Retained mode/adapter measurements bound the positive residual of
+                // the base-derived law at the request's geometry. Preserve that
+                // evidence when the base does not model its complete workspace yet.
+                derived.minimum_bytes = derived.minimum_bytes.max(historical.minimum_bytes);
+                if let Some(backend) = normalize_backend(request.backend) {
+                    let backend = if backend == "mlx" {
+                        AnchorBackend::Mlx
+                    } else {
+                        AnchorBackend::Candle
+                    };
+                    if let Some(resident) = store.resident_anchor_for(&ModelQuantKey::image(
+                        request.model_id,
+                        backend,
+                        request.tier,
+                    )) {
+                        if resident.geometry.width == request.width
+                            && resident.geometry.height == request.height
+                            && resident.mode == request.mode
+                            && resident.reference_count == request.reference_count
+                            && request.batch == 1
+                            && request.overlay_bytes == 0
+                        {
+                            derived.minimum_bytes =
+                                derived.minimum_bytes.min(resident.measured_peak_bytes());
+                        }
+                    }
+                }
+                derived.basis = EvidenceBasis::AnchorDerived;
+            }
+        }
+    }
+    result
+}
+
+fn compute_image_cell_minimum_inner(
+    request: &ImageCellMinimumRequest<'_>,
+    store: &MemoryAnchorStore,
+    use_calibration_parent: bool,
+) -> MinimumResolution {
     let Some(backend_key) = normalize_backend(request.backend) else {
         return MinimumResolution::None {
             job_kind: Some(MinimumJobKind::Image),
@@ -560,7 +606,14 @@ pub fn compute_image_cell_minimum(
     };
 
     let direct_key = ModelQuantKey::image(request.model_id, anchor_backend, request.tier);
-    let direct_anchors = store.anchors_for_model_quant(&direct_key);
+    let calibration_estimates = use_calibration_parent
+        .then(|| store.calibration_estimates(&direct_key))
+        .flatten();
+    let from_calibration_parent = calibration_estimates.is_some();
+    let direct_anchors = calibration_estimates.as_ref().map_or_else(
+        || store.anchors_for_model_quant(&direct_key),
+        |estimates| estimates.anchors(),
+    );
     let has_direct = direct_anchors.optimized.is_some()
         || direct_anchors.resident.is_some()
         || direct_anchors.interim_source.is_some();
@@ -606,8 +659,11 @@ pub fn compute_image_cell_minimum(
     scale_req.overlay_bytes = request.overlay_bytes;
     scale_req.mode = Some(request.mode.to_owned());
 
-    let resident_ceiling =
-        measured_resident_ceiling(request, &anchors, imported_from_family, store);
+    let resident_ceiling = if from_calibration_parent {
+        None // The parent's resident growth cannot cap a derived checkpoint's mode costs.
+    } else {
+        measured_resident_ceiling(request, &anchors, imported_from_family, store)
+    };
     // A measured minimum stands as measured; only a derived one is bounded.
     let bounded_minimum =
         |derived: u64, anchor_id: &str, basis: EvidenceBasis| match &resident_ceiling {
@@ -636,6 +692,7 @@ pub fn compute_image_cell_minimum(
             let anc_canvas =
                 inference_canvas(&opt.provider, opt.geometry.width, opt.geometry.height);
             let exact_anchor_match = !imported_from_family
+                && !from_calibration_parent
                 && req_canvas == anc_canvas
                 && batch == 1
                 && request.reference_count == opt.reference_count
@@ -797,6 +854,18 @@ impl MinimumProvider for ImageMinimumProvider {
         let imported_transformer_only = is_imported_checkpoint_transformer_only(ctx.payload);
         let Some(tier) =
             extract_image_tier_for_job_type(ctx.job_type, ctx.payload, imported_family.is_some())
+                .or_else(|| match model_id.as_str() {
+                    "moss_image_base" | "moss_image_sft" => Some("default".to_owned()),
+                    "anima_base" | "anima_aesthetic" | "anima_turbo" => Some(
+                        if normalize_backend(ctx.backend) == Some("mlx") {
+                            "bf16"
+                        } else {
+                            "default"
+                        }
+                        .to_owned(),
+                    ),
+                    _ => None,
+                })
         else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Image),
@@ -970,7 +1039,11 @@ pub fn resolve_video_minimum_from_store(
         transformer_variant,
         decoder,
     );
-    let anchors = store.anchors_for_model_quant(&key);
+    let calibration_estimates = store.calibration_estimates(&key);
+    let anchors = calibration_estimates.as_ref().map_or_else(
+        || store.anchors_for_model_quant(&key),
+        |estimates| estimates.anchors(),
+    );
 
     if let Some(opt) = anchors.optimized {
         let facts = opt.resolved_architecture_facts().unwrap_or_default();
@@ -979,7 +1052,8 @@ pub fn resolve_video_minimum_from_store(
         scale_req.overlay_bytes = query.overlay_bytes;
         scale_req.mode = Some(canonical_mode.to_owned());
         let derived = opt.scale_optimized_video_peak(&scale_req, facts)?;
-        let exact_anchor_match = query.width == opt.geometry.width
+        let exact_anchor_match = calibration_estimates.is_none()
+            && query.width == opt.geometry.width
             && query.height == opt.geometry.height
             && query.frames == opt.geometry.frames
             && query.overlay_bytes == 0
@@ -1305,7 +1379,8 @@ fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
     }
     match model_id {
         "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
-        "wan_2_2_vace_fun_14b" | "wan_vace" => "bf16".to_owned(),
+        "wan_2_2_vace_fun_14b" => "q4".to_owned(),
+        "wan_vace" => "bf16".to_owned(),
         _ => "q4".to_owned(),
     }
 }

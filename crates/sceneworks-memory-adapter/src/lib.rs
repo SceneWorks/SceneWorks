@@ -125,6 +125,162 @@ pub fn provision_ideogram46_affine(request: &Value) -> Result<Value, String> {
     Ok(json!({ "tier": tier.label(), "verified": true }))
 }
 
+/// Assemble the dense Candle VACE-Fun artifact using the exact source
+/// components named by its native source receipt. Keep directory entries real
+/// because the sealed inventory rejects directory symlinks.
+pub fn provision_candle_vace_fun(request: &Value) -> Result<Value, String> {
+    use std::path::{Path, PathBuf};
+
+    let directory = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("missing absolute {field}"))
+    };
+    let source = directory("source")?;
+    let base = directory("base")?;
+    let tokenizer = directory("tokenizer")?;
+    let destination = directory("destination")?;
+    if !source.ends_with("models--linoyts--Wan2.2-VACE-Fun-14B-diffusers/snapshots/1abfb95801b7bd8f952083ebf80b93448ddb0ce4")
+        || !base.ends_with("models--Wan-AI--Wan2.1-T2V-14B-Diffusers/snapshots/38ec498cb3208fb688890f8cc7e94ede2cbd7f68")
+        || !tokenizer.ends_with("models--google--umt5-xxl/snapshots/66cb9e7e85526fe440a945569e42c72fb6cbc0ad")
+        || destination.exists() {
+        return Err("VACE-Fun Candle assembly requires exact pinned components and a new destination".into());
+    }
+    fn link_file(input: &Path, output: &Path) -> std::io::Result<()> {
+        let input = std::fs::canonicalize(input)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(input, output)?;
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&input, output).is_err() {
+            std::fs::copy(input, output)?;
+        }
+        Ok(())
+    }
+    fn link_directory(input: &Path, output: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(output)?;
+        for entry in std::fs::read_dir(input)? {
+            let entry = entry?;
+            let source = entry.path();
+            let target = output.join(entry.file_name());
+            if source.is_dir() {
+                link_directory(&source, &target)?;
+            } else {
+                link_file(&source, &target)?;
+            }
+        }
+        Ok(())
+    }
+    for (root, component) in [
+        (&source, "transformer"),
+        (&source, "transformer_2"),
+        (&base, "text_encoder"),
+        (&base, "vae"),
+    ] {
+        link_directory(&root.join(component), &destination.join(component))
+            .map_err(|error| error.to_string())?;
+    }
+    std::fs::create_dir_all(destination.join("tokenizer")).map_err(|error| error.to_string())?;
+    link_file(
+        &tokenizer.join("tokenizer.json"),
+        &destination.join("tokenizer/tokenizer.json"),
+    )
+    .map_err(|error| error.to_string())?;
+    gen_core_memory_wan::ensure_wan_vace_fun_source_receipt(
+        &destination,
+        gen_core_memory_wan::WanI2vBackend::Candle,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(serde_json::json!({ "tier": "assembled", "verified": true }))
+}
+
+/// Bind the admitted identity route to the exact ordered artifact paths the
+/// load spec supplies, using the worker's separated path-digest convention.
+pub fn instantid_artifact_fingerprint(spec: &gen_core::LoadSpec) -> Result<String, String> {
+    use gen_core::WeightsSource;
+    use sha2::{Digest, Sha256};
+    let face = spec
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.face_dir.as_ref())
+        .ok_or_else(|| "InstantID requires face analysis weights".to_owned())?;
+    let control = spec
+        .control
+        .as_ref()
+        .ok_or_else(|| "InstantID requires IdentityNet".to_owned())?;
+    let ip_adapter = spec
+        .ip_adapter
+        .as_ref()
+        .ok_or_else(|| "InstantID requires the face IP adapter".to_owned())?;
+    let source_path = |source: &WeightsSource| match source {
+        WeightsSource::File(path) | WeightsSource::Dir(path) => path.clone(),
+    };
+    let face = source_path(face);
+    let mut hasher = Sha256::new();
+    for path in [
+        source_path(&spec.weights),
+        source_path(control),
+        source_path(ip_adapter),
+        face.join("scrfd_10g.safetensors"),
+        face.join("arcface_iresnet100.safetensors"),
+    ] {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update(b"\x1e");
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Provision one native FLUX 3 package through the production converter. The
+/// manifest's pinned output bytes and SHA are checked against the conversion receipt.
+pub fn provision_flux3_native(
+    request: &Value,
+    convert: impl FnOnce(
+        &gen_core_flux3::native_convert::ConversionSource,
+        u32,
+        &std::path::Path,
+    ) -> Result<gen_core_flux3::conversion::ConversionReceipt, String>,
+) -> Result<Value, String> {
+    let string = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing {field}"))
+    };
+    let source = std::path::PathBuf::from(string("source")?);
+    let destination = std::path::PathBuf::from(string("destination")?);
+    if !source.is_absolute() || !destination.is_absolute() || destination.exists() {
+        return Err(
+            "native FLUX 3 conversion requires a new absolute destination and absolute source"
+                .into(),
+        );
+    }
+    let tier = string("tier")?;
+    let bits = match tier {
+        "q4" => 4,
+        "q8" => 8,
+        _ => return Err("FLUX 3 native conversion requires q4 or q8".into()),
+    };
+    let source = gen_core_flux3::native_convert::ConversionSource {
+        root: source,
+        repository: string("repository")?.to_owned(),
+        revision: string("revision")?.to_owned(),
+    };
+    let receipt = convert(&source, bits, &destination)?;
+    receipt.validate().map_err(|error| error.to_string())?;
+    let output = receipt
+        .package_files
+        .get("model.safetensors")
+        .ok_or_else(|| "FLUX 3 conversion has no transformer output receipt".to_owned())?;
+    if request.get("weightsBytes").and_then(Value::as_u64) != Some(output.bytes)
+        || request.get("weightsSha256").and_then(Value::as_str) != Some(output.sha256.as_str())
+    {
+        return Err("native FLUX 3 output differs from its pinned manifest identity".into());
+    }
+    Ok(json!({ "tier": tier, "verified": true }))
+}
+
 /// Every scalar quality metric a record can carry, in the order the harness names them.
 const QUALITY_METRICS: [&str; 6] = [
     "maximumError",
