@@ -177,14 +177,20 @@ fn build_media_utility_sidecar_parts(job_id: &str, fact: &Value) -> (Value, Valu
     if let Some(style_preset) = fact.get("stylePreset") {
         recipe["stylePreset"] = style_preset.clone();
     }
+    let is_render = fact.get("type").and_then(Value::as_str) == Some("render");
     let mut lineage = json!({
         "parents": get("parents"),
-        "sourceAssetId": get("sourceAssetId"),
+        // Timeline renders retain their historical lineage shape. On the flat fact, the
+        // timeline id must stay distinct from actual library asset ids used for inheritance.
+        "sourceAssetId": if is_render { get("timelineId") } else { get("sourceAssetId") },
         "sourceTimestamp": get("sourceTimestamp"),
         "jobId": job_id,
     });
     for key in ["timelineId", "timelineItemId", "intendedUse"] {
-        if let Some(value) = fact.get(key) {
+        if let Some(value) = fact
+            .get(key)
+            .filter(|_| !(is_render && key == "timelineId"))
+        {
             lineage[key] = value.clone();
         }
     }

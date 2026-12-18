@@ -4029,7 +4029,7 @@ fn build_render_asset_fact(
                 "droppedAudioLayers": dropped_audio_layers
             },
         "parents": source_asset_ids,
-        "sourceAssetId": request.timeline_id,
+        "timelineId": request.timeline_id,
         "sourceTimestamp": Value::Null
     })
 }
