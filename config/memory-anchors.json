@@ -2,6 +2,73 @@
   "schemaVersion": 1,
   "anchors": [
     {
+      "id": "anima_base:mlx:q4:base:base:anima-mlx-cosmos-shared-ladder-v1:imc-6d5ab3f2121e48ef3fd3",
+      "modelQuantId": "anima_base:mlx:q4",
+      "modelId": "anima_base",
+      "modelFamily": "anima",
+      "route": "anima_base",
+      "provider": "anima_base",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json",
+        "sha256": "10bc2b25accaaa02e3c25b9618661ef900f47808ca5af35b41a90e05f43d2833",
+        "recordId": "imc-6d5ab3f2121e48ef3fd3",
+        "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+        "loaderClosureDigest": "ad194f0c57e0c5f236034871295783c7750688e2b0cae047eb9bf6be9899cab3"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3125217910,
+        "denoise": 4888450156,
+        "decode": 11686241100
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3190125086,
+        "denoise": 7530258226,
+        "decode": 11686241100
+      },
+      "overallAllocatorEnvelopeBytes": 14328049170,
+      "componentBytes": {
+        "conditioning": 1461427200,
+        "transformer": 1100701696,
+        "decoder": 253785062
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "flux2_dev:candle:bf16:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-dd87c66f8fb1b72583bd",
       "modelQuantId": "flux2_dev:candle:bf16",
       "modelId": "flux2_dev",
@@ -16412,17 +16479,6 @@
       "route": "anima_base",
       "backend": "mlx",
       "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:anima_base:mlx:q4",
-      "modelId": "anima_base",
-      "modelFamily": "anima",
-      "route": "anima_base",
-      "backend": "mlx",
-      "tier": "q4",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
