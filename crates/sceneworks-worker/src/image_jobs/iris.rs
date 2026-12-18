@@ -1675,6 +1675,40 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     const AREA_ADMISSION_CAP_GB: &str = "28";
 
+    #[test]
+    fn candle_iris_interim_anchor_preserves_the_declared_area_floor() {
+        let manifest = json!({"candle": {
+            "sequentialPeakGb": {"bf16": 12}, "imageActivationGbPerMegapixel": 6
+        }})
+        .as_object()
+        .unwrap()
+        .clone();
+        let estimate = |size, overlay_gb| {
+            crate::admission::image::image_cell_minimum_for_manifest(
+                "iris_3b",
+                &manifest,
+                "candle",
+                "bf16",
+                size,
+                size,
+                1,
+                0,
+                crate::admission::budget::gib_to_bytes_rounded(overlay_gb),
+                "text_to_image",
+                false,
+            )
+            .expect("Iris retained evidence")
+        };
+        let small = estimate(1024, 0.0);
+        let large = estimate(2048, 18.0);
+        assert!(small.minimum_bytes < crate::admission::budget::gib_to_bytes_rounded(28.0));
+        assert!(large.minimum_bytes >= crate::admission::budget::gib_to_bytes_rounded(30.0));
+        assert_eq!(
+            large.basis,
+            sceneworks_core::admission::EvidenceBasis::Floor
+        );
+    }
+
     /// The limits allow 2048² but every floor was declared at 1024²: a 4 MP request is admitted
     /// against its area — refused BEFORE load on a budget that fits 1024² — never admitted on the
     /// 1024² floor and never silently resized.

@@ -843,13 +843,7 @@ pub(crate) const DECLARED_ACTIVATION_FLOOR_PIXELS: u64 = 1024 * 1024;
 /// other estimator may scale the same activations by batch or area again
 /// (`candle_memory_strategy::law_geometry`).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn declared_activation_gb_per_megapixel(manifest: &JsonObject) -> Option<f64> {
-    manifest
-        .get("candle")
-        .and_then(|candle| candle.get("imageActivationGbPerMegapixel"))
-        .and_then(Value::as_f64)
-        .filter(|gb| gb.is_finite() && *gb > 0.0)
-}
+pub(crate) use crate::admission::image::declared_activation_gb_per_megapixel;
 
 /// The DECLARED pixel-space activation overlay of a Candle image request, in bytes, charged on top of
 /// the single-image floors (`candle.minMemoryGb` / `sequentialPeakGb`, which carry ONE image at

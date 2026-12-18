@@ -247,6 +247,13 @@ pub(super) fn synthesize_estimate_floors(
     } else {
         None
     };
+    let declared_area_floor = crate::admission::image::declared_staged_area_floor_bytes(
+        anchors.store,
+        model_id,
+        manifest,
+        tier_key,
+        runtime_overlay_bytes,
+    );
     let mut synthesized = Vec::new();
     // Scratch-bounding rungs remain independently usable with resident weights. SDXL additionally
     // offers their explicit staged composition, so the selector can reach the measured fully
@@ -419,6 +426,20 @@ pub(super) fn synthesize_estimate_floors(
                     phase_peaks,
                 )
             }
+        };
+        let (predicted_peak_bytes, basis, phase_peaks) = if let Some(floor) = declared_area_floor {
+            let padded_floor = floor.saturating_add(headroom_bytes);
+            if predicted_peak_bytes < padded_floor {
+                (
+                    padded_floor,
+                    crate::memory_strategy::CandidateBasis::EstimateFloor,
+                    None,
+                )
+            } else {
+                (predicted_peak_bytes, basis, phase_peaks)
+            }
+        } else {
+            (predicted_peak_bytes, basis, phase_peaks)
         };
         synthesized.push(EstimateCandidate {
             selection,

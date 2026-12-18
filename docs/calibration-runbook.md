@@ -268,8 +268,8 @@ additionally needs its identity stack, which the worker fetches on first use. Th
 these pinned files from the hub cache, or downloads them when `--download-missing` is set. An operator
 may also supply the directories used by `image_jobs/instantid.rs`: `SCENEWORKS_INSTANTID_WEIGHTS` (a directory holding
 `ip-adapter.safetensors`, `scrfd_10g.safetensors`, `arcface_iresnet100.safetensors`) and
-`SCENEWORKS_INSTANTID_CONTROLNET` (the IdentityNet `ControlNetModel` directory). `--list` reports an
-unset or absent one as `weights_missing` naming the variable.
+`SCENEWORKS_INSTANTID_CONTROLNET` (the IdentityNet `ControlNetModel` directory). `--list` reports incomplete pinned sources or an incomplete explicitly supplied bundle as
+`weights_missing`.
 
 Since sc-18212 the stale-lane report answers this gate for you: its `CAPTURE` column and
 "DECLARED/PLANNED BUT UNCAPTURABLE" section are derived by parsing these dispatch matches
@@ -1898,8 +1898,8 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   download rows for that model, tier and platform. `--revision` is **always** the pinned revision —
   never `main`, which pinning a manifest download removes from the mirror anyway — so a repository
   the manifest ships unpinned (the upstream Wan 2.2 Diffusers checkpoints) is reported as not
-  fetchable instead of being resolved off a branch. So are the hand-staged roots (PuLID's identity
-  bundle, the InstantID stack): they are operator env vars, not hub repositories.
+  fetchable instead of being resolved off a branch. The identity bundles use their own pinned hub
+  sources, or explicitly supplied operator directories when present.
 - **Destination: the FIRST `--hf-cache` root**, i.e. the first line of `hf_cache_roots` above —
   `E:\huggingface\hub` on the CUDA box, `/Volumes/Models/huggingface/hub` on a Mac. Standard hub
   layout (`models--<org>--<name>/snapshots/<rev>/…`, with `refs/` exactly as the CLI writes them),

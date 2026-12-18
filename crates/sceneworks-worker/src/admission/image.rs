@@ -330,6 +330,51 @@ pub struct MinimumAwareAdmission {
     pub warning: Option<MemoryWarning>,
 }
 
+pub(crate) fn declared_activation_gb_per_megapixel(manifest: &JsonObject) -> Option<f64> {
+    manifest
+        .get("candle")
+        .and_then(|candle| candle.get("imageActivationGbPerMegapixel"))
+        .and_then(serde_json::Value::as_f64)
+        .filter(|gb| gb.is_finite() && *gb > 0.0)
+}
+
+/// The raw measured sequential row, or the conservative Q8 row for an unmeasured NVFP4 tier.
+pub(crate) fn measured_sequential_peak_gb(manifest: &JsonObject, tier: &str) -> Option<f64> {
+    let rows = manifest.get("candle")?.get("sequentialPeakGb")?;
+    let measured = |key: &str| rows.get(key).and_then(crate::payload::json_f64);
+    measured(tier).or_else(|| (tier == "nvfp4").then(|| measured("q8")).flatten())
+}
+
+/// Preserve the declared staged working set plus the pixel activation overlay until a fully
+/// optimized endpoint establishes the memory saving of deeper compositions. The result excludes
+/// headroom; the selector and minimum gate each apply their existing reserve rule.
+pub(crate) fn declared_staged_area_floor_bytes(
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    model_id: &str,
+    manifest: &JsonObject,
+    tier: &str,
+    overlay_bytes: u64,
+) -> Option<u64> {
+    use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
+    if overlay_bytes == 0
+        || declared_activation_gb_per_megapixel(manifest).is_none()
+        || store.is_some_and(|store| {
+            store
+                .anchors_for_model_quant(&ModelQuantKey::image(
+                    model_id,
+                    AnchorBackend::Candle,
+                    tier,
+                ))
+                .optimized
+                .is_some()
+        })
+    {
+        return None;
+    }
+    measured_sequential_peak_gb(manifest, tier)
+        .map(|gb| crate::admission::budget::gib_to_bytes_rounded(gb).saturating_add(overlay_bytes))
+}
+
 /// Compute the catalog-only minimum for an image route cell from the packaged anchor store with
 /// zero model-file reads (`SW-7419` / `MMA-3`, `E1`, `E2`, `D5`, `E7`).
 #[allow(clippy::too_many_arguments)]
@@ -374,7 +419,24 @@ pub fn image_cell_minimum_for_manifest(
         },
         store,
     ) {
-        MinimumResolution::Resolved(min) => Some(min),
+        MinimumResolution::Resolved(mut min) => {
+            if backend == "candle" {
+                if let Some(floor) = declared_staged_area_floor_bytes(
+                    Some(store),
+                    model_id,
+                    manifest_entry,
+                    tier,
+                    overlay_bytes,
+                ) {
+                    if floor > min.minimum_bytes {
+                        min.minimum_bytes = floor;
+                        min.basis = EvidenceBasis::Floor;
+                        min.source_anchor_id = None;
+                    }
+                }
+            }
+            Some(min)
+        }
         MinimumResolution::None { .. } => None,
     }
 }
