@@ -5503,6 +5503,7 @@ fn native_quant_contract(lane: VideoLane, activation_width: u64) -> MemoryProvid
 fn native_quant_request<'a>(conditioning: &'a [gen_core::Conditioning]) -> NativeQuantRequest<'a> {
     NativeQuantRequest {
         shape: gen_core_h3::veda::workspace::Request {
+            trailing_scene: false,
             refmods: None,
             checkpoint: None,
             nag_negative_prompt: None,
