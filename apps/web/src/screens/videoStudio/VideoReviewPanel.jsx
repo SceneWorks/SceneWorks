@@ -3,8 +3,8 @@ import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
-import { minimaxH3ContinuationModel, minimaxH3SavedContinuity } from "../../minimaxH3Composition.js";
-import { h3FrameDuration } from "./H3ContinuityControls.jsx";
+import { linkedContinuationModel, savedLinkedContinuity } from "../../linkedVideo.js";
+import { linkedFrameDuration } from "./LinkedContinuityControls.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function VideoReviewPanel({
@@ -63,14 +63,14 @@ export function VideoReviewPanel({
                       purgeAsset={purgeAsset}
                       updateAssetStatus={updateAssetStatus}
                       actions={
-                        onContinueClip && minimaxH3ContinuationModel(asset) ? (
+                        onContinueClip && linkedContinuationModel(asset) ? (
                           <>
-                            {minimaxH3SavedContinuity(asset)?.join ? (
+                            {savedLinkedContinuity(asset)?.join ? (
                               <p className="field-hint">
-                                Adds {h3FrameDuration(asset.h3Continuity.join.netAddedFrames)} when joined.
+                                Adds {linkedFrameDuration(savedLinkedContinuity(asset).join.netAddedFrames, savedLinkedContinuity(asset).fps)} when joined.
                               </p>
                             ) : null}
-                            {minimaxH3SavedContinuity(asset) ? (
+                            {savedLinkedContinuity(asset) ? (
                               <button
                                 onClick={() => onContinueClip(asset, true)}
                                 title="Reuse this clip's saved motion, audio and scene origin"
@@ -79,7 +79,7 @@ export function VideoReviewPanel({
                                 Continue linked clip
                               </button>
                             ) : null}
-                            {onReviewSequence && minimaxH3SavedContinuity(asset) ? (
+                            {onReviewSequence && savedLinkedContinuity(asset) ? (
                               <button type="button" onClick={() => onReviewSequence(asset)}>
                                 Review sequence
                               </button>

@@ -1,10 +1,23 @@
-//! Project-scoped H3 sequence preview and dispatch through TimelineExport.
+//! Project-scoped linked sequence preview and dispatch through TimelineExport.
 
 use super::*;
-use sceneworks_core::h3_sequence::H3SequencePlan;
+use sceneworks_core::{h3_sequence::H3SequencePlan, project_store::LinkedVideoFamily};
 
-pub(crate) use sceneworks_core::h3_sequence::H3_SEQUENCE_KEY;
+pub(crate) use sceneworks_core::h3_sequence::{
+    H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY,
+};
 pub(crate) const H3_SEQUENCE_TIP_KEY: &str = "h3SequenceTipAssetId";
+
+pub(crate) fn has_private_sequence_fields(payload: &JsonObject) -> bool {
+    [
+        H3_SEQUENCE_KEY,
+        H3_SEQUENCE_TIP_KEY,
+        LTX_SEQUENCE_KEY,
+        LTX_SEQUENCE_TIP_KEY,
+    ]
+    .into_iter()
+    .any(|key| payload.contains_key(key))
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,8 +33,26 @@ pub(crate) async fn preview_h3_sequence(
     Path((project_id, tip_id)): Path<(String, String)>,
     Query(options): Query<H3SequenceOptions>,
 ) -> Result<Json<Value>, ApiError> {
+    preview_sequence(state, project_id, tip_id, options, LinkedVideoFamily::H3).await
+}
+
+pub(crate) async fn preview_ltx_sequence(
+    State(state): State<AppState>,
+    Path((project_id, tip_id)): Path<(String, String)>,
+    Query(options): Query<H3SequenceOptions>,
+) -> Result<Json<Value>, ApiError> {
+    preview_sequence(state, project_id, tip_id, options, LinkedVideoFamily::Ltx23).await
+}
+
+async fn preview_sequence(
+    state: AppState,
+    project_id: String,
+    tip_id: String,
+    options: H3SequenceOptions,
+    family: LinkedVideoFamily,
+) -> Result<Json<Value>, ApiError> {
     let (plan, descendants) = project_call(state, move |store| {
-        store.preview_h3_sequence(&project_id, &tip_id, options.audio_feather_samples)
+        store.preview_linked_sequence(&project_id, &tip_id, options.audio_feather_samples, family)
     })
     .await?;
     Ok(Json(
@@ -34,12 +65,34 @@ pub(crate) async fn export_h3_sequence(
     Path((project_id, tip_id)): Path<(String, String)>,
     ApiJson(options): ApiJson<H3SequenceOptions>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    export_sequence(state, project_id, tip_id, options, LinkedVideoFamily::H3).await
+}
+
+pub(crate) async fn export_ltx_sequence(
+    State(state): State<AppState>,
+    Path((project_id, tip_id)): Path<(String, String)>,
+    ApiJson(options): ApiJson<H3SequenceOptions>,
+) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    export_sequence(state, project_id, tip_id, options, LinkedVideoFamily::Ltx23).await
+}
+
+async fn export_sequence(
+    state: AppState,
+    project_id: String,
+    tip_id: String,
+    options: H3SequenceOptions,
+    family: LinkedVideoFamily,
+) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let (plan, usage_policies) = project_call(state.clone(), {
         let project_id = project_id.clone();
         let tip_id = tip_id.clone();
         move |store| {
-            let plan =
-                store.resolve_h3_sequence(&project_id, &tip_id, options.audio_feather_samples)?;
+            let plan = store.resolve_linked_sequence(
+                &project_id,
+                &tip_id,
+                options.audio_feather_samples,
+                family,
+            )?;
             let ids = plan
                 .takes
                 .iter()
@@ -52,16 +105,24 @@ pub(crate) async fn export_h3_sequence(
     if options.commercial_use {
         crate::yue2_jobs::refuse_commercial_export(&usage_policies)?;
     }
+    let (plan_key, tip_key, title) = match family {
+        LinkedVideoFamily::H3 => (H3_SEQUENCE_KEY, H3_SEQUENCE_TIP_KEY, "Linked H3 sequence"),
+        LinkedVideoFamily::Ltx23 => (
+            LTX_SEQUENCE_KEY,
+            LTX_SEQUENCE_TIP_KEY,
+            "Linked LTX-2.3 sequence",
+        ),
+    };
     let mut payload = JsonObject::from_iter([
         ("projectId".to_owned(), json!(project_id)),
-        (H3_SEQUENCE_TIP_KEY.to_owned(), json!(tip_id)),
-        ("timelineName".to_owned(), json!("Linked H3 sequence")),
+        (tip_key.to_owned(), json!(tip_id)),
+        ("timelineName".to_owned(), json!(title)),
         (
             "audioFeatherSamples".to_owned(),
             json!(options.audio_feather_samples),
         ),
         (
-            H3_SEQUENCE_KEY.to_owned(),
+            plan_key.to_owned(),
             serde_json::to_value(plan).map_err(|error| ApiError::internal(error.to_string()))?,
         ),
     ]);
@@ -85,12 +146,12 @@ pub(crate) async fn export_h3_sequence(
 
 /// Reject a forged export plan and keep an ordinary retry/duplicate bound to its original
 /// branch, source media, audio joins and settings.
-pub(crate) async fn revalidate_h3_export(
+pub(crate) async fn revalidate_linked_export(
     state: &AppState,
     original: &JobSnapshot,
     changes: &JsonObject,
 ) -> Result<(), ApiError> {
-    if changes.contains_key(H3_SEQUENCE_KEY) || changes.contains_key(H3_SEQUENCE_TIP_KEY) {
+    if has_private_sequence_fields(changes) {
         return Err(ApiError::bad_request(
             "Export linked takes from their project sequence.",
         ));
@@ -98,7 +159,11 @@ pub(crate) async fn revalidate_h3_export(
     if original.job_type != JobType::TimelineExport {
         return Ok(());
     }
-    let Some(wire) = original.payload.get(H3_SEQUENCE_KEY) else {
+    let (wire, tip_key, family) = if let Some(wire) = original.payload.get(H3_SEQUENCE_KEY) {
+        (wire, H3_SEQUENCE_TIP_KEY, LinkedVideoFamily::H3)
+    } else if let Some(wire) = original.payload.get(LTX_SEQUENCE_KEY) {
+        (wire, LTX_SEQUENCE_TIP_KEY, LinkedVideoFamily::Ltx23)
+    } else {
         return Ok(());
     };
     if !changes.is_empty() {
@@ -114,12 +179,12 @@ pub(crate) async fn revalidate_h3_export(
         .ok_or_else(|| ApiError::bad_request("The linked sequence no longer has a project."))?;
     let tip = original
         .payload
-        .get(H3_SEQUENCE_TIP_KEY)
+        .get(tip_key)
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::bad_request("The saved linked sequence has no selected take."))?
         .to_owned();
     let current = project_call(state.clone(), move |store| {
-        store.resolve_h3_sequence(&project_id, &tip, plan.audio_feather_samples)
+        store.resolve_linked_sequence(&project_id, &tip, plan.audio_feather_samples, family)
     })
     .await?;
     if current != plan {
@@ -212,11 +277,11 @@ mod tests {
             denied["detail"],
             "Export linked takes from their project sequence."
         );
-        revalidate_h3_export(&state, &job, &JsonObject::new())
+        revalidate_linked_export(&state, &job, &JsonObject::new())
             .await
             .unwrap();
         std::fs::write(media, b"other media!").unwrap();
-        let error = revalidate_h3_export(&state, &job, &JsonObject::new())
+        let error = revalidate_linked_export(&state, &job, &JsonObject::new())
             .await
             .unwrap_err();
         assert_eq!(error.status, StatusCode::CONFLICT);

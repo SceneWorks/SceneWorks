@@ -45,11 +45,19 @@ describe("continuous video attempt review", () => {
     );
   }
 
-  it("reopens a paused attempt, plays its temporary preview and replaces only one window", async () => {
-    await act(async () => root.render(<View jobs={[paused]} />));
+  it.each(["minimax_h3", "ltx_2_3"])("reopens %s, plays its temporary preview and replaces only one window", async (model) => {
+    const settings = model === "ltx_2_3" ? {
+      ...videoWindows, totalFrames: 1027, windowFrames: 361, overlapFrames: 25,
+    } : videoWindows;
+    const job = {
+      ...paused, payload: { ...paused.payload, model, fps: model === "ltx_2_3" ? 25 : 24,
+        advanced: { ...paused.payload.advanced, videoWindows: settings } },
+    };
+    await act(async () => root.render(<View jobs={[job]} />));
     const preview = container.querySelector('video[aria-label="Window 2 preview"]');
     expect(preview.getAttribute("src")).toContain("/api/v1/projects/project/long-video/pause-one/preview");
     expect(container.querySelector("a[download]")).toBeNull();
+    if (model === "ltx_2_3") expect(container.textContent).toContain("Starts at 13.440 s.");
     const prompt = container.querySelector("textarea");
     expect(prompt.value).toBe("Turn right");
     await act(async () => {
@@ -58,10 +66,10 @@ describe("continuous video attempt review", () => {
       prompt.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
     await click(button("Review selected window"));
-    expect(jobAction).toHaveBeenLastCalledWith(paused, "retry", {
+    expect(jobAction).toHaveBeenLastCalledWith(job, "retry", {
       body: { payloadChanges: { advanced: {
-        ...paused.payload.advanced,
-        videoWindows: { ...videoWindows, windows: [videoWindows.windows[0], { window: 1, prompt: "Turn left", seed: "10" }] },
+        ...job.payload.advanced,
+        videoWindows: { ...settings, windows: [settings.windows[0], { window: 1, prompt: "Turn left", seed: "10" }] },
       } } },
     });
     await click(button("Resume final render"));

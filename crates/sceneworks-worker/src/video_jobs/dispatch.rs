@@ -56,8 +56,6 @@ use super::generate_wan_vace;
 use super::generate_wan_vace_extend_bridge;
 #[cfg(target_os = "macos")]
 use super::generate_wan_vace_fun;
-#[cfg(target_os = "macos")]
-use super::ltx_raw_settings;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::reject_unsupported_candle_video_route;
 #[cfg(target_os = "macos")]
@@ -240,7 +238,7 @@ pub(super) async fn execute_mlx_video_route(
             None,
         ),
         VideoRoute::Ltx(engine_id) => {
-            let (decoded, status) = generate_ltx(
+            let (decoded, status, raw) = generate_ltx(
                 api,
                 settings,
                 job,
@@ -250,7 +248,7 @@ pub(super) async fn execute_mlx_video_route(
                 backend,
             )
             .await?;
-            (decoded, LTX_ADAPTER, ltx_raw_settings(request), status)
+            (decoded, LTX_ADAPTER, raw, status)
         }
         VideoRoute::Svd(engine_id) => (
             generate_svd(

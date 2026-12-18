@@ -51,6 +51,11 @@ pub(super) fn routes() -> Router<AppState> {
             get(crate::h3_sequences::preview_h3_sequence)
                 .post(crate::h3_sequences::export_h3_sequence),
         )
+        .route(
+            "/api/v1/projects/:project_id/assets/:asset_id/ltx-sequence",
+            get(crate::h3_sequences::preview_ltx_sequence)
+                .post(crate::h3_sequences::export_ltx_sequence),
+        )
         // sc-15952: the resolution report for the envelope an IMPORTED asset is already carrying
         // at `extra.importedWorkflow`. The envelope needs no route — it rides on the asset — but
         // the report is computed against catalogs that live behind this API, and it goes stale the

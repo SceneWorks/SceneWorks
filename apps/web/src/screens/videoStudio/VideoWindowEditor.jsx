@@ -17,7 +17,7 @@ export function VideoWindowEditor({ settings, onChange, count, windowIndex, onSe
           }} />
       </label>
       {range ? <p className="field-hint">
-        Starts at {formatVideoWindowDuration(range.start)}. Contributes frames {range.outputStart + 1}–{range.outputEnd}.
+        Starts at {formatVideoWindowDuration(range.start, plan.fps)}. Contributes frames {range.outputStart + 1}–{range.outputEnd}.
       </p> : null}
       <label className="studio-field">
         Window prompt

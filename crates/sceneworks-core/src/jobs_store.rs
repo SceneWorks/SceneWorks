@@ -863,7 +863,8 @@ pub struct PlatformReachabilitySweepStats {
 // and convRot), so a persisted pre-variant projection must be recomputed.
 // Version 7 gives LLM model/tier affinity its own key, including already queued requests.
 // Version 8 requires explicit worker support for continuous video.
-const CLAIM_ROUTING_FACTS_VERSION: i64 = 8;
+// Version 9 separates LTX native workflow jobs from older H3-aware workers.
+const CLAIM_ROUTING_FACTS_VERSION: i64 = 9;
 
 /// Payload-derived facts needed by worker compatibility and affinity scoring.
 ///
@@ -5622,7 +5623,7 @@ impl JobsStore {
 
     /// Read-only authorization for checking the staged carry before accepting the terminal CAS.
     /// Progress acceptance rechecks all credentials after the file read, including cancellation.
-    pub fn h3_carry_preflight_project(
+    pub fn carry_preflight_project(
         &self,
         job_id: &str,
         worker_id: &str,
@@ -5630,7 +5631,7 @@ impl JobsStore {
         token: &str,
         capability: Option<&str>,
         result: &Map<String, Value>,
-    ) -> JobsStoreResult<Option<String>> {
+    ) -> JobsStoreResult<Option<(String, JsonObject)>> {
         let connection = self.open_connection()?;
         let current = self.get_job_on_connection(&connection, job_id)?;
         if current.worker_id.as_deref() != Some(worker_id)
@@ -5664,7 +5665,13 @@ impl JobsStore {
             Some(result),
         )
         .map_err(JobsStoreError::InvalidResultItem)?;
-        Ok(current.project_id)
+        crate::project_store::validate_ltx_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        Ok(current.project_id.map(|project| (project, current.payload)))
     }
 
     /// Preserve active or unpublished work, and allow recovery from the latest unsuccessful
@@ -6603,6 +6610,18 @@ impl JobsStore {
             update.result.as_ref(),
         )
         .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::h3_sequence::validate_ltx_sequence_output(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         crate::project_store::validate_long_video_progress(
             &current,
             &update.status,
@@ -6810,7 +6829,7 @@ impl JobsStore {
             && update.status == JobStatus::Completed
             && (crate::job_classification::classify_job_type(&current.job_type).execution_class
                 == crate::job_classification::JobExecutionClass::GenerationLane
-                || crate::h3_sequence::is_h3_sequence_export(&current));
+                || crate::h3_sequence::is_linked_sequence_export(&current));
         let committed_attempt_value = is_terminal
             .then(|| {
                 attempt_binding
@@ -9412,7 +9431,15 @@ fn required_capability(job: &JobSnapshot) -> &str {
         JobType::VideoGenerate
             if sceneworks_options::video_windows::video_windows_authored(&job.payload) =>
         {
-            WorkerCapability::VideoWindows.as_str()
+            match job.payload.get("model").and_then(Value::as_str) {
+                Some("ltx_2_3") => WorkerCapability::LtxVideoWindows.as_str(),
+                _ => WorkerCapability::VideoWindows.as_str(),
+            }
+        }
+        JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge
+            if sceneworks_options::ltx_continuity::ltx_continuity_authored(&job.payload) =>
+        {
+            WorkerCapability::LtxContinuity.as_str()
         }
         JobType::VectorGenerate => match job.payload.get("mode").and_then(Value::as_str) {
             Some("image_to_svg") => WorkerCapability::VectorImageToSvg.as_str(),

@@ -15,14 +15,49 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 const FPS: u32 = H3_CONTINUITY_FPS;
 const RATE: u32 = gen_core_h3::h3_audio_config::AUDIO_SAMPLE_RATE;
-const CHANNELS: u16 = gen_core_h3::h3_audio_config::AUDIO_OUTPUT_CHANNELS;
+const CHANNELS: u16 = 2;
 const MAXRATE: u64 = 24_000_000;
 const VBV_BUFFER: u64 = 12_000_000;
 const CANCEL: &str = "Continuous video canceled while writing media.";
 
+#[derive(Clone, Copy)]
+pub(crate) enum WindowMovieClock {
+    H3,
+    Ltx { fps: u32, audio: bool },
+}
+
+impl WindowMovieClock {
+    pub(crate) fn fps(self) -> u32 {
+        match self {
+            Self::H3 => FPS,
+            Self::Ltx { fps, .. } => fps,
+        }
+    }
+
+    pub(crate) fn sample_rate(self) -> Option<u32> {
+        match self {
+            Self::H3 => Some(RATE),
+            Self::Ltx { audio: true, .. } => Some(48_000),
+            Self::Ltx { audio: false, .. } => None,
+        }
+    }
+
+    pub(crate) fn sample_at(self, frame: u64) -> WorkerResult<u64> {
+        let result = match self {
+            Self::H3 => clock_boundary(frame, RATE),
+            Self::Ltx { fps, audio: true } => {
+                gen_core::ltx_continuity::pcm_boundary(frame, fps, 48_000)
+            }
+            Self::Ltx { audio: false, .. } => Ok(0),
+        };
+        result.map_err(|error| crate::classify_engine_error("Continuous video audio clock", error))
+    }
+}
+
 pub(crate) struct WindowMovie {
     concat: BufWriter<File>,
-    pcm: BufWriter<File>,
+    pcm: Option<BufWriter<File>>,
+    clock: WindowMovieClock,
     root: PathBuf,
     canvas: (u32, u32),
     origin: u64,
@@ -32,16 +67,28 @@ pub(crate) struct WindowMovie {
 }
 
 impl WindowMovie {
-    pub(crate) fn new(root: PathBuf, canvas: (u32, u32), origin: u64) -> WorkerResult<Self> {
+    pub(crate) fn new(
+        root: PathBuf,
+        canvas: (u32, u32),
+        origin: u64,
+        clock: WindowMovieClock,
+    ) -> WorkerResult<Self> {
         std::fs::create_dir_all(&root)?;
         Ok(Self {
             concat: BufWriter::new(File::create(root.join("picture.ffconcat"))?),
-            pcm: BufWriter::with_capacity(64 * 1024, File::create(root.join("sound.f32"))?),
+            pcm: clock
+                .sample_rate()
+                .map(|_| {
+                    File::create(root.join("sound.f32"))
+                        .map(|file| BufWriter::with_capacity(64 * 1024, file))
+                })
+                .transpose()?,
+            clock,
             root,
             canvas,
             origin,
             end_frame: origin,
-            end_sample: sample_at(origin)?,
+            end_sample: clock.sample_at(origin)?,
             segments: 0,
         })
     }
@@ -56,12 +103,16 @@ impl WindowMovie {
             .frame_start
             .checked_add(chunk.frames.len() as u64)
             .ok_or_else(invalid_chunk)?;
-        let sample_end = sample_at(end)?;
-        let audio_values = (sample_end - sample_at(chunk.frame_start)?) * u64::from(CHANNELS);
+        let sample_end = self.clock.sample_at(end)?;
+        let audio_values =
+            (sample_end - self.clock.sample_at(chunk.frame_start)?) * u64::from(CHANNELS);
+        let audio_shape_matches = match self.clock.sample_rate() {
+            Some(rate) => chunk.sample_rate == rate && chunk.channels == CHANNELS,
+            None => chunk.channels == 0 && chunk.audio.is_empty(),
+        };
         if chunk.frame_start != self.end_frame
             || chunk.sample_start != self.end_sample
-            || chunk.channels != CHANNELS
-            || chunk.sample_rate != RATE
+            || !audio_shape_matches
             || chunk.frames.is_empty()
             || chunk.audio.len() as u64 != audio_values
         {
@@ -72,21 +123,26 @@ impl WindowMovie {
         let path = self.root.join(&name);
         let raw = self.root.join("window.rgb");
         write_picture(&raw, chunk.frames, self.canvas, cancel, &mut on_progress)?;
-        for samples in chunk.audio.chunks(8192) {
-            check_local_cancel(cancel)?;
-            for sample in samples {
-                if !sample.is_finite() {
-                    return Err(invalid_chunk());
+        if let Some(pcm) = &mut self.pcm {
+            for samples in chunk.audio.chunks(8192) {
+                check_local_cancel(cancel)?;
+                for sample in samples {
+                    if !sample.is_finite() {
+                        return Err(invalid_chunk());
+                    }
+                    pcm.write_all(&sample.to_le_bytes())?;
                 }
-                self.pcm.write_all(&sample.to_le_bytes())?;
+                on_progress()?;
             }
-            on_progress()?;
         }
         writeln!(self.concat, "file {name}")?;
         self.end_frame = end;
         self.end_sample = sample_end;
         self.segments += 1;
-        Ok((segment_args(&raw, &path, self.canvas), raw))
+        Ok((
+            segment_args(&raw, &path, self.canvas, self.clock.fps()),
+            raw,
+        ))
     }
 
     pub(crate) async fn finish(
@@ -96,19 +152,24 @@ impl WindowMovie {
         context: Option<FfmpegContext<'_>>,
     ) -> WorkerResult<(u64, u64)> {
         let frames = self.end_frame - self.origin;
-        let samples = self.end_sample - sample_at(self.origin)?;
+        let samples = self.end_sample - self.clock.sample_at(self.origin)?;
         if frames == 0 {
             return Err(invalid_chunk());
         }
         self.concat.flush()?;
-        self.pcm.flush()?;
+        if let Some(pcm) = &mut self.pcm {
+            pcm.flush()?;
+        }
+        let pcm_path = self.root.join("sound.f32");
+        let sample_rate = self.clock.sample_rate();
+        let fps = self.clock.fps();
         run_ffmpeg(
             mux_h3_picture_args(
                 &self.root.join("picture.ffconcat"),
-                Some(&self.root.join("sound.f32")),
+                sample_rate.map(|_| pcm_path.as_path()),
                 output,
-                FPS,
-                RATE,
+                fps,
+                sample_rate.unwrap_or(0),
                 true,
                 metadata,
             ),
@@ -118,10 +179,10 @@ impl WindowMovie {
         verify_h3_packet_timeline(
             output,
             H3MovieTiming {
-                fps: FPS,
-                sample_rate: RATE,
+                fps,
+                sample_rate: sample_rate.unwrap_or(0),
                 frames,
-                samples: Some(samples),
+                samples: sample_rate.map(|_| samples),
             },
             context,
         )
@@ -132,7 +193,7 @@ impl WindowMovie {
     pub(crate) fn timing(&self) -> WorkerResult<(u64, u64)> {
         Ok((
             self.end_frame - self.origin,
-            self.end_sample - sample_at(self.origin)?,
+            self.end_sample - self.clock.sample_at(self.origin)?,
         ))
     }
 }
@@ -189,7 +250,7 @@ fn write_picture(
     Ok(())
 }
 
-fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec<String> {
+fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32), fps: u32) -> Vec<String> {
     [
         "ffmpeg".into(),
         "-v".into(),
@@ -205,12 +266,12 @@ fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec
         "-video_size".into(),
         format!("{width}x{height}"),
         "-framerate".into(),
-        FPS.to_string(),
+        fps.to_string(),
         "-i".into(),
         input.display().to_string(),
         "-an".into(),
         "-enc_time_base".into(),
-        format!("1:{FPS}"),
+        format!("1:{fps}"),
         "-c:v".into(),
         "libx264".into(),
         "-threads".into(),
@@ -228,7 +289,7 @@ fn segment_args(input: &Path, output: &Path, (width, height): (u32, u32)) -> Vec
         "-pix_fmt".into(),
         "yuv420p".into(),
         "-video_track_timescale".into(),
-        FPS.to_string(),
+        fps.to_string(),
         output.display().to_string(),
     ]
     .to_vec()
@@ -241,12 +302,13 @@ pub(crate) fn disk_reserve(
     total_frames: u64,
     windows: u64,
     preview: bool,
+    clock: WindowMovieClock,
 ) -> WorkerResult<u64> {
     let rgb = u128::from(width) * u128::from(height) * 3 * u128::from(largest_window);
     let frames = total_frames + if preview { largest_window } else { 0 };
     let segments = windows + u64::from(preview);
-    let pcm = u128::from(sample_at(frames)? + 1) * u128::from(CHANNELS) * 4;
-    let picture = u128::from(MAXRATE) * u128::from(frames) / u128::from(FPS) / 8
+    let pcm = u128::from(clock.sample_at(frames)?) * u128::from(CHANNELS) * 4;
+    let picture = u128::from(MAXRATE) * u128::from(frames) / u128::from(clock.fps()) / 8
         + u128::from(VBV_BUFFER / 8 + 128 * 1024) * u128::from(segments);
     // Keep the compressed segments while the fast-start mux writes the winning file.
     // Reserve a second complete picture, plus an AAC payload bounded by the PCM size.
@@ -254,12 +316,6 @@ pub(crate) fn disk_reserve(
         WorkerError::InvalidPayload("Continuous video media reserve overflows.".into())
     })
 }
-
-fn sample_at(frame: u64) -> WorkerResult<u64> {
-    clock_boundary(frame, RATE)
-        .map_err(|error| crate::classify_engine_error("Continuous video audio clock", error))
-}
-
 pub(crate) fn check_local_cancel(cancel: &CancelFlag) -> WorkerResult<()> {
     if cancel.is_cancelled() {
         return Err(WorkerError::Canceled(CANCEL.into()));
@@ -274,6 +330,10 @@ fn invalid_chunk() -> WorkerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_at(frame: u64) -> WorkerResult<u64> {
+        WindowMovieClock::H3.sample_at(frame)
+    }
 
     fn chunk_audio(start: u64, frames: usize, amplitude: f32) -> Vec<f32> {
         (sample_at(start).unwrap()..sample_at(start + frames as u64).unwrap())
@@ -304,7 +364,8 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
-        let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 0).unwrap();
+        let mut movie =
+            WindowMovie::new(root.path().join("mux"), (16, 16), 0, WindowMovieClock::H3).unwrap();
         // Joins at frame phases 1 and 2 must round PCM from the absolute frame clock.
         // The last window contains a single retained frame after native border cropping.
         let lengths = [124, 124, 1];
@@ -380,10 +441,64 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn ltx23_streamed_movie_keeps_long_picture_and_optional_native_sound() {
+        if !tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .is_ok_and(|result| result.status.success())
+        {
+            return;
+        }
+        for audible in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let clock = WindowMovieClock::Ltx {
+                fps: 24,
+                audio: audible,
+            };
+            let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 0, clock).unwrap();
+            let mut start = 0;
+            for (window, count) in [336, 336, 355].into_iter().enumerate() {
+                let end = start + count;
+                let start_sample = clock.sample_at(start).unwrap();
+                let len = clock.sample_at(end).unwrap() - start_sample;
+                let frames = picture(count as usize, [220 - window as u8 * 50, 15, 130]);
+                let audio = vec![0.1; len as usize * 2];
+                let (args, raw) = movie
+                    .append_picture_and_sound(
+                        VideoWindowChunk {
+                            window,
+                            frame_start: start,
+                            frames: &frames,
+                            sample_start: start_sample,
+                            audio: &audio,
+                            sample_rate: clock.sample_rate().unwrap_or(0),
+                            channels: if audible { 2 } else { 0 },
+                        },
+                        &CancelFlag::new(),
+                        || Ok(()),
+                    )
+                    .unwrap();
+                encode_window_segment(args, None, || {}).await.unwrap();
+                std::fs::remove_file(raw).unwrap();
+                start = end;
+            }
+            assert_eq!(
+                movie
+                    .finish(&root.path().join("ltx23.mp4"), None, None)
+                    .await
+                    .unwrap(),
+                (1027, if audible { 2_054_000 } else { 0 })
+            );
+        }
+    }
+
     #[test]
     fn continuous_movie_refuses_local_clock_reset_and_canceled_writes() {
         let root = tempfile::tempdir().unwrap();
-        let mut movie = WindowMovie::new(root.path().join("mux"), (16, 16), 1).unwrap();
+        let mut movie =
+            WindowMovie::new(root.path().join("mux"), (16, 16), 1, WindowMovieClock::H3).unwrap();
         let frames = picture(1, [220, 0, 0]);
         let audio = chunk_audio(1, 1, 0.1);
         let cancel = CancelFlag::new();

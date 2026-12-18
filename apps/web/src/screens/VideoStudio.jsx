@@ -7,10 +7,11 @@ import { StudioPromptGuide } from "../components/StudioFields.jsx";
 import { VideoSourcePanel } from "./videoStudio/VideoSourcePanel.jsx";
 import { VideoPromptComposer } from "./videoStudio/VideoPromptComposer.jsx";
 import { VideoModePicker } from "./videoStudio/VideoModePicker.jsx";
-import { H3SequencePanel } from "./videoStudio/H3SequencePanel.jsx";
+import { LinkedSequencePanel } from "./videoStudio/LinkedSequencePanel.jsx";
 import { VideoReviewPanel } from "./videoStudio/VideoReviewPanel.jsx";
 import { VideoResultsArea } from "./videoStudio/VideoResultsArea.jsx";
 import { LongVideoSettings } from "./videoStudio/LongVideoSettings.jsx";
+import { sameLtxAdapterStack, useLtxTakeAdapters } from "./videoStudio/useLtxTakeAdapters.js";
 import { useLongVideoHistory } from "./videoStudio/useLongVideoHistory.js";
 import { LongVideoReviewPanel } from "./videoStudio/LongVideoReviewPanel.jsx";
 import { VideoModelOutputSettings } from "./videoStudio/VideoModelOutputSettings.jsx";
@@ -43,7 +44,7 @@ import { findStyleById, styleTextForId } from "../data/styleCatalog.js";
 import { composeStyledPrompt } from "../styleComposer.js";
 import { sourcePrecisionLabel, tierLabel } from "../quantTier.js";
 
-import { finiteNumberOrUndefined, composePreset } from "../presetUtils.js";
+import { finiteNumberOrUndefined, composePreset, loraLooksLikeIcLora } from "../presetUtils.js";
 import { useGenerationStudio } from "../components/generationStudio.jsx";
 
 import { useAppContext } from "../context/AppContext.js";
@@ -100,6 +101,11 @@ import {
 import {
   authoredVideoWindows, formatVideoWindowDuration, planVideoWindows, videoWindowsAvailable,
 } from "../videoWindows.js";
+import {
+  LTX23_CONTINUITY_MODEL, ltx23GenerationMode, ltxContinuityError, ltxDecodedGuideError, ltxFrameCount,
+  ltxInitialCapture, ltxInitialLinkedSettings, ltxLinkedTier, ltxSavedContinuity,
+} from "../ltxContinuity.js";
+import { linkedContinuationModel, savedLinkedContinuity } from "../linkedVideo.js";
 import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
@@ -474,10 +480,13 @@ export function VideoStudio() {
       : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
   );
   const [h3TrimOverlap, setH3TrimOverlap] = useState(saved.h3TrimOverlap !== false);
-  const [h3Continuity, setH3Continuity] = useState(saved.h3Continuity ?? null);
+  const [continuityDraft, setContinuityDraft] = useState(saved.continuityDraft ?? saved.h3Continuity ?? null);
+  const [ltxNoAudio, setLtxNoAudio] = useState(saved.ltxNoAudio === true);
+  const [ltxGuideAssetIds, setLtxGuideAssetIds] = useState(saved.ltxGuideAssetIds ?? []);
   const [h3SequenceTipId, setH3SequenceTipId] = useState(saved.h3SequenceTipId ?? "");
   const [h3AudioFeatherMs, setH3AudioFeatherMs] = useState(saved.h3AudioFeatherMs ?? 30);
   const [videoWindowsDraft, setVideoWindowsDraft] = useState(saved.videoWindowsDraft ?? null);
+  const [videoWindowsModel, setVideoWindowsModel] = useState(saved.videoWindowsModel ?? null);
   const [videoWindowsJobId, setVideoWindowsJobId] = useState(saved.videoWindowsJobId ?? "");
   const [resultsView, setResultsView] = useState(saved.videoWindowsJobId ? "continuous" : saved.h3SequenceTipId ? "linked" : "batch");
   // SW-6060 review: the geometry "Continue clip" picked to match the source clip, shown beside the
@@ -679,19 +688,26 @@ export function VideoStudio() {
 
   const h3Catalog = isMinimaxH3CatalogModel(model);
   const h3Continuing = h3Catalog && mode === "extend_clip";
-  const h3ContinuityKind = mode === "extend_clip" ? "linked" : "capture";
-  const activeH3Continuity = h3Continuity?.kind === h3ContinuityKind ? h3Continuity.settings : null;
-  const linkedH3 = h3ContinuityKind === "linked" && activeH3Continuity != null;
-  const continuedClip = h3Continuing || linkedH3
+  const ltxCatalog = model === LTX23_CONTINUITY_MODEL;
+  const ltxContinuing = ltxCatalog && mode === "extend_clip";
+  const continuityKind = mode === "extend_clip" ? "linked" : "capture";
+  const activeContinuity = continuityDraft?.kind === continuityKind ? continuityDraft.settings : null;
+  const draftUsesLtx = continuityDraft?.family === "ltx";
+  const activeH3Continuity = draftUsesLtx ? null : activeContinuity;
+  const activeLtxContinuity = draftUsesLtx ? activeContinuity : null;
+  const linkedTake = continuityKind === "linked" && activeContinuity != null;
+  const linkedH3 = linkedTake && !draftUsesLtx;
+  const linkedLtx = linkedTake && draftUsesLtx;
+  const continuedClip = h3Continuing || ltxContinuing || linkedTake
     ? videoAssets.find((item) => item.id === sourceClipAssetId)
     : null;
-  const savedContinuity = minimaxH3SavedContinuity(continuedClip);
-  // The parent supplies the linked render's tier and canvas. Keep the user's ordinary
-  // output choices separately so disabling continuity restores them.
-  const linkedModel = linkedH3 ? minimaxH3ContinuationModel(continuedClip) : null;
-  const linkedTier = linkedH3 ? minimaxH3LinkedTier(continuedClip) : null;
-  const linkedResolution = linkedH3 ? minimaxH3LinkedResolution(continuedClip) : null;
+  const savedContinuity = (linkedLtx || (!linkedTake && ltxContinuing) ? ltxSavedContinuity : minimaxH3SavedContinuity)(continuedClip);
+  // The parent supplies exact render geometry and tier. Ordinary output choices survive exit.
+  const linkedModel = linkedLtx ? LTX23_CONTINUITY_MODEL : linkedH3 ? minimaxH3ContinuationModel(continuedClip) : null;
+  const linkedTier = linkedLtx ? ltxLinkedTier(continuedClip) : linkedH3 ? minimaxH3LinkedTier(continuedClip) : null;
+  const linkedResolution = linkedTake ? minimaxH3LinkedResolution(continuedClip) : null;
   const renderResolution = linkedResolution ?? resolution;
+  const renderFps = linkedLtx ? (savedContinuity?.fps ?? fps) : fps;
 
   const {
     activeBackend,
@@ -710,8 +726,11 @@ export function VideoStudio() {
   selectedModel,
   model,
   preferencesHydrated,
-  recipeTierRequest: linkedH3 ? null : recipeTierRequest,
+  recipeTierRequest: linkedTake ? null : recipeTierRequest,
   linkedTier: model === linkedModel ? linkedTier : null,
+  ltx23NativeWorkflow: ltxCatalog && (
+    Boolean(activeLtxContinuity) || Boolean(videoWindowsDraft && videoWindowsModel === model && videoWindowsAvailable(model, mode))
+  ),
   videoModels,
   macVideoModels,
   mode,
@@ -728,7 +747,7 @@ export function VideoStudio() {
     lastI2vAssetIdRef
   } = useVideoReferences({
     hasRestoredSource,
-  preserveLinkedSource: linkedH3,
+  preserveLinkedSource: linkedTake,
   selectedAssetId,
   selectedAsset,
   setSourceAssetOrigin,
@@ -816,7 +835,10 @@ export function VideoStudio() {
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
-  setH3Continuity,
+  setContinuityDraft,
+  setLtxNoAudio,
+  setLtxGuideAssetIds,
+  setVideoWindowsModel,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -931,7 +953,10 @@ export function VideoStudio() {
   setReplayReferenceResize,
   h3AnchorFrames,
   h3TrimOverlap,
-  h3Continuity,
+  continuityDraft,
+  ltxNoAudio,
+  ltxGuideAssetIds,
+  videoWindowsModel,
   h3SequenceTipId,
   h3AudioFeatherMs,
   videoWindowsDraft,
@@ -1035,12 +1060,48 @@ export function VideoStudio() {
   const h3ReferenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
   const takesReferences = mode === "reference_to_video" || (h3ReferenceEntry && mode === "extend_clip");
   const h3Keyframes = h3ReferenceEntry && mode === "reference_to_video";
-  const canUseVideoWindows = videoWindowsAvailable(model, mode);
+  const supportsVideoWindows = videoWindowsAvailable(model, mode);
+  const windowModelMatches = !videoWindowsDraft || (videoWindowsModel ? videoWindowsModel === model : h3Catalog);
+  const canUseVideoWindows = supportsVideoWindows && windowModelMatches && !activeContinuity;
   const currentVideoWindows = canUseVideoWindows ? videoWindowsDraft : null;
+  const canUseLtxContinuity = ltxCatalog && (ltxContinuing || ltx23GenerationMode(mode));
   const outgoingH3Continuity = h3Catalog && !currentVideoWindows ? activeH3Continuity : null;
-  const h3UnavailableMessage = recipeModelNotice && activeH3Continuity
-    ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.`
-    : null;
+  const ltxContinuitySettings = canUseLtxContinuity && !currentVideoWindows ? activeLtxContinuity : null;
+  const outgoingLtxContinuity = ltxContinuitySettings && linkedLtx && savedContinuity?.hasAudio === false &&
+    ltxContinuitySettings.audioHoldFrames == null
+    ? { ...ltxContinuitySettings, audioHoldFrames: 0 }
+    : ltxContinuitySettings;
+  const parentAsset = linkedLtx && ltxSavedContinuity(continuedClip) && !continuedClip.status?.trashed ? continuedClip : null;
+  const parentAdapters = useLtxTakeAdapters(parentAsset, token);
+  const renderLoras = linkedLtx
+    ? (parentAdapters.stack ?? []).flatMap(({ id, weight }) => {
+        const installed = compatibleLoras.find((lora) => lora.id === id);
+        return installed ? [{ ...installed, linkedWeight: weight }] : [];
+      })
+    : selectedLoras;
+  const renderLoraWeight = linkedLtx
+    ? (lora) => lora.linkedWeight
+    : effectiveLoraWeight;
+  const missingParentAdapters = parentAdapters.stack?.filter(({ id }) => !renderLoras.some((lora) => lora.id === id)) ?? [];
+  const parentAdapterIssue = parentAsset && (
+    parentAdapters.loading ? "Loading the source take’s saved adapters." :
+    !parentAdapters.stack ? "Could not read the source take’s saved adapters. Reload them in Character & LoRAs or choose another source." :
+    missingParentAdapters.length > 0
+      ? `Restore the source take’s installed LoRAs in Character & LoRAs: ${missingParentAdapters.map(({ name, id }) => name ?? id).join(", ")}.`
+      : null
+  );
+  const ltxWindowsActive = ltxCatalog && Boolean(currentVideoWindows);
+  const ltxNative = Boolean(outgoingLtxContinuity || ltxWindowsActive);
+  const fixedLtxSampler = ltxWindowsActive || linkedLtx ||
+    Boolean(outgoingLtxContinuity?.endAnchor || outgoingLtxContinuity?.scene?.strength > 0);
+  const ltxMuteAvailable = ltxCatalog && (ltxNative || activeBackend === "mlx");
+  const outgoingLtxNoAudio = ltxNoAudio && ltxMuteAvailable;
+  const showLtxGuides = ltxNative;
+  const showDecodedClipStrength = showLtxGuides ? ltxGuideAssetIds.length > 0 : showClipStrength && !linkedLtx;
+  const h3UnavailableMessage = activeH3Continuity && (
+    recipeModelNotice ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.` :
+    !h3Catalog && !linkedH3 ? "Choose a supported MiniMax-H3 model to restore this take, or turn off continuity." : null
+  );
   const showAudioReferences = takesReferences && refCaps.audio > 0;
   const showReferenceClips = takesReferences && refCaps.clipsDeclared && refCaps.clips > 0;
   // The reference media this mode will actually SEND. The gate counts these rather than the raw
@@ -1055,6 +1116,7 @@ export function VideoStudio() {
     ? referenceAssetIds
     : [];
   const outgoingSourceClipAssetIds =
+    showLtxGuides ? ltxGuideAssetIds :
     mode === "multi_video_to_video" || showReferenceClips ? sourceClipAssetIds : [];
   // The audio references the selected MODEL will carry, gated on its declared
   // `limits.maxReferenceAudioAssets` (default 0) rather than a hardcoded mode list — which modes
@@ -1102,18 +1164,56 @@ export function VideoStudio() {
   const h3RenderFrames = minimaxH3FramesForDuration(duration);
   const effectiveSteps = finiteNumberOrUndefined(stepsOverride) ?? activeTurboVariant?.sampling?.steps ?? selectedModel?.defaults?.steps ?? 50;
   const windowSteps = stepsPinned || stepsOffMenu ? activeTurboVariant?.sampling?.steps ?? selectedModel?.defaults?.steps ?? 50 : effectiveSteps;
-  const windowPlanning = currentVideoWindows ? planVideoWindows(currentVideoWindows, { steps: windowSteps, fps: Number(fps) }) : null;
+  const setLtxMuted = (mute) => {
+    setLtxNoAudio(mute);
+    if (mute) setContinuityDraft((current) => current?.family === "ltx" ? {
+      ...current,
+      settings: {
+        ...current.settings,
+        ...(current.kind === "linked" ? { audioHoldFrames: 0 } : {}),
+        ...(current.settings.endAnchor ? { endAnchor: { ...current.settings.endAnchor, audioHoldFrames: 0 } } : {}),
+      },
+    } : current);
+  };
+  const windowPlanning = currentVideoWindows ? planVideoWindows(currentVideoWindows, {
+    model, steps: windowSteps, fps: Number(renderFps), noAudio: outgoingLtxNoAudio,
+  }) : null;
+  const ltxRenderFrames = ltxFrameCount(duration, renderFps);
+  const continuousGuidePlan = ltxWindowsActive ? windowPlanning?.plan : null;
+  // The menu backend falls back to Candle in observe mode. Only an active gate identifies this lane.
+  const candleContinuity = outgoingLtxContinuity && activeGatingBackend(macCapabilities) === "candle";
+  const ltxGuideShapeIssue = (continuousGuidePlan || candleContinuity) && ltxDecodedGuideError(
+    ltxGuideAssetIds.map((id) => videoAssets.find((asset) => asset.id === id)),
+    continuousGuidePlan ? Math.min(continuousGuidePlan.windowFrames, continuousGuidePlan.totalFrames) : ltxRenderFrames,
+    { continuous: Boolean(continuousGuidePlan) },
+  );
+  const ltxGuideError = showLtxGuides && ltxGuideAssetIds.length > 0 && (
+    ltxGuideAssetIds.length > refCaps.clips
+      ? `LTX-2.3 takes up to ${refCaps.clips} decoded clip guides. Remove the extras.`
+      : ltxGuideShapeIssue ||
+        (!renderLoras.some((lora) => loraLooksLikeIcLora(lora) && Number(renderLoraWeight(lora)) !== 0)
+          ? "Decoded clip guides need a compatible IC-LoRA in Character & LoRAs. Remove the guides to continue without them."
+          : null)
+  );
   const videoWindowsBlockMessage = videoWindowsDraft && (
-    !canUseVideoWindows ? "Continuous video requires a catalog MiniMax-H3 generation mode. Choose a compatible model and mode, or turn off continuous video." :
-    veda?.enabled && activeBackend === "candle" ? "Turn off Veda to render continuous video on Candle/CUDA." :
+    activeContinuity ? "Turn off saved continuity before rendering continuous video." :
+    !windowModelMatches ? "Restore the model used for this continuous video draft, or turn off continuous video." :
+    !canUseVideoWindows ? "Continuous video requires a supported MiniMax-H3 or LTX-2.3 generation mode. Change modes or turn off continuous video." :
+    h3Catalog && veda?.enabled && activeBackend === "candle" ? "Turn off Veda to render continuous video on Candle/CUDA." :
     windowPlanning.error
   );
   const outgoingVideoWindows = currentVideoWindows ? authoredVideoWindows(currentVideoWindows) : null;
-  const recipeIdentity = h3Continuity?.recipeIdentity;
+  const recipeIdentity = continuityDraft?.recipeIdentity;
   const h3RecipeAssetId = outgoingH3Continuity && recipeIdentity &&
     recipeIdentity.sourceClipAssetId === (linkedH3 ? sourceClipAssetId : null) &&
     recipeIdentity.sceneAssetId === (outgoingH3Continuity.protection?.sceneAssetId ?? null) &&
     recipeIdentity.endAssetId === (outgoingH3Continuity.endAnchor?.assetId ?? null)
+    ? recipeIdentity.assetId
+    : null;
+  const ltxRecipeAssetId = outgoingLtxContinuity && recipeIdentity &&
+    recipeIdentity.sourceClipAssetId === (linkedLtx ? sourceClipAssetId : null) &&
+    recipeIdentity.sceneAssetId === (outgoingLtxContinuity.scene?.assetId ?? null) &&
+    recipeIdentity.endAssetId === (outgoingLtxContinuity.endAnchor?.assetId ?? null)
     ? recipeIdentity.assetId
     : null;
   const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
@@ -1170,18 +1270,28 @@ export function VideoStudio() {
   );
   // SW-6060: "Continue clip" on a clip a MiniMax-H3 entry rendered — Extend on that same entry
   // (and therefore the same checkpoint), with the clip as the source.
-  const continueH3Clip = useCallback((asset, linked = false) => {
-    const continuationModel = minimaxH3ContinuationModel(asset);
+  const continueClip = useCallback((asset, linked = false) => {
+    const continuationModel = linkedContinuationModel(asset);
     if (!continuationModel) {
       return;
     }
     setUserModel(continuationModel);
     setMode("extend_clip");
     setVideoWindowsDraft(null);
+    setVideoWindowsModel(null);
     setSourceClipAssetId(asset.id);
-    const state = minimaxH3SavedContinuity(asset);
-    setH3Continuity(linked && state
-      ? { kind: "linked", settings: minimaxH3InitialLinkedSettings(state) }
+    const state = savedLinkedContinuity(asset);
+    const ltx = continuationModel === LTX23_CONTINUITY_MODEL;
+    if (ltx) {
+      setLtxNoAudio(false);
+      setLtxGuideAssetIds([]);
+    }
+    setContinuityDraft(linked && state
+      ? {
+          kind: "linked",
+          ...(ltx ? { family: "ltx" } : {}),
+          settings: ltx ? ltxInitialLinkedSettings(state, ltxFrameCount(duration, state.fps)) : minimaxH3InitialLinkedSettings(state),
+        }
       : null);
     if (linked && state) {
       setH3ContinuationNotice("");
@@ -1198,7 +1308,7 @@ export function VideoStudio() {
     } else {
       setH3ContinuationNotice("");
     }
-  }, [setUserModel, videoModels]);
+  }, [duration, setUserModel, videoModels]);
   const hasInputs =
     mode === "text_to_video" ||
     (mode === "image_to_video" && (sourceAssetId || (acceptsLastOnly && lastFrameAssetId))) ||
@@ -1297,7 +1407,54 @@ export function VideoStudio() {
     settings: outgoingH3Continuity, source: linkedH3 ? continuedClip : null,
     compatibleAssets: h3AnchorAssets, videoAssets, steps: effectiveSteps,
   });
-  const h3ContinuitySourceMessage = h3LinkedSourceMessage || h3AnchorMessage;
+  const ltxAnchorAssets = outgoingLtxContinuity ? videoAssets.filter((asset) => {
+    const state = ltxSavedContinuity(asset);
+    const targetResolution = stackActive && composedStack.resolution && !linkedTake ? composedStack.resolution : renderResolution;
+    return !asset.status?.trashed && state && ltxLinkedTier(asset) === quantTier &&
+      minimaxH3LinkedResolution(asset) === targetResolution && state.fps === Number(renderFps);
+  }) : [];
+  const sceneAnchorAsset = outgoingLtxContinuity?.scene?.source === "replace"
+    ? ltxAnchorAssets.find((asset) => asset.id === outgoingLtxContinuity.scene.assetId) : null;
+  const endAnchorAsset = outgoingLtxContinuity?.endAnchor
+    ? ltxAnchorAssets.find((asset) => asset.id === outgoingLtxContinuity.endAnchor.assetId) : null;
+  const sceneAdapters = useLtxTakeAdapters(sceneAnchorAsset === parentAsset ? null : sceneAnchorAsset, token);
+  const endAdapters = useLtxTakeAdapters(endAnchorAsset === parentAsset || endAnchorAsset === sceneAnchorAsset ? null : endAnchorAsset, token);
+  const renderAdapterStack = linkedLtx ? parentAdapters.stack : renderLoras.map((lora) => ({
+    id: lora.id, weight: renderLoraWeight(lora),
+  }));
+  const anchorAdapterIssue = (asset, adapters, role) => {
+    if (!asset || !renderAdapterStack) return null;
+    if (adapters.loading) return `Loading the ${role} take’s saved adapters.`;
+    if (!adapters.stack) return `Could not read the ${role} take’s saved adapters. Choose another ${role} take or clear the selection.`;
+    if (sameLtxAdapterStack(adapters.stack, renderAdapterStack)) return null;
+    return linkedLtx
+      ? `The ${role} take used a different LoRA stack. Choose a ${role} take rendered with the source take’s LoRAs and weights.`
+      : `The ${role} take used a different LoRA stack. Match its LoRAs, order and weights in Character & LoRAs, or choose another ${role} take.`;
+  };
+  const anchorStackIssue =
+    anchorAdapterIssue(sceneAnchorAsset, sceneAnchorAsset === parentAsset ? parentAdapters : sceneAdapters, "scene") ??
+    anchorAdapterIssue(endAnchorAsset, endAnchorAsset === parentAsset ? parentAdapters : endAnchorAsset === sceneAnchorAsset ? sceneAdapters : endAdapters, "end anchor");
+  const ltxUnavailableMessage = activeLtxContinuity && (
+    !macVideoModels.some((entry) => entry.id === LTX23_CONTINUITY_MODEL)
+      ? "Install LTX-2.3 to restore this linked recipe, or turn off continuity."
+      : !outgoingLtxContinuity
+        ? "Choose a supported LTX-2.3 mode to restore this take, or turn off continuity."
+        : null
+  );
+  const ltxLinkedSourceMessage = linkedLtx && (
+    !continuedClip && assetCatalogComplete === false ? "Loading the linked source clip." :
+    continuedClip && (!linkedTier || !linkedResolution || !savedContinuity?.fps)
+      ? "The linked take has no recorded LTX-2.3 tier, resolution or frame rate. Choose another take or use ordinary Extend."
+      : null
+  );
+  const ltxAnchorMessage = outgoingLtxContinuity && ltxContinuityError({
+    source: continuedClip, linked: linkedLtx, settings: outgoingLtxContinuity, frames: ltxRenderFrames,
+    fps: Number(renderFps), noAudio: outgoingLtxNoAudio, compatibleAssets: ltxAnchorAssets, videoAssets,
+    hasFirstFrame: Boolean(outgoingFirstFrame),
+    hasLastFrame: Boolean(outgoingLastFrame),
+  });
+  const continuitySourceMessage = h3LinkedSourceMessage || h3AnchorMessage ||
+    ltxUnavailableMessage || ltxLinkedSourceMessage || ltxAnchorMessage || parentAdapterIssue || anchorStackIssue || ltxGuideError;
 
   // Style Catalog axis (sc-13136): mirror the Image Studio's Style picker into the Video Studio.
   // composeStyledPrompt wraps the outgoing prompt LAST — AFTER the general-preset stack fold above —
@@ -1327,7 +1484,7 @@ export function VideoStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
-  const stepCacheApplicable = VIDEO_OPTION_REGISTRY.matches(
+  const stepCacheApplicable = !ltxWindowsActive && VIDEO_OPTION_REGISTRY.matches(
     "advanced.stepCache",
     buildOptionContext({
       operation: mode,
@@ -1359,12 +1516,12 @@ export function VideoStudio() {
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
       refModBlockMessage,
-      h3LinkedSourceMessage: h3ContinuitySourceMessage,
+      h3LinkedSourceMessage: continuitySourceMessage,
       videoWindowsBlockMessage,
       modelName: selectedModel?.name,
-      presetMissing: presetValidationResult.missing,
-      presetIncompatible: presetValidationResult.incompatible,
-      loraIncompatible: selectedLoraValidationResult.incompatible,
+      presetMissing: linkedLtx ? [] : presetValidationResult.missing,
+      presetIncompatible: linkedLtx ? [] : presetValidationResult.incompatible,
+      loraIncompatible: linkedLtx ? [] : selectedLoraValidationResult.incompatible,
     }),
     [
       activeProject,
@@ -1380,7 +1537,8 @@ export function VideoStudio() {
       lossyAttentionBlockMessage,
       stepCacheBlockMessage,
       refModBlockMessage,
-      h3ContinuitySourceMessage,
+      continuitySourceMessage,
+      linkedLtx,
       videoWindowsBlockMessage,
       selectedModel,
       presetValidationResult,
@@ -1426,7 +1584,7 @@ export function VideoStudio() {
   expectedImportedModelRef,
   ltx25AutoDurationEnabled,
   duration,
-  fps,
+  fps: renderFps,
   width,
   height,
   quality,
@@ -1452,14 +1610,17 @@ export function VideoStudio() {
   h3ContinuationAdvanced,
   h3Continuity: outgoingH3Continuity,
   h3RecipeAssetId,
-  h3ContinuityBlocked: Boolean(outgoingH3Continuity && (h3ContinuitySourceMessage || h3CompositionMessage)),
+  continuityBlocked: Boolean(continuitySourceMessage || (outgoingH3Continuity && h3CompositionMessage)),
+  ltxContinuity: outgoingLtxContinuity,
+  ltxRecipeAssetId,
+  noAudio: outgoingLtxNoAudio,
   videoWindows: outgoingVideoWindows,
   videoWindowsBlocked: Boolean(videoWindowsBlockMessage),
   referenceClipAssetId,
   personTrackId,
   replacementMode,
-  selectedLoras,
-  effectiveLoraWeight,
+  selectedLoras: renderLoras,
+  effectiveLoraWeight: renderLoraWeight,
   veda,
   resolution: renderResolution,
   durationHint,
@@ -1478,15 +1639,15 @@ export function VideoStudio() {
   autoDurationMinSeconds,
   autoDurationMaxSeconds,
   temporalUpsampleRounds,
-  supportsPromptEnhancement,
+  supportsPromptEnhancement: supportsPromptEnhancement && !ltxWindowsActive,
   enhancePrompt,
-  supportsTextEncoderSelection,
+  supportsTextEncoderSelection: supportsTextEncoderSelection && !ltxWindowsActive,
   selectedTextEncoderModel,
   defaultTextEncoderId,
   selectedTierQuantize,
-  sampler,
-  scheduler,
-  schedulerShift,
+  sampler: fixedLtxSampler ? "euler" : sampler,
+  scheduler: ltxWindowsActive ? "default" : scheduler,
+  schedulerShift: ltxWindowsActive ? "" : schedulerShift,
   showLightning,
   lightning,
   lightningActive,
@@ -1495,7 +1656,7 @@ export function VideoStudio() {
   stepsOverride,
   supportsGuidance,
   guidanceOverride,
-  showClipStrength,
+  showClipStrength: showDecodedClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
   onLocalJobCreated: (job) => {
@@ -1573,13 +1734,13 @@ export function VideoStudio() {
   const renderLabel = currentVideoWindows
     ? (outgoingVideoWindows.pauseAfterWindow != null ? "Render window preview" : "Render continuous video")
     : mode === "replace_person" ? "Replace person" : "Render clip";
-  const durationSummary = windowPlanning?.plan ? formatVideoWindowDuration(windowPlanning.plan.totalFrames)
+  const durationSummary = windowPlanning?.plan ? formatVideoWindowDuration(windowPlanning.plan.totalFrames, windowPlanning.plan.fps)
     : ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration);
 
   // One-line value summaries on the settings tabs, so the closed panels still say what will run.
   const ordinaryQuantSummary = sourcePrecisionLabel(selectedModel) ??
     (showTierPicker ? tierLabel(quantTier) : null);
-  const quantSummary = linkedH3 ? (linkedTier ? tierLabel(linkedTier) : null) : ordinaryQuantSummary;
+  const quantSummary = linkedTake ? (linkedTier ? tierLabel(linkedTier) : null) : ordinaryQuantSummary;
   const resolutionSummary =
     Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
       ? `${Math.min(width, height)}p`
@@ -1591,10 +1752,11 @@ export function VideoStudio() {
     quantSummary,
   ].filter(Boolean).join(" · ");
   const selectedCharacter = characters.find((character) => character.id === characterId);
-  const loraCount = selectedLoras.length;
+  const loraCount = linkedLtx ? (parentAdapters.stack?.length ?? 0) : selectedLoras.length;
   const lorasTabSummary = [
     selectedCharacter?.name ?? "No character",
-    loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
+    linkedLtx && !parentAdapters.stack ? "Source LoRAs" :
+      loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
   ].join(" · ");
   const refModTokens = refModCompositionPreview.preview?.totalTokens;
   const refModTabSummary = outgoingRefModIds.length
@@ -1630,8 +1792,8 @@ export function VideoStudio() {
     : videoValidity.surfaced;
   const panelValidationSummary = summarize(panelValidationIssues);
 
-  const linkedSequencePanel = activeProject?.id && (h3SequenceTipId || videoAssets.some(minimaxH3SavedContinuity)) ? (
-    <H3SequencePanel
+  const linkedSequencePanel = activeProject?.id && (h3SequenceTipId || videoAssets.some(savedLinkedContinuity)) ? (
+    <LinkedSequencePanel
       projectId={activeProject.id}
       token={token}
       assets={assets}
@@ -1640,7 +1802,7 @@ export function VideoStudio() {
       onSelectTip={setH3SequenceTipId}
       featherMs={h3AudioFeatherMs}
       onChangeFeatherMs={setH3AudioFeatherMs}
-      onContinue={modelReady ? (asset) => continueH3Clip(asset, true) : null}
+      onContinue={modelReady ? (asset) => continueClip(asset, true) : null}
       onUseRecipe={modelReady ? sendAssetRecipeToVideo : null}
       onPreview={onPreview}
       onCancel={onCancelJob}
@@ -1753,6 +1915,9 @@ export function VideoStudio() {
             setReferenceAssetIds={setReferenceAssetIds}
             referenceAssetIds={referenceAssetIds}
             showReferenceClips={showReferenceClips}
+            showLtxGuides={showLtxGuides}
+            ltxGuideAssetIds={ltxGuideAssetIds}
+            setLtxGuideAssetIds={setLtxGuideAssetIds}
             refCaps={refCaps}
             showAudioReferences={showAudioReferences}
             audioAssets={audioAssets}
@@ -1761,31 +1926,42 @@ export function VideoStudio() {
             h3Keyframes={h3Keyframes}
             h3EndFrame={h3Continuing}
             showReferenceImages={takesReferences}
-            h3Continuity={
-              !currentVideoWindows && (h3Catalog || linkedH3 || h3UnavailableMessage)
+            continuity={
+              !currentVideoWindows && (h3Catalog || canUseLtxContinuity || activeContinuity)
                 ? {
-                    kind: h3ContinuityKind,
-                    settings: activeH3Continuity,
+                    kind: continuityKind,
+                    settings: activeContinuity,
+                    ltx: activeContinuity ? draftUsesLtx : ltxCatalog,
+                    fps: activeContinuity ? draftUsesLtx ? renderFps : undefined : ltxCatalog ? renderFps : undefined,
+                    noAudio: (activeContinuity ? draftUsesLtx : ltxCatalog) && ltxNoAudio,
                     setSettings: (settings) => {
-                      setH3Continuity((current) => settings ? { ...current, kind: h3ContinuityKind, settings } : null);
-                      if (!settings && h3ContinuityKind === "linked") setRecipeTierRequest(null);
+                      setContinuityDraft((current) => settings ? {
+                        ...(current?.kind === continuityKind ? current : {}),
+                        kind: continuityKind,
+                        settings,
+                        ...(ltxCatalog ? { family: "ltx" } : {}),
+                      } : null);
+                      if (!settings && continuityKind === "linked") setRecipeTierRequest(null);
                     },
-                    frames: h3RenderFrames,
+                    frames: (activeContinuity ? draftUsesLtx : ltxCatalog) ? ltxRenderFrames : h3RenderFrames,
                     source: continuedClip,
+                    canLink: Boolean(h3Continuing || ltxContinuing),
                     linkedTier,
                     sceneOrigin: assets.find((asset) => asset.id === savedContinuity?.sceneOriginAssetId),
-                    ready: !h3ContinuitySourceMessage && !h3CompositionMessage,
-                    anchorAssets: h3AnchorAssets,
+                    ready: !continuitySourceMessage && !h3CompositionMessage,
+                    anchorAssets: draftUsesLtx ? ltxAnchorAssets : h3AnchorAssets,
                     effectiveSteps,
-                    replacementAsset: assets.find((asset) => asset.id === activeH3Continuity?.replacesAssetId),
-                    onStartNewScene: h3Continuing ? () => {
+                    replacementAsset: assets.find((asset) => asset.id === activeContinuity?.replacesAssetId),
+                    onStartNewScene: (h3Continuing || ltxContinuing) && !ltxUnavailableMessage ? () => {
                       setSourceAssetOrigin("none");
                       setSourceAssetId("");
                       setLastFrameAssetId("");
                       setSourceClipAssetId("");
                       setRecipeTierRequest(null);
                       setMode(h3ReferenceEntry ? "reference_to_video" : "text_to_video");
-                      setH3Continuity({ kind: "capture", settings: { ...MINIMAX_H3_NEW_CAPTURE } });
+                      setContinuityDraft(ltxCatalog
+                        ? { family: "ltx", kind: "capture", settings: ltxInitialCapture(ltxFrameCount(duration, fps)) }
+                        : { kind: "capture", settings: { ...MINIMAX_H3_NEW_CAPTURE } });
                     } : null,
                   }
                 : null
@@ -1851,10 +2027,14 @@ export function VideoStudio() {
                     setResolution={setResolution}
                     resolution={renderResolution}
                     resolutionOptions={linkedResolution ? [linkedResolution] : resolutionOptions}
-                    resolutionLocked={linkedH3}
+                    resolutionLocked={linkedTake}
                     continuousVideoEnabled={Boolean(currentVideoWindows)}
-                    continuousVideoSettings={canUseVideoWindows || videoWindowsDraft ? (
-                      <LongVideoSettings settings={videoWindowsDraft} eligible={canUseVideoWindows} onChange={setVideoWindowsDraft}
+                    continuousVideoSettings={supportsVideoWindows || videoWindowsDraft ? (
+                      <LongVideoSettings settings={videoWindowsDraft} eligible={canUseVideoWindows} model={model}
+                        onChange={(options) => {
+                          setVideoWindowsDraft(options);
+                          setVideoWindowsModel(options ? model : null);
+                        }}
                         plan={windowPlanning?.plan} steps={windowSteps} />
                     ) : null}
                     setDuration={setDuration}
@@ -1862,10 +2042,14 @@ export function VideoStudio() {
                     duration={duration}
                     durationOptions={durationOptions}
                     durationHint={durationHint}
-                    fps={fps}
+                    fps={renderFps}
                     setFps={setFps}
-                    fpsOptions={fpsOptions}
-                    showTierPicker={showTierPicker && !linkedH3}
+                    fpsOptions={linkedLtx ? [renderFps] : fpsOptions}
+                    fpsLocked={linkedLtx}
+                    showAudioToggle={ltxMuteAvailable}
+                    noAudio={ltxNoAudio}
+                    setNoAudio={setLtxMuted}
+                    showTierPicker={showTierPicker && !linkedTake}
                     quantTier={quantTier}
                     handleExecutionTierChange={handleExecutionTierChange}
                     tierPickerItems={tierPickerItems}
@@ -1880,11 +2064,11 @@ export function VideoStudio() {
                     lossyAttention={lossyAttention}
                     setLossyAttention={setLossyAttention}
                     lossyAttentionError={lossyAttentionBlockMessage}
-                    supportsPromptEnhancement={supportsPromptEnhancement}
+                    supportsPromptEnhancement={supportsPromptEnhancement && !ltxWindowsActive}
                     enhancePrompt={enhancePrompt}
                     setEnhancePrompt={setEnhancePrompt}
                     supportsStockPromptEnhancement={supportsStockPromptEnhancement}
-                    supportsTextEncoderSelection={supportsTextEncoderSelection}
+                    supportsTextEncoderSelection={supportsTextEncoderSelection && !ltxWindowsActive}
                     setTextEncoderModel={setTextEncoderModel}
                     selectedTextEncoderModel={selectedTextEncoderModel}
                     textEncoderOptions={textEncoderOptions}
@@ -1899,8 +2083,8 @@ export function VideoStudio() {
                 label: "Character & LoRAs",
                 summary: lorasTabSummary,
                 changed: Boolean(characterId) || userSelectedLoraCount > 0,
-                attention: loraIncompatibleCount > 0,
-                attentionLabel: "Incompatible LoRA selected",
+                attention: linkedLtx ? Boolean(parentAdapterIssue && !parentAdapters.loading) : loraIncompatibleCount > 0,
+                attentionLabel: linkedLtx ? "Source LoRAs need attention" : "Incompatible LoRA selected",
                 content: (
                   <VideoCharacterLoraSettings
                     setCharacterId={setCharacterId}
@@ -1912,6 +2096,7 @@ export function VideoStudio() {
                     selectedLoras={selectedLoras}
                     selectedLoraIds={selectedLoraIds}
                     compatibleLoras={compatibleLoras}
+                    lockedAdapters={linkedLtx ? { ...parentAdapters, issue: parentAdapterIssue, missing: missingParentAdapters } : null}
                     userSelectedLoraCount={userSelectedLoraCount}
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}
@@ -2021,7 +2206,7 @@ export function VideoStudio() {
                     autoDurationMaxSeconds={autoDurationMaxSeconds}
                     setTemporalUpsampleRounds={setTemporalUpsampleRounds}
                     temporalUpsampleRounds={temporalUpsampleRounds}
-                    showClipStrength={showClipStrength}
+                    showClipStrength={showDecodedClipStrength}
                     mode={mode}
                     setVideoConditioningStrength={setVideoConditioningStrength}
                     videoConditioningStrength={videoConditioningStrength}
@@ -2034,8 +2219,8 @@ export function VideoStudio() {
                     setSeed={setSeed}
                     sampler={sampler}
                     scheduler={scheduler}
-                    samplerOptions={samplerOptions}
-                    schedulerOptions={schedulerOptions}
+                    samplerOptions={fixedLtxSampler ? ["euler"] : samplerOptions}
+                    schedulerOptions={ltxWindowsActive ? ["default"] : schedulerOptions}
                     setSampler={setSampler}
                     setScheduler={setScheduler}
                     setSchedulerShift={setSchedulerShift}
@@ -2055,6 +2240,7 @@ export function VideoStudio() {
                     setNegativePrompt={setNegativePrompt}
                     negativePrompt={negativePrompt}
                     stepCache={stepCache}
+                    hideStepCache={ltxWindowsActive}
                     setStepCache={setStepCache}
                     stepCacheError={stepCacheBlockMessage}
                     validationSummary={panelValidationSummary}
@@ -2070,10 +2256,10 @@ export function VideoStudio() {
           onSelectView={setResultsView}
           linked={linkedSequencePanel}
           continuous={continuousVideoPanel}
-          summary={`${durationSummary} · ${renderResolution.replace("x", " × ")} · ${fps} fps`}
+          summary={`${durationSummary} · ${renderResolution.replace("x", " × ")} · ${renderFps} fps`}
           batch={(
             <VideoReviewPanel
-              onContinueClip={continueH3Clip}
+              onContinueClip={continueClip}
               onReviewSequence={(asset) => {
                 setH3SequenceTipId(asset.id);
                 setResultsView("linked");

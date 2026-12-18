@@ -124,8 +124,10 @@ pub(super) fn build_generated_asset_sidecar(
         }
     }
     if media_type == "video" {
-        if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
-            asset[H3_CONTINUITY_ATTACHMENT_KEY] = attachment.clone();
+        for key in [H3_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_ATTACHMENT_KEY] {
+            if let Some(attachment) = fact.get(key) {
+                asset[key] = attachment.clone();
+            }
         }
     }
     if media_type == "tensor" {
@@ -518,6 +520,14 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "replacementMode": get("replacementMode"),
         "timelineContextRef": "lineage.timeline",
     });
+    if fact.get("model").and_then(Value::as_str) == Some("ltx_2_3") {
+        if let Some(no_audio) = fact
+            .pointer("/rawAdapterSettings/noAudio")
+            .filter(|value| value.is_boolean())
+        {
+            normalized["noAudio"] = no_audio.clone();
+        }
+    }
     if fact.get("mode").and_then(Value::as_str) == Some("replace_person") {
         if let Some(object) = normalized.as_object_mut() {
             object.insert("personDetectionActive".to_owned(), Value::Bool(false));
@@ -530,10 +540,18 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
             }
         }
     }
-    if let Some(settings) = fact.get(H3_CONTINUITY_SETTINGS_KEY) {
-        normalized[H3_CONTINUITY_ATTACHMENT_KEY] = settings.clone();
+    for (key, settings_key) in [
+        (H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY),
+        (LTX_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_SETTINGS_KEY),
+    ] {
+        if let Some(settings) = fact.get(settings_key) {
+            normalized[key] = settings.clone();
+        }
     }
-    if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
+    if let Some(attachment) = fact
+        .get(H3_CONTINUITY_ATTACHMENT_KEY)
+        .or_else(|| fact.get(LTX_CONTINUITY_ATTACHMENT_KEY))
+    {
         for key in [
             "parentAssetId",
             "sceneOriginAssetId",
@@ -576,8 +594,10 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "timeline": fact.get("timelineContext").cloned().unwrap_or_else(|| json!({})),
         "jobId": job_id,
     });
-    if let Some(bindings) = fact.get(H3_CONTINUITY_INPUTS_KEY) {
-        lineage[H3_CONTINUITY_INPUTS_KEY] = bindings.clone();
+    for key in [H3_CONTINUITY_INPUTS_KEY, LTX_CONTINUITY_INPUTS_KEY] {
+        if let Some(bindings) = fact.get(key) {
+            lineage[key] = bindings.clone();
+        }
     }
     (file, recipe, lineage)
 }
@@ -747,13 +767,32 @@ impl ProjectStore {
                 return Ok(existing);
             }
         }
-        if let Some(attachment) = fact.get(H3_CONTINUITY_ATTACHMENT_KEY) {
-            H3ContinuityAttachment::parse(attachment, asset_id)?;
-            let path =
-                confine_h3_continuity_file(&project_path, &h3_continuity_file_rel(asset_id)?)?;
+        let carry = match (
+            fact.get(H3_CONTINUITY_ATTACHMENT_KEY),
+            fact.get(LTX_CONTINUITY_ATTACHMENT_KEY),
+        ) {
+            (Some(attachment), None) => {
+                H3ContinuityAttachment::parse(attachment, asset_id)?;
+                Some(h3_continuity_file_rel(asset_id)?)
+            }
+            (None, Some(attachment))
+                if fact.get("model").and_then(Value::as_str) == Some("ltx_2_3") =>
+            {
+                LtxContinuityAttachment::parse(attachment, asset_id)?;
+                Some(ltx_continuity_file_rel(asset_id)?)
+            }
+            (None, None) => None,
+            _ => {
+                return Err(ProjectStoreError::BadRequest(
+                    "Invalid native carry family for this movie.".to_owned(),
+                ))
+            }
+        };
+        if let Some(carry) = carry {
+            let path = confine_h3_continuity_file(&project_path, &carry)?;
             if !path.is_file() {
                 return Err(ProjectStoreError::NotFound(
-                    "Linked H3 state was not promoted".to_owned(),
+                    "Linked video state was not promoted".to_owned(),
                 ));
             }
         }

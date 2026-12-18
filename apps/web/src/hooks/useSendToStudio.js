@@ -176,7 +176,7 @@ export function useSendToStudio({
   // recorded recipe, with or without its seed. Distinct from `sendAssetToVideo` below, which
   // sends an asset as a source clip/frame and replays no settings.
   const sendAssetRecipeToVideoWithAsset = useCallback(async (asset, options = {}) => {
-    const linkedTake = Boolean(asset?.h3Continuity);
+    const linkedTake = Boolean(asset?.h3Continuity || asset?.ltxContinuity);
     const recipe = linkedTake || recipeVideoWindows(asset?.recipe) ? asset.recipe : recipeForAsset(asset);
     if (!asset || !recipe) {
       return;
@@ -198,7 +198,10 @@ export function useSendToStudio({
       recipe,
       replaySeed,
       ...(recipeVideoWindows(recipe) ? { keepSeed: options.keepSeed === true } : {}),
-      ...(linkedTake ? {
+      ...(asset.ltxContinuity ? {
+        ltxRecipeAssetId: asset.id,
+        replaceLtxTake: options.replaceLtxTake === true,
+      } : linkedTake ? {
         h3RecipeAssetId: asset.id,
         replaceH3Take: options.replaceH3Take === true,
       } : {}),

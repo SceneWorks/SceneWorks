@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use sceneworks_core::h3_sequence::{h3_sequence_sample, H3SequencePlan, H3SequenceSegment};
+use sceneworks_core::h3_sequence::{H3SequencePlan, H3SequenceSegment};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
 
 use super::*;
@@ -19,11 +19,18 @@ const AUDIO_SAMPLE_BYTES: u64 = 8; // Two little-endian f32 values per stereo sa
 const VIDEO_RATE_BYTES: u64 = 3_000_000; // FFmpeg's 24 Mbps segment VBV rate.
 const VIDEO_BUFFER_BYTES: u64 = 1_500_000; // FFmpeg's 12 Mbit VBV buffer.
 
-pub(super) async fn run_linked_h3_export(
+#[derive(Clone, Copy)]
+pub(super) enum LinkedVideoFamily {
+    H3,
+    Ltx,
+}
+
+pub(super) async fn run_linked_export(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     queued: &Value,
+    family: LinkedVideoFamily,
 ) -> WorkerResult<()> {
     let heartbeat = HeartbeatPump::start_overdue(api, settings, &job.id);
     let project_id = required_payload_string(&job.payload, "projectId")?;
@@ -32,7 +39,11 @@ pub(super) async fn run_linked_h3_export(
             "The linked sequence does not belong to this export's project.",
         ));
     }
-    let tip_id = required_payload_string(&job.payload, "h3SequenceTipAssetId")?;
+    let tip_key = match family {
+        LinkedVideoFamily::H3 => "h3SequenceTipAssetId",
+        LinkedVideoFamily::Ltx => "ltxSequenceTipAssetId",
+    };
+    let tip_id = required_payload_string(&job.payload, tip_key)?;
     let queued: H3SequencePlan =
         serde_json::from_value(queued.clone()).map_err(WorkerError::Json)?;
     let takes = queued
@@ -40,7 +51,13 @@ pub(super) async fn run_linked_h3_export(
         .iter()
         .map(|segment| segment.take.clone())
         .collect();
-    let plan = H3SequencePlan::build(takes, queued.audio_feather_samples).map_err(invalid)?;
+    let plan = match family {
+        LinkedVideoFamily::H3 => H3SequencePlan::build(takes, queued.audio_feather_samples),
+        LinkedVideoFamily::Ltx => {
+            H3SequencePlan::build_ltx(takes, queued.fps, queued.audio_feather_samples)
+        }
+    }
+    .map_err(invalid)?;
     if plan != queued
         || plan
             .takes
@@ -61,8 +78,12 @@ pub(super) async fn run_linked_h3_export(
     .await
     .map_err(|error| crate::task_join_error("resolve linked export project", error))??;
     let asset_id = fresh_asset_id();
+    let (slug, title) = match family {
+        LinkedVideoFamily::H3 => ("linked-h3", "Linked H3 sequence"),
+        LinkedVideoFamily::Ltx => ("linked-ltx", "Linked LTX sequence"),
+    };
     let media_rel = format!(
-        "assets/renders/{}_linked-h3-{}.mp4",
+        "assets/renders/{}_{slug}-{}.mp4",
         &now_rfc3339()[..10],
         asset_suffix(&asset_id)
     );
@@ -110,7 +131,7 @@ pub(super) async fn run_linked_h3_export(
     };
     let mut previous_audio: Option<PcmWindow> = None;
     let mut audio_cursor = 0;
-    let mut picture = Vec::new();
+    let mut picture = String::new();
     for (index, segment) in plan.takes.iter().enumerate() {
         check_cancel(api, &job.id, CANCEL_EXPORT).await?;
         update_job(
@@ -140,7 +161,14 @@ pub(super) async fn run_linked_h3_export(
         let snapshot = input.clone();
         run_source_snapshot(context, move |cancel| {
             let store = ProjectStore::new(data_dir, "worker");
-            let source = store.resolve_h3_sequence_media(&owned_project, &source_id)?;
+            let source = match family {
+                LinkedVideoFamily::H3 => {
+                    store.resolve_h3_sequence_media(&owned_project, &source_id)
+                }
+                LinkedVideoFamily::Ltx => {
+                    store.resolve_ltx_sequence_media(&owned_project, &source_id)
+                }
+            }?;
             snapshot_source_file(&source, &snapshot, &expected, extra_scratch, cancel)
         })
         .await?;
@@ -153,18 +181,15 @@ pub(super) async fn run_linked_h3_export(
                 ffmpeg_context,
             )
             .await?;
-            picture.push(TimelineSegment {
-                path: output,
-                duration: video_frames as f64 / f64::from(plan.fps),
-                transition: None,
-                transition_duration: 0.0,
-            });
+            use std::fmt::Write as _;
+            writeln!(picture, "file picture-{index}.mp4")
+                .expect("writing to a String is infallible");
         }
         if let Some(writer) = audio_output
             .as_mut()
             .filter(|_| segment.audio_samples[0] != segment.audio_samples[1])
         {
-            let current = PcmWindow::decode(&input, &pcm, segment, ffmpeg_context).await?;
+            let current = PcmWindow::decode(&input, &pcm, segment, &plan, ffmpeg_context).await?;
             if let Some(previous) = previous_audio.take() {
                 let cut = current.start + segment.audio_samples[0];
                 let (body_end, next_start) = segment
@@ -214,21 +239,17 @@ pub(super) async fn run_linked_h3_export(
         ),
     )
     .await?;
-    let picture_path = scratch.path().join("picture.mp4");
-    mux_segments(
-        "ffmpeg",
-        &picture,
-        scratch.path(),
-        &picture_path,
-        ffmpeg_context,
-    )
-    .await?;
+    let picture_path = scratch.path().join("picture.ffconcat");
+    tokio::fs::write(&picture_path, picture).await?;
     run_ffmpeg(
-        mux_args(
+        mux_h3_picture_args(
             &picture_path,
             plan.has_audio.then_some(audio_path.as_path()),
             &staged,
-            &plan,
+            plan.fps,
+            plan.audio_sample_rate,
+            true,
+            None,
         ),
         ffmpeg_context,
     )
@@ -247,7 +268,7 @@ pub(super) async fn run_linked_h3_export(
         .collect();
     let mut fact = json!({
         "assetId":asset_id, "type":"render", "mimeType":"video/mp4", "mediaPath":media_rel,
-        "displayName":"Linked H3 sequence", "createdAt":now_rfc3339(), "mode":"timeline_export",
+        "displayName":title, "createdAt":now_rfc3339(), "mode":"timeline_export",
         "model":"ffmpeg", "adapter":"ffmpeg_timeline", "duration":duration, "encodedDuration":duration,
         "fps":plan.fps, "encodedFps":plan.fps, "width":plan.width, "height":plan.height,
         "encodedFrameCount":plan.frame_count, "hasAudio":plan.has_audio, "sourceClipAssetIds":source_ids,
@@ -261,6 +282,14 @@ pub(super) async fn run_linked_h3_export(
             })).collect::<Vec<_>>()
         }
     });
+    if matches!(family, LinkedVideoFamily::Ltx) {
+        let media = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)
+            .await?;
+        media.sync_all().await?;
+        fact["byteSize"] = json!(media.metadata().await?.len());
+    }
     attach_staged_video_paths(&mut fact, &media_rel, staged_rel, &staged)?;
     let mut result = JsonObject::new();
     result.insert("assetWrites".to_owned(), json!([fact]));
@@ -290,7 +319,7 @@ pub(super) async fn run_linked_h3_export(
         .commit_completed(&TerminalReceipt {
             job_id: job.id.clone(),
             attempt_id: publisher.attempt_id(),
-            message: "Linked H3 sequence saved.".to_owned(),
+            message: format!("{title} saved."),
             warnings: Vec::new(),
             asset_writes,
             execution_receipt,
@@ -346,6 +375,7 @@ fn segment_args(input: &Path, output: &Path, segment: &H3SequenceSegment, fps: u
     ]
 }
 
+#[cfg(test)]
 fn mux_args(
     picture: &Path,
     audio: Option<&Path>,
@@ -415,7 +445,7 @@ pub(crate) fn mux_h3_picture_args(
         fps.to_string(),
         // A movie tick divides both the 24 fps picture and the 32 kHz soundtrack exactly.
         "-movie_timescale".into(),
-        crate::video_jobs::media::LINKED_H3_MOVIE_TIMESCALE.into(),
+        crate::video_jobs::media::linked_movie_timescale(fps).to_string(),
         "-movflags".into(),
         "+faststart".into(),
     ]);
@@ -442,12 +472,13 @@ impl PcmWindow {
         source: &Path,
         pcm: &Path,
         segment: &H3SequenceSegment,
+        plan: &H3SequencePlan,
         context: Option<FfmpegContext<'_>>,
     ) -> WorkerResult<Self> {
-        use sceneworks_core::h3_sequence::H3_SEQUENCE_AUDIO_HZ;
-
-        let start = h3_sequence_sample(segment.start_frame).map_err(invalid)?;
-        let end = h3_sequence_sample(segment.start_frame + segment.take.window_frames as u64)
+        let rate = plan.audio_sample_rate;
+        let start = plan.sample_boundary(segment.start_frame).map_err(invalid)?;
+        let end = plan
+            .sample_boundary(segment.start_frame + segment.take.window_frames as u64)
             .map_err(invalid)?;
         let samples = if segment.take.has_audio {
             let length = end - start;
@@ -462,7 +493,7 @@ impl PcmWindow {
                     "-map".into(),
                     "0:a:0".into(),
                     "-af".into(),
-                    format!("aresample={H3_SEQUENCE_AUDIO_HZ},atrim=end_sample={length}"),
+                    format!("aresample={rate},atrim=end_sample={length}"),
                     "-ac".into(),
                     "2".into(),
                     "-c:a".into(),
@@ -481,8 +512,7 @@ impl PcmWindow {
             // endpoint by up to one millisecond; recover that edge with silence only.
             if !(data.len() as u64).is_multiple_of(AUDIO_SAMPLE_BYTES)
                 || (data.len() as u64) > needed
-                || needed - (data.len() as u64)
-                    > u64::from(H3_SEQUENCE_AUDIO_HZ / 1000) * AUDIO_SAMPLE_BYTES
+                || needed - (data.len() as u64) > u64::from(rate / 1000) * AUDIO_SAMPLE_BYTES
             {
                 return Err(invalid(
                     "A linked take's audio could not be decoded at its recorded length.",
@@ -890,7 +920,9 @@ mod tests {
         {
             return;
         }
-        use sceneworks_core::h3_sequence::{H3SequenceTake, H3_SEQUENCE_AUDIO_HZ};
+        use sceneworks_core::h3_sequence::{
+            h3_sequence_sample, H3SequenceTake, H3_SEQUENCE_AUDIO_HZ,
+        };
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let red = root.join("red.mp4");

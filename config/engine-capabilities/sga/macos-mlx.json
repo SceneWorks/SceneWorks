@@ -58105,7 +58105,9 @@
         "size_floor": {
           "kind": "range_checked"
         },
-        "supported_family_extensions": [],
+        "supported_family_extensions": [
+          "ltx_continuity"
+        ],
         "supported_guidance_methods": [],
         "supported_quants": [],
         "supported_steps": {

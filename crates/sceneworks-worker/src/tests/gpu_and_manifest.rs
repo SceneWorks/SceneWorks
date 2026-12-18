@@ -371,6 +371,10 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         // 7 registry-derived
         WorkerCapability::ImageGenerate,
         WorkerCapability::VideoGenerate,
+        // SW-F406: Native H3 continuous video and LTX-2.3 linked/continuous workflows.
+        WorkerCapability::VideoWindows,
+        WorkerCapability::LtxContinuity,
+        WorkerCapability::LtxVideoWindows,
         WorkerCapability::LoraTrain,
         WorkerCapability::LoraTrainExecute,
         WorkerCapability::TrainingCaption,

@@ -223,13 +223,7 @@ pub(crate) async fn create_job(
             "Submit Continuous video through Video Studio.",
         ));
     }
-    if payload
-        .payload
-        .contains_key(crate::h3_sequences::H3_SEQUENCE_KEY)
-        || payload
-            .payload
-            .contains_key(crate::h3_sequences::H3_SEQUENCE_TIP_KEY)
-    {
+    if crate::h3_sequences::has_private_sequence_fields(&payload.payload) {
         return Err(ApiError::bad_request(
             "Export linked takes from their project sequence.",
         ));
@@ -1068,7 +1062,32 @@ pub(crate) async fn exact_replay_job(
             Some(&replay_source.payload),
         )
         .await?;
+        crate::ltx_sources::bind_ltx_continuity_sources(
+            &state,
+            replay_source.project_id.as_deref(),
+            &mut replay_payload,
+            Some(&replay_source.payload),
+        )
+        .await?;
+        let key = sceneworks_core::admission::ltx_guides::LTX_GUIDE_FRAME_COUNTS_KEY;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(
+            &state,
+            replay_source.project_id.as_deref(),
+            &mut replay_payload,
+        )
+        .await?;
+        if replay_source
+            .payload
+            .get(key)
+            .is_some_and(|saved| !saved.is_null() && replay_payload.get(key) != Some(saved))
+        {
+            return Err(ApiError::bad_request(
+                "An LTX-2.3 guide changed after this job was saved. Submit a new take with the current guide.",
+            ));
+        }
     }
+    crate::h3_sequences::revalidate_linked_export(&state, &replay_source, &JsonObject::new())
+        .await?;
     let replay_job_id = job_id.clone();
     let job = store_call(state.clone(), move |store, timeout| {
         store.create_exact_replay_job(&job_id, timeout)
@@ -1830,7 +1849,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
-    crate::h3_sequences::revalidate_h3_export(state, &job, payload_changes).await?;
+    crate::h3_sequences::revalidate_linked_export(state, &job, payload_changes).await?;
     validate_ltx_clip_replay(&job.payload, payload_changes)?;
     if job.job_type == JobType::PromptRefine {
         // A catalog caption is associated with a single shot and job id. A
@@ -2244,6 +2263,15 @@ async fn validate_and_canonicalize_merged_generation_payload(
             Some(&persisted),
         )
         .await?;
+        crate::ltx_sources::bind_ltx_continuity_sources(
+            state,
+            project_id.as_deref(),
+            &mut merged,
+            Some(&persisted),
+        )
+        .await?;
+        crate::ltx_sources::bind_ltx_guide_frame_counts(state, project_id.as_deref(), &mut merged)
+            .await?;
     }
     if job_type != JobType::VideoGenerate
         && sceneworks_core::options::video_windows::video_windows_authored(&merged)
@@ -3871,7 +3899,7 @@ pub(crate) async fn update_job_progress(
             submitted_attempt_id.as_deref(),
             submitted_attempt_token.as_deref(),
         ) {
-            preflight_reported_h3_carry(
+            preflight_reported_carry(
                 &state,
                 &job_id,
                 worker,
@@ -4010,8 +4038,10 @@ pub(crate) async fn update_job_progress(
     Ok(Json(public_job_snapshot(job)))
 }
 
+const INVALID_LTX_CARRY_OUTPUT: &str = "invalid_ltx_carry_output";
 const INVALID_H3_CARRY_OUTPUT: &str = "invalid_h3_carry_output";
 const MISSING_LONG_VIDEO_OUTPUT: &str = "missing_long_video_output";
+const MISSING_LTX_MOVIE: &str = "missing_ltx_movie";
 
 fn project_staging_error(
     error: sceneworks_core::attempt_staging::AttemptStagingError,
@@ -4021,6 +4051,11 @@ fn project_staging_error(
         InvalidH3Carry(detail) => ProjectStoreError::FieldInvalid {
             detail,
             code: INVALID_H3_CARRY_OUTPUT,
+            field: "assetWrites",
+        },
+        InvalidLtxCarry(detail) => ProjectStoreError::FieldInvalid {
+            detail,
+            code: INVALID_LTX_CARRY_OUTPUT,
             field: "assetWrites",
         },
         InvalidPath(detail) => ProjectStoreError::BadRequest(detail),
@@ -4035,26 +4070,26 @@ fn project_staging_error(
     }
 }
 
-fn lost_long_video_output() -> ProjectStoreError {
+fn lost_staged_movie(is_long_video: bool) -> ProjectStoreError {
+    let (detail, code) = if is_long_video {
+        (
+            "The staged movie could not be recovered. Retry to resume from the saved windows.",
+            MISSING_LONG_VIDEO_OUTPUT,
+        )
+    } else {
+        (
+            "The staged LTX-2.3 movie could not be recovered. Retry to render it again.",
+            MISSING_LTX_MOVIE,
+        )
+    };
     ProjectStoreError::FieldInvalid {
-        detail: "The staged movie could not be recovered. Retry to resume from the saved windows."
-            .to_owned(),
-        code: MISSING_LONG_VIDEO_OUTPUT,
+        detail: detail.to_owned(),
+        code,
         field: "assetWrites",
     }
 }
 
-fn long_video_staging_error(
-    error: sceneworks_core::attempt_staging::AttemptStagingError,
-) -> ProjectStoreError {
-    use sceneworks_core::attempt_staging::AttemptStagingError::*;
-    match error {
-        MissingStagedFile { .. } | InvalidPath(_) => lost_long_video_output(),
-        other => project_staging_error(other),
-    }
-}
-
-async fn preflight_reported_h3_carry(
+async fn preflight_reported_carry(
     state: &AppState,
     job_id: &str,
     worker: &str,
@@ -4066,8 +4101,12 @@ async fn preflight_reported_h3_carry(
     let writes = result.get("assetWrites").and_then(Value::as_array);
     let Some(writes) = writes.filter(|writes| {
         writes.iter().any(|fact| {
-            fact.get(sceneworks_core::project_store::H3_CONTINUITY_ATTACHMENT_KEY)
-                .is_some()
+            [
+                sceneworks_core::project_store::H3_CONTINUITY_ATTACHMENT_KEY,
+                sceneworks_core::project_store::LTX_CONTINUITY_ATTACHMENT_KEY,
+            ]
+            .into_iter()
+            .any(|key| fact.get(key).is_some())
         })
     }) else {
         return Ok(());
@@ -4080,7 +4119,7 @@ async fn preflight_reported_h3_carry(
         let capability = capability.map(str::to_owned);
         let result = result.clone();
         move |store, _| {
-            store.h3_carry_preflight_project(
+            store.carry_preflight_project(
                 &job_id,
                 &worker,
                 &attempt,
@@ -4091,17 +4130,18 @@ async fn preflight_reported_h3_carry(
         }
     })
     .await?;
-    let Some(project) = project else {
+    let Some((project, payload)) = project else {
         // Inactive claims and redeliveries use the existing terminal CAS without an FS read.
         return Ok(());
     };
     let verified = project_call(state.clone(), {
         let job_id = job_id.to_owned();
         let attempt = attempt.to_owned();
-        let writes = writes.clone();
+        let mut writes = writes.clone();
+        crate::ltx_sources::stamp_ltx_input_history(&payload, &mut writes);
         move |store| {
             let project = store.get_project(&project)?;
-            sceneworks_core::attempt_staging::preflight_h3_carry_staging(
+            sceneworks_core::attempt_staging::preflight_carry_staging(
                 FsPath::new(&project.path),
                 &job_id,
                 &attempt,
@@ -4142,16 +4182,15 @@ async fn fail_unpublished_movie(
         .result
         .get("generationSetId")
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .unwrap_or_default()
+        .to_owned();
     let fact = job
         .result
         .get("assetWrites")
         .and_then(Value::as_array)
         .and_then(|facts| facts.first())
         .cloned();
-    if let (Some(project), Some(attempt), Some(set_id), Some(fact)) =
-        (project_id, attempt_id, set_id, fact)
-    {
+    if let (Some(project), Some(attempt), Some(fact)) = (project_id, attempt_id, fact) {
         project_call(state.clone(), move |store| {
             store.discard_unpublished_movie(&project, &job_id, &attempt, &set_id, &fact)
         })
@@ -4528,13 +4567,18 @@ async fn apply_progress_side_effects(
     let terminal_publication =
         sceneworks_core::job_classification::classify_job_type(&job.job_type).execution_class
             == sceneworks_core::job_classification::JobExecutionClass::GenerationLane
-            || sceneworks_core::h3_sequence::is_h3_sequence_export(&job);
+            || sceneworks_core::h3_sequence::is_linked_sequence_export(&job);
     if !terminal_publication || matches!(job.status, JobStatus::Completed) {
         if let Err(error) = persist_reported_assets(state, &job_id, &mut result).await {
             if clear_terminal_side_effects
                 && matches!(
                     error.code,
-                    Some(INVALID_H3_CARRY_OUTPUT | MISSING_LONG_VIDEO_OUTPUT)
+                    Some(
+                        INVALID_H3_CARRY_OUTPUT
+                            | INVALID_LTX_CARRY_OUTPUT
+                            | MISSING_LONG_VIDEO_OUTPUT
+                            | MISSING_LTX_MOVIE
+                    )
                 )
             {
                 return fail_unpublished_movie(state, job, error.detail).await;
@@ -4824,6 +4868,7 @@ pub(crate) async fn persist_reported_assets(
         model_provenance.as_ref(),
     );
     crate::h3_sources::stamp_h3_input_history(&job.payload, &mut asset_writes);
+    crate::ltx_sources::stamp_ltx_input_history(&job.payload, &mut asset_writes);
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
     // Read tags from the durable job, so completion/recovery never depends on an open UI.
     if let Some(tags) = job
@@ -4860,6 +4905,11 @@ pub(crate) async fn persist_reported_assets(
     let is_long_video = job
         .payload
         .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
+    let checked_movie = is_long_video
+        || job
+            .payload
+            .contains_key(crate::h3_sequences::LTX_SEQUENCE_KEY)
+        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload);
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
         let project = store.get_project(&project_id)?;
@@ -4876,13 +4926,18 @@ pub(crate) async fn persist_reported_assets(
         )
         .map_err(project_staging_error)?;
         let mut promoted_attempts = std::collections::BTreeSet::new();
-        let staging_error = if is_long_video {
-            long_video_staging_error
-        } else {
-            project_staging_error
+        let staging_error = |error| {
+            use sceneworks_core::attempt_staging::AttemptStagingError::{
+                InvalidPath, MissingStagedFile,
+            };
+            if checked_movie && matches!(&error, MissingStagedFile { .. } | InvalidPath(_)) {
+                lost_staged_movie(is_long_video)
+            } else {
+                project_staging_error(error)
+            }
         };
         for fact in &mut asset_writes {
-            if is_long_video
+            if checked_movie
                 && !sceneworks_core::attempt_staging::staged_media_size_matches(
                     &project_path,
                     &job_id_owned,
@@ -4891,7 +4946,7 @@ pub(crate) async fn persist_reported_assets(
                 )
                 .map_err(staging_error)?
             {
-                return Err(lost_long_video_output());
+                return Err(lost_staged_movie(is_long_video));
             }
             if let Some(attempt_id) =
                 sceneworks_core::attempt_staging::promote_asset_write_staged_files(

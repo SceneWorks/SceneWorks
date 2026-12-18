@@ -15,7 +15,9 @@ use gen_core::h3_protection::{
 use sceneworks_core::admission::{
     h3_continuity::h3_capture_state_bytes_with_head, BudgetDomain, DomainBudget,
 };
-use sceneworks_core::attempt_staging::{StagedCompanionFile, STAGED_COMPANIONS_KEY};
+use sceneworks_core::attempt_staging::StagedCompanionFile;
+#[cfg(test)]
+use sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY;
 use sceneworks_core::options::h3_continuity::{
     H3ContinuitySource, H3SceneFrame as SceneFrameOption, H3SceneSelection, H3_CONTINUITY_END_KEY,
     H3_CONTINUITY_KEY, H3_CONTINUITY_SCENE_KEY, H3_CONTINUITY_SOURCE_KEY,
@@ -26,6 +28,7 @@ use sceneworks_core::project_store::{
 };
 use serde_json::Value;
 
+use super::continuity_output::{CapturedVideoTake, StagedVideoTake};
 use super::minimax_h3::{minimax_h3_catalog_checkpoint, MINIMAX_H3_AUDIO_SAMPLE_RATE};
 use super::{DecodedVideo, JobSnapshot, Settings, VideoRequest, WorkerError, WorkerResult};
 use crate::generation_lane::staging::SharedAttemptStager;
@@ -536,11 +539,11 @@ pub(super) fn finish_capture(
             ));
         }
         raw_settings[H3_CONTINUITY_KEY] = carry.settings.clone();
-        decoded.h3_carry = Some(CapturedH3Take {
+        decoded.continuity_capture = Some(CapturedVideoTake::H3(Box::new(CapturedH3Take {
             state,
             lineage: carry.lineage,
             settings: carry.settings,
-        });
+        })));
     }
     Ok((decoded, raw_settings))
 }
@@ -587,18 +590,12 @@ fn validate_capture(
     Ok(())
 }
 
-pub(super) struct StagedH3Take {
-    attachment: H3ContinuityAttachment,
-    settings: Value,
-    companion: StagedCompanionFile,
-}
-
 impl CapturedH3Take {
     pub(super) async fn stage(
         self,
         stager: &SharedAttemptStager,
         asset_id: &str,
-    ) -> WorkerResult<StagedH3Take> {
+    ) -> WorkerResult<StagedVideoTake> {
         let target_path = h3_continuity_file_rel(asset_id)?;
         let (staged_path, abs) = stager
             .lock()
@@ -649,36 +646,16 @@ impl CapturedH3Take {
         })
         .await
         .map_err(|error| crate::task_join_error("write H3 continuity", error))??;
-        Ok(StagedH3Take {
-            attachment,
+        Ok(StagedVideoTake {
+            attachment_key: H3_CONTINUITY_ATTACHMENT_KEY,
+            attachment: serde_json::to_value(attachment).map_err(WorkerError::Json)?,
+            settings_key: H3_CONTINUITY_SETTINGS_KEY,
             settings: self.settings,
             companion: StagedCompanionFile {
                 staged_path,
                 target_path,
             },
         })
-    }
-}
-
-impl StagedH3Take {
-    pub(super) fn attach(self, fact: &mut Value) -> WorkerResult<()> {
-        let object = fact.as_object_mut().ok_or_else(|| {
-            WorkerError::InvalidPayload("video asset fact must be a JSON object".to_owned())
-        })?;
-        let companions = object
-            .entry(STAGED_COMPANIONS_KEY)
-            .or_insert_with(|| Value::Array(Vec::new()))
-            .as_array_mut()
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload("staged companions must be an array".to_owned())
-            })?;
-        companions.push(serde_json::to_value(self.companion).map_err(WorkerError::Json)?);
-        object.insert(
-            H3_CONTINUITY_ATTACHMENT_KEY.to_owned(),
-            serde_json::to_value(self.attachment).map_err(WorkerError::Json)?,
-        );
-        object.insert(H3_CONTINUITY_SETTINGS_KEY.to_owned(), self.settings);
-        Ok(())
     }
 }
 
@@ -1153,7 +1130,7 @@ mod tests {
             step_cache: None,
             execution_report: None,
             memory_decision: None,
-            h3_carry: None,
+            continuity_capture: None,
         };
         let sample = decoded.audio.as_mut().unwrap().samples.pop().unwrap();
         assert!(validate_capture(&state, &decoded, None).is_err());
@@ -1169,7 +1146,7 @@ mod tests {
         let (mut decoded, raw) = finish_capture(Some(prepared), decoded, json!({})).unwrap();
         assert_eq!(decoded.frames.len(), geometry.frames);
         assert_eq!(raw[H3_CONTINUITY_KEY], settings);
-        let captured = decoded.h3_carry.take().unwrap();
+        let captured = decoded.continuity_capture.take().unwrap();
 
         let project = tempfile::tempdir().unwrap();
         let stager = shared_stager(AttemptOutputStager::new(

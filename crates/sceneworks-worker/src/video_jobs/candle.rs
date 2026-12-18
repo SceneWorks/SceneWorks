@@ -1255,16 +1255,48 @@ pub(super) async fn generate_candle_video_using(
         + Send
         + 'static,
 ) -> WorkerResult<VideoRouteOutcome> {
-    let prepared = prepare_candle_video_route(api, settings, job, request).await?;
-    let (conditioning, replacement_status) = resolve_candle_video_route_conditioning(
-        api,
-        settings,
-        job,
-        request,
-        project_path,
-        &prepared,
-    )
-    .await?;
+    let carry = if request.model == "ltx_2_3" {
+        super::ltx_continuity::PreparedLtxTake::resolve(
+            settings,
+            job,
+            request,
+            project_path,
+            ltx_frame_count(request.raw_frame_count()),
+        )
+        .await?
+    } else {
+        None
+    };
+    // New native takes require an installed tier. Only legacy short clips can self-heal.
+    if carry.is_none() {
+        ensure_legacy_candle_video_tiers(api, settings, job, request).await?;
+    }
+    let prepared = prepare_candle_video_route(settings, job, request).await?;
+    let (conditioning, replacement_status) = if carry.is_some() && request.mode != "video_bridge" {
+        (
+            super::ltx::resolve_ltx_window_conditioning(
+                api,
+                settings,
+                job,
+                request,
+                project_path,
+                prepared.frames,
+                None,
+            )
+            .await?,
+            None,
+        )
+    } else {
+        resolve_candle_video_route_conditioning(
+            api,
+            settings,
+            job,
+            request,
+            project_path,
+            &prepared,
+        )
+        .await?
+    };
     if prepared.engine_id == "svd_xt" {
         execute_candle_svd_route(
             api,
@@ -1288,6 +1320,7 @@ pub(super) async fn generate_candle_video_using(
             prepared,
             conditioning,
             replacement_status,
+            carry,
             load_generator,
         )
         .await
@@ -1309,17 +1342,15 @@ pub(super) struct PreparedCandleVideoRoute {
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) async fn prepare_candle_video_route(
+async fn ensure_legacy_candle_video_tiers(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     request: &VideoRequest,
-) -> WorkerResult<PreparedCandleVideoRoute> {
+) -> WorkerResult<()> {
     let engine_id = candle_video_engine_id(&request.model).ok_or_else(|| {
         WorkerError::InvalidPayload(format!("{} is not a candle video engine", request.model))
     })?;
-    let adapter = candle_video_adapter_label(engine_id);
-    let repo = candle_video_repo(request, engine_id);
     // Mochi (epic 1788 / sc-11992) resolves its tier dir through the SHARED resolver both lanes use —
     // `SceneWorks/mochi-1-mlx` serves candle too (A6's `.scales`-detect seam ingests the mlx-affine
     // tiers 1:1), so the tier-dir semantics, the on-demand q8/bf16 fetch and the shared-parent
@@ -1362,6 +1393,21 @@ pub(super) async fn prepare_candle_video_route(
     if engine_id == "ltx_2_3_distilled" {
         ensure_candle_ltx_q8_present(api, settings, job, request).await?;
     }
+    Ok(())
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) async fn prepare_candle_video_route(
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+) -> WorkerResult<PreparedCandleVideoRoute> {
+    let engine_id = candle_video_engine_id(&request.model).ok_or_else(|| {
+        WorkerError::InvalidPayload(format!("{} is not a candle video engine", request.model))
+    })?;
+    let adapter = candle_video_adapter_label(engine_id);
+    let repo = candle_video_repo(request, engine_id);
+    let is_mochi = engine_id == "mochi_1";
     // sc-14492: gate SVD before even resolving its already-installed snapshot. A full/default
     // 25-frame burst OOMed twice on real 32 GB hardware, while the reduced 8-frame / chunk-1 / 12-step
     // recipe completed. The returned recipe fields are the only ones the SVD generation arm can
@@ -1389,7 +1435,7 @@ pub(super) async fn prepare_candle_video_route(
         crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, twin)
             .ok_or_else(|| {
                 WorkerError::InvalidPayload(format!(
-                    "candle video weights snapshot not found for {} at immutable revision {}",
+                    "candle video weights snapshot not found for {} at immutable revision {}; install the requested tier in Model Manager",
                     twin.repo, twin.revision
                 ))
             })?
@@ -1636,10 +1682,91 @@ async fn execute_candle_registry_video_route(
     prepared: PreparedCandleVideoRoute,
     conditioning: Vec<Conditioning>,
     replacement_status: Option<Value>,
+    carry: Option<super::ltx_continuity::PreparedLtxTake>,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
         + 'static,
 ) -> WorkerResult<VideoRouteOutcome> {
+    if carry.is_none() {
+        ensure_wan_lightning_present(api, settings, job, request, prepared.engine_id).await?;
+    }
+    let (input, mut raw_settings, adapter) = prepare_candle_registry_input(
+        settings,
+        job,
+        request,
+        prepared,
+        conditioning,
+        None,
+        carry.as_ref(),
+    )
+    .await?;
+    if carry.is_some() {
+        super::ltx::record_ltx23_tier(&input, &mut raw_settings)?;
+    }
+    let mut decoded = generate_video_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        load_generator,
+    )
+    .await?;
+    if let Some(carry) = carry {
+        carry.finish(&mut decoded, &mut raw_settings)?;
+    }
+    Ok(VideoRouteOutcome {
+        decoded,
+        adapter,
+        raw_settings,
+        replacement_status,
+    })
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) async fn prepare_candle_ltx_windows_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
+    let prepared = prepare_candle_video_route(settings, job, request).await?;
+    let conditioning = super::ltx::resolve_ltx_window_conditioning(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        options.largest_window_frames(),
+        Some(options.total_frames),
+    )
+    .await?;
+    prepare_candle_registry_input(
+        settings,
+        job,
+        request,
+        prepared,
+        conditioning,
+        Some(options),
+        None,
+    )
+    .await
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_candle_registry_input(
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    prepared: PreparedCandleVideoRoute,
+    conditioning: Vec<Conditioning>,
+    windows: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+    carry: Option<&super::ltx_continuity::PreparedLtxTake>,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
     let PreparedCandleVideoRoute {
         engine_id,
         adapter,
@@ -1653,6 +1780,15 @@ async fn execute_candle_registry_video_route(
         ltx_gemma_dir,
         ..
     } = prepared;
+    let (ltx_gemma_dir, native_quant) =
+        if engine_id == "ltx_2_3_distilled" && (windows.is_some() || carry.is_some()) {
+            (
+                Some(super::ltx::require_native_ltx_gemma(ltx_gemma_dir)?),
+                super::ltx::require_native_candle_ltx23_tier(request, &model_dir)?,
+            )
+        } else {
+            (ltx_gemma_dir, wan_quant)
+        };
     let is_wan = engine_id == "wan2_2_ti2v_5b"
         || engine_id == "wan2_2_t2v_14b"
         || engine_id == "wan2_2_i2v_14b";
@@ -1663,7 +1799,6 @@ async fn execute_candle_registry_video_route(
     // folds them on a dense tier. Candle LTX consumes the same user adapter specs as MLX through its
     // additive attention-projection path; SVD and Mochi keep an empty adapter stack.
     let adapters = if is_wan {
-        ensure_wan_lightning_present(api, settings, job, request, engine_id).await?;
         resolve_wan_adapters(settings, request, engine_id)?
     } else if is_ltx {
         resolve_ltx_adapters(settings, request)?
@@ -1767,22 +1902,35 @@ async fn execute_candle_registry_video_route(
         // Wan quant-matrix tier marker (sc-10027): `Some(Q4/Q8)` when a packed candle tier subdir was
         // resolved, else `None` (bf16 tier / dense repo / ltx). A no-op on the candle wan load (the
         // packed-detect seam reads the tier's baked-in quant), carried for the LoadSpec + asset record.
-        quant: wan_quant,
+        quant: native_quant,
         adapters,
         conditioning,
         prompt: request.prompt.clone(),
         negative_prompt,
         width: request.width,
         height: request.height,
-        frames,
+        frames: windows.map_or(frames, |options| options.largest_window_frames()),
         fps: request.fps,
         auto_duration: ltx25_options.and_then(|options| options.auto_duration),
         temporal_upsample_rounds: ltx25_options
             .and_then(|options| options.temporal_upsample_rounds),
         use_diffusion_decoder: ltx25_options.is_some_and(|options| options.use_diffusion_decoder),
-        steps,
+        steps: windows
+            .map(|_| gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS)
+            .or(steps),
         guidance,
-        seed: resolve_video_seed(request) as u64,
+        seed: windows.map_or_else(
+            || resolve_video_seed(request) as u64,
+            |options| options.seed,
+        ),
+        // On this pin the ordinary packed routes are silent and dense always
+        // decodes audio. Only native carry and windows consume this flag.
+        video_mode: if windows.is_some() || carry.is_some() {
+            super::ltx::ltx_audio_mode(request)
+        } else {
+            None
+        },
+        ltx_continuity: carry.map(|carry| carry.native.clone()),
         // ltx's Gemma-3 encoder dir rides the LoadSpec (sc-8827); `None` for wan (bundled TE).
         text_encoder_dir: ltx_gemma_dir,
         // The candle A14B renders with sequential component offload + MoE expert-swap (sc-12631): the
@@ -1820,22 +1968,7 @@ async fn execute_candle_registry_video_route(
         .await?;
     }
     let raw_settings = candle_video_raw_settings(request, &repo);
-    let decoded = generate_video_using(
-        api,
-        settings,
-        job,
-        backend,
-        (request.options(), &request.portable_aux),
-        input,
-        load_generator,
-    )
-    .await?;
-    Ok(VideoRouteOutcome {
-        decoded,
-        adapter,
-        raw_settings,
-        replacement_status,
-    })
+    Ok((input, raw_settings, adapter))
 }
 
 // ---------------------------------------------------------------------------

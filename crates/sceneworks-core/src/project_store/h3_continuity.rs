@@ -13,6 +13,7 @@ pub const H3_CONTINUITY_INPUTS_KEY: &str = "h3Inputs";
 pub(crate) fn redact_h3_input_bindings(asset: &mut Value) {
     if let Some(lineage) = asset.get_mut("lineage").and_then(Value::as_object_mut) {
         lineage.remove(H3_CONTINUITY_INPUTS_KEY);
+        lineage.remove(LTX_CONTINUITY_INPUTS_KEY);
     }
 }
 
@@ -56,12 +57,16 @@ pub struct H3ContinuityJoin {
 }
 
 pub fn h3_continuity_file_rel(asset_id: &str) -> ProjectStoreResult<String> {
+    continuity_file_rel(asset_id, "h3carry")
+}
+
+pub(super) fn continuity_file_rel(asset_id: &str, extension: &str) -> ProjectStoreResult<String> {
     if !is_safe_id(asset_id) {
         return Err(ProjectStoreError::BadRequest(
             "Invalid video asset id".to_owned(),
         ));
     }
-    Ok(format!("{H3_CONTINUITY_DIR}/{asset_id}.h3carry"))
+    Ok(format!("{H3_CONTINUITY_DIR}/{asset_id}.{extension}"))
 }
 
 pub(crate) fn is_h3_continuity_path(relative: &str) -> bool {
@@ -175,24 +180,8 @@ impl ProjectStore {
         project_id: &str,
         asset_id: &str,
     ) -> ProjectStoreResult<(H3ContinuityAttachment, Value)> {
-        let sidecar =
-            self.find_asset_sidecar(project_path, asset_id)
-                .map_err(|error| match error {
-                    ProjectStoreError::NotFound(_) => unavailable_h3_take(),
-                    other => other,
-                })?;
-        let sidecar_relative = relative_string(project_path, &sidecar)?;
-        let sidecar =
-            super::confined_deletion_target(project_path, &sidecar_relative, "Video sidecar")
-                .map_err(|_| unavailable_h3_take())?;
-        let asset = read_json(&sidecar)?;
-        if asset.get("id").and_then(Value::as_str) != Some(asset_id)
-            || asset.get("projectId").and_then(Value::as_str) != Some(project_id)
-            || asset.get("type").and_then(Value::as_str) != Some("video")
-            || asset.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
-        {
-            return Err(unavailable_h3_take());
-        }
+        let asset =
+            self.read_linked_take_asset(project_path, project_id, asset_id, unavailable_h3_take)?;
         let attachment = H3ContinuityAttachment::parse(
             asset.get(H3_CONTINUITY_ATTACHMENT_KEY).ok_or_else(unavailable_h3_take)?,
             asset_id,
@@ -200,6 +189,34 @@ impl ProjectStore {
             "Linked H3 state has incompatible metadata. Render the source again or use ordinary Extend.".to_owned(),
         ))?;
         Ok((attachment, asset))
+    }
+
+    pub(super) fn read_linked_take_asset(
+        &self,
+        project_path: &Path,
+        project_id: &str,
+        asset_id: &str,
+        unavailable: fn() -> ProjectStoreError,
+    ) -> ProjectStoreResult<Value> {
+        let sidecar =
+            self.find_asset_sidecar(project_path, asset_id)
+                .map_err(|error| match error {
+                    ProjectStoreError::NotFound(_) => unavailable(),
+                    other => other,
+                })?;
+        let sidecar_relative = relative_string(project_path, &sidecar)?;
+        let sidecar =
+            super::confined_deletion_target(project_path, &sidecar_relative, "Video sidecar")
+                .map_err(|_| unavailable())?;
+        let asset = read_json(&sidecar)?;
+        if asset.get("id").and_then(Value::as_str) != Some(asset_id)
+            || asset.get("projectId").and_then(Value::as_str) != Some(project_id)
+            || asset.get("type").and_then(Value::as_str) != Some("video")
+            || asset.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(unavailable());
+        }
+        Ok(asset)
     }
 
     /// Resolve authoring and replay provenance without opening the take's latents.
@@ -255,38 +272,53 @@ impl ProjectStore {
         let (project_path, _project_guard) = self.lock_project(project_id)?;
         let relative = h3_continuity_file_rel(asset_id)?;
         let (attachment, mut asset) = self.read_h3_take(&project_path, project_id, asset_id)?;
-        let path = confine_h3_continuity_file(&project_path, &relative)
-            .map_err(|_| unavailable_h3_take())?;
-        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err(unavailable_h3_take());
-        }
-        let mut file = fs::File::open(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => unavailable_h3_take(),
-            _ => ProjectStoreError::Io(error),
-        })?;
-        // A cheap trailer check rejects a truncated or substituted file at enqueue. Reading all
-        // rows here would charge the request path twice. The native reader checks every byte once
-        // the worker has admitted the file's memory cost.
-        let corrupt = || {
-            ProjectStoreError::BadRequest(
-                "Linked H3 state is corrupt. Render the source again or use ordinary Extend."
-                    .to_owned(),
-            )
-        };
-        let mut trailer = [0; 32];
-        let stamp = file.metadata()?;
-        if !stamp.is_file() || stamp.len() <= trailer.len() as u64 {
-            return Err(corrupt());
-        }
-        file.seek(SeekFrom::End(-(trailer.len() as i64)))?;
-        file.read_exact(&mut trailer).map_err(|_| corrupt())?;
-        if crate::hashing::sha256_digest_from_hex(&attachment.digest) != Some(trailer) {
-            return Err(corrupt());
-        }
-        file.rewind()?;
+        let file = open_linked_carry(
+            &project_path,
+            &relative,
+            &attachment.digest,
+            unavailable_h3_take,
+            "H3",
+        )?;
         redact_h3_input_bindings(&mut asset);
         Ok((file, attachment, asset))
     }
+}
+
+pub(super) fn open_linked_carry(
+    project_path: &Path,
+    relative: &str,
+    digest: &str,
+    unavailable: fn() -> ProjectStoreError,
+    family: &str,
+) -> ProjectStoreResult<fs::File> {
+    let path = confine_h3_continuity_file(project_path, relative).map_err(|_| unavailable())?;
+    if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        return Err(unavailable());
+    }
+    let mut file = fs::File::open(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => unavailable(),
+        _ => ProjectStoreError::Io(error),
+    })?;
+    // A cheap trailer check rejects a truncated or substituted file at enqueue. Reading all
+    // rows here would charge the request path twice. The native reader checks every byte once
+    // the worker has admitted the file's memory cost.
+    let corrupt = || {
+        ProjectStoreError::BadRequest(format!(
+            "Linked {family} state is corrupt. Render the source again or use ordinary Extend."
+        ))
+    };
+    let mut trailer = [0; 32];
+    let stamp = file.metadata()?;
+    if !stamp.is_file() || stamp.len() <= trailer.len() as u64 {
+        return Err(corrupt());
+    }
+    file.seek(SeekFrom::End(-(trailer.len() as i64)))?;
+    file.read_exact(&mut trailer).map_err(|_| corrupt())?;
+    if crate::hashing::sha256_digest_from_hex(digest) != Some(trailer) {
+        return Err(corrupt());
+    }
+    file.rewind()?;
+    Ok(file)
 }
 
 fn unavailable_h3_take() -> ProjectStoreError {

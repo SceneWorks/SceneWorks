@@ -80,6 +80,9 @@ HEAD	/api/v1/projects/:project_id/assets/:asset_id	token
 GET	/api/v1/projects/:project_id/assets/:asset_id/h3-sequence	token
 HEAD	/api/v1/projects/:project_id/assets/:asset_id/h3-sequence	token
 POST	/api/v1/projects/:project_id/assets/:asset_id/h3-sequence	token
+GET	/api/v1/projects/:project_id/assets/:asset_id/ltx-sequence	token
+HEAD	/api/v1/projects/:project_id/assets/:asset_id/ltx-sequence	token
+POST	/api/v1/projects/:project_id/assets/:asset_id/ltx-sequence	token
 GET	/api/v1/projects/:project_id/assets/:asset_id/workflow	token
 HEAD	/api/v1/projects/:project_id/assets/:asset_id/workflow	token
 GET	/api/v1/projects/:project_id/assets/:asset_id/poster/:poster_sha256	token

@@ -85,6 +85,19 @@ describe("WorkflowDropPanel", () => {
       ),
     );
 
+  it("reports ordinary LTX mute as unrestored only when the selected backend lacks the control", async () => {
+    const video = share({ sceneworksWorkflow: "video", mode: "text_to_video", model: "ltx_2_3", advanced: { noAudio: true } });
+    const resolved = report({ model: { state: "resolved", catalogId: "ltx_2_3", name: "LTX-2.3" } });
+    const offer = { share: video, report: resolved, error: "" };
+    await render({ offer, missing: { macCapabilities: { candleGatingActive: true } } });
+    expect(text()).toContain("Mute generated audio");
+    expect(text()).toContain("Portable video recipes restore mute for LTX-2.3 on MLX");
+    expect(text()).toContain("1 setting will not be restored");
+    await render({ offer, missing: { macCapabilities: { macGatingActive: true } } });
+    expect(text()).toContain("Mute generated audio");
+    expect(text()).not.toContain("1 setting will not be restored");
+  });
+
   it("renders nothing without an offer", async () => {
     await render({});
     expect(document.querySelector(".workflow-drop-modal")).toBeNull();

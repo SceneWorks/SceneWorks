@@ -1020,4 +1020,406 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       });
     });
   });
+
+  describe("LTX-2.3 linked and continuous video", () => {
+    const model = {
+      ...shipped("ltx_2_3"),
+      hasVariantMatrix: true,
+      variants: ["q4", "q8"].map((variant) => ({ variant, installState: "installed" })),
+    };
+    const fullAssets = new Map();
+    let loadAsset;
+    beforeEach(() => {
+      fullAssets.clear();
+      loadAsset = vi.spyOn(assetsApi, "item").mockImplementation(async (_project, id) => fullAssets.get(id));
+    });
+    afterEach(() => loadAsset.mockRestore());
+
+    const take = (id, hasAudio = true, adapterStack = []) => {
+      const summary = {
+        id, listView: "summary", type: "video", projectId: "project_1", displayName: id,
+        file: { width: 384, height: 256, duration: 65 / 24, path: `video/${id}.mp4` },
+        recipe: { model: model.id, mode: "text_to_video", rawAdapterSettings: { ltx23Tier: "q8" } },
+        ltxContinuity: { version: 1, fps: 24, startFrame: 0, sceneOriginAssetId: id,
+          windowFrames: 65, tailFrames: 49, headFrames: 25, hasAudio, digest: id },
+      };
+      fullAssets.set(id, { ...summary, listView: undefined, recipe: { ...summary.recipe, loras: adapterStack } });
+      return summary;
+    };
+    const installedAdapter = (id, name) => ({
+      id, name, installState: "installed", loraType: "style", family: "ltx-video",
+      compatibility: { families: ["ltx-video"], generation: "2.3" },
+    });
+    const first = installedAdapter("first", "First saved LoRA");
+    const second = installedAdapter("second", "Second saved LoRA");
+    const stale = installedAdapter("stale", "Unrelated draft LoRA");
+    const savedStack = [{ id: second.id, name: second.name, weight: 0.42 }, { id: first.id, name: first.name, weight: -0.25 }];
+    const button = (label) => [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === label);
+    const generateContinuous = () => [...container.querySelectorAll(".studio-generate")].find((node) => node.textContent.startsWith("Render continuous video"));
+    const field = (label) => [...container.querySelectorAll("label")].find((node) => node.firstChild.textContent.trim() === label);
+    const check = (label) => [...container.querySelectorAll("label")].find((node) => node.textContent.trim() === label)?.querySelector("input[type=checkbox]");
+    const continuous = () => container.querySelector('[aria-label="Continuous video settings"]');
+    const renderRequest = async (context, control = generate()) => {
+      expect(control?.disabled, container.querySelector(".studio-generate")?.closest("form")?.querySelector("[role=alert]")?.textContent).toBe(false);
+      await click(control);
+      return context.createVideoJob.mock.calls.at(-1)[0];
+    };
+
+    it.each(["macos", "linux"])("uses a silent summary's exact geometry, rate and tier after reopening on %s", async (platform) => {
+      const parent = take("LTX parent", false);
+      const other = take("LTX alternate");
+      const context = baseContext({
+        videoModels: [model], assets: [parent, other], recentVideoAssets: [parent],
+        macCapabilities: { platform, macGatingActive: platform === "macos", candleGatingActive: platform === "linux" },
+      });
+      window.localStorage.setItem("sceneworks-last-tier", JSON.stringify({ video: { [model.id]: "q4" } }));
+      await render(context, { openTab: false });
+      await click(button("Continue linked clip"));
+      await unmountRoot(root, container);
+      ({ container, root } = mountRoot());
+      await render({ ...context, assets: [], assetCatalogComplete: false }, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      await render(context, { openTab: false });
+      await render({ ...context, selectedAsset: other, selectedAssetId: other.id }, { openTab: false });
+      expect(container.textContent).toContain("Source take: LTX parent");
+      expect(container.textContent).toContain("Model tier: Q8");
+      expect(container.textContent).toContain("The source has no saved audio.");
+      expect(field("Motion overlap").querySelector("select").value).toBe("25");
+      const request = await renderRequest(context);
+      expect(request).toMatchObject({
+        mode: "extend_clip", model: model.id, width: 384, height: 256, fps: 24, sourceClipAssetId: parent.id,
+        advanced: { mlxQuantize: 8, ltxContinuity: { overlapFrames: 25, audioHoldFrames: 0 } },
+      });
+      expect(request.advanced).not.toHaveProperty("h3Continuity");
+      expect(request.advanced).not.toHaveProperty("noAudio");
+
+      expect(check("Mute generated audio")).toBeTruthy();
+      await click(check("Mute generated audio"));
+      expect((await renderRequest(context)).advanced).toMatchObject({ noAudio: true, ltxContinuity: { audioHoldFrames: 0 } });
+
+      await click(check("Use linked continuation"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.fps).toBe(25);
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+      if (platform === "macos") expect(ordinary.advanced.mlxQuantize).toBe(4);
+      else expect(ordinary.advanced).not.toHaveProperty("mlxQuantize");
+    });
+
+    it.each([
+      ["saved", savedStack],
+      ["empty", []],
+    ])("locks the source's %s LoRA stack and restores the ordinary draft on exit", async (_name, adapterStack) => {
+      const parent = take("locked-parent", true, adapterStack);
+      const context = baseContext({
+        videoModels: [model], assets: [parent], recentVideoAssets: [parent], loras: [first, second, stale],
+      });
+      window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({
+        model: model.id, mode: "text_to_video", selectedLoraIds: [stale.id, first.id],
+        loraWeights: { [stale.id]: 0.55, [first.id]: 0.7 }, prompt: "An authored prompt",
+      }));
+
+      let finishLoading;
+      const loaded = new Promise((resolve) => { finishLoading = resolve; });
+      loadAsset.mockReturnValueOnce(loaded);
+      await render(context, { openTab: false });
+      await click(button("Review sequence"));
+      await click(button("Continue from this take"));
+      expect(loadAsset).toHaveBeenCalledWith("project_1", parent.id, "test-token", expect.objectContaining({ signal: expect.anything() }));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Loading the source take’s saved adapters");
+      await act(async () => finishLoading(fullAssets.get(parent.id)));
+      await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.startsWith("Character & LoRAs")));
+      const locked = container.querySelector('[aria-label="Source take LoRAs"]');
+      expect(locked?.querySelector("input[type=range], button")).toBeNull();
+      if (adapterStack.length) {
+        expect([...locked.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+          "Second saved LoRA · weight 0.42", "First saved LoRA · weight -0.25",
+        ]);
+      } else {
+        expect(locked.textContent).toContain("The source take used no LoRAs.");
+      }
+
+      await act(async () => {
+        const prompt = container.querySelector("textarea");
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+        setter.call(prompt, "A newly authored continuation");
+        prompt.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      const linked = await renderRequest(context);
+      expect(linked.prompt).toBe("A newly authored continuation");
+      expect(linked.loras.map(({ id, weight }) => ({ id, weight }))).toEqual(adapterStack.map(({ id, weight }) => ({ id, weight })));
+      await click(check("Use linked continuation"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.loras.map(({ id, weight }) => ({ id, weight }))).toEqual([
+        { id: stale.id, weight: 0.55 }, { id: first.id, weight: 0.7 },
+      ]);
+    });
+
+    it("blocks linked rendering until the source's recorded adapters are installed", async () => {
+      const parent = take("restore-parent", true, savedStack);
+      const context = baseContext({ videoModels: [model], assets: [parent], recentVideoAssets: [parent], loras: [first] });
+      await render(context, { openTab: false });
+      await click(button("Continue linked clip"));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Restore the source take’s installed LoRAs in Character & LoRAs: Second saved LoRA");
+      await render({ ...context, loras: [first, second] }, { openTab: false });
+      expect((await renderRequest(context)).loras.map(({ id }) => id)).toEqual([second.id, first.id]);
+    });
+
+    it("explains scene and end anchor order or weight mismatches and lets the user clear them", async () => {
+      const parent = take("adapted-parent", true, savedStack);
+      const scene = take("scene-order-mismatch", true, [...savedStack].reverse());
+      const end = take("end-weight-mismatch", true, [{ ...savedStack[0], weight: 0.5 }, savedStack[1]]);
+      const context = baseContext({
+        videoModels: [model], assets: [parent, scene, end], loras: [first, second],
+        studioLaunch: {
+          id: "anchors-with-incompatible-loras", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Match the scene",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, ltxContinuity: {
+              overlapFrames: 25, scene: { source: "replace", assetId: scene.id, strength: 0.25 },
+              endAnchor: { assetId: end.id, frames: 17 },
+            } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("The scene take used a different LoRA stack");
+      await act(async () => setSelect(field("Scene reference").querySelector("select"), "inherit"));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("The end anchor take used a different LoRA stack");
+      await act(async () => setSelect(field("End anchor take").querySelector("select"), ""));
+      expect(await renderRequest(context)).toMatchObject({ sourceClipAssetId: parent.id });
+    });
+
+    it("clears the hidden scene strength when saving an unlinked take as its own scene", async () => {
+      const savedScene = take("Existing scene");
+      const scene = { ...savedScene, file: { ...savedScene.file, width: 768, height: 512 } };
+      const context = baseContext({
+        videoModels: [model], assets: [scene],
+        studioLaunch: {
+          id: "standalone-scene-roundtrip", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "An empty observatory",
+            normalizedSettings: { width: 768, height: 512, fps: 24, duration: 6, ltxContinuity: { captureHeadFrames: 25 } },
+            rawAdapterSettings: { ltx23Tier: "q8" },
+          },
+        },
+      });
+      await render(context, { openTab: false });
+      const reference = () => field("Scene reference").querySelector("select");
+      await act(async () => setSelect(reference(), "replace"));
+      await act(async () => setSelect(field("Saved scene take").querySelector("select"), scene.id));
+      await act(async () => setInput(field("Scene strength").querySelector("input"), "0.6"));
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({
+        source: "replace", assetId: scene.id, strength: 0.6,
+      });
+
+      await act(async () => setSelect(reference(), "inherit"));
+      expect(field("Scene strength")).toBeUndefined();
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({ source: "inherit", strength: 0 });
+
+      await act(async () => setSelect(reference(), "replace"));
+      expect(field("Scene strength").querySelector("input").value).toBe("0.25");
+      await act(async () => setSelect(field("Saved scene take").querySelector("select"), scene.id));
+      expect((await renderRequest(context)).advanced.ltxContinuity.scene).toEqual({
+        source: "replace", assetId: scene.id, strength: 0.25,
+      });
+    });
+
+    it.each(["macos", "linux"])("offers mute only for effective %s routes, including recipe replay", async (platform) => {
+      const mlx = platform === "macos";
+      const context = baseContext({ videoModels: [model],
+        macCapabilities: { platform, macGatingActive: mlx, candleGatingActive: !mlx },
+        studioLaunch: {
+          id: "replay-muted-portable", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "A light breeze", rawAdapterSettings: { noAudio: true } },
+        },
+      });
+
+      await render(context, { openTab: false });
+      expect(Boolean(check("Mute generated audio"))).toBe(mlx);
+      const ordinary = await renderRequest(context);
+      expect(ordinary.advanced.noAudio).toBe(mlx ? true : undefined);
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+
+      await click(check("Save continuity for linked clips"));
+      expect(check("Mute generated audio")?.checked).toBe(true);
+      expect(await renderRequest(context)).toMatchObject({
+        model: model.id, mode: "text_to_video", sourceClipAssetId: null,
+        advanced: { ltxContinuity: { captureHeadFrames: 25 }, noAudio: true },
+      });
+
+      await click(check("Save continuity for linked clips"));
+      await click(check("Continuous video"));
+      expect(check("Mute generated audio")?.checked).toBe(true);
+      const windows = await renderRequest(context, generateContinuous());
+      expect(windows.advanced.noAudio).toBe(true);
+      expect(windows.advanced.videoWindows).toBeTruthy();
+    });
+
+    it("explains a 64-frame continuous guide and accepts the same guide with 65 measured frames", async () => {
+      const adapter = { ...installedAdapter("guide-lora", "Installed guide LoRA"), conditioningRole: "ic_lora" };
+      const guide = take("Motion guide");
+      const guideWithFrames = (frameCount) => ({ ...guide, file: { ...guide.file, frameCount } });
+      const context = baseContext({
+        videoModels: [model], assets: [guideWithFrames(64)], loras: [adapter],
+        studioLaunch: {
+          id: "continuous-guide", view: "Video",
+          recipe: { model: model.id, mode: "text_to_video", prompt: "Follow the movement",
+            loras: [{ id: adapter.id, weight: 1 }],
+            normalizedSettings: { sourceClipAssetIds: [guide.id], fps: 25,
+              videoWindows: { totalFrames: 1027, windowFrames: 361, overlapFrames: 25 } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generateContinuous().disabled).toBe(true);
+      expect(container.textContent).toContain("Motion guide has 64 frames. Trim it to 57 frames or choose a guide with 65 frames");
+      await render({ ...context, assets: [guideWithFrames(65)] }, { openTab: false });
+      expect(await renderRequest(context, generateContinuous())).toMatchObject({
+        sourceClipAssetIds: [guide.id], advanced: { videoWindows: { totalFrames: 1027 } },
+      });
+
+      await act(async () => setInput(field("Total duration (frames)").querySelector("input"), "64"));
+      expect(generateContinuous().disabled).toBe(true);
+      expect(container.textContent).toContain("Motion guide has 65 frames. Trim it to 57 frames");
+    });
+
+    it.each([
+      { platform: "linux", linked: true, blocked: true },
+      { platform: "linux", linked: false, blocked: true },
+      { platform: "macos", linked: true, blocked: false },
+      { platform: "macos", linked: false, blocked: false },
+      { platform: "observe", linked: true, blocked: false },
+    ])("validates a known off-grid continuity guide on $platform (linked=$linked)", async ({ platform, linked, blocked }) => {
+      const adapter = { ...installedAdapter("carry-guide-lora", "Carry guide LoRA"), conditioningRole: "ic_lora" };
+      const loras = [{ id: adapter.id, weight: 1 }];
+      const parent = take("Guide motion parent", true, loras);
+      const guide = take("Carry guide clip");
+      const guideWithFrames = (frameCount) => ({ ...guide, file: { ...guide.file, frameCount } });
+      const context = baseContext({
+        videoModels: [model], assets: [parent, guideWithFrames(64)], loras: [adapter],
+        macCapabilities: { platform, macGatingActive: platform === "macos", candleGatingActive: platform === "linux" },
+        studioLaunch: {
+          id: "carry-guide-grid", view: "Video",
+          recipe: { model: model.id, mode: linked ? "extend_clip" : "text_to_video", prompt: "Frame the guide", loras,
+            normalizedSettings: {
+              sourceClipAssetId: linked ? parent.id : null, sourceClipAssetIds: [guide.id], duration: 6, ltxContinuity: {},
+            } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(blocked);
+      if (blocked) {
+        expect(container.textContent).toContain("Carry guide clip has 64 frames. Trim it to 57 frames or choose a guide with 65 frames for LTX-2.3 continuity on Candle.");
+        await render({ ...context, assets: [parent, guideWithFrames(undefined)] }, { openTab: false });
+        expect(generate().disabled).toBe(false);
+        await render({ ...context, assets: [parent, guideWithFrames(65)] }, { openTab: false });
+      }
+      expect(await renderRequest(context)).toMatchObject({
+        sourceClipAssetIds: [guide.id], advanced: { ltxContinuity: expect.any(Object) },
+      });
+    });
+
+    it("keeps an ordinary Candle Extend available for a decoded source with 64 frames", async () => {
+      const guide = take("Legacy source");
+      const context = baseContext({
+        videoModels: [model], assets: [{ ...guide, file: { ...guide.file, frameCount: 64 } }],
+        macCapabilities: { platform: "linux", macGatingActive: false, candleGatingActive: true },
+        studioLaunch: {
+          id: "legacy-guide-grid", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Continue driving",
+            normalizedSettings: { sourceClipAssetId: guide.id, duration: 6 } },
+        },
+      });
+      await render(context, { openTab: false });
+      const request = await renderRequest(context);
+      expect(request.sourceClipAssetId).toBe(guide.id);
+      expect(request.advanced).not.toHaveProperty("ltxContinuity");
+    });
+
+    it("replays and regenerates a branch with saved scene and end inputs, then resets appearance independently", async () => {
+      const parent = take("parent");
+      const scene = take("scene");
+      const end = take("end");
+      const target = { ...take("earlier branch"), ltxContinuity: { ...take("earlier branch").ltxContinuity, parentAssetId: parent.id } };
+      const ltxContinuity = {
+        captureTailFrames: 49, captureHeadFrames: 25, overlapFrames: 25, regenerateFrames: 8, audioHoldFrames: 12,
+        scene: { source: "replace", assetId: scene.id, strength: 0.25 },
+        endAnchor: { assetId: end.id, frames: 17, audioHoldFrames: 8 },
+      };
+      const context = baseContext({
+        videoModels: [model], assets: [parent, scene, end, target],
+        studioLaunch: {
+          id: "replace-ltx", view: "Video", assetId: target.id, ltxRecipeAssetId: target.id, replaceLtxTake: true,
+          recipe: { model: model.id, mode: "extend_clip", prompt: "A car pulls away",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, ltxContinuity } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(field("Scene strength").querySelector("input").value).toBe("0.25");
+      expect(field("End hold (frames)").querySelector("select").value).toBe("17");
+      expect(await renderRequest(context)).toMatchObject({
+        ltxRecipeAssetId: target.id, sourceClipAssetId: parent.id, advanced: {
+          ltxContinuity: { ...ltxContinuity, replacesAssetId: target.id },
+        },
+      });
+      await act(async () => setSelect(field("Scene reference").querySelector("select"), "reset"));
+      const reset = await renderRequest(context);
+      expect(reset).not.toHaveProperty("ltxRecipeAssetId");
+      expect(reset.sourceClipAssetId).toBe(parent.id);
+      expect(reset.advanced.ltxContinuity.scene).toEqual({ source: "reset", strength: 0 });
+    });
+
+    it("keeps the continuous draft bound to LTX-2.3 across a model change and restores legacy controls on exit", async () => {
+      const newer = shipped("ltx_2_5");
+      const context = baseContext({ videoModels: [model, newer] });
+      await render(context, { openTab: false });
+      await click(check("Continuous video"));
+      await act(async () => setInput(field("Total duration (frames)").querySelector("input"), "1027"));
+      await act(async () => setSelect([...container.querySelectorAll("select")].find((node) => [...node.options].some((option) => option.textContent === "24 fps")), "24"));
+      expect(continuous().textContent).toContain("1,027 frames · 42.792 s at 24 fps · 3 windows");
+      expect(continuous().textContent).toContain("2,054,000 audio samples at 48 kHz");
+      expect(check("Preserve the opening scene at handoff")).toBeUndefined();
+      expect(field("Window length").querySelector("select").value).toBe("361");
+      expect(field("Window overlap").querySelector("select").value).toBe("25");
+      await act(async () => setSelect(field("Render through").querySelector("select"), "blend"));
+      await act(async () => setInput(field("Pause after blended steps").querySelector("input"), "7"));
+      expect(await renderRequest(context, generateContinuous())).toMatchObject({
+        model: model.id, fps: 24, advanced: { videoWindows: { totalFrames: 1027, windowFrames: 361, overlapFrames: 25, pauseAfterBlendStep: 7 } },
+      });
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).not.toHaveProperty("duration");
+
+      await act(async () => setSelect(container.querySelector(".settings-field-model select"), newer.id));
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Restore the model used for this continuous video draft");
+      expect(field("Total duration (frames)")).toBeUndefined();
+      await click(check("Continuous video"));
+      const ordinary = await renderRequest(context);
+      expect(ordinary.model).toBe(newer.id);
+      expect(ordinary.advanced).not.toHaveProperty("videoWindows");
+      expect(ordinary.advanced).not.toHaveProperty("ltxContinuity");
+    });
+
+    it("requires an IC-LoRA for an additional decoded guide and leaves a bare link usable", async () => {
+      const parent = take("parent");
+      const guide = take("guide");
+      const context = baseContext({
+        videoModels: [model], assets: [parent, guide],
+        studioLaunch: {
+          id: "replay-decoded-guide", view: "Video",
+          recipe: { model: model.id, mode: "extend_clip", prompt: "Keep driving",
+            normalizedSettings: { duration: 6, sourceClipAssetId: parent.id, sourceClipAssetIds: [guide.id],
+              ltxContinuity: { overlapFrames: 25 } } },
+        },
+      });
+      await render(context, { openTab: false });
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Decoded clip guides need a compatible IC-LoRA");
+      const picker = [...container.querySelectorAll(".asset-picker-field")].find((node) => node.textContent.includes("Decoded clip guides"));
+      await click(picker.querySelector("button.asset-picker-clear"));
+      expect(await renderRequest(context)).toMatchObject({
+        sourceClipAssetId: parent.id, sourceClipAssetIds: [], advanced: { ltxContinuity: { overlapFrames: 25 } },
+      });
+    });
+  });
+
 });

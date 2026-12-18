@@ -2,7 +2,7 @@ import { MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoTierHelpers.js";
 import React from "react";
 import { AssetPickerField, ImageEditSourcePickerField, VideoSourcePickerField } from "../../components/AssetPicker.jsx";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
-import { H3ContinuityControls } from "./H3ContinuityControls.jsx";
+import { LinkedContinuityControls } from "./LinkedContinuityControls.jsx";
 import { ReplacePersonPanel } from "../ReplacePersonPanel.jsx";
 
 export function VideoSourcePanel({
@@ -33,6 +33,9 @@ export function VideoSourcePanel({
   setReferenceAssetIds,
   referenceAssetIds,
   showReferenceClips,
+  showLtxGuides,
+  ltxGuideAssetIds,
+  setLtxGuideAssetIds,
   refCaps,
   showAudioReferences,
   audioAssets,
@@ -46,7 +49,7 @@ export function VideoSourcePanel({
   h3EndFrame = false,
   showReferenceImages = false,
   h3Continuation = null,
-  h3Continuity = null,
+  continuity = null,
   scail2MultiReferenceEnabled,
   scail2ReferenceOverflow,
   createPersonDetectionJob,
@@ -72,7 +75,7 @@ export function VideoSourcePanel({
 }) {
   return (
 <>
-{mode !== "text_to_video" ? (
+{mode !== "text_to_video" || showLtxGuides ? (
           // The current mode's inputs on the shared studio grid (studio layout simplification).
           // Which pickers show, and what each one writes, is unchanged.
           <div className="studio-grid video-inputs">
@@ -141,14 +144,14 @@ export function VideoSourcePanel({
                 characters={characters}
                 emptyLabel="No source clip selected"
                 importAsset={importAsset}
-                label={h3Continuity?.kind === "linked" || h3Continuation ? "Clip to continue" : "Source clip"}
+                label={continuity?.kind === "linked" || h3Continuation ? "Clip to continue" : "Source clip"}
                 onChange={setSourceClipAssetId}
                 projectId={activeProject?.id}
                 value={sourceClipAssetId}
               />
             ) : null}
 
-            {h3Continuity?.kind === "linked" ? <H3ContinuityControls {...h3Continuity} /> : null}
+            {continuity?.kind === "linked" ? <LinkedContinuityControls {...continuity} /> : null}
 
             {/* SW-6060: a MiniMax-H3 continuation guides the new clip with the source clip's last
                 frames and their soundtrack, and by default trims that overlap from the output so
@@ -291,6 +294,16 @@ export function VideoSourcePanel({
               />
             ) : null}
 
+            {showLtxGuides ? (
+              <div className="studio-field span-2">
+                <VideoSourcePickerField assets={videoAssets} buttonLabel="Select clips" characters={characters}
+                  changeLabel="Edit clips" clearable emptyLabel="No decoded guides selected" importAsset={importAsset}
+                  label="Decoded clip guides" multiple onChange={setLtxGuideAssetIds}
+                  projectId={activeProject?.id} values={ltxGuideAssetIds} />
+                <p className="field-hint">Optional decoded guides use a compatible IC-LoRA. Saved motion uses the source take’s native state.</p>
+              </div>
+            ) : null}
+
             {/* Reference AUDIO clips (sc-17160 landed the payload field; this is the control that
                 makes it reachable). Gated on the declared cap alone — it defaults to 0, so the
                 picker appears only for a model that says it conditions on audio. Uses the plain
@@ -389,9 +402,9 @@ export function VideoSourcePanel({
             ) : null}
           </div>
         ) : null}
-        {h3Continuity?.kind === "capture" ? (
+        {continuity?.kind === "capture" ? (
           <div className="studio-grid video-inputs">
-            <H3ContinuityControls {...h3Continuity} />
+            <LinkedContinuityControls {...continuity} />
           </div>
         ) : null}
 </>

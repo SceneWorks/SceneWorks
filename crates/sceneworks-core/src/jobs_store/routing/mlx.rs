@@ -1003,9 +1003,8 @@ pub(crate) fn video_request_is_mlx_eligible(
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return false;
     };
-    if !sceneworks_options::video_eligibility::video_model_supports_requested_h3_continuity(
-        model, payload,
-    ) {
+    if !sceneworks_options::video_eligibility::video_model_supports_native_workflow(model, payload)
+    {
         return false;
     }
     // **A DELIBERATE, TESTED NEGATIVE (sc-20651), with ONE entry-keyed exception (sc-26680).**
@@ -1077,8 +1076,7 @@ pub(crate) fn video_request_is_mlx_eligible(
             return false;
         }
     }
-    if matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5")
-        && matches!(mode, "extend_clip" | "video_bridge" | "replace_person")
+    if sceneworks_options::video_eligibility::ltx_clip_adapter_required(model, mode, payload)
         && !payload
             .get("loras")
             .and_then(Value::as_array)

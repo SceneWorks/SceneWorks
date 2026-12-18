@@ -55,6 +55,66 @@ fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
 }
 
 #[test]
+fn native_ltx_workflows_require_their_current_worker_capabilities() {
+    let linked = job(
+        JobType::VideoExtend,
+        json!({
+            "model":"ltx_2_3", "mode":"extend_clip", "duration":65.0 / 24.0, "fps":24,
+            "sourceClipAssetId":"take", "advanced":{"ltxContinuity":{}}
+        }),
+    );
+    let continuous = job(
+        JobType::VideoGenerate,
+        json!({
+            "model":"ltx_2_3", "mode":"text_to_video", "advanced":{"videoWindows":{"totalFrames":1027}}
+        }),
+    );
+    assert_eq!(required_capability(&linked), "ltx_continuity");
+    assert_eq!(required_capability(&continuous), "ltx_video_windows");
+    let mut extra_guide = linked.clone();
+    extra_guide
+        .payload
+        .insert("sourceClipAssetIds".to_owned(), json!(["guide"]));
+    let mut decoded = linked.clone();
+    decoded.payload.remove("advanced");
+    let mut guided_with_adapter = extra_guide.clone();
+    guided_with_adapter
+        .payload
+        .insert("loras".into(), json!([{ "conditioningRole": "ic_lora" }]));
+    let mut decoded_with_adapter = decoded.clone();
+    decoded_with_adapter
+        .payload
+        .insert("loras".into(), json!([{ "conditioningRole": "ic_lora" }]));
+
+    for (gpu_id, backend) in [("mlx", "mlx"), ("0", "candle")] {
+        let mut capabilities = vec![
+            "gpu",
+            backend,
+            "video_generate",
+            "video_extend",
+            "video_windows",
+        ];
+        let old = worker(gpu_id, &capabilities);
+        capabilities.extend(["ltx_continuity", "ltx_video_windows"]);
+        let current = worker(gpu_id, &capabilities);
+        assert!(!worker_supports_job(&old, &linked), "{backend}");
+        assert!(!worker_supports_job(&old, &continuous), "{backend}");
+        assert!(worker_supports_job(&current, &linked), "{backend}");
+        assert!(worker_supports_job(&current, &continuous), "{backend}");
+        assert!(!worker_supports_job(&current, &extra_guide), "{backend}");
+        assert!(
+            worker_supports_job(&current, &guided_with_adapter),
+            "{backend}"
+        );
+        assert!(!worker_supports_job(&current, &decoded), "{backend}");
+        assert!(
+            worker_supports_job(&current, &decoded_with_adapter),
+            "{backend}"
+        );
+    }
+}
+
+#[test]
 fn vector_mode_selects_native_worker_capability_and_requires_acceleration() {
     let image = job(
         JobType::VectorGenerate,

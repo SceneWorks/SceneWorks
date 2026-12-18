@@ -5668,9 +5668,9 @@
       }
     },
     {
-      "id": "advanced.videoWindows",
+      "id": "advanced.ltxContinuity",
       "shape": {
-        "object": "Continuous video timing, denoising and window direction"
+        "object": "LTX-2.3 linked takes, appearance and end anchors"
       },
       "appliesWhen": {
         "all": [
@@ -5678,7 +5678,41 @@
             "modality": "video"
           },
           {
-            "family": "minimax-h3"
+            "modelId": "ltx_2_3"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Linked LTX take",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "advanced.videoWindows",
+      "shape": {
+        "object": "Continuous video timing, denoising and window direction"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "all": [
+              {
+                "modality": "video"
+              },
+              {
+                "family": "minimax-h3"
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "modality": "video"
+              },
+              {
+                "modelId": "ltx_2_3"
+              }
+            ]
           }
         ]
       },

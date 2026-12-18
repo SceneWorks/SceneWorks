@@ -9,10 +9,10 @@ use gen_core::video_windows::{
     VideoWindowSink, VideoWindowStatus,
 };
 use gen_core::{CancelFlag, GenerationRequest, Generator, Progress};
-use gen_core_h3::h3_windows::{H3WindowAllowance, H3WindowPlan};
 use sceneworks_core::project_store::{LongVideoWorkspace, LONG_VIDEO_RUN_ID_KEY};
 use sceneworks_core::video_request::{native_video_window_request, VideoWindowOptions};
 
+use super::window_plan::{WindowAllowance, WindowFamily, WindowPlan};
 use super::{EncodedClip, VideoPlan, CANCEL_MESSAGE};
 use crate::generation_lane::consumer::StreamEvent;
 use crate::generation_lane::staging::{shared_stager, AttemptContext, AttemptOutputStager};
@@ -21,7 +21,7 @@ use crate::generation_lane::video_adapter::{
 };
 use crate::generation_lane::{GenerationLanePlan, TypedGenerationOutput};
 use crate::media_jobs::window_movie::{
-    check_local_cancel, disk_reserve, encode_window_segment, WindowMovie,
+    check_local_cancel, disk_reserve, encode_window_segment, WindowMovie, WindowMovieClock,
 };
 use crate::media_jobs::FfmpegContext;
 use crate::{
@@ -30,12 +30,12 @@ use crate::{
 };
 use tokio::sync::mpsc::Sender;
 
-const FPS: u32 = gen_core::h3_continuity::H3_CONTINUITY_FPS;
 pub(super) const ROUTE_REQUIRED: &str =
-    "Continuous MiniMax-H3 video requires an installed native MLX or CUDA provider.";
+    "Continuous video requires an installed native MiniMax-H3 or LTX-2.3 provider.";
 
 pub(super) struct WindowExecution {
     pub native: VideoWindowRequest,
+    pub family: WindowFamily,
     attempt_root: PathBuf,
     api: ApiClient,
     settings: Settings,
@@ -50,13 +50,14 @@ pub(super) struct WindowOutput {
     preview_window: Option<usize>,
     movie: Option<WindowMovie>,
     scratch: tempfile::TempDir,
+    clock: WindowMovieClock,
     late_steps: usize,
     pub memory_decision: Option<super::VideoMemoryDecisionStamp>,
 }
 
 struct WindowCollector<'a> {
     execution: &'a WindowExecution,
-    plan: &'a H3WindowPlan,
+    plan: &'a WindowPlan,
     runtime: &'a tokio::runtime::Handle,
     watchdog_events: &'a Sender<StreamEvent>,
     cancel: &'a CancelFlag,
@@ -90,39 +91,25 @@ impl WindowExecution {
     pub(super) fn prepare(
         &mut self,
         request: &GenerationRequest,
-    ) -> WorkerResult<(H3WindowPlan, H3WindowAllowance)> {
-        let native = |error| crate::classify_engine_error("Continuous H3 window plan", error);
-        let plan = H3WindowPlan::new(request, &self.native).map_err(native)?;
-        let (width, height) = plan.canvas();
-        let largest = plan
-            .windows()
-            .iter()
-            .map(|window| window.frames)
-            .max()
-            .ok_or_else(|| WorkerError::Engine("Continuous H3 planned zero windows.".into()))?;
-        let geometry = sceneworks_core::admission::video_windows::h3_video_window_geometry(
-            width,
-            height,
-            largest as u32,
-        )
-        .map_err(native)?;
-        let allowance = plan.memory_allowance(geometry).map_err(native)?;
+    ) -> WorkerResult<(WindowPlan, WindowAllowance)> {
+        let (plan, allowance) = WindowPlan::new(self.family, request, &self.native)?;
         let will_pause = self.native.pause_after_window.is_some()
             || self.native.pause_after_blend_step.is_some();
         let mux_reserve = disk_reserve(
-            plan.canvas(),
-            largest as u64,
-            if will_pause { 0 } else { plan.total_frames() },
+            plan.canvas,
+            plan.largest_window as u64,
+            if will_pause { 0 } else { plan.total_frames },
             if will_pause {
                 0
             } else {
-                plan.windows().len() as u64
+                plan.window_count as u64
             },
             self.native.preview_on_pause,
+            plan.clock,
         )?;
         let native_free = sceneworks_core::disk::disk_free_bytes(&self.native.workspace)?;
         let output_free = sceneworks_core::disk::disk_free_bytes(&self.attempt_root)?;
-        let known = owned_checkpoint_bytes(&self.native.workspace, &request.cancel)?;
+        let known = owned_checkpoint_bytes(&self.native.workspace, self.family, &request.cancel)?;
         // Both paths are under the same project. Leave the media allowance free even when
         // a provider's exact conditioning workspace is larger than the shared slot estimate.
         let available = native_free.min(output_free);
@@ -134,9 +121,8 @@ impl WindowExecution {
             )));
         }
         self.native.checkpoint_byte_limit = Some(cap);
-        let late_steps = plan.schedule().num_evals() - self.native.handoff_step;
         self.cache_read_budget =
-            checkpoint_sweep_budget(known, allowance, self.native.handoff_step, late_steps);
+            checkpoint_sweep_budget(known, plan.cached_bytes_between_checkpoints);
         Ok((plan, allowance))
     }
 
@@ -147,7 +133,7 @@ impl WindowExecution {
         request: &mut GenerationRequest,
         context: Option<&gen_core::MemoryRunContext>,
         native_workspace_bytes: u64,
-        plan: &H3WindowPlan,
+        plan: &WindowPlan,
         runtime: &tokio::runtime::Handle,
         on_progress: &mut dyn FnMut(Progress),
         watchdog: (&Sender<StreamEvent>, bool),
@@ -156,7 +142,7 @@ impl WindowExecution {
         let scratch = tempfile::Builder::new()
             .prefix("h3-window-media-")
             .tempdir_in(&self.attempt_root)?;
-        let late_steps = plan.schedule().num_evals() - self.native.handoff_step;
+        let late_steps = plan.late_steps;
         let cancel = request.cancel.clone();
         let mut collector = WindowCollector {
             execution: self,
@@ -212,6 +198,7 @@ impl WindowExecution {
             preview_window,
             movie,
             scratch,
+            clock: plan.clock,
             late_steps,
             memory_decision: None,
         })
@@ -226,19 +213,16 @@ impl WindowExecution {
 
 fn verify_native_result(
     job: &VideoWindowRequest,
-    plan: &H3WindowPlan,
+    plan: &WindowPlan,
     run: &VideoWindowRun,
     completed: Option<&VideoWindowRun>,
     preview: Option<usize>,
     has_movie: bool,
 ) -> WorkerResult<()> {
-    use gen_core::h3_continuity::clock_boundary;
-    use gen_core_h3::h3_audio_config::AUDIO_SAMPLE_RATE;
-    let expected_samples = clock_boundary(plan.total_frames(), AUDIO_SAMPLE_RATE)
-        .map_err(|error| crate::classify_engine_error("Continuous video audio clock", error))?;
-    let late_steps = plan.schedule().num_evals() - job.handoff_step;
-    let window_count = plan.windows().len();
-    let plan_matches = run.frames == plan.total_frames()
+    let expected_samples = plan.clock.sample_at(plan.total_frames)?;
+    let late_steps = plan.late_steps;
+    let window_count = plan.window_count;
+    let plan_matches = run.frames == plan.total_frames
         && run.sample_frames == expected_samples
         && run.window_count == window_count;
     let status_matches = match run.status {
@@ -276,33 +260,27 @@ fn verify_native_result(
     Ok(())
 }
 
-fn checkpoint_sweep_budget(
-    retained_bytes: u64,
-    allowance: H3WindowAllowance,
-    early_steps: usize,
-    late_steps: usize,
-) -> Duration {
-    // Each cached late barrier verifies at most its predictions and blended slots.
-    // Native allowance reserves at least one initial, all early, and both late slot
-    // generations for every window. Use a conservative local read+hash throughput.
+fn checkpoint_sweep_budget(retained_bytes: u64, span_bytes: u64) -> Duration {
+    // Clamp theoretical cache reads to retained bytes. One scene bootstrap read is
+    // reused again at its first successor, so allow a second pass over those bytes.
     const CACHE_READ_BYTES_PER_SECOND: u64 = 8 * 1024 * 1024;
-    let slot_generations = (1 + early_steps + 2 * late_steps) as u64;
-    let sweep_bytes = allowance
-        .checkpoint_bytes
-        .div_ceil(slot_generations)
-        .saturating_mul(2);
     Duration::from_secs(
         retained_bytes
-            .min(sweep_bytes)
+            .saturating_mul(2)
+            .min(span_bytes)
             .div_ceil(CACHE_READ_BYTES_PER_SECOND),
     )
     .min(Duration::from_secs(12 * 60 * 60))
 }
 
-fn owned_checkpoint_bytes(workspace: &Path, cancel: &CancelFlag) -> WorkerResult<u64> {
+fn owned_checkpoint_bytes(
+    workspace: &Path,
+    family: WindowFamily,
+    cancel: &CancelFlag,
+) -> WorkerResult<u64> {
     // The provider owns this versioned directory. Credit only its confined sealed slots,
     // not transient files, previous previews or arbitrary files in the project workspace.
-    let root = workspace.join("h3-checkpoints-v1");
+    let root = workspace.join(family.checkpoint_directory());
     match fs::symlink_metadata(&root) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error.into()),
@@ -339,22 +317,18 @@ impl WindowCollector<'_> {
             ));
         }
         self.pulse()?;
-        let window = self.plan.windows().get(chunk.window).ok_or_else(|| {
+        let window = chunk.window;
+        if preview
+            && (Some(window) != self.execution.native.pause_after_window
+                || !self.execution.native.preview_on_pause)
+        {
+            return Err(WorkerError::Engine(
+                "Native continuous video wrote an unrequested preview.".into(),
+            ));
+        }
+        let range = self.plan.output_span(window, preview).ok_or_else(|| {
             WorkerError::Engine("Native continuous video wrote an unknown window.".into())
         })?;
-        let range = if preview {
-            if Some(window.index) != self.execution.native.pause_after_window
-                || !self.execution.native.preview_on_pause
-            {
-                return Err(WorkerError::Engine(
-                    "Native continuous video wrote an unrequested preview.".into(),
-                ));
-            }
-            window.start_frame
-                ..(window.start_frame + window.frames as u64).min(self.plan.total_frames())
-        } else {
-            window.output_frames.clone()
-        };
         if chunk.frame_start != range.start || chunk.frames.len() as u64 != range.end - range.start
         {
             return Err(WorkerError::Engine(
@@ -370,8 +344,9 @@ impl WindowCollector<'_> {
             }
             None => self.movie.insert(WindowMovie::new(
                 self.scratch.join("picture"),
-                self.plan.canvas(),
+                self.plan.canvas,
                 if preview { chunk.frame_start } else { 0 },
+                self.plan.clock,
             )?),
         };
         let (args, raw) = movie.append_picture_and_sound(chunk, self.cancel, || {
@@ -386,7 +361,7 @@ impl WindowCollector<'_> {
         ))?;
         fs::remove_file(raw)?;
         if preview {
-            self.preview_window = Some(window.index);
+            self.preview_window = Some(window);
         }
         self.pulse()
     }
@@ -566,7 +541,9 @@ pub(super) async fn run(
     .await
     .map_err(|error| crate::task_join_error("lock continuous video workspace", error))??;
     let preview_path = workspace.preview_path(&job.id, &attempt.attempt_id)?;
+    let family = WindowFamily::for_engine(engine_id)?;
     let execution = WindowExecution {
+        family,
         native: native_video_window_request(&options, workspace.path().to_owned(), None),
         attempt_root,
         api: api.clone(),
@@ -576,18 +553,36 @@ pub(super) async fn run(
         attempt,
         cache_read_budget: Duration::ZERO,
     };
-    let (mut output, raw_settings, adapter) = super::minimax_h3::generate_h3_windows(
-        api,
-        settings,
-        job,
-        &plan.request,
-        project_path,
-        engine_id,
-        backend,
-        &options,
-        execution,
-    )
-    .await?;
+    let (mut output, raw_settings, adapter) = match family {
+        WindowFamily::H3 => {
+            super::minimax_h3::generate_h3_windows(
+                api,
+                settings,
+                job,
+                &plan.request,
+                project_path,
+                engine_id,
+                backend,
+                &options,
+                execution,
+            )
+            .await?
+        }
+        WindowFamily::Ltx => {
+            super::ltx::generate_ltx_windows(
+                api,
+                settings,
+                job,
+                &plan.request,
+                project_path,
+                engine_id,
+                backend,
+                &options,
+                execution,
+            )
+            .await?
+        }
+    };
     check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
     let raw_settings =
         super::record_video_memory_decision(raw_settings, output.memory_decision.as_ref());
@@ -648,7 +643,7 @@ pub(super) async fn run(
     super::write_poster_frame(&staged).await;
     let clip = EncodedClip {
         frames: frames as usize,
-        fps: FPS,
+        fps: output.clock.fps(),
         has_audio: samples != 0,
     };
     let mut fact = super::video_asset_fact(plan, seed, adapter, raw_settings, None, clip);
@@ -675,7 +670,7 @@ pub(super) async fn run(
         vec![fact],
         vec![TypedGenerationOutput::Video {
             frames: frames as u32,
-            fps: FPS as f32,
+            fps: clip.fps as f32,
             has_audio: clip.has_audio,
         }],
         &mut publisher,
@@ -794,6 +789,7 @@ mod tests {
             preview_window: Some(0),
             movie: None,
             scratch: tempfile::tempdir().unwrap(),
+            clock: WindowMovieClock::H3,
             late_steps: 2,
             memory_decision: None,
         };
@@ -825,13 +821,13 @@ mod tests {
             width: 384,
             height: 256,
             count: 1,
-            fps: Some(FPS),
+            fps: Some(24),
             frames: Some(192),
             steps: Some(4),
             seed: Some(job.seed),
             ..GenerationRequest::default()
         };
-        let plan = H3WindowPlan::new(&request, &job).unwrap();
+        let (plan, _) = WindowPlan::new(WindowFamily::H3, &request, &job).unwrap();
         let mut report = VideoWindowRun {
             status: VideoWindowStatus::Paused,
             window_count: 3,

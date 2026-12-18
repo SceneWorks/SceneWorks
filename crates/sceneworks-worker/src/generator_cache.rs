@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
@@ -222,6 +223,7 @@ pub(crate) struct LoadIdentity {
     extra_controls: Vec<CacheWeightsSource>,
     ip_adapter: Option<CacheWeightsSource>,
     adapters: Vec<CacheAdapterSpec>,
+    ltx23_ic_lora_digests: BTreeMap<PathBuf, [u8; 32]>,
     // Per-generation PiD decoder aux-weights (epic 7840, sc-7849): `(checkpoint, gemma)` when the
     // generator was loaded with `LoadSpec::with_pid`, else `None`. Keyed so a PiD-equipped load is a
     // distinct cache entry from the plain VAE load — toggling `usePid` reloads rather than reusing a
@@ -354,6 +356,7 @@ impl LoadIdentity {
             extra_controls,
             ip_adapter,
             adapters,
+            ltx23_ic_lora_digests,
             pid,
             identity,
             text_encoder,
@@ -384,6 +387,7 @@ impl LoadIdentity {
         field!(extra_controls);
         field!(ip_adapter);
         field!(adapters);
+        field!(ltx23_ic_lora_digests);
         field!(pid);
         field!(identity);
         field!(text_encoder);
@@ -408,6 +412,7 @@ impl LoadIdentity {
                     .any(|adapter| adapter.path == pin.loader_path())
             });
             result.adapters.clear();
+            result.ltx23_ic_lora_digests.clear();
             result
         };
         base(self) == base(other)
@@ -488,6 +493,7 @@ impl LoadIdentity {
                 .iter()
                 .map(|adapter| CacheAdapterSpec::from_spec(spec, adapter))
                 .collect::<gen_core::Result<_>>()?,
+            ltx23_ic_lora_digests: spec.ltx23_ic_lora_digests().clone(),
             pid: spec
                 .pid
                 .as_ref()
@@ -2693,6 +2699,26 @@ mod tests {
         assert!(!first.same_base_as(&key(&other_precision)));
         std::fs::write(&base_path, b"changed base model bytes").unwrap();
         assert!(!first.same_base_as(&key(&prepared(Some(0.7)))));
+    }
+
+    #[test]
+    fn ltx23_cache_distinguishes_authorized_guide_role_from_the_same_adapter_stack() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("guide.safetensors");
+        std::fs::write(&file, b"authorized guide bytes").unwrap();
+        let pin = PinnedWeightsFile::pin(&file).unwrap();
+        let mut spec = LoadSpec::new(WeightsSource::Dir(folder.path().to_owned()));
+        spec.adapters
+            .push(AdapterSpec::new(file.clone(), 0.8, AdapterKind::Lora));
+        spec.set_prepared_file_pin(&file, pin.clone()).unwrap();
+        spec.prepare_file_sources().unwrap();
+        let style = LoadIdentity::from_load_spec("ltx_2_3", &spec);
+        spec.set_ltx23_ic_lora(pin).unwrap();
+        spec.prepare_file_sources().unwrap();
+        let guide = LoadIdentity::from_load_spec("ltx_2_3", &spec);
+        assert_ne!(style, guide);
+        assert_eq!(style.changed_fields(&guide), ["ltx23_ic_lora_digests"]);
+        assert!(style.same_base_as(&guide));
     }
 
     #[test]

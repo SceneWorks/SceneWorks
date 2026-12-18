@@ -7,7 +7,9 @@ use super::vace::{
     FRAME_PAD_COLOR,
 };
 #[cfg(target_os = "macos")]
-use super::wan::{generate_video, VideoGenInput};
+use super::wan::generate_video;
+#[cfg(native_lane)]
+use super::wan::VideoGenInput;
 
 // ---------------------------------------------------------------------------
 // Real MLX LTX-2.3 generation (macOS, via mlx-gen-ltx, sc-3035): T2V/I2V with
@@ -289,7 +291,7 @@ pub(super) const LTX_BUNDLE_PRE_BF16_REVISION: &str = "254989c3ca7ee691187647f35
 /// carry the audio `vocoder` + I2V `vae_encoder` + single `upsampler`/`vae_decoder` the
 /// engine `load()` reads. Older conversions (`spatial_/temporal_upscaler_*`, no vocoder)
 /// fail this, so a stale local dir is skipped in favour of the turnkey snapshot.
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 pub(super) fn ltx_dir_is_complete(dir: &Path) -> bool {
     [
         "connector.safetensors",
@@ -438,6 +440,26 @@ pub(super) fn resolve_ltx_model_dir(
     settings: &Settings,
     request: &VideoRequest,
 ) -> WorkerResult<PathBuf> {
+    resolve_ltx_model_dir_with_tier(settings, request, false)
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_ltx_model_dir_with_tier(
+    settings: &Settings,
+    request: &VideoRequest,
+    native_take: bool,
+) -> WorkerResult<PathBuf> {
+    let exact_quant = native_take
+        .then(|| native_ltx23_requested_quant(request))
+        .transpose()?;
+    let compatible_ltx_dir = |dir: &Path| {
+        ltx_dir_is_complete(dir)
+            && exact_quant.is_none_or(|quant| {
+                let spec = LoadSpec::new(WeightsSource::Dir(dir.to_path_buf()));
+                crate::mlx_fit_gate::resolved_video_numeric_tier("ltx_2_3", &spec)
+                    .is_ok_and(|tier| tier.quant == quant)
+            })
+    };
     if portable_ltx_sources_bound(request) {
         let root = request
             .model_manifest_entry
@@ -468,7 +490,7 @@ pub(super) fn resolve_ltx_model_dir(
         let complete = if request.model == "ltx_2_5" {
             ltx25_dir_is_complete(&dir)
         } else {
-            ltx_dir_is_complete(&dir)
+            compatible_ltx_dir(&dir)
         };
         return complete.then_some(dir).ok_or_else(|| {
             WorkerError::InvalidPayload(
@@ -510,7 +532,7 @@ pub(super) fn resolve_ltx_model_dir(
     };
     if let Ok(override_dir) = std::env::var(env) {
         let path = PathBuf::from(override_dir.trim());
-        if ltx_dir_is_complete(&path) {
+        if compatible_ltx_dir(&path) {
             return Ok(path);
         }
     }
@@ -530,7 +552,7 @@ pub(super) fn resolve_ltx_model_dir(
     };
     for id in candidates {
         let dir = settings.data_dir.join("models").join("mlx").join(id);
-        if ltx_dir_is_complete(&dir) {
+        if compatible_ltx_dir(&dir) {
             return Ok(dir);
         }
     }
@@ -540,12 +562,24 @@ pub(super) fn resolve_ltx_model_dir(
     // load.
     if !eros {
         if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO) {
-            if let Some(dir) =
-                ltx_bundle_subdir_across_revisions(&root, ltx_bundle_tier_order(request))
+            let tiers = ltx_bundle_tier_order(request);
+            let tiers = if exact_quant.is_some() {
+                &tiers[..1]
+            } else {
+                tiers
+            };
+            if let Some(dir) = ltx_bundle_subdir_across_revisions(&root, tiers)
+                .filter(|dir| compatible_ltx_dir(dir))
             {
                 return Ok(dir);
             }
         }
+    }
+    if native_take {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{}: no complete installed LTX-2.3 checkpoint matches the requested tier; install or repair it in Model Manager.",
+            request.model,
+        )));
     }
     Err(WorkerError::InvalidPayload(format!(
         "{}: no complete converted LTX MLX weights found under {} (expected one of {candidates:?} \
@@ -1353,11 +1387,68 @@ pub(super) fn resolve_ltx_user_adapters(
     let mut specs = PreparedVideoAdapters::default();
     for lora in &request.loras {
         let (file, kind) = specs.user(settings, lora, &request.model)?;
+        if request.model == "ltx_2_3" {
+            let pin = specs.pins.get(&file).expect("resolved adapter pin");
+            if verify_ltx23_guide_attestation(lora.get("ltx23IcLoraAttested"), kind, pin)? {
+                specs.ltx23_ic_loras.push(pin.clone());
+            }
+        }
         specs
             .specs
             .push(AdapterSpec::new(file, lora_scale(lora), kind));
     }
     Ok(specs)
+}
+
+#[cfg(native_lane)]
+fn verify_ltx23_guide_attestation(
+    proof: Option<&Value>,
+    kind: gen_core::AdapterKind,
+    pin: &gen_core::PinnedWeightsFile,
+) -> WorkerResult<bool> {
+    let Some(proof) = proof else {
+        // Native validation can still authenticate its built-in stock IC-LoRA digests.
+        return Ok(false);
+    };
+    let digest = pin.require_content_sha256_hex().map_err(|error| {
+        crate::classify_engine_error("LTX-2.3 decoded guide adapter digest", error)
+    })?;
+    if kind != gen_core::AdapterKind::Lora || proof.as_str() != Some(digest.as_str()) {
+        return Err(WorkerError::InvalidPayload(
+            "The selected LTX-2.3 decoded guide adapter differs from the authenticated catalog file. Choose the installed IC-LoRA again.".into(),
+        ));
+    }
+    Ok(true)
+}
+
+#[cfg(all(test, native_lane))]
+#[test]
+fn ltx23_guide_attestation_rejects_style_bytes_selected_under_the_same_catalog_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog_path = dir.path().join("guide.safetensors");
+    let style_path = dir.path().join("style.safetensors");
+    std::fs::write(&catalog_path, b"catalog guide weights").unwrap();
+    std::fs::write(&style_path, b"ordinary style weight").unwrap();
+    let guide = gen_core::PinnedWeightsFile::pin(&catalog_path).unwrap();
+    let style = gen_core::PinnedWeightsFile::pin(&style_path).unwrap();
+    assert_eq!(
+        std::fs::metadata(catalog_path).unwrap().len(),
+        std::fs::metadata(style_path).unwrap().len(),
+    );
+    let proof = json!(guide.require_content_sha256_hex().unwrap());
+    assert!(
+        verify_ltx23_guide_attestation(Some(&proof), gen_core::AdapterKind::Lora, &guide).unwrap()
+    );
+    assert!(
+        verify_ltx23_guide_attestation(Some(&proof), gen_core::AdapterKind::Lora, &style).is_err()
+    );
+    assert!(verify_ltx23_guide_attestation(
+        Some(&json!(true)),
+        gen_core::AdapterKind::Lora,
+        &guide
+    )
+    .is_err());
+    assert!(!verify_ltx23_guide_attestation(None, gen_core::AdapterKind::Lora, &style).unwrap());
 }
 
 /// The auto-injected per-pass distill LoRA for an LTX model that declares `mlx.autoDistillLora`
@@ -1793,6 +1884,14 @@ pub(crate) fn resolve_clip_media_path(
         .map_err(|error| {
             WorkerError::InvalidPayload(format!("source clip asset {asset_id}: {error}"))
         })?;
+    clip_media_path_from_asset(&asset, asset_id, project_path)
+}
+
+pub(super) fn clip_media_path_from_asset(
+    asset: &Value,
+    asset_id: &str,
+    project_path: &Path,
+) -> WorkerResult<PathBuf> {
     let rel = asset
         .get("file")
         .and_then(|file| file.get("path"))
@@ -1862,10 +1961,7 @@ pub(super) async fn extract_clip_frames(
             // requested W×H is not stretched (sc-6229); reuses the `FRAME_PAD_COLOR` recipe. The
             // engine re-resizes to stage-1 half-res, so this only bounds the extracted footprint.
             "-vf".to_owned(),
-            format!(
-                "scale={width}:{height}:force_original_aspect_ratio=decrease,\
-                 pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
-            ),
+            clip_rgb_filter(width, height),
             // First `count` decoded frames, sequential from the start at native cadence.
             "-frames:v".to_owned(),
             count.to_string(),
@@ -1895,7 +1991,7 @@ pub(super) async fn extract_clip_frames(
                             path.display()
                         ))
                     })?
-                    .to_rgb8();
+                    .into_rgb8();
                 frames.push(Image {
                     width: decoded.width(),
                     height: decoded.height(),
@@ -1917,6 +2013,14 @@ pub(super) async fn extract_clip_frames(
         )));
     }
     Ok(frames)
+}
+
+#[cfg(native_lane)]
+pub(super) fn clip_rgb_filter(width: u32, height: u32) -> String {
+    format!(
+        "scale={width}:{height}:force_original_aspect_ratio=decrease,\
+         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FRAME_PAD_COLOR},format=rgb24"
+    )
 }
 
 /// Resolve extend_clip / video_bridge into the in-context [`Conditioning::VideoClip`] set (sc-3522).
@@ -2177,6 +2281,262 @@ pub(super) async fn resolve_ltx_replace_conditioning(
     Ok((conditioning, status))
 }
 
+#[cfg(native_lane)]
+pub(super) async fn resolve_ltx_window_conditioning(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    physical_frames: u32,
+    total_frames: Option<u32>,
+) -> WorkerResult<Vec<Conditioning>> {
+    let guides = super::ltx_guides::prepare(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        physical_frames,
+        total_frames,
+    )
+    .await?;
+    let mut conditioning = resolve_ltx_conditioning(settings, request, project_path)?;
+    let strength = request
+        .options()
+        .video_conditioning_strength
+        .as_ref()
+        .map_or(1.0, |value| value.value as f32);
+    for guide in guides {
+        let frames = guide
+            .decode(api, settings, job, (request.width, request.height))
+            .await?;
+        conditioning.push(Conditioning::VideoClip {
+            frames,
+            frame_idx: 0,
+            strength,
+        });
+    }
+    Ok(conditioning)
+}
+
+#[cfg(native_lane)]
+pub(super) fn ltx_audio_mode(request: &VideoRequest) -> Option<String> {
+    request
+        .options()
+        .no_audio
+        .as_ref()
+        .is_some_and(|value| value.value)
+        .then(|| "no_audio".to_owned())
+}
+
+#[cfg(native_lane)]
+pub(super) fn native_ltx23_requested_quant(request: &VideoRequest) -> WorkerResult<Option<Quant>> {
+    use sceneworks_core::payload_util::ResolvedQuantSelection;
+    let selection = sceneworks_core::payload_util::resolved_quant_selection(
+        request.options().mlx_quantize.as_ref(),
+        request.portable_aux.bound_tier(),
+    );
+    match selection {
+        ResolvedQuantSelection::Unselected => Ok(Some(Quant::Q4)),
+        ResolvedQuantSelection::Null => Err(WorkerError::InvalidPayload(
+            "Native LTX-2.3 requires a supported checkpoint tier (Q4, Q8 or BF16).".into(),
+        )),
+        ResolvedQuantSelection::Explicit(bits) | ResolvedQuantSelection::Bound(bits) => {
+            match bits {
+                ..=0 => Ok(None),
+                4 => Ok(Some(Quant::Q4)),
+                8 => Ok(Some(Quant::Q8)),
+                _ => Err(WorkerError::InvalidPayload(
+                    "Native LTX-2.3 requires a supported checkpoint tier (Q4, Q8 or BF16).".into(),
+                )),
+            }
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx23_quant(model_dir: &Path) -> WorkerResult<Option<gen_core::Quant>> {
+    let config = model_dir.join("quantize_config.json");
+    let bytes = match std::fs::read(config) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    match serde_json::from_slice::<Value>(&bytes)
+        .map_err(WorkerError::Json)?
+        .pointer("/quantization/bits")
+        .and_then(Value::as_u64)
+    {
+        Some(4) => Ok(Some(gen_core::Quant::Q4)),
+        Some(8) => Ok(Some(gen_core::Quant::Q8)),
+        _ => Err(WorkerError::InvalidPayload(
+            "The selected LTX-2.3 tier does not declare a supported quantization width.".into(),
+        )),
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn require_native_candle_ltx23_tier(
+    request: &VideoRequest,
+    model_dir: &Path,
+) -> WorkerResult<Option<Quant>> {
+    let expected = native_ltx23_requested_quant(request)?;
+    let actual = candle_ltx23_quant(model_dir).map_err(|error| {
+        WorkerError::InvalidPayload(format!(
+            "LTX-2.3 could not verify its installed tier. Repair it in Model Manager: {error}"
+        ))
+    })?;
+    if expected.is_none() || actual != expected || !ltx_dir_is_complete(model_dir) {
+        return Err(WorkerError::InvalidPayload(
+            "LTX-2.3 needs a complete installed Candle Q4 or Q8 tier with the requested quantization. Install or repair that tier in Model Manager.".into(),
+        ));
+    }
+    Ok(actual)
+}
+
+#[cfg(native_lane)]
+pub(super) fn record_ltx23_tier(input: &VideoGenInput, raw: &mut Value) -> WorkerResult<()> {
+    #[cfg(target_os = "macos")]
+    let bits = match crate::mlx_fit_gate::resolved_video_numeric_tier(
+        input.engine_id,
+        &super::wan::video_load_spec(input),
+    )?
+    .quant
+    {
+        Some(gen_core::Quant::Q4) => 4,
+        Some(gen_core::Quant::Q8) => 8,
+        None => 16,
+        _ => {
+            return Err(WorkerError::InvalidPayload(
+                "The selected LTX-2.3 numeric tier is unsupported.".into(),
+            ))
+        }
+    };
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let bits = match candle_ltx23_quant(&input.model_dir)? {
+        Some(gen_core::Quant::Q4) => 4,
+        Some(gen_core::Quant::Q8) => 8,
+        None => 16,
+        _ => unreachable!("candle_ltx23_quant checks supported tiers"),
+    };
+    raw["ltx23Tier"] = json!(match bits {
+        4 => "q4",
+        8 => "q8",
+        16 => "bf16",
+        _ =>
+            return Err(WorkerError::InvalidPayload(
+                "The selected LTX-2.3 numeric tier is unsupported.".into()
+            )),
+    });
+    Ok(())
+}
+
+#[cfg(native_lane)]
+pub(super) fn require_native_ltx_gemma(resolved: Option<PathBuf>) -> WorkerResult<PathBuf> {
+    resolved
+        .filter(|path| ltx_gemma_dir_is_complete(path))
+        .ok_or_else(|| WorkerError::InvalidPayload(
+            "LTX-2.3 requires the installed Gemma-3 text encoder; install or repair it in Model Manager.".into(),
+        ))
+}
+
+/// The regular provider routes own load and input resolution for both outputs.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn generate_ltx_windows(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    backend: &str,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+    execution: super::long_video::WindowExecution,
+) -> WorkerResult<(super::long_video::WindowOutput, Value, &'static str)> {
+    if request.model != "ltx_2_3" {
+        return Err(WorkerError::InvalidPayload(
+            super::ltx_continuity::ROUTE_REQUIRED.into(),
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    let (input, mut raw, adapter) = prepare_mlx_ltx_windows_input(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        options,
+    )
+    .await?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let (input, mut raw, adapter) = super::candle::prepare_candle_ltx_windows_input(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        options,
+    )
+    .await?;
+    if input.engine_id != engine_id {
+        return Err(WorkerError::InvalidPayload(
+            super::ltx_continuity::ROUTE_REQUIRED.into(),
+        ));
+    }
+    record_ltx23_tier(&input, &mut raw)?;
+    let output = super::wan::generate_video_with_windows_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        Some(execution),
+        crate::inference_runtime::load,
+    )
+    .await?;
+    let super::wan::VideoLaneOutput::Windows(output) = output else {
+        return Err(WorkerError::Engine(
+            "Continuous LTX-2.3 returned a short clip.".into(),
+        ));
+    };
+    Ok((*output, raw, adapter))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn prepare_mlx_ltx_windows_input(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+) -> WorkerResult<(VideoGenInput, Value, &'static str)> {
+    let prepared = prepare_mlx_ltx_conditioning(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        Some(options),
+        None,
+    )
+    .await?;
+    let (input, _) = resolve_prepared_mlx_ltx_input(
+        settings,
+        request,
+        engine_id,
+        Some(options),
+        None,
+        prepared,
+    )?;
+    Ok((input, ltx_raw_settings(request), LTX_ADAPTER))
+}
+
 /// Raw-settings recorded on a real MLX LTX asset (`advanced` knobs + real-inference markers).
 #[cfg(target_os = "macos")]
 pub(super) fn ltx_raw_settings(request: &VideoRequest) -> Value {
@@ -2201,7 +2561,79 @@ pub(super) async fn generate_ltx(
     project_path: &Path,
     engine_id: &'static str,
     backend: &str,
-) -> WorkerResult<(DecodedVideo, Option<Value>)> {
+) -> WorkerResult<(DecodedVideo, Option<Value>, Value)> {
+    let mut carry = super::ltx_continuity::PreparedLtxTake::resolve(
+        settings,
+        job,
+        request,
+        project_path,
+        ltx_frame_count(request.raw_frame_count()),
+    )
+    .await?;
+    let prepared = prepare_mlx_ltx_conditioning(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        None,
+        carry.as_ref(),
+    )
+    .await?;
+    // Only legacy short clips retain the sanctioned tier/Gemma self-healing.
+    if carry.is_none() && !portable_ltx_sources_bound(request) {
+        ensure_ltx_q8_present(api, settings, job, request).await?;
+        ensure_ltx_bf16_present(api, settings, job, request).await?;
+        ensure_ltx_gemma_present(api, settings, job, request).await?;
+    }
+    let (input, replacement_status) = resolve_prepared_mlx_ltx_input(
+        settings,
+        request,
+        engine_id,
+        None,
+        carry.as_ref(),
+        prepared,
+    )?;
+    let mut raw = ltx_raw_settings(request);
+    if carry.is_some() {
+        record_ltx23_tier(&input, &mut raw)?;
+    }
+    let mut decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
+    if let Some(carry) = carry.take() {
+        carry.finish(&mut decoded, &mut raw)?;
+    }
+    Ok((decoded, replacement_status, raw))
+}
+
+#[cfg(target_os = "macos")]
+struct PreparedMlxLtxConditioning {
+    conditioning: Vec<Conditioning>,
+    replacement_status: Option<Value>,
+    use_uncensored_enhancer: bool,
+    uncensored_enhancer_dir: Option<PathBuf>,
+    ltx25_options: Ltx25GenerationOptions,
+    physical_frames: u32,
+}
+
+#[cfg(target_os = "macos")]
+async fn prepare_mlx_ltx_conditioning(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    windows: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+    carry: Option<&super::ltx_continuity::PreparedLtxTake>,
+) -> WorkerResult<PreparedMlxLtxConditioning> {
     // Validate and resolve an explicit encoder choice before any clip decoding, model download, or
     // engine setup. A bad request must remain a cheap, actionable InvalidPayload.
     let (use_uncensored_enhancer, uncensored_enhancer_dir) = resolve_ltx_text_encoder_for_model(
@@ -2216,32 +2648,27 @@ pub(super) async fn generate_ltx(
             resolve_ltx_uncensored_enhancer_dir(&settings.data_dir)
         },
     )?;
-    let enhance_prompt = request
-        .options()
-        .enhance_prompt
-        .as_ref()
-        .is_some_and(|v| v.value);
-    let video_mode = request
-        .options()
-        .no_audio
-        .as_ref()
-        .is_some_and(|v| v.value)
-        .then(|| "no_audio".to_owned());
-    let enhance_max_tokens = request
-        .options()
-        .enhance_max_tokens
-        .as_ref()
-        .and_then(|v| u32::try_from(v.value).ok());
-    let enhance_temperature = request
-        .options()
-        .enhance_temperature
-        .as_ref()
-        .map(|v| v.value as f32);
     let ltx25_options = ltx25_generation_options(request)?;
     // extend_clip / video_bridge build in-context VideoClip conditioning from decoded source
     // clips (async ffmpeg extraction); every other mode resolves keyframe/reference conditioning
     // synchronously from images.
+    let physical_frames = windows.map_or(ltx25_options.planning_frames, |options| {
+        options.largest_window_frames()
+    });
     let (conditioning, replacement_status) = match request.mode.as_str() {
+        mode if windows.is_some() || (carry.is_some() && mode != "video_bridge") => (
+            resolve_ltx_window_conditioning(
+                api,
+                settings,
+                job,
+                request,
+                project_path,
+                physical_frames,
+                windows.map(|options| options.total_frames),
+            )
+            .await?,
+            None,
+        ),
         "extend_clip" | "video_bridge" => (
             resolve_video_clip_conditioning(api, settings, job, request, project_path).await?,
             None,
@@ -2263,19 +2690,51 @@ pub(super) async fn generate_ltx(
             None,
         ),
     };
-    // The macOS default download is lean (q4 + gemma); a Q8 / bf16 job fetches the bundle's q8/ or
-    // bf16/ on demand before resolving (sc-5679 / sc-8513). No-op unless that tier is requested and
-    // its subdir is absent.
-    if !portable_ltx_sources_bound(request) {
-        ensure_ltx_q8_present(api, settings, job, request).await?;
-        ensure_ltx_bf16_present(api, settings, job, request).await?;
-    }
-    // The eros install ships no bundled TE, so provision the bundle's `gemma/` on demand (no-op for
-    // the base model, which bundles gemma with its checkpoint). Self-heals installs that predate this.
-    if !portable_ltx_sources_bound(request) {
-        ensure_ltx_gemma_present(api, settings, job, request).await?;
-    }
-    let model_dir = resolve_ltx_model_dir(settings, request)?;
+    Ok(PreparedMlxLtxConditioning {
+        conditioning,
+        replacement_status,
+        use_uncensored_enhancer,
+        uncensored_enhancer_dir,
+        ltx25_options,
+        physical_frames,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_prepared_mlx_ltx_input(
+    settings: &Settings,
+    request: &VideoRequest,
+    engine_id: &'static str,
+    windows: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+    carry: Option<&super::ltx_continuity::PreparedLtxTake>,
+    prepared: PreparedMlxLtxConditioning,
+) -> WorkerResult<(VideoGenInput, Option<Value>)> {
+    let PreparedMlxLtxConditioning {
+        conditioning,
+        replacement_status,
+        use_uncensored_enhancer,
+        uncensored_enhancer_dir,
+        ltx25_options,
+        physical_frames,
+    } = prepared;
+    let native_take = windows.is_some() || carry.is_some();
+    let enhance_prompt = request
+        .options()
+        .enhance_prompt
+        .as_ref()
+        .is_some_and(|v| v.value);
+    let video_mode = ltx_audio_mode(request);
+    let enhance_max_tokens = request
+        .options()
+        .enhance_max_tokens
+        .as_ref()
+        .and_then(|v| u32::try_from(v.value).ok());
+    let enhance_temperature = request
+        .options()
+        .enhance_temperature
+        .as_ref()
+        .map(|v| v.value as f32);
+    let model_dir = resolve_ltx_model_dir_with_tier(settings, request, native_take)?;
     // Thread the Gemma-3 text encoder onto the 2.3 LoadSpec (sc-8827, was `$LTX_GEMMA_DIR`).
     // LTX-2.5 deliberately leaves this slot empty: its self-contained Gemma-4 encoder is the
     // `text_encoder` component inside the selected tier, resolved from `split_model.json` by the
@@ -2288,6 +2747,11 @@ pub(super) async fn generate_ltx(
         resolve_ltx_eros_gemma_dir(settings, &model_dir)
     } else {
         resolve_bundled_ltx_gemma_dir(&model_dir)
+    };
+    let text_encoder_dir = if native_take {
+        Some(require_native_ltx_gemma(text_encoder_dir)?)
+    } else {
+        text_encoder_dir
     };
     let ltx25_variant = (request.model == "ltx_2_5")
         .then(|| ltx25_transformer_variant(request))
@@ -2311,7 +2775,7 @@ pub(super) async fn generate_ltx(
         negative_prompt: ltx25_dev.then(|| request.negative_prompt.clone()),
         width: request.width,
         height: request.height,
-        frames: ltx25_options.planning_frames,
+        frames: physical_frames,
         fps: request.fps,
         auto_duration: ltx25_options.auto_duration,
         temporal_upsample_rounds: ltx25_options.temporal_upsample_rounds,
@@ -2319,9 +2783,17 @@ pub(super) async fn generate_ltx(
         // The dev checkpoint's SC-18759 schedule is a fixed 30-transition contract. Its video and
         // audio CFG/STG/rescale/modality scales are likewise checkpoint-native, not the generic
         // request guidance axis; `ltx25_generation_options` rejects a forged override above.
-        steps: ltx25_dev.then_some(30),
+        steps: if windows.is_some() {
+            Some(gen_core_ltx::LTX_NATIVE_DISTILLED_STEPS)
+        } else {
+            ltx25_dev.then_some(30)
+        },
         guidance: None,
-        seed: resolve_video_seed(request) as u64,
+        seed: windows.map_or_else(
+            || resolve_video_seed(request) as u64,
+            |options| options.seed,
+        ),
+        ltx_continuity: carry.map(|carry| carry.native.clone()),
         control_scale: None,
         video_mode,
         enhance_prompt,
@@ -2332,15 +2804,5 @@ pub(super) async fn generate_ltx(
         uncensored_enhancer_dir,
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(
-        api,
-        settings,
-        job,
-        backend,
-        request.options(),
-        &request.portable_aux,
-        input,
-    )
-    .await?;
-    Ok((decoded, replacement_status))
+    Ok((input, replacement_status))
 }

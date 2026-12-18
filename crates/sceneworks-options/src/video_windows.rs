@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use crate::contracts::JsonObject;
 use crate::h3_composition::{is_minimax_h3_catalog_model, minimax_h3_catalog_modes};
+use crate::ltx_continuity::{
+    is_catalog_ltx23, ltx23_video_span, LTX23_AUDIO_RATE, LTX23_TEMPORAL_STRIDE,
+};
 use crate::video_request::{MINIMAX_H3_FPS, MINIMAX_H3_LEGAL_FRAME_COUNTS};
 
 pub const VIDEO_WINDOWS_KEY: &str = "videoWindows";
@@ -15,6 +18,14 @@ const H3_SAMPLE_RATE: u64 = 32_000;
 const DEFAULT_WINDOW: u32 = 192;
 const DEFAULT_OVERLAP: u32 = 39;
 const MAX_SAFE_JS_INTEGER: u64 = (1 << 53) - 1;
+const LTX23_STAGE1_STEPS: u32 = 8;
+const LTX23_STAGE2_STEPS: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoWindowFamily {
+    H3,
+    Ltx23,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +67,12 @@ pub struct VideoWindowOptions {
     pub pause_after_blend_step: Option<u32>,
     pub preview_on_pause: bool,
     pub preserve_scene: bool,
+    #[serde(skip)]
+    pub family: VideoWindowFamily,
+    #[serde(skip)]
+    pub fps: u32,
+    #[serde(skip)]
+    pub audio_enabled: bool,
 }
 
 impl VideoWindowOptions {
@@ -66,24 +83,62 @@ impl VideoWindowOptions {
     /// Long-video memory admission still starts from one legal native window.
     pub fn largest_window_frames(&self) -> u32 {
         let logical = self.total_frames.min(self.window_frames);
-        MINIMAX_H3_LEGAL_FRAME_COUNTS
-            .into_iter()
-            .find(|frames| *frames >= logical)
-            .unwrap_or(self.window_frames)
+        match self.family {
+            VideoWindowFamily::H3 => MINIMAX_H3_LEGAL_FRAME_COUNTS
+                .into_iter()
+                .find(|frames| *frames >= logical)
+                .unwrap_or(self.window_frames),
+            VideoWindowFamily::Ltx23 => ltx_padded_frames(logical),
+        }
     }
 
     pub fn window_duration(&self) -> f32 {
-        self.largest_window_frames() as f32 / MINIMAX_H3_FPS as f32
+        self.largest_window_frames() as f32 / self.fps as f32
     }
 
     pub fn output_audio_sample_frames(&self) -> u64 {
-        let fps = u64::from(MINIMAX_H3_FPS);
-        (u64::from(self.total_frames) * H3_SAMPLE_RATE + fps / 2) / fps
+        if !self.audio_enabled {
+            return 0;
+        }
+        let rate = match self.family {
+            VideoWindowFamily::H3 => H3_SAMPLE_RATE,
+            VideoWindowFamily::Ltx23 => u64::from(LTX23_AUDIO_RATE),
+        };
+        let fps = u64::from(self.fps);
+        (u64::from(self.total_frames) * rate + fps / 2) / fps
     }
 }
 
 fn window_count(total: u32, window: u32, overlap: u32) -> u32 {
     1 + total.saturating_sub(window).div_ceil(window - overlap)
+}
+
+fn ltx_padded_frames(logical: u32) -> u32 {
+    1 + (logical - 1).div_ceil(LTX23_TEMPORAL_STRIDE) * LTX23_TEMPORAL_STRIDE
+}
+
+fn ltx_audio_lattice_boundary(frame: u32, fps: u32) -> u64 {
+    let numerator = u64::from(frame) * 25;
+    let denominator = u64::from(fps);
+    let whole = numerator / denominator;
+    let half_steps = 2 * (numerator % denominator);
+    whole + u64::from(half_steps > denominator || half_steps == denominator && whole % 2 == 1)
+}
+
+fn ltx_audio_windows_fit(total: u32, window: u32, overlap: u32, fps: u32) -> bool {
+    let stride = window - overlap;
+    let last = window_count(total, window, overlap) - 1;
+    // Every earlier physical window is full. Checking two clock periods covers the
+    // varying phase and round-to-even parity without a walk of the logical timeline.
+    let boundary = |frame| ltx_audio_lattice_boundary(frame, fps);
+    for index in 0..last.min(2 * fps) {
+        let start = index * stride;
+        if boundary(start + window) <= boundary(start + stride) {
+            return false;
+        }
+    }
+    let final_start = last * stride;
+    boundary(final_start + ltx_padded_frames(total - final_start)) > boundary(final_start)
 }
 
 #[derive(Deserialize)]
@@ -169,12 +224,13 @@ pub fn candle_supports_video_windows_options(payload: &JsonObject) -> bool {
 }
 
 pub fn model_supports_video_windows(model: &str, entry: &JsonObject) -> bool {
-    is_minimax_h3_catalog_model(model)
-        && entry
-            .get("importPlan")
-            .and_then(|plan| plan.get("checkpointId"))
-            .and_then(Value::as_str)
-            .is_none_or(|value| value.trim().is_empty())
+    is_catalog_ltx23(model, entry)
+        || is_minimax_h3_catalog_model(model)
+            && entry
+                .get("importPlan")
+                .and_then(|plan| plan.get("checkpointId"))
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
 }
 
 pub fn effective_h3_window_steps(
@@ -228,16 +284,28 @@ pub fn video_windows_options(
         .get("modelManifestEntry")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    if !model_supports_video_windows(model, entry)
-        || mode == "extend_clip"
-        || !minimax_h3_catalog_modes(model).contains(&mode)
-    {
+    if !model_supports_video_windows(model, entry) {
         return Err(
-            "Continuous video requires a catalog MiniMax-H3 generation mode in Video Studio."
-                .to_owned(),
+            "Continuous video requires catalog MiniMax-H3 or LTX-2.3 in Video Studio.".to_owned(),
         );
     }
-    if advanced.contains_key(crate::h3_continuity::H3_CONTINUITY_KEY) {
+    let family = if is_catalog_ltx23(model, entry) {
+        if !matches!(
+            mode,
+            "text_to_video" | "image_to_video" | "first_last_frame"
+        ) {
+            return Err("Choose an LTX-2.3 generation mode for continuous video.".to_owned());
+        }
+        VideoWindowFamily::Ltx23
+    } else {
+        if mode == "extend_clip" || !minimax_h3_catalog_modes(model).contains(&mode) {
+            return Err("Choose a MiniMax-H3 generation mode for continuous video.".to_owned());
+        }
+        VideoWindowFamily::H3
+    };
+    if advanced.contains_key(crate::h3_continuity::H3_CONTINUITY_KEY)
+        || advanced.contains_key(crate::ltx_continuity::LTX_CONTINUITY_KEY)
+    {
         return Err("Choose Continuous video or linked take capture for this render.".to_owned());
     }
     if advanced
@@ -251,13 +319,53 @@ pub fn video_windows_options(
     }
     let fps = match payload.get("fps").filter(|fps| !fps.is_null()) {
         Some(fps) => crate::video_request::resolve_fps(Some(fps), entry),
-        None => crate::video_request::default_fps(entry).unwrap_or(MINIMAX_H3_FPS),
+        None => crate::video_request::default_fps(entry).unwrap_or(match family {
+            VideoWindowFamily::H3 => MINIMAX_H3_FPS,
+            VideoWindowFamily::Ltx23 => 25,
+        }),
     };
-    if fps != MINIMAX_H3_FPS {
-        return Err("Continuous MiniMax-H3 video requires 24 fps.".to_owned());
-    }
-    let steps = requested_h3_window_steps(payload, model)?;
-    resolve_video_windows(value, steps, payload.get("seed").and_then(Value::as_u64)).map(Some)
+    let (steps, audio_enabled) = match family {
+        VideoWindowFamily::H3 => (requested_h3_window_steps(payload, model)?, true),
+        VideoWindowFamily::Ltx23 => {
+            let flag = |value: Option<&Value>| value.and_then(Value::as_bool) == Some(true);
+            if payload
+                .get("negativePrompt")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.trim().is_empty())
+                || flag(advanced.get("enhancePrompt"))
+                || flag(advanced.get("autoDuration"))
+                || flag(advanced.get("useUncensoredEnhancer"))
+                || advanced
+                    .get("temporalUpsampleRounds")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|value| value > 0)
+                || advanced
+                    .get("sampler")
+                    .and_then(Value::as_str)
+                    .is_some_and(|sampler| {
+                        !matches!(sampler, "default" | "euler" | "rectified-flow")
+                    })
+                || crate::step_cache::requested_step_cache(model, advanced, entry)
+                    .map_err(|error| error.detail)?
+                    .is_some()
+            {
+                return Err("Continuous LTX-2.3 uses resolved prompts and the fixed Distilled Euler trajectory. Turn off incompatible sampling or enhancement controls.".to_owned());
+            }
+            (
+                crate::limits::requested_steps(advanced).unwrap_or(LTX23_STAGE1_STEPS),
+                !flag(advanced.get("noAudio")),
+            )
+        }
+    };
+    resolve_video_windows_for(
+        value,
+        steps,
+        payload.get("seed").and_then(Value::as_u64),
+        family,
+        fps,
+        audio_enabled,
+    )
+    .map(Some)
 }
 
 pub fn resolve_video_windows(
@@ -265,35 +373,71 @@ pub fn resolve_video_windows(
     steps: u32,
     fallback_seed: Option<u64>,
 ) -> Result<VideoWindowOptions, String> {
+    resolve_video_windows_for(
+        value,
+        steps,
+        fallback_seed,
+        VideoWindowFamily::H3,
+        MINIMAX_H3_FPS,
+        true,
+    )
+}
+
+pub fn resolve_video_windows_for(
+    value: &Value,
+    steps: u32,
+    fallback_seed: Option<u64>,
+    family: VideoWindowFamily,
+    fps: u32,
+    audio_enabled: bool,
+) -> Result<VideoWindowOptions, String> {
     if !value.is_object() {
         return Err("advanced.videoWindows must be an object.".to_owned());
     }
     let wire: WindowWire = serde_path_to_error::deserialize(value.clone())
         .map_err(|error| format!("advanced.videoWindows: {error}"))?;
-    if !(2..=200).contains(&steps) {
-        return Err(
-            "Continuous MiniMax-H3 video needs 2 through 200 effective denoising steps.".to_owned(),
-        );
-    }
     if !(1..=MAX_H3_TIMELINE_FRAMES).contains(&wire.total_frames) {
         return Err(format!(
             "Continuous video totalFrames must be between one and {MAX_H3_TIMELINE_FRAMES}."
         ));
     }
-    let window = wire.window_frames.unwrap_or(DEFAULT_WINDOW);
-    if !MINIMAX_H3_LEGAL_FRAME_COUNTS.contains(&window) {
-        return Err(
-            "The native window must be between 124 and 481 frames on the 17n + 5 grid.".to_owned(),
-        );
-    }
-    let overlap = wire.overlap_frames.unwrap_or(DEFAULT_OVERLAP);
-    if overlap < 5 || overlap >= window || !(overlap - 5).is_multiple_of(17) {
-        return Err(
-            "The overlap must be on the 17n + 5 grid and smaller than the native window."
-                .to_owned(),
-        );
-    }
-    let handoff = wire.handoff_step.unwrap_or(steps / 2);
+    let (window, overlap, default_handoff) = match family {
+        VideoWindowFamily::H3 => {
+            if fps != MINIMAX_H3_FPS || !(2..=200).contains(&steps) {
+                return Err("Continuous MiniMax-H3 video requires 24 fps and 2 through 200 denoising steps.".to_owned());
+            }
+            let window = wire.window_frames.unwrap_or(DEFAULT_WINDOW);
+            let overlap = wire.overlap_frames.unwrap_or(DEFAULT_OVERLAP);
+            if !MINIMAX_H3_LEGAL_FRAME_COUNTS.contains(&window)
+                || overlap < 5
+                || overlap >= window
+                || !(overlap - 5).is_multiple_of(17)
+            {
+                return Err("The native window and overlap must use the H3 17n + 5 grid, with overlap smaller than the window.".to_owned());
+            }
+            (window, overlap, steps / 2)
+        }
+        VideoWindowFamily::Ltx23 => {
+            if !matches!(fps, 24 | 25 | 30) || steps != LTX23_STAGE1_STEPS {
+                return Err("Continuous LTX-2.3 requires 24, 25 or 30 fps and the fixed eight-step Distilled trajectory.".to_owned());
+            }
+            if wire.preserve_scene == Some(false) {
+                return Err(
+                    "Continuous LTX-2.3 uses its native fixed appearance reference.".to_owned(),
+                );
+            }
+            let window = wire.window_frames.unwrap_or(361);
+            let overlap = wire.overlap_frames.unwrap_or(25);
+            if !ltx23_video_span(window) || !ltx23_video_span(overlap) || overlap >= window {
+                return Err("The native window and overlap must use the LTX 8n + 1 grid, with overlap smaller than the window.".to_owned());
+            }
+            if !ltx_audio_windows_fit(wire.total_frames, window, overlap, fps) {
+                return Err("LTX windows must overlap on the native audio clock. Increase the overlap or change frame rate.".to_owned());
+            }
+            (window, overlap, 2)
+        }
+    };
+    let handoff = wire.handoff_step.unwrap_or(default_handoff);
     if handoff == 0 || handoff >= steps {
         return Err(
             "Handoff must leave at least one early and one blended denoising step.".to_owned(),
@@ -304,12 +448,17 @@ pub fn resolve_video_windows(
         return Err("Blend strength must be between zero and one.".to_owned());
     }
     let count = window_count(wire.total_frames, window, overlap);
+    let stage2_late = if family == VideoWindowFamily::Ltx23 {
+        LTX23_STAGE2_STEPS - handoff.min(LTX23_STAGE2_STEPS - 1)
+    } else {
+        0
+    };
     if wire
         .pause_after_window
         .is_some_and(|window| window >= count)
         || wire
             .pause_after_blend_step
-            .is_some_and(|step| step == 0 || step > steps - handoff)
+            .is_some_and(|step| step == 0 || step > steps - handoff + stage2_late)
     {
         return Err(
             "The pause must be within the planned windows or blended denoising steps.".to_owned(),
@@ -360,6 +509,9 @@ pub fn resolve_video_windows(
         pause_after_blend_step: wire.pause_after_blend_step,
         preview_on_pause: wire.preview_on_pause,
         preserve_scene: wire.preserve_scene.unwrap_or(true),
+        family,
+        fps,
+        audio_enabled,
     })
 }
 
@@ -435,10 +587,41 @@ mod tests {
                 .handoff_step,
             2
         );
-        assert!(plan(&payload, "ltx_2_3", "text_to_video").is_err());
+        assert!(plan(&payload, "ltx_2_5", "text_to_video").is_err());
         assert!(plan(&payload, "minimax_h3_ref", "reference_to_video").is_ok());
         assert!(plan(&payload, "minimax_h3", "extend_clip").is_err());
         payload["advanced"]["h3Continuity"] = json!({});
         assert!(plan(&payload, "minimax_h3", "text_to_video").is_err());
+    }
+
+    #[test]
+    fn ltx_windows_preserve_the_two_stage_and_pcm_boundaries() {
+        let mut payload = json!({
+            "fps": 24,
+            "advanced": {"videoWindows": {
+                "totalFrames": 1027,
+                "pauseAfterBlendStep": 7
+            }}
+        });
+        let plan = |value: &Value| {
+            video_windows_options(value.as_object().unwrap(), "ltx_2_3", "text_to_video")
+        };
+        let options = plan(&payload).unwrap().unwrap();
+        assert_eq!(options.family, VideoWindowFamily::Ltx23);
+        assert_eq!(options.window_count(), 3);
+        assert_eq!(options.largest_window_frames(), 361);
+        assert_eq!(options.overlap_frames, 25);
+        assert_eq!(options.handoff_step, 2);
+        assert_eq!(options.output_audio_sample_frames(), 2_054_000);
+        payload["advanced"]["noAudio"] = true.into();
+        assert_eq!(
+            plan(&payload)
+                .unwrap()
+                .unwrap()
+                .output_audio_sample_frames(),
+            0
+        );
+        payload["advanced"]["videoWindows"]["pauseAfterBlendStep"] = 8.into();
+        assert!(plan(&payload).is_err());
     }
 }
