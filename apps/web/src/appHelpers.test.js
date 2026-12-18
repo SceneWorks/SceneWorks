@@ -148,6 +148,14 @@ describe("job freshness + merge", () => {
     expect(byId["client-only"]).toBeTruthy();
   });
 
+  it("uses durable revisions when a delayed REST list races a completion after clock rollback", () => {
+    const running = { id: "job", status: "running", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:02:00Z", revision: 2 };
+    const completed = { ...running, status: "completed", updatedAt: "2026-01-01T00:01:00Z", revision: 3 };
+    expect(mergeFreshJobs([completed], [running])).toEqual([completed]);
+    expect(mergeFreshJobs([running], [completed])).toEqual([completed]);
+    expect(reconcileAuthoritativeJobs([completed], [running])).toEqual([completed]);
+  });
+
   it("reconciles a stale active row to the authoritative terminal snapshot", () => {
     const current = [{
       id: "job-1",
