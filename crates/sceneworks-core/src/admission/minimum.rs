@@ -1245,7 +1245,7 @@ impl MinimumProvider for VideoMinimumProvider {
                 reason: "video payload names no catalog model id".to_owned(),
             });
         };
-        let tier = extract_video_tier(ctx.payload, &model_id);
+        let tier = extract_video_tier(ctx.payload, &model_id, anchor_backend);
         let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
         let windows = match sceneworks_options::video_windows::video_windows_options(
             ctx.payload,
@@ -1442,7 +1442,7 @@ fn valid_nonempty_str(field: &RouteField<String>) -> Option<&str> {
     }
 }
 
-fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
+fn extract_video_tier(payload: &JsonObject, model_id: &str, backend: AnchorBackend) -> String {
     let facts = RouteOptionFacts::from_payload_syntax(payload);
     let named_tier = valid_nonempty_str(&facts.quant_tier)
         .or_else(|| valid_nonempty_str(&facts.quant))
@@ -1480,7 +1480,7 @@ fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
     }
     match model_id {
         "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
-        "wan_2_2_vace_fun_14b" => "q4".to_owned(),
+        "wan_2_2_vace_fun_14b" if backend == AnchorBackend::Candle => "bf16".to_owned(),
         "wan_vace" => "bf16".to_owned(),
         _ => "q4".to_owned(),
     }
@@ -6377,6 +6377,58 @@ mod tests {
             activation_dtype_width: Some(2),
         });
         anchor
+    }
+
+    #[test]
+    fn vace_fun_submission_uses_the_calibrated_backend_default_tier() {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        let template = store
+            .anchors
+            .iter()
+            .find(|anchor| anchor.geometry.frames > 1)
+            .expect("video fixture")
+            .clone();
+        let registry = MinimumRegistry::default_providers();
+        let payload = json_obj(json!({
+            "model": "wan_2_2_vace_fun_14b",
+            "mode": "replace_person",
+            "width": 832,
+            "height": 480,
+            "frames": 45
+        }));
+        for (backend, tier, peak) in [
+            (AnchorBackend::Mlx, "q4", 20 * BYTES_PER_GIB),
+            (AnchorBackend::Candle, "bf16", 40 * BYTES_PER_GIB),
+        ] {
+            let anchor = synthetic_video_optimized_anchor(
+                &template,
+                "wan_2_2_vace_fun_14b",
+                "wan-video",
+                backend,
+                tier,
+                "replace_person",
+                832,
+                480,
+                45,
+                peak,
+            );
+            let source_id = anchor.id.clone();
+            store.regime_anchors.push(anchor);
+            let decision = registry.compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &payload,
+                backend.as_key(),
+                Some(&store),
+            ));
+            let minimum = decision
+                .resolved()
+                .expect("planned VACE-Fun endpoint resolves for an ordinary submission");
+            assert_eq!(minimum.tier, tier);
+            assert_eq!(
+                minimum.source_anchor_id.as_deref(),
+                Some(source_id.as_str())
+            );
+        }
     }
 
     #[test]
