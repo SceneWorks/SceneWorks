@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
+import { pollJobToCompletion } from "./pollJob.js";
 import { QueueScreen } from "./screens/QueueScreen.jsx";
 import { qualityChoices, GPU_REQUIRED_JOB_TYPES, errorStatuses } from "./jobTypes.js";
 import { withAppContext, FakeEventSource, response, settle } from "./main.testSupport.jsx";
@@ -42,6 +43,38 @@ describe("SceneWorks app shell", () => {
     });
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it("resolves a utility waiter from the App's existing SSE snapshot", async () => {
+    const initialFetch = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation((url, options) => {
+      if (new URL(url).pathname.endsWith("/prompts/refine")) {
+        return Promise.resolve(response({ id: "refine-event-job", status: "queued", revision: 1 }));
+      }
+      return initialFetch(url, options);
+    });
+    root = createRoot(container);
+    await act(async () => root.render(<App />));
+    await settle();
+    const source = FakeEventSource.instances[0];
+    expect(source).toBeTruthy();
+    let completed;
+    await act(async () => {
+      source.onopen();
+      completed = pollJobToCompletion({
+        createPath: "/api/v1/prompts/refine", body: { prompt: "mist" }, token: "",
+        deadlineMs: 120000, resolveResult: (job) => job.result.refinedPrompt,
+      });
+    });
+    await act(async () => {
+      source.listeners["jobs.snapshot"]({ data: JSON.stringify({ revision: 2, jobs: [{
+        id: "refine-event-job", type: "prompt_refine", status: "completed", stage: "completed",
+        createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:01:00Z", revision: 2,
+        result: { refinedPrompt: "a misty dawn" },
+      }] }) });
+    });
+    await expect(completed).resolves.toBe("a misty dawn");
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/jobs/refine-event-job"))).toBe(false);
   });
 
   it("uses one worker-canonical quality enum across studios (no draft/final drift)", () => {

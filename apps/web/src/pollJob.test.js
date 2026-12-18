@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiFetch } from "./api.js";
 import { abortableDelay, pollJobToCompletion } from "./pollJob.js";
+import { registerJobProgressFeed } from "./jobProgressEvents.js";
 
 vi.mock("./api.js", () => ({
   apiFetch: vi.fn(),
@@ -101,6 +102,81 @@ describe("pollJobToCompletion (sc-8856)", () => {
     expect(getCalls.every(([path]) => path === "/api/v1/jobs/job-9")).toBe(true);
     // queued + running + completed = three polls.
     expect(getCalls.length).toBe(3);
+  });
+
+  it("completes immediately from the existing authenticated job stream without polling", async () => {
+    const feed = registerJobProgressFeed("tok", () => null);
+    const unrelatedFeed = registerJobProgressFeed("other-token", () => null);
+    feed.setConnected(true);
+    unrelatedFeed.setConnected(true);
+    stubApi({ created: { id: "job-live", status: "queued", revision: 1 }, pollResponses: [] });
+    try {
+      const completed = pollJobToCompletion({ ...baseArgs });
+      await vi.advanceTimersByTimeAsync(3000);
+      unrelatedFeed.publish({ id: "job-live", status: "completed", revision: 9, result: { refinedPrompt: "wrong host token" } });
+      feed.publish({ id: "different-job", status: "completed", revision: 9 });
+      feed.publish({ id: "job-live", status: "running", revision: 3, progress: 0.5 });
+      feed.publish({ id: "job-live", status: "completed", revision: 2, result: { refinedPrompt: "stale" } });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+      feed.publish({ id: "job-live", status: "completed", revision: 4, result: { refinedPrompt: "stream result" } });
+      await expect(completed).resolves.toBe("stream result");
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      feed.close();
+      unrelatedFeed.close();
+    }
+  });
+
+  it("observes completion already delivered before the creation response", async () => {
+    const feed = registerJobProgressFeed("tok", (id) => ({ id, status: "completed", revision: 2, result: { refinedPrompt: "early" } }));
+    feed.setConnected(true);
+    stubApi({ created: { id: "job-early", status: "queued", revision: 1 }, pollResponses: [] });
+    try {
+      await expect(pollJobToCompletion({ ...baseArgs })).resolves.toBe("early");
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      feed.close();
+    }
+  });
+
+  it.each(["quiet", "disconnected"])("falls back to GET when the stream is %s", async (mode) => {
+    const feed = registerJobProgressFeed("tok", () => null);
+    feed.setConnected(true);
+    stubApi({ created: { id: "job-missed", status: "queued" }, pollResponses: [{ status: "completed", result: { refinedPrompt: "fallback" } }] });
+    try {
+      const completed = pollJobToCompletion({ ...baseArgs });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+      if (mode === "disconnected") {
+        feed.setConnected(false);
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        await vi.advanceTimersByTimeAsync(7000);
+      }
+      await expect(completed).resolves.toBe("fallback");
+      expect(apiFetch.mock.calls.filter(([path]) => path.endsWith("/job-missed"))).toHaveLength(1);
+    } finally {
+      feed.close();
+    }
+  });
+
+  it("keeps a terminal event that arrives while a fallback request is in flight", async () => {
+    const feed = registerJobProgressFeed("tok", () => null);
+    feed.setConnected(true);
+    let pollSignal;
+    apiFetch.mockImplementation((_path, _token, options) => options?.method === "POST"
+      ? Promise.resolve({ id: "job-race", status: "queued", revision: 1 })
+      : new Promise(() => { pollSignal = options.signal; }));
+    try {
+      const completed = pollJobToCompletion({ ...baseArgs });
+      await vi.advanceTimersByTimeAsync(10_000);
+      feed.publish({ id: "job-race", status: "completed", revision: 3, result: { refinedPrompt: "new" } });
+      await expect(completed).resolves.toBe("new");
+      expect(pollSignal.aborted).toBe(true);
+    } finally {
+      feed.close();
+    }
   });
 
   it("throws the caller's startError when the POST returns no job id", async () => {
