@@ -1,0 +1,1198 @@
+Embedded web dependency notices
+apps/web/package-lock.json SHA256: a45dd9d3689272f2a35ca73aa4b7329047fefd9b6c1f85ad4d14c7990f8f2aa2
+Locked production npm closure, including vendor notices distributed within those packages.
+51 packages; 33 distinct notice texts.
+
+PACKAGE INDEX
+
+@babel/runtime 7.29.7
+License: MIT
+Source: node_modules/@babel/runtime (https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.7.tgz)
+Targets: Embedded web
+Upstream: https://github.com/babel/babel.git
+Authors (package metadata): The Babel Team (https://babel.dev/team)
+  LICENSE: SHA256 117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76
+
+@types/d3-array 3.2.2
+License: MIT
+Source: node_modules/@types/d3-array (https://registry.npmjs.org/@types/d3-array/-/d3-array-3.2.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-color 3.1.3
+License: MIT
+Source: node_modules/@types/d3-color (https://registry.npmjs.org/@types/d3-color/-/d3-color-3.1.3.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-ease 3.0.2
+License: MIT
+Source: node_modules/@types/d3-ease (https://registry.npmjs.org/@types/d3-ease/-/d3-ease-3.0.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-interpolate 3.0.4
+License: MIT
+Source: node_modules/@types/d3-interpolate (https://registry.npmjs.org/@types/d3-interpolate/-/d3-interpolate-3.0.4.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-path 3.1.1
+License: MIT
+Source: node_modules/@types/d3-path (https://registry.npmjs.org/@types/d3-path/-/d3-path-3.1.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-scale 4.0.9
+License: MIT
+Source: node_modules/@types/d3-scale (https://registry.npmjs.org/@types/d3-scale/-/d3-scale-4.0.9.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-shape 3.1.8
+License: MIT
+Source: node_modules/@types/d3-shape (https://registry.npmjs.org/@types/d3-shape/-/d3-shape-3.1.8.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-time 3.0.4
+License: MIT
+Source: node_modules/@types/d3-time (https://registry.npmjs.org/@types/d3-time/-/d3-time-3.0.4.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/d3-timer 3.0.2
+License: MIT
+Source: node_modules/@types/d3-timer (https://registry.npmjs.org/@types/d3-timer/-/d3-timer-3.0.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/react 19.2.15
+License: MIT
+Source: node_modules/@types/react (https://registry.npmjs.org/@types/react/-/react-19.2.15.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+@types/react-reconciler 0.28.9
+License: MIT
+Source: node_modules/@types/react-reconciler (https://registry.npmjs.org/@types/react-reconciler/-/react-reconciler-0.28.9.tgz)
+Targets: Embedded web
+Upstream: https://github.com/DefinitelyTyped/DefinitelyTyped.git
+  LICENSE: SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+
+clsx 2.1.1
+License: MIT
+Source: node_modules/clsx (https://registry.npmjs.org/clsx/-/clsx-2.1.1.tgz)
+Targets: Embedded web
+Upstream: lukeed/clsx
+Authors (package metadata): Luke Edwards
+  license: SHA256 9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97
+
+csstype 3.2.3
+License: MIT
+Source: node_modules/csstype (https://registry.npmjs.org/csstype/-/csstype-3.2.3.tgz)
+Targets: Embedded web
+Upstream: https://github.com/frenic/csstype
+Authors (package metadata): Fredrik Nicol <fredrik.nicol@gmail.com>
+  LICENSE: SHA256 11d55bd4541c75ee7879547ac49089c489163dae49551389713c3d026cab383e
+
+d3-array 3.2.4
+License: ISC
+Source: node_modules/d3-array (https://registry.npmjs.org/d3-array/-/d3-array-3.2.4.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-array.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 3e6849627f74ff73c257a3ae1efb574015d94fc1035c05ec3c15805165efcbc4
+
+d3-color 3.1.0
+License: ISC
+Source: node_modules/d3-color (https://registry.npmjs.org/d3-color/-/d3-color-3.1.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-color.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
+
+d3-ease 3.0.1
+License: BSD-3-Clause
+Source: node_modules/d3-ease (https://registry.npmjs.org/d3-ease/-/d3-ease-3.0.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-ease.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 b989d9085148d21ff64a75e14462aefa06b2589a55553b07b1460c70081c7d08
+
+d3-format 3.1.2
+License: ISC
+Source: node_modules/d3-format (https://registry.npmjs.org/d3-format/-/d3-format-3.1.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-format.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3
+
+d3-interpolate 3.0.1
+License: ISC
+Source: node_modules/d3-interpolate (https://registry.npmjs.org/d3-interpolate/-/d3-interpolate-3.0.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-interpolate.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+
+d3-path 3.1.0
+License: ISC
+Source: node_modules/d3-path (https://registry.npmjs.org/d3-path/-/d3-path-3.1.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-path.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 a09b0d6d76e768fca2085fad05743ee81ddd11946bcda160a3cf5e1081a479aa
+
+d3-scale 4.0.2
+License: ISC
+Source: node_modules/d3-scale (https://registry.npmjs.org/d3-scale/-/d3-scale-4.0.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-scale.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+
+d3-shape 3.2.0
+License: ISC
+Source: node_modules/d3-shape (https://registry.npmjs.org/d3-shape/-/d3-shape-3.2.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-shape.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
+
+d3-time 3.1.0
+License: ISC
+Source: node_modules/d3-time (https://registry.npmjs.org/d3-time/-/d3-time-3.1.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-time.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
+
+d3-time-format 4.1.0
+License: ISC
+Source: node_modules/d3-time-format (https://registry.npmjs.org/d3-time-format/-/d3-time-format-4.1.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-time-format.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+
+d3-timer 3.0.1
+License: ISC
+Source: node_modules/d3-timer (https://registry.npmjs.org/d3-timer/-/d3-timer-3.0.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/d3/d3-timer.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+
+decimal.js-light 2.5.1
+License: MIT
+Source: node_modules/decimal.js-light (https://registry.npmjs.org/decimal.js-light/-/decimal.js-light-2.5.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/MikeMcl/decimal.js-light.git
+Authors (package metadata): Michael Mclaughlin
+  LICENCE.md: SHA256 3a07d95c7d936c6e5b90f537e925be09a36f53f1da9c9036315c468dcde92cc7
+
+dom-helpers 5.2.1
+License: MIT
+Source: node_modules/dom-helpers (https://registry.npmjs.org/dom-helpers/-/dom-helpers-5.2.1.tgz)
+Targets: Embedded web
+Upstream: git+https://github.com/react-bootstrap/dom-helpers.git
+Authors (package metadata): Jason Quense
+  LICENSE: SHA256 1b0a9ba95a67bc484e028b13c61b83fc5aa1ca7957d1e2d43c2b0f70d9e9dd45
+
+eventemitter3 4.0.7
+License: MIT
+Source: node_modules/eventemitter3 (https://registry.npmjs.org/eventemitter3/-/eventemitter3-4.0.7.tgz)
+Targets: Embedded web
+Upstream: git://github.com/primus/eventemitter3.git
+Authors (package metadata): Arnout Kazemier
+  LICENSE: SHA256 3aecc12b1cb28832b5f65ab64291de96568c3f236a74d646281b4491f7bcadbf
+
+fast-equals 5.4.1
+License: MIT
+Source: node_modules/fast-equals (https://registry.npmjs.org/fast-equals/-/fast-equals-5.4.1.tgz)
+Targets: Embedded web
+Upstream: git+https://github.com/planttheidea/fast-equals.git
+Authors (package metadata): Tony Quetano
+  LICENSE: SHA256 c0af1c3e74a891b408dc4365897482cc8c284365808e3837c56ea3c337ed7a2c
+
+internmap 2.0.3
+License: ISC
+Source: node_modules/internmap (https://registry.npmjs.org/internmap/-/internmap-2.0.3.tgz)
+Targets: Embedded web
+Upstream: https://github.com/mbostock/internmap.git
+Authors (package metadata): Mike Bostock
+  LICENSE: SHA256 9ea8903938dab5f12c4572d60725069bec2d1b0dc3bcc210b09bae946a5ebb1f
+
+its-fine 1.2.5
+License: MIT
+Source: node_modules/its-fine (https://registry.npmjs.org/its-fine/-/its-fine-1.2.5.tgz)
+Targets: Embedded web
+Upstream: https://github.com/pmndrs/its-fine
+Authors (package metadata): Cody Bennett (https://github.com/codyjasonbennett)
+  LICENSE: SHA256 cd14add33d47bcecae9fed5559224ae135c5ec41e1d3a126601f5fbd82291834
+
+js-tokens 4.0.0
+License: MIT
+Source: node_modules/js-tokens (https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz)
+Targets: Embedded web
+Upstream: lydell/js-tokens
+Authors (package metadata): Simon Lydell
+  LICENSE: SHA256 2213d91c606205c71eb051a199478cdc2adde945893404d7f1421436dd6d5cc1
+
+konva 9.3.22
+License: MIT
+Source: node_modules/konva (https://registry.npmjs.org/konva/-/konva-9.3.22.tgz)
+Targets: Embedded web
+Upstream: git://github.com/konvajs/konva.git
+Authors (package metadata): Anton Lavrenov
+  LICENSE: SHA256 7190132c82df30243dc2ba512c9509ea3b629329b4266e9f2c3b5dbd04029613
+
+lodash 4.18.1
+License: MIT
+Source: node_modules/lodash (https://registry.npmjs.org/lodash/-/lodash-4.18.1.tgz)
+Targets: Embedded web
+Upstream: lodash/lodash
+Authors (package metadata): John-David Dalton <john.david.dalton@gmail.com>
+  LICENSE: SHA256 f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc
+
+loose-envify 1.4.0
+License: MIT
+Source: node_modules/loose-envify (https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz)
+Targets: Embedded web
+Upstream: git://github.com/zertosh/loose-envify.git
+Authors (package metadata): Andres Suarez <zertosh@gmail.com>
+  LICENSE: SHA256 4eb7543b08d955a6d23fcc224601d43ff566e775be918805e26210d7f6eb4893
+
+minisearch 7.2.0
+License: MIT
+Source: node_modules/minisearch (https://registry.npmjs.org/minisearch/-/minisearch-7.2.0.tgz)
+Targets: Embedded web
+Upstream: https://github.com/lucaong/minisearch.git
+Authors (package metadata): Luca Ongaro
+  LICENSE.txt: SHA256 70d37354d6395629fb99edb28cb37a5d356ffa24a48cd02a5def5b83a300a899
+
+object-assign 4.1.1
+License: MIT
+Source: node_modules/object-assign (https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz)
+Targets: Embedded web
+Upstream: sindresorhus/object-assign
+Authors (package metadata): Sindre Sorhus
+  license: SHA256 6fb9754611c20f6649f68805e8c990e83261f29316e29de9e6cedae607b8634c
+
+prop-types 15.8.1
+License: MIT
+Source: node_modules/prop-types (https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz)
+Targets: Embedded web
+Upstream: facebook/prop-types
+  LICENSE: SHA256 f657f99d3fb9647db92628e96007aabb46e5f04f33e49999075aab8e250ca7ce
+
+react 18.3.1
+License: MIT
+Source: node_modules/react (https://registry.npmjs.org/react/-/react-18.3.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+react-dom 18.3.1
+License: MIT
+Source: node_modules/react-dom (https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+react-is 16.13.1
+License: MIT
+Source: node_modules/react-is (https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+react-is 18.3.1
+License: MIT
+Source: node_modules/recharts/node_modules/react-is (https://registry.npmjs.org/react-is/-/react-is-18.3.1.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+react-konva 18.2.16
+License: MIT
+Source: node_modules/react-konva (https://registry.npmjs.org/react-konva/-/react-konva-18.2.16.tgz)
+Targets: Embedded web
+Upstream: git@github.com:konvajs/react-konva.git
+  LICENSE: SHA256 0874c25d40dcf71ff12256d30e15e59fd3e21a163c53448ea8bcbe6c03b663e4
+
+react-reconciler 0.29.2
+License: MIT
+Source: node_modules/react-reconciler (https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.29.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+react-smooth 4.0.4
+License: MIT
+Source: node_modules/react-smooth (https://registry.npmjs.org/react-smooth/-/react-smooth-4.0.4.tgz)
+Targets: Embedded web
+Upstream: https://github.com/recharts/react-smooth.git
+Authors (package metadata): JasonHzq
+  LICENSE: SHA256 258fe95d585e52a42eb5bec05b103a78400532103c4d01f94bc4cfca59486540
+
+react-transition-group 4.4.5
+License: BSD-3-Clause
+Source: node_modules/react-transition-group (https://registry.npmjs.org/react-transition-group/-/react-transition-group-4.4.5.tgz)
+Targets: Embedded web
+Upstream: https://github.com/reactjs/react-transition-group.git
+  LICENSE: SHA256 b9adc17ad75a847d8743be2843935f0842a0ea4f45e7b0c7e17ed0be98614b9b
+
+recharts 2.15.4
+License: MIT
+Source: node_modules/recharts (https://registry.npmjs.org/recharts/-/recharts-2.15.4.tgz)
+Targets: Embedded web
+Upstream: git+https://github.com/recharts/recharts.git
+Authors (package metadata): recharts group
+  LICENSE: SHA256 2d3aa48a8d1d3b93093680e8e68d3a64cfb590c3ade377ffcaefc69dac7c2ce5
+
+recharts-scale 0.4.5
+License: MIT
+Source: node_modules/recharts-scale (https://registry.npmjs.org/recharts-scale/-/recharts-scale-0.4.5.tgz)
+Targets: Embedded web
+Upstream: https://github.com/recharts/recharts-scale.git
+Authors (package metadata): recharts group
+  LICENSE: SHA256 9b0d4666d301c53eb4be4e2fec89e5589a7e5da450026153c27e34c2b3115921
+
+scheduler 0.23.2
+License: MIT
+Source: node_modules/scheduler (https://registry.npmjs.org/scheduler/-/scheduler-0.23.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/facebook/react.git
+  LICENSE: SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+
+tiny-invariant 1.3.3
+License: MIT
+Source: node_modules/tiny-invariant (https://registry.npmjs.org/tiny-invariant/-/tiny-invariant-1.3.3.tgz)
+Targets: Embedded web
+Upstream: https://github.com/alexreardon/tiny-invariant.git
+Authors (package metadata): Alex Reardon <alexreardon@gmail.com>
+  LICENSE: SHA256 b1c501095de70182748cb8e8d97ac5577701a4ef3b755ba30d59fd87b24bdb0f
+
+victory-vendor 36.9.2
+License: MIT AND ISC
+Source: node_modules/victory-vendor (https://registry.npmjs.org/victory-vendor/-/victory-vendor-36.9.2.tgz)
+Targets: Embedded web
+Upstream: https://github.com/FormidableLabs/victory/tree/dd86278d205f3f306e2ab38c317a6f9c56f0a6f8/packages/victory-vendor
+Authors (package metadata): Formidable
+  lib-vendor/d3-array/LICENSE: SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
+  lib-vendor/d3-color/LICENSE: SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884
+  lib-vendor/d3-ease/LICENSE: SHA256 b989d9085148d21ff64a75e14462aefa06b2589a55553b07b1460c70081c7d08
+  lib-vendor/d3-format/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-interpolate/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-path/LICENSE: SHA256 0ab21426fad1e8b819ea8ab4c7faf5a24d4fca9c01572fe722490d600bba0d22
+  lib-vendor/d3-scale/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-shape/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-time-format/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-time/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-timer/LICENSE: SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee
+  lib-vendor/d3-voronoi/LICENSE: SHA256 ad6cf57648385d6c40a29f73c55e42922dd793823df5ea265ccd834873bf09b9
+  lib-vendor/internmap/LICENSE: SHA256 9ea8903938dab5f12c4572d60725069bec2d1b0dc3bcc210b09bae946a5ebb1f
+  LICENSE.txt: SHA256 34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4 (https://github.com/FormidableLabs/victory/blob/dd86278d205f3f306e2ab38c317a6f9c56f0a6f8/LICENSE.txt)
+
+NOTICE TEXTS (referenced by SHA256 above)
+
+----- SHA256 0874c25d40dcf71ff12256d30e15e59fd3e21a163c53448ea8bcbe6c03b663e4 -----
+MIT License
+
+Copyright (c) 2017 Anton Lavrenov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 0ab21426fad1e8b819ea8ab4c7faf5a24d4fca9c01572fe722490d600bba0d22 -----
+Copyright 2015-2021 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76 -----
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----- SHA256 11d55bd4541c75ee7879547ac49089c489163dae49551389713c3d026cab383e -----
+Copyright (c) 2017-2018 Fredrik Nicol
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 1b0a9ba95a67bc484e028b13c61b83fc5aa1ca7957d1e2d43c2b0f70d9e9dd45 -----
+The MIT License (MIT)
+
+Copyright (c) 2015 Jason Quense
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- SHA256 2213d91c606205c71eb051a199478cdc2adde945893404d7f1421436dd6d5cc1 -----
+The MIT License (MIT)
+
+Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+----- SHA256 258fe95d585e52a42eb5bec05b103a78400532103c4d01f94bc4cfca59486540 -----
+The MIT License (MIT)
+
+Copyright (c) 2016 recharts
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3 -----
+Copyright 2010-2026 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 2d3aa48a8d1d3b93093680e8e68d3a64cfb590c3ade377ffcaefc69dac7c2ce5 -----
+The MIT License (MIT)
+
+Copyright (c) 2015-present recharts
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+----- SHA256 34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4 -----
+The MIT License (MIT)
+
+Copyright (c) 2015-2020 Formidable Labs.
+
+Copyright (c) 2016-2020 Alexey Svetliakov <https://github.com/asvetliakov>,
+snerks <https://github.com/snerks>, Krzysztof Cebula <https://github.com
+Havret>, Vitaliy Polyanskiy <https://github.com/alreadyExisted>, James Lismore
+<https://github.com/jlismore>, Stack Builders <https://github.com
+stackbuilders>, Esteban Ibarra <https://github.com/ibarrae>, Dominic Lee
+<https://github.com/dominictwlee>, Dave Vedder <https://github.com
+veddermatic>, Alec Flett <https://github.com/alecf> and potentially other
+DefinitelyTyped contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+----- SHA256 3a07d95c7d936c6e5b90f537e925be09a36f53f1da9c9036315c468dcde92cc7 -----
+The MIT Expat Licence.
+
+Copyright (c) 2020 Michael Mclaughlin
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+
+----- SHA256 3aecc12b1cb28832b5f65ab64291de96568c3f236a74d646281b4491f7bcadbf -----
+The MIT License (MIT)
+
+Copyright (c) 2014 Arnout Kazemier
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 3e6849627f74ff73c257a3ae1efb574015d94fc1035c05ec3c15805165efcbc4 -----
+Copyright 2010-2023 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 4eb7543b08d955a6d23fcc224601d43ff566e775be918805e26210d7f6eb4893 -----
+The MIT License (MIT)
+
+Copyright (c) 2015 Andres Suarez <zertosh@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+----- SHA256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85 -----
+MIT License
+
+Copyright (c) Facebook, Inc. and its affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 6fb9754611c20f6649f68805e8c990e83261f29316e29de9e6cedae607b8634c -----
+The MIT License (MIT)
+
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+----- SHA256 70d37354d6395629fb99edb28cb37a5d356ffa24a48cd02a5def5b83a300a899 -----
+Copyright 2022 Luca Ongaro
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----- SHA256 7190132c82df30243dc2ba512c9509ea3b629329b4266e9f2c3b5dbd04029613 -----
+MIT License
+
+Original work Copyright (C) 2011 - 2013 by Eric Rowell (KineticJS)
+Modified work Copyright (C) 2014 - present by Anton Lavrenov (Konva)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- SHA256 9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97 -----
+MIT License
+
+Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----- SHA256 9b0d4666d301c53eb4be4e2fec89e5589a7e5da450026153c27e34c2b3115921 -----
+The MIT License (MIT)
+
+Copyright (c) 2015 Sen Yang
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+----- SHA256 9ea8903938dab5f12c4572d60725069bec2d1b0dc3bcc210b09bae946a5ebb1f -----
+Copyright 2021 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 a09b0d6d76e768fca2085fad05743ee81ddd11946bcda160a3cf5e1081a479aa -----
+Copyright 2015-2022 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 ad6cf57648385d6c40a29f73c55e42922dd793823df5ea265ccd834873bf09b9 -----
+Copyright 2010-2016 Mike Bostock
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the author nor the names of contributors may be used to
+  endorse or promote products derived from this software without specific prior
+  written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Copyright (C) 2010-2013 Raymond Hill
+https://github.com/gorhill/Javascript-Voronoi
+
+Licensed under The MIT License
+http://en.wikipedia.org/wiki/MIT_License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----- SHA256 b1c501095de70182748cb8e8d97ac5577701a4ef3b755ba30d59fd87b24bdb0f -----
+MIT License
+
+Copyright (c) 2019 Alexander Reardon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- SHA256 b989d9085148d21ff64a75e14462aefa06b2589a55553b07b1460c70081c7d08 -----
+Copyright 2010-2021 Mike Bostock
+Copyright 2001 Robert Penner
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the author nor the names of contributors may be used to
+  endorse or promote products derived from this software without specific prior
+  written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+----- SHA256 b9adc17ad75a847d8743be2843935f0842a0ea4f45e7b0c7e17ed0be98614b9b -----
+BSD 3-Clause License
+
+Copyright (c) 2018, React Community
+Forked from React (https://github.com/facebook/react) Copyright 2013-present, Facebook, Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+----- SHA256 c0af1c3e74a891b408dc4365897482cc8c284365808e3837c56ea3c337ed7a2c -----
+MIT License
+
+Copyright (c) 2025 Tony Quetano
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383 -----
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+
+
+----- SHA256 cd14add33d47bcecae9fed5559224ae135c5ec41e1d3a126601f5fbd82291834 -----
+MIT License
+
+Copyright (c) 2022 Poimandres
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee -----
+Copyright 2010-2021 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+----- SHA256 f657f99d3fb9647db92628e96007aabb46e5f04f33e49999075aab8e250ca7ce -----
+MIT License
+
+Copyright (c) 2013-present, Facebook, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- SHA256 f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc -----
+Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+
+Based on Underscore.js, copyright Jeremy Ashkenas,
+DocumentCloud and Investigative Reporters & Editors <http://underscorejs.org/>
+
+This software consists of voluntary contributions made by many
+individuals. For exact contribution history, see the revision history
+available at https://github.com/lodash/lodash
+
+The following license applies to all parts of this software except as
+documented below:
+
+====
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====
+
+Copyright and related rights for sample code are waived via CC0. Sample
+code is defined as all source code displayed within the prose of the
+documentation.
+
+CC0: http://creativecommons.org/publicdomain/zero/1.0/
+
+====
+
+Files located in the node_modules and vendor directories are externally
+maintained libraries used by this software which have their own
+licenses; we recommend you read them, as their terms may differ from the
+terms above.
+
+
+----- SHA256 faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884 -----
+Copyright 2010-2022 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.

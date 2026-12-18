@@ -21,6 +21,8 @@
     "check:health": "node scripts/check-health.mjs",
     "check:nc-weights": "node scripts/check-no-nc-weights.mjs",
     "check:license-coverage": "node scripts/check-license-coverage.mjs",
+    "gen:dependency-notices": "node scripts/generate-dependency-notices.mjs",
+    "check:dependency-notices": "node scripts/generate-dependency-notices.mjs --check",
     "report:staleness": "node scripts/report-staleness.mjs",
     "check:download-patterns": "node scripts/check-download-patterns.mjs",
     "check:download-patterns:offline": "node scripts/check-download-patterns.mjs --self-test && node scripts/check-download-patterns.mjs --check",

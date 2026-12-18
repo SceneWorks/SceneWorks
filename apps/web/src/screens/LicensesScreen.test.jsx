@@ -55,6 +55,23 @@ describe("LicensesScreen", () => {
     expect(container.textContent).toContain("ONNX Runtime");
   });
 
+  it("loads the Cargo and npm package indexes with their real license text", async () => {
+    await render();
+    for (const [name, packageLabel, provenance] of [
+      ["Rust dependencies", "serde ", "Cargo.lock SHA256:"],
+      ["Embedded web dependencies", "react 18.3.1", "apps/web/package-lock.json SHA256:"],
+    ]) {
+      const item = [...container.querySelectorAll(".licenses-item")].find((button) => button.textContent.includes(name));
+      expect(item).toBeTruthy();
+      await act(async () => item.click());
+      const text = container.querySelector(".licenses-text").textContent;
+      expect(text).toContain(packageLabel);
+      expect(text).toContain(provenance);
+      expect(text).toContain("NOTICE TEXTS");
+      expect(text).toContain("Permission is hereby granted");
+    }
+  });
+
   it("shows the first component's license text by default", async () => {
     await render();
     // ffmpeg is first: its written-offer notice mentions GPLv3 §6.
