@@ -119,3 +119,32 @@ fn generation_stats_created_at_sort_keys_are_indexed() {
         "idx_genmetrics_history_created"
     ));
 }
+
+#[test]
+fn no_op_claim_maintenance_does_not_wait_for_writer_lock() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = JobsStore::new(dir.path().join("jobs.db"));
+    store.initialize().expect("store initializes");
+    // Initialize the dedicated reader before holding the writer mutex.
+    assert!(!store.any_worker_stale("2026-12-18T00:00:00Z").unwrap());
+    let guard = store.lock.lock();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let result = (|| -> JobsStoreResult<bool> {
+                Ok(store.mark_stale_workers_interrupted(30)?.jobs.is_empty()
+                    && store.fail_stranded_mlx_jobs(true, 30)?.is_empty()
+                    && store.fail_stranded_candle_jobs(true, 30)?.is_empty()
+                    && store.fail_unsupported_mlx_jobs(true, true)?.is_empty()
+                    && store.fail_unsupported_candle_jobs(true, true)?.is_empty()
+                    && store.fail_platform_unreachable_jobs("linux")?.is_empty())
+            })();
+            send.send(result).unwrap();
+        });
+        let outcome = receive.recv_timeout(std::time::Duration::from_secs(3));
+        drop(guard);
+        assert!(outcome
+            .expect("no-op maintenance must finish without writer mutex")
+            .unwrap());
+    });
+}
