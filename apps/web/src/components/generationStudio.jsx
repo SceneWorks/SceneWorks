@@ -1,5 +1,6 @@
 import { AppearanceSelectors, AppearanceNotes } from "./AppearanceSelectors.jsx";
 import { useDismissOnOutsideOrEscape } from "../hooks/useDismissOnOutsideOrEscape.js";
+import { useLoraSelectionState } from "../hooks/useLoraSelectionState.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icons.jsx";
 import { InfoTip } from "./InfoTip.jsx";
@@ -9,14 +10,11 @@ import {
   raiseModelLibraryPrompt,
 } from "../modelLibrary.js";
 import {
-  MAX_USER_JOB_LORAS,
   applyPresetDefault,
   buildStudioPresetPayload,
   clearPresetDefault,
-  loraHasResolvableFamily,
   loraMatchesModel,
   loraModelForMode,
-  loraWeight,
   noPresetId,
   presetLoraSeedEntries,
   presetLoraDetails as buildPresetLoraDetails,
@@ -615,24 +613,10 @@ export function useGenerationStudio({
   // The model as the LoRA gate sees it in this mode: a hybrid MiniMax-H3 import narrows to the
   // partition this mode runs, so a mode switch prunes the other partition's adapters below.
   const loraModel = useMemo(() => loraModelForMode(selectedModel, mode), [selectedModel, mode]);
-  const compatibleLoras = useMemo(() => loras.filter((lora) => {
-    if (lora.presetManaged) {
-      return false;
-    }
-    if (lora.installState === "missing") {
-      return false;
-    }
-    // "Show incompatible" is an escape hatch for a known-but-mismatched family, not
-    // for an unknown one: a family-less LoRA can never generate (the API 400s), so it
-    // stays hidden even here — otherwise it's a dead-end selection (sc-10509).
-    if (showIncompatibleLoras) {
-      return loraHasResolvableFamily(lora);
-    }
-    return loraMatchesModel(lora, loraModel);
-  }), [loras, loraModel, showIncompatibleLoras]);
-  const compatibleLoraKey = useMemo(() => compatibleLoras.map((lora) => lora.id).join("|"), [compatibleLoras]);
-  const selectedLoras = selectedLoraIds.map((id) => compatibleLoras.find((lora) => lora.id === id)).filter(Boolean);
-  const userSelectedLoraCount = selectedLoras.filter((lora) => lora.scope !== "builtin").length;
+  const { compatibleLoras, selectedLoras, userSelectedLoraCount, toggleLora, effectiveLoraWeight, setLoraWeight } = useLoraSelectionState({
+    loras, model: loraModel, selectedLoraIds, setSelectedLoraIds, loraWeights, setLoraWeights,
+    showIncompatible: showIncompatibleLoras, reserveBuiltinSlot: true, preserveUnresolved: true,
+  });
   const selectedLoraValidationResult = useMemo(() => {
     const incompatible = selectedLoras.filter((lora) => !loraMatchesModel(lora, loraModel)).map((lora) => lora.name ?? lora.id);
     return {
@@ -649,18 +633,6 @@ export function useGenerationStudio({
         ? "No installed LoRAs in the library."
         : `No installed LoRAs match ${selectedModel.name ?? selectedModel.id}.`;
 
-  // Drop selections that fall out of the compatible set (model/filter change).
-  // Guard on loaded inputs (sc-11962): `compatibleLoras` is empty both when the LoRA
-  // catalog hasn't resolved yet AND when the model hasn't (loraMatchesModel needs a
-  // model). Running the filter during that restart-restore window would strip the
-  // restored LoRA ids permanently. Only prune once both the LoRA catalog and the model
-  // are present, so a genuine model/filter change still drops incompatible selections.
-  useEffect(() => {
-    if (!loras.length || !selectedModel) {
-      return;
-    }
-    setSelectedLoraIds((ids) => ids.filter((id) => compatibleLoras.some((lora) => lora.id === id)));
-  }, [loras.length, selectedModel, compatibleLoraKey, compatibleLoras]);
   // Auto-open the advanced panel when an incompatible LoRA is selected so the
   // generate-blocking warning is visible.
   useEffect(() => {
@@ -668,33 +640,6 @@ export function useGenerationStudio({
       setAdvancedOpen(true);
     }
   }, [advancedOpen, selectedLoraValidationResult.incompatible.length, setAdvancedOpen]);
-
-  function toggleLora(lora) {
-    setSelectedLoraIds((ids) => {
-      if (ids.includes(lora.id)) {
-        return ids.filter((id) => id !== lora.id);
-      }
-      const selected = ids.map((id) => compatibleLoras.find((item) => item.id === id)).filter(Boolean);
-      const userCount = selected.filter((item) => item.scope !== "builtin").length;
-      if (lora.scope !== "builtin" && userCount >= MAX_USER_JOB_LORAS) {
-        return ids;
-      }
-      return [...ids, lora.id];
-    });
-  }
-
-  // Per-LoRA strength: the override map falls back to the LoRA's default weight.
-  // Order of application is intentionally not exposed — the worker combines
-  // adapters additively (set_adapters / dequant-to-bf16 merge), so order has no
-  // effect on output.
-  function effectiveLoraWeight(lora) {
-    const override = loraWeights[lora.id];
-    return Number.isFinite(override) ? override : loraWeight(lora);
-  }
-
-  function setLoraWeight(id, value) {
-    setLoraWeights((current) => ({ ...current, [id]: value }));
-  }
 
   // Preset LoRAs are first-class, visible picker entries — not a hidden server-side merge.
   // Selecting a preset seeds its LoRAs (at the preset's weights) into the selection so they

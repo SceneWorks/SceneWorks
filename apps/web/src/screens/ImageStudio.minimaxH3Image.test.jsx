@@ -488,8 +488,9 @@ describe("ImageStudio — MiniMax-H3-Image edit and LoRAs (SW-7101)", () => {
     const imageLoras = Array.from({ length: MAX_USER_JOB_LORAS + 1 }, (_, index) =>
       lora(`H3 Image Style ${index}`, "minimax-h3-image"),
     );
+    const builtins = [0, 1].map((index) => ({ ...lora(`Builtin Image Adapter ${index}`, "minimax-h3-image"), scope: "builtin" }));
     const createImageJob = vi.fn(async () => ({ id: "job-h3-loras" }));
-    await render(baseContext({ createImageJob, loras: [...imageLoras, lora("MiniMax-H3 Turbo", "minimax-h3")] }));
+    await render(baseContext({ createImageJob, loras: [...imageLoras, ...builtins, lora("MiniMax-H3 Turbo", "minimax-h3")] }));
     await openSettingsTab("LoRAs");
     const openPicker = () => click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Add LoRA"));
     const row = (name) => [...document.body.querySelectorAll(".lora-pick-row")].find((b) => b.textContent.includes(name));
@@ -501,10 +502,14 @@ describe("ImageStudio — MiniMax-H3-Image edit and LoRAs (SW-7101)", () => {
     }
     await openPicker();
     expect(row(`H3 Image Style ${MAX_USER_JOB_LORAS}`).disabled).toBe(true);
+    expect(row("Builtin Image Adapter 0").disabled).toBe(false);
+    await click(row("Builtin Image Adapter 0"));
+    await openPicker();
+    expect(row("Builtin Image Adapter 1").disabled).toBe(true);
     await act(async () => setTextarea(container.querySelector('textarea[aria-label="Prompt"]'), "a harbour at dawn"));
     await click(generateButton());
     expect(createImageJob.mock.calls[0][0].loras.map((entry) => entry.id)).toEqual(
-      imageLoras.slice(0, MAX_USER_JOB_LORAS).map((entry) => entry.id),
+      [...imageLoras.slice(0, MAX_USER_JOB_LORAS), builtins[0]].map((entry) => entry.id),
     );
   });
 });
