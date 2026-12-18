@@ -548,7 +548,7 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     };
     const context = baseContext({
       presets: [preset],
-      studioLaunch: { id: "preset-launch", view: "Video", presetId: preset.id, presetModel: preset.model, presetMode: "reference_to_video" },
+      studioLaunch: { id: `preset-launch-${preset.id}`, view: "Video", presetId: preset.id, presetModel: preset.model, presetMode: "reference_to_video" },
     });
     await render(context);
     expect(panelLabel("Copies of Ada").value).toBe("3");
@@ -582,7 +582,7 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     );
     const context = baseContext({
       presets: [preset],
-      studioLaunch: { id: "preset-launch", view: "Video", presetId: preset.id },
+      studioLaunch: { id: `preset-launch-${preset.id}`, view: "Video", presetId: preset.id },
     });
     await render(context);
     expect(panelLabel("Copies of Ada").value).toBe("3");

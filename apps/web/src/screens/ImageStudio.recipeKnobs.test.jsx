@@ -426,7 +426,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       mode: selection === "explicit" ? "text_to_image" : "edit_image", prompt: "move the vase",
       referenceAssetIds: [old.id, old.id] });
     const createImageJob = vi.fn(async () => ({ id: "edit-from-library" }));
-    const studioLaunch = { id: "library-edit", view: "Image", mode: "edit_image", assetId: source.id,
+    const studioLaunch = { id: `library-edit-${selection}`, view: "Image", mode: "edit_image", assetId: source.id,
       ...(selection === "explicit" ? { model: dev.id } : {}) };
     await render(baseContext({ assets: [old, source], selectedAsset: source, studioLaunch,
       imageModels: [OTHER_MODEL, dev], models: [OTHER_MODEL, dev], createImageJob }));
@@ -454,7 +454,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       const createImageJob = vi.fn(async () => ({ id: "source-migration" }));
       const studioLaunch = kind === "legacy recipe"
         ? launch({ mode: "edit_image", model: model.id, prompt: "new source only", normalizedSettings: { sourceAssetId: c.id, width: 80, height: 64 }, rawAdapterSettings: {} })
-        : { id: "ordinary-source", view: "Image", mode: "edit_image", model: model.id, assetId: c.id };
+        : { id: `ordinary-source-${model.id}-${prior}`, view: "Image", mode: "edit_image", model: model.id, assetId: c.id };
       await render(baseContext({ assets: [a, b, c], selectedAsset: kind === "ordinary launch" ? c : null,
         imageModels: [OTHER_MODEL, model], models: [OTHER_MODEL, model], createImageJob, studioLaunch }));
       expect(buttonByText("Generate").disabled).toBe(false);
@@ -471,7 +471,12 @@ describe("a replayed recipe reaches every allow-listed control", () => {
 
   describe("asset-edit launch naming a FLUX.3 model the catalog has not delivered yet", () => {
     const source = { ...FLUX3_REFERENCE, id: "new-c", displayName: "new-c" };
-    const studioLaunch = { id: "late-source", view: "Image", mode: "edit_image", model: FLUX3.id, assetId: source.id };
+    let studioLaunch;
+    beforeEach(() => {
+      // Each independent launch has its own ID, as it does in the App. Renders within a test
+      // retain that ID to exercise deferred binding of the same intent.
+      studioLaunch = { id: crypto.randomUUID(), view: "Image", mode: "edit_image", model: FLUX3.id, assetId: source.id };
+    });
     const contextFor = (models) => baseContext({ assets: [source], selectedAsset: source, studioLaunch,
       imageModels: models, models, createImageJob: vi.fn(async () => ({ id: "late-source-job" })) });
 
