@@ -1,0 +1,264 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "circlestone-labs/Anima",
+        "resolvedRevision": "f7382c4bf9d7ffe4ceea593a0adbb470c56dd79b",
+        "variant": "default"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "anima-candle-request-scoped-conditioning-v1-anima-base",
+      "capturedAt": "2026-12-18T19:50:52Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 15144,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101519982592,
+        "gpu": "0",
+        "observedAt": "2026-12-18T19:44:19.382Z",
+        "requirementBytes": null,
+        "requirementSource": "no packaged anchor or manifest memory figure",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 652214272,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2135949312
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2876243968
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 7674527744
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 7674527744
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7549-anima_base-candle-default-1024-seed7549-step28-optimized",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-1ef4564bbce9c51185d7",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "circlestone-labs/Anima@f7382c4bf9d7ffe4ceea593a0adbb470c56dd79b:default",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-f6ba81352b1f136a5ecb",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 2135949312,
+          "allocatorBytes": 2135949312,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 7674527744,
+          "allocatorBytes": 7674527744,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 2876243968,
+          "allocatorBytes": 2876243968,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 7674527744,
+          "allocatorBytes": 7674527744,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 2281701376,
+        "decode": 8120172544,
+        "denoise": 3087007744,
+        "overall": 8120172544
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "9e7c38acf8f7648b2064241b6a3ab62ba4d52ea42ce43e2085e4c03ab510ada5",
+          "dirty": false,
+          "revision": "8ac4afbce364d2c06a6175f5511a18b96e00685e"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:b0e83d1820174d7a7a354afb86c090c4dc3b1c57",
+          "revision": "a56c1b78c04f28ea9db3866507406a76ac1c7886"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 8120172544,
+          "name": "exact_fit",
+          "predictedBytes": 8120172544,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route anima_base (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 640,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              640
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 640,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "anima_base",
+        "overlay": "none",
+        "provider": "anima_base",
+        "tier": "default"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

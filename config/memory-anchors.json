@@ -17573,6 +17573,75 @@
   ],
   "regimeAnchors": [
     {
+      "id": "regime:anima_base:candle:default:base:base:optimized:anima-candle-request-scoped-conditioning-v1-anima-base:imc-1ef4564bbce9c51185d7",
+      "modelQuantId": "anima_base:candle:default",
+      "modelId": "anima_base",
+      "modelFamily": "anima",
+      "route": "anima_base",
+      "provider": "anima_base",
+      "backend": "candle",
+      "tier": "default",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/anima-base-default-candle-optimized-evidence.json",
+        "sha256": "5e8da9dfe0e933615de2ea80581bd5d84a040db73819bfc02c91a4e8ff57a9f1",
+        "recordId": "imc-1ef4564bbce9c51185d7",
+        "calibrationFingerprint": "anima-candle-request-scoped-conditioning-v1-anima-base",
+        "loaderClosureDigest": "bfd6fb2944ef5928d792b754b9b49c693f2619a7666e120b1409a6585e814638"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 2135949312,
+        "denoise": 2876243968,
+        "decode": 7674527744
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 2135949312,
+        "denoise": 2876243968,
+        "decode": 7674527744
+      },
+      "overallAllocatorEnvelopeBytes": 7674527744,
+      "componentBytes": {
+        "conditioning": 1461427200,
+        "transformer": 3912810496,
+        "decoder": 253785062
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:flux2_dev:candle:bf16:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-1c5f91133319700d7152",
       "modelQuantId": "flux2_dev:candle:bf16",
       "modelId": "flux2_dev",
