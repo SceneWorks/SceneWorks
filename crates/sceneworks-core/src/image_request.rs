@@ -12,6 +12,7 @@
 //! The engine remains authoritative for geometry beyond the declared product envelope.
 
 pub mod flux3;
+pub mod instantid;
 pub use gen_core_family::ideogram_4_6 as ideogram46_native;
 pub use gen_core_family::ideogram_4_6::artifacts as ideogram46_artifacts;
 pub use gen_core_family::ideogram_4_6::caption::is_authored_json as ideogram46_authored_caption;

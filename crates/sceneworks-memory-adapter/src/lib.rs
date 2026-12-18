@@ -196,41 +196,7 @@ pub fn provision_candle_vace_fun(request: &Value) -> Result<Value, String> {
     Ok(serde_json::json!({ "tier": "assembled", "verified": true }))
 }
 
-/// Bind the admitted identity route to the exact ordered artifact paths the
-/// load spec supplies, using the worker's separated path-digest convention.
-pub fn instantid_artifact_fingerprint(spec: &gen_core::LoadSpec) -> Result<String, String> {
-    use gen_core::WeightsSource;
-    use sha2::{Digest, Sha256};
-    let face = spec
-        .identity
-        .as_ref()
-        .and_then(|identity| identity.face_dir.as_ref())
-        .ok_or_else(|| "InstantID requires face analysis weights".to_owned())?;
-    let control = spec
-        .control
-        .as_ref()
-        .ok_or_else(|| "InstantID requires IdentityNet".to_owned())?;
-    let ip_adapter = spec
-        .ip_adapter
-        .as_ref()
-        .ok_or_else(|| "InstantID requires the face IP adapter".to_owned())?;
-    let source_path = |source: &WeightsSource| match source {
-        WeightsSource::File(path) | WeightsSource::Dir(path) => path.clone(),
-    };
-    let face = source_path(face);
-    let mut hasher = Sha256::new();
-    for path in [
-        source_path(&spec.weights),
-        source_path(control),
-        source_path(ip_adapter),
-        face.join("scrfd_10g.safetensors"),
-        face.join("arcface_iresnet100.safetensors"),
-    ] {
-        hasher.update(path.to_string_lossy().as_bytes());
-        hasher.update(b"\x1e");
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
+pub use sceneworks_core::image_request::instantid::instantid_load_spec_fingerprint as instantid_artifact_fingerprint;
 
 /// Provision one native FLUX 3 package through the production converter. The
 /// manifest's pinned output bytes and SHA are checked against the conversion receipt.

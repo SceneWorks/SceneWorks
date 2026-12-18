@@ -21,6 +21,7 @@ pub(crate) fn tier_for_bits(bits: Option<i64>, default: &str) -> &str {
 }
 
 /// Parse a JSON float from either a number or a trimmed numeric string.
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) fn json_f64(value: &Value) -> Option<f64> {
     value
         .as_f64()

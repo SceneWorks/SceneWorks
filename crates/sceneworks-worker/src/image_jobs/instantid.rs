@@ -23,6 +23,7 @@ use super::stream::start_gen_stream;
 use super::tier_components_present;
 #[cfg(test)]
 use super::AdapterKind;
+#[cfg(test)]
 use super::AdapterSpec;
 #[cfg(not(target_os = "macos"))]
 use super::BodyPoint;
@@ -72,12 +73,13 @@ use crate::Path;
 use crate::PathBuf;
 use crate::ProjectStore;
 use crate::Settings;
-use crate::Sha256;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
+use sceneworks_core::image_request::instantid::{
+    instantid_artifact_entries, instantid_artifact_fingerprint,
+};
 use serde_json::json;
-use sha2::Digest;
 /// The SceneWorks model id for native InstantID (production = InstantID on RealVisXL_V5.0).
 const INSTANTID_MODEL: &str = "instantid_realvisxl";
 /// SDXL base for InstantID when the manifest omits `repo`: the SceneWorks quant-matrix turnkey
@@ -187,76 +189,6 @@ const INSTANTID_BYTES_PER_GIB: f64 = crate::fit_gate::BYTES_PER_GIB;
 /// `u64::MAX`), so a nonsense probe can never become a giant budget.
 fn instantid_gib_bytes(gb: f64) -> u64 {
     (gb * INSTANTID_BYTES_PER_GIB).ceil() as u64
-}
-
-/// The exact, ORDERED artifact set one InstantID load consumes, each tagged with the role it plays.
-///
-/// This is the input to BOTH the admission fingerprint and the priced floor, so the two can never
-/// describe different artifact sets. The role tag is part of the hashed stream, so swapping two
-/// files between roles changes the fingerprint even though the path multiset is unchanged.
-#[allow(clippy::too_many_arguments)]
-fn instantid_artifact_entries<'a>(
-    sdxl_base: &'a Path,
-    identitynet: &'a WeightsSource,
-    ip_adapter: &'a Path,
-    scrfd: &'a Path,
-    arcface: &'a Path,
-    openpose: Option<&'a WeightsSource>,
-    adapters: &'a [AdapterSpec],
-    pid: Option<&'a gen_core::PidWeights>,
-) -> Vec<(&'static str, &'a Path)> {
-    let mut entries: Vec<(&'static str, &Path)> = vec![
-        ("sdxl_base", sdxl_base),
-        (
-            "identitynet",
-            crate::weights_source::WeightsSourceExt::path(identitynet),
-        ),
-        ("ip_adapter", ip_adapter),
-        ("scrfd", scrfd),
-        ("arcface", arcface),
-    ];
-    if let Some(openpose) = openpose {
-        entries.push((
-            "openpose",
-            crate::weights_source::WeightsSourceExt::path(openpose),
-        ));
-    }
-    entries.extend(
-        adapters
-            .iter()
-            .map(|adapter| ("adapter", adapter.path.as_path())),
-    );
-    if let Some(pid) = pid {
-        entries.push((
-            "pid_checkpoint",
-            crate::weights_source::WeightsSourceExt::path(&pid.checkpoint),
-        ));
-        entries.push((
-            "pid_gemma",
-            crate::weights_source::WeightsSourceExt::path(&pid.gemma),
-        ));
-    }
-    entries
-}
-
-/// A deterministic digest of the exact artifact identities [`instantid_artifact_entries`] named.
-///
-/// It is the `artifact_fingerprint` axis of [`InstantIdMemoryIdentity`], so it lands verbatim inside
-/// the provider's `overlay_key()` — two different artifact sets therefore never share an overlay key
-/// and can never price each other. Hex, so it can never contain the `=` the shared safety gate
-/// rejects in an overlay.
-///
-/// The digest is over the ORDERED paths with a record separator between them. Order carries the
-/// role (each role sits at a fixed position in [`instantid_artifact_entries`]), so hashing the role
-/// name too would add nothing; the separator is what stops two different splits of the same
-/// concatenated text — `["a", "bc"]` and `["ab", "c"]` — from colliding.
-fn instantid_artifact_fingerprint(entries: &[(&'static str, &Path)]) -> String {
-    let mut hasher = Sha256::new();
-    for (_role, path) in entries {
-        hasher.update(path.to_string_lossy().as_bytes());
-        hasher.update(b"\x1e");
-    }
-    format!("{:x}", hasher.finalize())
 }
 
 /// Drop every entry CONTAINED in an earlier-kept entry so a recursive directory scan and an explicit
