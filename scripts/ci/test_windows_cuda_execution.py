@@ -360,7 +360,7 @@ class AdmissionRuleTests(unittest.TestCase):
 def fake_smi_xml(gpu1_used, processes1, gpu0_used=50220, gpu0_processes=(("40052", "C", "N/A"),)):
     """Shape of `nvidia-smi -q -x` on the Windows host: GPU0 at bus 21, display GPU1 at bus C1."""
     def gpu(bus, uuid, used, attached, processes):
-        rows = "".join(f"<process_info><pid>{pid}</pid><type>{kind}</type><process_name>C:\\x\\p{pid}.exe</process_name>"
+        rows = "".join(f"<process_info><pid>{pid}</pid><type>{kind}</type><process_name>C:\\x\\p{pid}.exe</process_name>"  # dev-host: allow-path test fixture text, not a state path
                        f"<used_memory>{memory}</used_memory></process_info>" for pid, kind, memory in processes)
         return (f'<gpu id="{bus}"><product_name>NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition</product_name>'
                 f"<display_attached>{attached}</display_attached><display_active>Disabled</display_active>"

@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-CANONICAL_PATH = Path('/Users/Shared/SceneWorks/gpu-locks/apple-metal.lock')
+CANONICAL_PATH = Path('/Users/Shared/SceneWorks/gpu-locks/apple-metal.lock')  # dev-host: allow-path E1 exception: fixed host-wide Metal GPU lock shared by every checkout
 INHERITED_FD = 'SCENEWORKS_METAL_EXECUTION_LOCK_FD'
 PROTOCOL = 'sceneworks-host-metal-flock-v1'
 
