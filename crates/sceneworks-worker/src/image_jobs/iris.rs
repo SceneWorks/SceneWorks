@@ -1701,11 +1701,14 @@ mod tests {
         };
         let small = estimate(1024, 0.0);
         let large = estimate(2048, 18.0);
-        assert!(small.minimum_bytes < crate::admission::budget::gib_to_bytes_rounded(28.0));
-        assert!(large.minimum_bytes >= crate::admission::budget::gib_to_bytes_rounded(30.0));
-        assert_eq!(
-            large.basis,
-            sceneworks_core::admission::EvidenceBasis::Floor
+        let total = |min: &sceneworks_core::admission::ComputedMinimum| {
+            min.minimum_bytes + min.reserve_rule.resolve_reserve_bytes(0)
+        };
+        assert!(total(&small) <= crate::admission::budget::gib_to_bytes_rounded(12.0));
+        assert!(total(&large) > crate::admission::budget::gib_to_bytes_rounded(28.0));
+        assert!(
+            large.minimum_bytes
+                >= small.minimum_bytes + crate::admission::budget::gib_to_bytes_rounded(18.0)
         );
     }
 

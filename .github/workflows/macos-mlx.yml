@@ -1283,7 +1283,7 @@ jobs:
             echo "the Z-Image reference root does not match the fixed repository and exact revision" >&2
             exit 1
           fi
-          printf 'SCENEWORKS_ADAPTER_WEIGHTS_ROOT=%s\n' "$Z_IMAGE_ROOT" >> "$GITHUB_ENV"
+          printf 'SCENEWORKS_Z_IMAGE_REFERENCE_ROOT=%s\n' "$Z_IMAGE_ROOT" >> "$GITHUB_ENV"
       - name: Fingerprint the exact Qwen artifact inventory
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_memory_calibration }}
         run: |
@@ -1366,6 +1366,7 @@ jobs:
           SCENEWORKS_ADAPTER_REPOSITORY: ${{ inputs.z_image_repository }}
           SCENEWORKS_ADAPTER_REVISION: ${{ inputs.z_image_revision }}
         run: |
+          export SCENEWORKS_ADAPTER_WEIGHTS_ROOT="$SCENEWORKS_Z_IMAGE_REFERENCE_ROOT"
           printf '.calibration/\n' >> .git/info/exclude
           set -o pipefail
           cargo build --release --locked -p sceneworks-memory-adapter \

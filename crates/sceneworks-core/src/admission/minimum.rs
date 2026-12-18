@@ -4680,6 +4680,61 @@ mod tests {
     }
 
     #[test]
+    fn moss_base_worker_bf16_resolves_the_default_calibration_pair() {
+        use crate::memory_anchor::AnchorRole;
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        // Recreate the planned default-tier coordinate using an existing measured image pair.
+        // The fixture tests lookup, not MOSS's numerical memory law.
+        let key = ModelQuantKey::image("minimax_h3_image", AnchorBackend::Mlx, "q4");
+        let pair = store.anchors_for_model_quant(&key);
+        let resident_fixture = pair.resident.expect("resident fixture").clone();
+        let optimized_fixture = pair.optimized.expect("optimized fixture").clone();
+        for (backend, backend_id) in [
+            (AnchorBackend::Mlx, "mlx"),
+            (AnchorBackend::Candle, "candle"),
+        ] {
+            let mut resident = resident_fixture.clone();
+            let mut optimized = optimized_fixture.clone();
+            for (anchor, role) in [
+                (&mut resident, AnchorRole::Resident),
+                (&mut optimized, AnchorRole::Optimized),
+            ] {
+                anchor.model_id = "moss_image_base".to_owned();
+                anchor.backend = backend;
+                anchor.tier = "default".to_owned();
+                anchor.anchor_role = Some(role);
+            }
+            let (width, height) = (optimized.geometry.width, optimized.geometry.height);
+            store.regime_anchors.extend([resident, optimized]);
+            let request = |tier| ImageCellMinimumRequest {
+                model_id: "moss_image_base",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: backend_id,
+                tier,
+                width,
+                height,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "text_to_image",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            };
+            let explicit = compute_image_cell_minimum(&request("default"), &store);
+            let worker = compute_image_cell_minimum(&request("bf16"), &store);
+            let expected = explicit.resolved().expect("default-tier minimum");
+            let actual = worker.resolved().expect("worker BF16 minimum");
+            assert_eq!(actual.minimum_bytes, expected.minimum_bytes);
+            assert_eq!(actual.source_anchor_id, expected.source_anchor_id);
+            assert!(compute_image_cell_minimum(&request("q8"), &store)
+                .resolved()
+                .is_none());
+        }
+    }
+
+    #[test]
     fn e2_optimized_image_anchor_scales_geometries_and_returns_exact_peak_at_anchor() {
         let store = packaged_memory_anchors().expect("packaged store loads");
         let registry = MinimumRegistry::default_providers();

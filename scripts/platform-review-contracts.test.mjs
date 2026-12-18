@@ -1242,6 +1242,17 @@ test("macos-mlx fetches the Release prebuilt before its release-built calibratio
   }
 });
 
+test("manual Z-Image calibration keeps its generic weight override scoped to its capture", async () => {
+  const workflow = await source(".github/workflows/macos-mlx.yml");
+  const resolve = stepBody(workflow, "Resolve exact Z-Image reference snapshot");
+  const qwen = stepBody(workflow, "Build and capture the authoritative Qwen MLX anchor");
+  const zImage = stepBody(workflow, "Build and capture the authoritative Z-Image MLX anchor");
+  assert.match(resolve, /SCENEWORKS_Z_IMAGE_REFERENCE_ROOT=/);
+  assert.doesNotMatch(resolve, /SCENEWORKS_ADAPTER_WEIGHTS_ROOT=/);
+  assert.doesNotMatch(qwen, /SCENEWORKS_ADAPTER_WEIGHTS_ROOT=/);
+  assert.match(zImage, /export SCENEWORKS_ADAPTER_WEIGHTS_ROOT="\$SCENEWORKS_Z_IMAGE_REFERENCE_ROOT"/);
+});
+
 test("the mlx memory campaign fetches the Release prebuilt for its release-built adapter", async () => {
   // sc-24163: the same trap as above on the campaign lane -- run 34616773217 died in "Build the MLX
   // memory adapter" on nax-macos-2 because the fetch took the script's Debug default while the

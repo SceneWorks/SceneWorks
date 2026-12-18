@@ -345,9 +345,10 @@ pub(crate) fn measured_sequential_peak_gb(manifest: &JsonObject, tier: &str) -> 
     measured(tier).or_else(|| (tier == "nvfp4").then(|| measured("q8")).flatten())
 }
 
-/// Preserve the declared staged working set plus the pixel activation overlay until a fully
-/// optimized endpoint establishes the memory saving of deeper compositions. The result excludes
-/// headroom; the selector and minimum gate each apply their existing reserve rule.
+/// Preserve the measured staged working set plus the declared pixel activation overlay until a
+/// fully optimized endpoint establishes the saving of deeper compositions. An existing manifest
+/// row supplies the working-set floor when no staged measurement is retained. Headroom is charged
+/// by the selector or minimum gate.
 pub(crate) fn declared_staged_area_floor_bytes(
     store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
     model_id: &str,
@@ -356,23 +357,26 @@ pub(crate) fn declared_staged_area_floor_bytes(
     overlay_bytes: u64,
 ) -> Option<u64> {
     use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
-    if overlay_bytes == 0
-        || declared_activation_gb_per_megapixel(manifest).is_none()
-        || store.is_some_and(|store| {
-            store
-                .anchors_for_model_quant(&ModelQuantKey::image(
-                    model_id,
-                    AnchorBackend::Candle,
-                    tier,
-                ))
-                .optimized
-                .is_some()
-        })
+    declared_activation_gb_per_megapixel(manifest)?;
+    let anchors = store.map(|store| {
+        store.anchors_for_model_quant(&ModelQuantKey::image(model_id, AnchorBackend::Candle, tier))
+    });
+    if anchors
+        .as_ref()
+        .is_some_and(|pair| pair.optimized.is_some())
     {
         return None;
     }
-    measured_sequential_peak_gb(manifest, tier)
-        .map(|gb| crate::admission::budget::gib_to_bytes_rounded(gb).saturating_add(overlay_bytes))
+    let measured = anchors
+        .and_then(|pair| pair.interim_source)
+        .filter(|row| row.measured_regime.staged)
+        .map(|row| row.measured_peak_bytes());
+    measured
+        .or_else(|| {
+            measured_sequential_peak_gb(manifest, tier)
+                .map(crate::admission::budget::gib_to_bytes_rounded)
+        })
+        .map(|bytes| bytes.saturating_add(overlay_bytes))
 }
 
 /// Compute the catalog-only minimum for an image route cell from the packaged anchor store with
@@ -433,6 +437,11 @@ pub fn image_cell_minimum_for_manifest(
                         min.basis = EvidenceBasis::Floor;
                         min.source_anchor_id = None;
                     }
+                    min.reserve_rule = sceneworks_core::admission::MinimumReserveRule::AtLeastBytes(
+                        crate::admission::budget::gib_to_bytes_rounded(
+                            crate::fit_gate::dedicated_vram_reserve().gb,
+                        ),
+                    );
                 }
             }
             Some(min)

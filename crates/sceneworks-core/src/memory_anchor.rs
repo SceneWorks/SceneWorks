@@ -5932,6 +5932,24 @@ impl MemoryAnchorStore {
     /// (`E7`). Respects explicit [`AnchorRole`] annotations so no row can stand in for the other
     /// anchor.
     pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
+        let anchors = self.exact_anchors_for_model_quant(key);
+        // An untagged dense catalog artifact is captured under `default`, while the worker
+        // reports its concrete BF16 precision. Prefer explicit BF16 evidence, if any.
+        if key.tier == "bf16"
+            && anchors.resident.is_none()
+            && anchors.optimized.is_none()
+            && anchors.interim_source.is_none()
+        {
+            self.exact_anchors_for_model_quant(&ModelQuantKey {
+                tier: "default",
+                ..*key
+            })
+        } else {
+            anchors
+        }
+    }
+
+    fn exact_anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
         let matches_quant = |anchor: &MemoryAnchor| {
             anchor.model_id == key.model_id
                 && anchor.backend == key.backend
@@ -6334,19 +6352,7 @@ impl MemoryAnchorStore {
             transformer_variant: key.transformer_variant,
             decoder: key.decoder,
         };
-        let mut anchors = self.anchors_for_model_quant(&parent_key);
-        // Untagged, dense deployments are keyed as `default` in the catalog,
-        // while a loaded BF16 provider reports its concrete precision.
-        if anchors.resident.is_none()
-            && anchors.optimized.is_none()
-            && anchors.interim_source.is_none()
-            && parent_key.tier == "bf16"
-        {
-            anchors = self.anchors_for_model_quant(&ModelQuantKey {
-                tier: "default",
-                ..parent_key
-            });
-        }
+        let anchors = self.anchors_for_model_quant(&parent_key);
         if anchors.resident.is_none()
             && anchors.optimized.is_none()
             && anchors.interim_source.is_none()
