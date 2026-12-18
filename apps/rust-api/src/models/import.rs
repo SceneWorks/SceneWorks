@@ -68,32 +68,16 @@ pub(super) async fn model_import_request(
     request: AxumRequest,
     repair_model_id: Option<String>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), Response> {
-    let is_multipart = request
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("multipart/form-data"));
-    if is_multipart {
-        let multipart = Multipart::from_request(request, &state)
-            .await
-            .map_err(|error| ApiError::bad_request(error.to_string()).into_response())?;
-        let (payload, staged_path) = model_import_request_from_multipart(&state, multipart)
-            .await
-            .map_err(IntoResponse::into_response)?;
-        let result = queue_model_import_job(state, payload, repair_model_id).await;
-        if result.is_err() {
-            cleanup_staged_model_upload(&staged_path).await;
-        }
-        return result.map_err(IntoResponse::into_response);
-    }
-
-    let payload = Json::<ModelImportRequest>::from_request(request, &state)
-        .await
-        .map(|Json(payload)| payload)
-        .map_err(json_rejection_response)?;
-    queue_model_import_job(state, payload, repair_model_id)
-        .await
-        .map_err(IntoResponse::into_response)
+    crate::uploads::submit_import_request(
+        state,
+        request,
+        |state, multipart| async move {
+            let (payload, path) = model_import_request_from_multipart(&state, multipart).await?;
+            Ok((payload, vec![path]))
+        },
+        |state, payload| queue_model_import_job(state, payload, repair_model_id),
+    )
+    .await
 }
 
 /// The `(rootId, relativePath)` pair a linked checkpoint import names, if this request is one.
@@ -697,33 +681,16 @@ pub(crate) async fn queue_model_import_job(
     ) {
         payload.family = Some("minimax-h3".to_owned());
     }
-    let name = payload
-        .name
-        .clone()
-        .or_else(|| payload.repo.clone())
-        .or_else(|| {
-            linked.as_ref().and_then(|(_, relative_path)| {
-                FsPath::new(relative_path)
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(str::to_owned)
-            })
-        })
-        .or_else(|| {
-            payload
-                .source_url
-                .as_deref()
-                .and_then(|value| lora_source_url_file_stem(value).ok())
-        })
-        .or_else(|| {
-            payload.source_path.as_deref().and_then(|path| {
-                FsPath::new(path)
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(str::to_owned)
-            })
-        })
-        .unwrap_or_else(|| "Imported Model".to_owned());
+    let name = crate::uploads::import_display_name(
+        payload.name.as_deref(),
+        payload.repo.as_deref(),
+        linked
+            .as_ref()
+            .map(|(_, relative_path)| relative_path.as_str()),
+        payload.source_url.as_deref(),
+        payload.source_path.as_deref(),
+        "Imported Model",
+    );
     let model_id = payload
         .model_id
         .clone()
