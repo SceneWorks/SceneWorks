@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::model_repo;
-use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::resolved_mlx_artifact_provenance;
 use super::artifact_resolution::resolved_mlx_artifact_tier;
 use super::conditioning::load_reference_image;
@@ -102,10 +101,13 @@ pub(super) fn sdxl_sub_mode(request: &ImageRequest) -> Option<SdxlSubMode> {
 
 /// True when this is an SDXL advanced job (sdxl-family model + an advanced sub-mode) whose
 /// base weights resolve — routed here rather than to plain txt2img.
-pub(super) fn sdxl_advanced_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn sdxl_advanced_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     sdxl_engine_model(&request.model).is_some()
         && sdxl_sub_mode(request).is_some()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve the IP-Adapter snapshot directory (`advanced.ipAdapterRepo` override, else the
@@ -276,7 +278,8 @@ pub(super) async fn generate_sdxl_advanced_stream(
     // edit lane. CFG left on, or a model without NAG, is a typed refusal before any load.
     sampling_controls.features.nag =
         super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SDXL weights not found".to_owned()))?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);

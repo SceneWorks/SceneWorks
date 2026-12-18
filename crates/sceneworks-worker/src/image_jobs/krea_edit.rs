@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::model_repo;
-use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::resolved_mlx_artifact_tier;
 use super::conditioning::edit_reference_ids;
 use super::conditioning::load_reference_image;
@@ -96,11 +95,14 @@ fn request_has_image_edit_lora(request: &ImageRequest) -> bool {
 /// variants edit: **Raw** on the full-CFG `krea_2_edit` (epic 10871) and **Turbo** on the CFG-free
 /// distilled `krea_2_turbo_edit` (sc-11640); both drive the same `krea2_identity_edit` LoRA. Keyed on
 /// `edit_image` mode + a source asset. Mirrors the core router's `krea_mlx_eligible` edit branch.
-pub(super) fn krea_edit_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn krea_edit_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     matches!(request.model.as_str(), "krea_2_raw" | "krea_2_turbo")
         && request.mode == "edit_image"
         && !edit_reference_ids(request).is_empty()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Generate one Krea edit image conditioned on `conditioning` (the source `Reference`). Full-CFG: passes
@@ -192,7 +194,8 @@ pub(super) async fn generate_krea_edit_stream(
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Krea 2 weights not found".to_owned()))?;
 
     // R5 (epic 10871): the base cannot edit without the edit LoRA — its in-context/grounded source
