@@ -141,7 +141,7 @@ impl SessionLog {
     pub fn query(&self, query: &LogQuery) -> Vec<LogEntry> {
         let guard = self.inner.lock().expect("session log lock");
         let limit = query.limit.unwrap_or(500).clamp(1, 5000);
-        let search = query.search.as_deref().map(str::to_ascii_lowercase);
+        let search = query.search.as_deref().map(str::as_bytes);
         let matches = |entry: &LogEntry| {
             query.after_seq.is_none_or(|seq| entry.seq > seq)
                 && query
@@ -152,9 +152,16 @@ impl SessionLog {
                     .level
                     .as_deref()
                     .is_none_or(|level| entry.level == level)
-                && search
-                    .as_deref()
-                    .is_none_or(|needle| entry.raw.to_ascii_lowercase().contains(needle))
+                && search.is_none_or(|needle| {
+                    // Match the previous ASCII-only case fold without allocating a
+                    // lowercase copy of every buffered line under the log's lock.
+                    needle.is_empty()
+                        || entry
+                            .raw
+                            .as_bytes()
+                            .windows(needle.len())
+                            .any(|window| window.eq_ignore_ascii_case(needle))
+                })
         };
         let lanes: Vec<&VecDeque<LogEntry>> = match query.level.as_deref() {
             Some(level) => vec![&guard.lanes[lane_for_level(level)]],
@@ -757,6 +764,26 @@ mod tests {
         });
         let seqs: Vec<u64> = limited.iter().map(|entry| entry.seq).collect();
         assert_eq!(seqs, vec![9, 10], "limit keeps the newest across lanes");
+    }
+
+    #[test]
+    fn query_search_keeps_ascii_case_folding_and_empty_search_semantics() {
+        let log = SessionLog::with_capacity(10);
+        log.push_line("api", "Mixed CASE café");
+        log.push_line("api", "Second line");
+        let search = |query: &str| {
+            log.query(&LogQuery {
+                search: Some(query.to_owned()),
+                ..Default::default()
+            })
+        };
+        assert_eq!(search("mIxEd case CAFé").len(), 1);
+        assert!(
+            search("CAFÉ").is_empty(),
+            "accented letters keep their original case"
+        );
+        assert_eq!(search("").len(), 2);
+        assert!(search("longer than any stored line").is_empty());
     }
 
     #[test]
