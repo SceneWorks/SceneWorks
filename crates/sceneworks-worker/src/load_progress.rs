@@ -350,6 +350,10 @@ pub(crate) fn training_progress(progress: &gen_core::TrainingProgress) {
             format!("Caching training data ({current}/{total})."),
             ProgressStage::CachingLatents,
         ),
+        gen_core::TrainingProgress::Resuming { step, total } => (
+            format!("Resuming training from checkpoint step {step} of {total}."),
+            ProgressStage::Training,
+        ),
         gen_core::TrainingProgress::Training { step, total, loss } => (
             format!("Training step {step} of {total} (loss {loss:.4})."),
             ProgressStage::Training,
