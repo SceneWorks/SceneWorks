@@ -418,7 +418,7 @@ fn read_hf_token_result() -> Result<Option<String>, String> {
     read_hf_token_with(&load_settings(), read_credential_secret_result)
 }
 
-/// Hugging Face token for injecting `HF_TOKEN` into the worker, from the host-keyed
+/// Read the Hugging Face token for keyring preflight, from the host-keyed
 /// `huggingface.co` credential. Gated on the non-secret `settings.json` metadata
 /// first: if no `huggingface.co` credential is recorded, returns `None` *without
 /// constructing a `keyring::Entry` or calling `get_password()`*, so a no-token
@@ -426,10 +426,8 @@ fn read_hf_token_result() -> Result<Option<String>, String> {
 /// prompt). The pre-migration `huggingface_token` fallback was removed for the same
 /// reason — it probed the keychain unconditionally (sc-5891).
 ///
-/// macOS no longer uses this eager push at all — the MLX worker pulls credentials
-/// lazily from the desktop credential socket (`cred_ipc`) — so it's compiled but
-/// uncalled there (the Python/candle spawn sites on other platforms still use it).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// Used by the Linux keyring preflight. The desktop bridge serves actual worker
+/// download credentials on demand.
 pub fn read_hf_token() -> Result<Option<String>, String> {
     let result = credential_read_for_platform(host_platform(), read_hf_token_result());
     if cfg!(target_os = "linux") {
@@ -442,11 +440,8 @@ pub fn read_hf_token() -> Result<Option<String>, String> {
     }
 }
 
-/// The non-secret hosts that have a credential recorded, handed to the MLX worker so
-/// it knows which hosts it may request from the credential socket (sc-5891). Reads
-/// `settings.json` metadata only — no keychain access — so an empty list (nothing
-/// recorded) keeps the worker from ever asking, hence no keychain touch.
-#[cfg(target_os = "macos")]
+/// The recorded host identities allow desktop workers to request a credential on
+/// demand. Reads settings metadata only, so an empty list causes no keychain access.
 pub fn recorded_credential_hosts() -> Vec<String> {
     load_settings()
         .credentials
@@ -506,13 +501,8 @@ fn credentials_env_json_result() -> Result<Option<String>, String> {
     )
 }
 
-/// All stored credentials serialized as the worker's `SCENEWORKS_CREDENTIALS` JSON
-/// map (`{ host: { token, scheme } }`), reading each secret from the keychain.
-/// `None` when no credentials are stored. Injected into the worker at spawn.
-///
-/// macOS uses the lazy credential socket (`cred_ipc`) instead, so this is compiled
-/// but uncalled there (the Python/candle spawn sites on other platforms use it).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// Read the recorded credentials to retain Linux's fail-closed keyring preflight.
+/// The returned JSON stays inside the desktop and is discarded by the preflight.
 pub fn credentials_env_json() -> Result<Option<String>, String> {
     let result = credential_read_for_platform(host_platform(), credentials_env_json_result());
     if cfg!(target_os = "linux") {
@@ -537,8 +527,8 @@ fn worker_credential_preflight_with(
     Ok(())
 }
 
-/// Fail Linux startup before spawning a worker with silently missing credential
-/// environment. The setup screen renders this error and offers Retry after the user
+/// Fail Linux startup before spawning a worker whose recorded credentials cannot
+/// be read. The setup screen renders this error and offers Retry after the user
 /// starts/unlocks Secret Service. This is a no-op on macOS/Windows, preserving their
 /// existing lazy/best-effort behavior without touching the native keychain.
 pub fn validate_worker_credentials() -> Result<(), String> {

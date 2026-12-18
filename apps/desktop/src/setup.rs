@@ -1701,7 +1701,7 @@ fn gate_window(app: AppHandle, worker: WorkerSupervisor) {
 }
 
 /// Start the on-demand credential bridge once and stash it in `Managed`. The API
-/// and, on macOS, the MLX worker receive its local endpoint plus per-launch token
+/// and desktop workers receive its local endpoint plus per-launch token
 /// and pull a recorded OS secret only when an operation needs auth. Idempotent; a
 /// start failure leaves sidecars without desktop credentials and never falls back
 /// to a persisted plaintext bridge.
@@ -1718,6 +1718,19 @@ fn ensure_cred_ipc(app: &AppHandle) {
             "[desktop] credential bridge failed to start; desktop credentials are unavailable to sidecars\n",
         ),
     }
+}
+
+/// Pass the local bridge and non-secret host identities to either desktop worker.
+/// No keychain values are read or placed in a child environment here.
+fn inject_worker_credential_bridge(app: &AppHandle, mut command: Command) -> Command {
+    let managed = app.state::<Managed>();
+    let guard = managed.cred_ipc.lock().expect("cred_ipc lock");
+    if let Some(ipc) = guard.as_ref() {
+        command = ipc.inject_env(command);
+        let hosts = crate::settings::recorded_credential_hosts().join(",");
+        command = command.env("SCENEWORKS_CREDENTIAL_HOSTS", hosts);
+    }
+    command
 }
 
 /// Drop a host's cached secret from the credential socket (sc-5891) so a later pull
@@ -2610,23 +2623,7 @@ fn supervise_mlx_worker(app: AppHandle) {
             if let Some(metallib) = resolve_bundled_metallib(ctx.app)? {
                 command = command.env("PMETAL_METALLIB_PATH", metallib);
             }
-            // Lazy credentials (sc-5891): instead of reading the keychain here and
-            // injecting HF_TOKEN/SCENEWORKS_CREDENTIALS (which prompted at launch),
-            // hand the worker the credential socket + token + the NON-secret list of
-            // recorded hosts. The worker pulls a secret only when a download for a
-            // recorded host needs it, so nothing-recorded ⇒ no socket call ⇒ no
-            // keychain touch. Credential changes still take effect on worker restart.
-            {
-                let managed = ctx.app.state::<Managed>();
-                let guard = managed.cred_ipc.lock().expect("cred_ipc lock");
-                if let Some(ipc) = guard.as_ref() {
-                    command = ipc.inject_env(command);
-                    let hosts = crate::settings::recorded_credential_hosts().join(",");
-                    if !hosts.is_empty() {
-                        command = command.env("SCENEWORKS_CREDENTIAL_HOSTS", hosts);
-                    }
-                }
-            }
+            command = inject_worker_credential_bridge(ctx.app, command);
             // LAN mode (epic 4484): the API now requires the password as an access
             // token, so the MLX worker must send it on every API call (register/claim/
             // heartbeat) or it'd be 401'd. `None` in the default loopback mode, so this
@@ -2721,12 +2718,7 @@ fn supervise_candle_worker(app: AppHandle) {
             if let Some(ffmpeg) = resolve_bundled_ffmpeg(ctx.app)? {
                 command = command.env("SCENEWORKS_FFMPEG", ffmpeg);
             }
-            if let Some(token) = crate::settings::read_hf_token()? {
-                command = command.env("HF_TOKEN", token);
-            }
-            if let Some(credentials) = crate::settings::credentials_env_json()? {
-                command = command.env("SCENEWORKS_CREDENTIALS", credentials);
-            }
+            command = inject_worker_credential_bridge(ctx.app, command);
             // LAN mode (epic 4484): the API now requires the password as an access
             // token, so the candle worker must send it on every API call or it'd be
             // 401'd. `None` in the default loopback mode (no-op unless LAN is on).
