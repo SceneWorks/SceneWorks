@@ -580,6 +580,18 @@ test("identity campaign provisions the exact pinned loose files and shares the f
     assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_PULID_WEIGHTS, "eva02_clip_l_336.safetensors")), tinySafetensors());
     assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_WEIGHTS, "ip-adapter.safetensors")), tinySafetensors());
     assert.equal(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_CONTROLNET, "config.json"), "utf8"), "{}");
+    const backbone = path.join(root, "backbone");
+    const copied = path.join(root, "copied");
+    await mkdir(backbone);
+    await mkdir(copied);
+    await writeFile(path.join(backbone, "weight.safetensors"), tinySafetensors());
+    const identityName = "ip-adapter.safetensors";
+    await writeFile(path.join(copied, identityName), tinySafetensors());
+    const inventory = bundle => hashAnchorInventory({ tierRoot: backbone, sideComponentInventory: [{ label: "face", root: bundle, files: [identityName] }] });
+    const linked = await inventory(process.env.SCENEWORKS_INSTANTID_WEIGHTS);
+    assert.equal((await inventory(copied)).sha256, linked.sha256);
+    await writeFile(path.join(copied, identityName), Buffer.from("different"));
+    assert.notEqual((await inventory(copied)).sha256, linked.sha256);
   } finally {
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];
@@ -1691,6 +1703,10 @@ test("an InstantID cell whose staged identity stack is missing a file is weights
     assert.equal(half.status, "weights_missing", half.reason);
     assert.match(half.reason, new RegExp(INSTANTID_CONTROLNET_WEIGHT_FILE.replaceAll(".", "\\.")));
     await writeFile(path.join(controlnet, INSTANTID_CONTROLNET_WEIGHT_FILE), "weights");
+    const incomplete = await classifyAnchor("instantid_realvisxl:q4:mlx", planned, context);
+    assert.equal(incomplete.status, "weights_missing");
+    assert.match(incomplete.reason, /config\.json/);
+    await writeFile(path.join(controlnet, "config.json"), "{}");
     const row = await classifyAnchor("instantid_realvisxl:q4:mlx", planned, context);
     assert.equal(row.status, "runnable", row.reason);
     assert.equal(row.env.SCENEWORKS_INSTANTID_WEIGHTS, weights);

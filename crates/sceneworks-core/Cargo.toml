@@ -17,16 +17,16 @@ sceneworks-options = { path = "../sceneworks-options" }
 parquet = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
 tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time", "process", "io-util", "macros"] }
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-family = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-family = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
 # The H3 finetune-import codec (minimax_h3_codec) reads the pruned-AdaLN table contract.
-sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
-sceneworks-gen-core-ltx = { git = "https://github.com/SceneWorks/inference", rev = "390a81ccbcb335991b1ebf720e3c14e82461ef2b" }
+sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
+sceneworks-gen-core-ltx = { git = "https://github.com/SceneWorks/inference", rev = "9829c6cdcdd264e8d280d93243eac0acc1174fb0" }
 directories = "5"
 fs2 = { workspace = true }
 # sc-19708: exact-file requirement selection matches receipt files against the manifest's

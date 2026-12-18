@@ -1625,9 +1625,11 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "MOSS_IMAGE_BASE", repo: "OpenMOSS-Team/MOSS-Image-Base", arms: ["mlx", "candle"],
     layout: "flat", requiredTensorComponents: ["transformer"],
     components: [{ env: "SCENEWORKS_ADAPTER_COMPONENT_MOSS_SHARED_SNAPSHOT",
-      repo: "OpenMOSS-Team/MOSS-Image-SFT", files: ["model_index.json", "text_encoder/config.json",
-        "text_encoder/model.safetensors.index.json", "tokenizer/tokenizer.json",
-        "vae/config.json", "vae/diffusion_pytorch_model.safetensors"] }],
+      repo: "OpenMOSS-Team/MOSS-Image-SFT", files: ["text_encoder/config.json", "text_encoder/model.safetensors.index.json",
+        "text_encoder/model-00001-of-00004.safetensors", "text_encoder/model-00002-of-00004.safetensors",
+        "text_encoder/model-00003-of-00004.safetensors", "text_encoder/model-00004-of-00004.safetensors",
+        "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json", "tokenizer/chat_template.jinja",
+        "scheduler/scheduler_config.json", "vae/config.json", "vae/diffusion_pytorch_model.safetensors"] }],
   },
   wan2_2_vace_fun_14b: {
     env: "WAN22_VACE_FUN", repo: "linoyts/Wan2.2-VACE-Fun-14B-diffusers", arms: ["mlx", "candle"],
@@ -1732,7 +1734,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     // that exists but is half-staged is exactly as unloadable as an absent one.
     stagedEnv: [
       { env: "SCENEWORKS_INSTANTID_WEIGHTS", files: INSTANTID_IDENTITY_BUNDLE_FILES },
-      { env: "SCENEWORKS_INSTANTID_CONTROLNET", files: [INSTANTID_CONTROLNET_WEIGHT_FILE] },
+      { env: "SCENEWORKS_INSTANTID_CONTROLNET", files: [INSTANTID_CONTROLNET_WEIGHT_FILE, "config.json"] },
     ],
   },
   flux2_dev: { env: "FLUX2", repo: "SceneWorks/flux2-dev-mlx", arms: ["mlx", "candle"] },
@@ -3284,16 +3286,26 @@ async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
 // Existing families keep their byte-for-byte inventory semantics. FLUX3's split
 // packages additionally bind the external components actually opened by the loader.
 export async function hashAnchorInventory(row) {
-  if (row.identityInventory) {
-    const base = await hashArtifactInventory(row.tierRoot);
-    const hash = createHash("sha256").update("sceneworks-identity-inventory-v1\0")
+  if (row.sideComponentInventory) {
+    const { sideComponentInventory, ...baseRow } = row;
+    const base = await hashAnchorInventory(baseRow);
+    const hash = createHash("sha256").update("sceneworks-side-component-inventory-v1\0")
       .update(`${base.files}\0${base.bytes}\0${base.sha256}\n`);
     let { files, bytes } = base;
-    for (const component of row.identityInventory) {
+    for (const component of sideComponentInventory) {
+      if (!component.files) {
+        const inventory = await hashArtifactInventory(component.root);
+        hash.update(`${component.label}\0${inventory.bytes}\0${inventory.sha256}\n`);
+        files += inventory.files;
+        bytes += inventory.bytes;
+        continue;
+      }
       for (const name of component.files) {
         const resolved = await realpath(path.join(component.root, name));
-        const inventory = await hashArtifactInventory(path.dirname(resolved), { includeFiles: [path.basename(resolved)] });
-        hash.update(`${component.label}\0${name}\0${inventory.bytes}\0${inventory.sha256}\n`);
+        const inventory = await hashArtifactInventory(path.dirname(resolved), { includeFiles: [path.basename(resolved)], includeEntries: true });
+        // Bind the declared relative name and content, irrespective of whether
+        // the cache uses a content-addressed symlink or a Windows file copy.
+        hash.update(`${component.label}\0${name}\0${inventory.bytes}\0${inventory.entries[0].sha256}\n`);
         files += inventory.files;
         bytes += inventory.bytes;
       }
@@ -3658,7 +3670,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env.SCENEWORKS_ADAPTER_IDENTITY_ENCODER = path.join(bundleRoot, "pulid_flux_v0.9.1.safetensors");
     row.env.SCENEWORKS_ADAPTER_IDENTITY_EVA = path.join(bundleRoot, "eva02_clip_l_336.safetensors");
     row.env.SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR = bundleRoot;
-    row.identityInventory = [{ label: "pulid identity", root: bundleRoot, files: family.bundle.files }];
+    row.sideComponentInventory = [{ label: "pulid identity", root: bundleRoot, files: family.bundle.files }];
   }
   // A directory of the artifact's OWN snapshot that the adapter binds through its own env var,
   // beside the tier root (sc-22737, LTX-2.3's dense Gemma text encoder). Unlike `upstream` it is
@@ -3783,9 +3795,12 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     // exactly as unloadable as an absent one (both Iris loaders price the tower from its shard
     // headers before reading a weight, so the load fails outright). A component declaring no
     // `files` (the SDXL three) keeps the directory-only probe it has always had.
-    if (component.files) {
+    const bindSideComponent = ["instantid_realvisxl", "moss_image_base"].includes(parts.modelId);
+    const exactFiles = download.files?.every(file => !/[?*\[]/.test(file)) ? download.files : undefined;
+    const requiredFiles = component.files ?? (bindSideComponent ? exactFiles : undefined);
+    if (requiredFiles) {
       const missingComponentFiles = [];
-      for (const file of component.files) {
+      for (const file of requiredFiles) {
         if (!(await isFile(path.join(root, file)))) missingComponentFiles.push(file);
       }
       missingComponentFiles.push(...await missingIndexedShards(root));
@@ -3807,6 +3822,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[component.env] = root;
     const componentMatch = /_COMPONENT_([A-Z0-9_]+)$/.exec(component.env);
     if (componentMatch) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${componentMatch[1]}`] = root;
+    if (bindSideComponent) {
+      row.sideComponentInventory ??= [];
+      row.sideComponentInventory.push({ label: component.env, root, files: requiredFiles });
+    }
   }
   // An identity stack the worker fetches on first use rather than declaring as a manifest download
   // has nothing for the harness to resolve, so the operator stages it and names it here. An unset
@@ -3830,8 +3849,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.env[name] = root;
-    row.identityInventory ??= [];
-    row.identityInventory.push({ label: name, root, files: staging.files });
+    row.sideComponentInventory ??= [];
+    row.sideComponentInventory.push({ label: name, root, files: staging.files });
     if (name === "SCENEWORKS_INSTANTID_WEIGHTS") {
       row.env.SCENEWORKS_ADAPTER_IP_ADAPTER_PATH = path.join(root, "ip-adapter.safetensors");
       row.env.SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR = root;
@@ -3839,8 +3858,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       row.env.SCENEWORKS_ADAPTER_CONTROL_PATH = root;
     }
   }
-  if (row.identityInventory?.length) {
-    row.identityInventory.push({
+  if (family.bundle || family.stagedEnv?.length) {
+    row.sideComponentInventory.push({
       label: "identity reference fixture",
       root: path.join(ROOT, "tests", "fixtures", "describer-compare"),
       files: ["pulid-flux-portrait.png"],
