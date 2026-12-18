@@ -445,8 +445,6 @@ const MAX_OUTSTANDING_EVENT_TICKETS: usize = 128;
 // leaked URL dies at most one TTL after the last authenticated refresh (sc-8810).
 const MEDIA_TICKET_TTL_SECONDS: u64 = 300;
 const HEARTBEAT_SSE_DATA: &str = "{}";
-#[cfg(test)]
-const HEARTBEAT_SSE_WIRE: &str = "event: heartbeat\ndata: {}\n\n";
 // sc-4201 (F-API-1): default to loopback so a bare/server run that doesn't set
 // SCENEWORKS_API_HOST isn't exposed to the whole LAN with auth off. Docker and the
 // desktop wrapper set the host explicitly (0.0.0.0 / 127.0.0.1 respectively), so this
