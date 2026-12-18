@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
 import { isFlux3ImageModel } from "../../modelEligibility.js";
 import { isIdeogram46 } from "../../ideogram46.js";
 import { reconcileLayoutReferences } from "../../flux3Layout.js";
@@ -6,14 +7,13 @@ import { normalizeImageMode } from "./imageModes.js";
 import { nagDefaults } from "./samplingControls.js";
 
 export function useImageLaunch({
-  launchRequest, models, model, mode,
+  launchRequest, models, model, mode, preferencesHydrated = true,
   sourceAssetId, selectedAsset, selectedAssetEditableSourceId, changeSourceAssetId,
   requestEditAspectSnap, setSelectedPoseIds, setWorkflowPoses, setPoseLibraryReplayOpen,
   setFaceRestore, setFlux3Layout, setFlux3ReferenceSlots, setOrderedCharacterReferences,
   setReferenceDimensionIntent, setNag, setMode, setCharacterId,
   setCharacterLookId, setReferenceAssetId, setModel, setReferenceAssetIds,
 }) {
-  const nonRecipeLaunchIdRef = useRef(null);
   // Derived outside the launch effect so a catalog refresh cannot re-fire the launch. The
   // launch's model can name an id the catalog has not delivered yet: the FLUX.3 reference binding
   // then stays pending (see the effect after the launch effect) and applies only if the model
@@ -23,31 +23,27 @@ export function useImageLaunch({
   const launchTargetsFlux3 = isFlux3ImageModel(launchTargetModel);
   const launchTargetPending = Boolean(launchTargetId) && !launchTargetModel;
   const pendingFlux3Binding = useRef(null);
-  useEffect(() => {
-    if (launchRequest?.view !== "Image") {
-      return;
-    }
-    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
-      return;
-    }
-    const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
-    nonRecipeLaunchIdRef.current = launchRequest.id;
-    if (freshLaunch) {
-      // A fresh non-recipe launch is a new intent entering this keep-alive studio. Workflow pose
-      // records belong to the recipe launch that created them; carrying them into a character/edit
-      // launch would silently submit advanced.poses (and its face-restoration opt-in) from the last
-      // workflow. The id guard prevents an equivalent context-object rerender from clearing poses
-      // the user picked while editing this same launch.
-      setSelectedPoseIds([]);
-      setWorkflowPoses([]);
-      setPoseLibraryReplayOpen(false);
-      setFaceRestore(false);
-      setFlux3Layout({ version: 1, boxes: [] });
-      setFlux3ReferenceSlots([]);
-      setOrderedCharacterReferences(false);
-      setReferenceDimensionIntent(null);
-      setNag(nagDefaults());
-    }
+  const isNonRecipeImageLaunch = (launch) => launch.view === "Image" &&
+    !launch.recipe && !launch.promptBatch && !launch.refModId;
+  useStudioLaunchOnce(launchRequest, isNonRecipeImageLaunch, () => {
+    // Workflow pose/layout records belong to the recipe that created them. A different launch
+    // clears them once; reselecting an asset or opening Prompt Builder must not erase user edits.
+    setSelectedPoseIds([]);
+    setWorkflowPoses([]);
+    setPoseLibraryReplayOpen(false);
+    setFaceRestore(false);
+    setFlux3Layout({ version: 1, boxes: [] });
+    setFlux3ReferenceSlots([]);
+    setOrderedCharacterReferences(false);
+    setReferenceDimensionIntent(null);
+    setNag(nagDefaults());
+    pendingFlux3Binding.current = null;
+  }, { consumer: "image-launch-reset", ready: preferencesHydrated });
+  const readyToApply = Boolean(launchRequest?.characterId || (
+    launchRequest?.assetId && launchRequest.assetId === selectedAsset?.id &&
+    (launchRequest.mode !== "edit_image" || selectedAssetEditableSourceId)
+  ));
+  useStudioLaunchOnce(launchRequest, isNonRecipeImageLaunch, () => {
     if (launchRequest.characterId) {
       setMode(normalizeImageMode(launchRequest.mode ?? "character_image"));
       setCharacterId(launchRequest.characterId);
@@ -55,9 +51,6 @@ export function useImageLaunch({
       if (launchRequest.referenceAssetId) {
         setReferenceAssetId(launchRequest.referenceAssetId);
       }
-      return;
-    }
-    if (launchRequest.assetId !== selectedAsset?.id) {
       return;
     }
     setMode(normalizeImageMode(launchRequest.mode));
@@ -84,10 +77,8 @@ export function useImageLaunch({
         };
       }
     }
-    // launchTargetsFlux3 / launchTargetPending are read at launch time; the pending binding below
-    // finishes the loading-catalog case without re-running the launch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId, requestEditAspectSnap]);
+    // The pending binding below finishes the loading-catalog case without re-running the launch.
+  }, { consumer: "image-launch-apply", ready: preferencesHydrated && readyToApply });
   useEffect(() => {
     const pending = pendingFlux3Binding.current;
     if (!pending) return;

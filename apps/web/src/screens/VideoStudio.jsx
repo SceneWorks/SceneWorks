@@ -625,6 +625,7 @@ export function VideoStudio() {
   const {
     lastI2vAssetIdRef
   } = useVideoReferences({
+    preferencesHydrated,
     hasRestoredSource,
   selectedAssetId,
   selectedAsset,

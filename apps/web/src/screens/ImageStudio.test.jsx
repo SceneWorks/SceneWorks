@@ -3249,7 +3249,7 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       try {
         await render(context);
         await render({ ...context, selectedAsset: portrait, studioLaunch: {
-          id: "new-edit-target", view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
+          id: `new-edit-target-${initialMode}`, view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
         } });
         const active = probes.filter((probe) => typeof probe.onload === "function");
         expect(active).toHaveLength(1);
