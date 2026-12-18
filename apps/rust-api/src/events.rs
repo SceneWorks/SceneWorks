@@ -1,4 +1,6 @@
 use super::*;
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
 
 #[derive(Debug, Clone)]
 pub(crate) struct EventMessage {
@@ -7,42 +9,42 @@ pub(crate) struct EventMessage {
     pub(crate) revision: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct EventHub {
-    state: Mutex<EventHubState>,
+    revision: Mutex<u64>,
+    sender: broadcast::Sender<Arc<EventMessage>>,
 }
 
-#[derive(Debug, Default)]
-struct EventHubState {
-    next_subscriber_id: u64,
-    revision: u64,
-    subscribers: HashMap<u64, mpsc::Sender<EventMessage>>,
+impl Default for EventHub {
+    fn default() -> Self {
+        let (sender, _) = broadcast::channel(EVENT_BUFFER_SIZE);
+        Self {
+            revision: Mutex::new(0),
+            sender,
+        }
+    }
 }
 
 impl EventHub {
-    pub(crate) fn subscribe(&self) -> ReceiverStream<EventMessage> {
-        let (sender, receiver) = mpsc::channel(EVENT_BUFFER_SIZE);
-        let mut state = self.state.lock();
-        let subscriber_id = state.next_subscriber_id;
-        state.next_subscriber_id = state.next_subscriber_id.wrapping_add(1);
-        state.subscribers.insert(subscriber_id, sender);
-        ReceiverStream::new(receiver)
+    pub(crate) fn subscribe(&self) -> impl tokio_stream::Stream<Item = Arc<EventMessage>> + Unpin {
+        // A lagged receiver missed part of the revision sequence. End its stream so
+        // reconnect fetches the authoritative snapshot instead of replaying a gap.
+        BroadcastStream::new(self.sender.subscribe())
+            .take_while(Result::is_ok)
+            .filter_map(Result::ok)
     }
 
     pub(crate) fn publish(&self, mut message: EventMessage) {
-        let mut state = self.state.lock();
-        state.revision = state.revision.saturating_add(1);
-        message.revision = state.revision;
-        state.subscribers.retain(|_, sender| {
-            sender
-                .try_send(message.clone())
-                .map(|_| true)
-                .unwrap_or(false)
-        });
+        // Serialize revision allocation with insertion into the shared ring so
+        // concurrent publishers cannot deliver revisions out of order.
+        let mut revision = self.revision.lock();
+        *revision = revision.saturating_add(1);
+        message.revision = *revision;
+        let _ = self.sender.send(Arc::new(message));
     }
 
     pub(crate) fn revision(&self) -> u64 {
-        self.state.lock().revision
+        *self.revision.lock()
     }
 }
 
@@ -278,7 +280,7 @@ pub(crate) async fn job_events(
 }
 
 fn sse_event_stream(
-    messages: ReceiverStream<EventMessage>,
+    messages: impl tokio_stream::Stream<Item = Arc<EventMessage>> + Unpin,
     initial_messages: Vec<EventMessage>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> {
@@ -307,7 +309,7 @@ fn sse_event_stream(
             }
             if let Some(initial_message) = initial_messages.next() {
                 return Some((
-                    Ok(sse_message_event(initial_message)),
+                    Ok(sse_message_event(&initial_message)),
                     (messages, heartbeat, false, initial_messages, shutdown),
                 ));
             }
@@ -316,7 +318,7 @@ fn sse_event_stream(
                 message = messages.next() => {
                     message.map(|message| {
                         (
-                            Ok(sse_message_event(message)),
+                            Ok(sse_message_event(&message)),
                             (messages, heartbeat, false, initial_messages, shutdown),
                         )
                     })
@@ -338,11 +340,11 @@ fn ready_event() -> Event {
         .data(json!({ "status": "connected" }).to_string())
 }
 
-fn sse_message_event(message: EventMessage) -> Event {
+fn sse_message_event(message: &EventMessage) -> Event {
     Event::default()
-        .event(message.event)
+        .event(&message.event)
         .id(message.revision.to_string())
-        .data(message.data)
+        .data(&message.data)
 }
 
 fn heartbeat_event() -> Event {

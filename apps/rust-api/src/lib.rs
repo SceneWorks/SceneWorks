@@ -80,9 +80,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::{Instant as TokioInstant, MissedTickBehavior};
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
@@ -427,7 +426,8 @@ const DEFAULT_CORS_ORIGINS: &str = concat!(
     "http://localhost:5175,http://127.0.0.1:5175,",
     "http://localhost:5176,http://127.0.0.1:5176"
 );
-const EVENT_BUFFER_SIZE: usize = 100;
+// Tokio broadcast rounds capacity up to a power of two.
+const EVENT_BUFFER_SIZE: usize = 128;
 // SSE tickets are single-use and consumed on connect, so a tight window suffices.
 const EVENT_TICKET_TTL_SECONDS: u64 = 30;
 // Reconnect context is bounded independently from the router-wide 10 MiB JSON

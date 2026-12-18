@@ -1641,25 +1641,64 @@ fn ticket_store_sliding_reuse_and_expiry() {
 #[tokio::test]
 async fn lagged_event_subscribers_are_disconnected() {
     let hub = EventHub::default();
-    let mut stream = hub.subscribe();
+    let mut slow = hub.subscribe();
+    let mut healthy = hub.subscribe();
+    let mut peer = hub.subscribe();
 
-    for index in 0..EVENT_BUFFER_SIZE {
+    for index in 0..=EVENT_BUFFER_SIZE {
         hub.publish(EventMessage {
             event: "job.updated".to_owned(),
             data: json!({ "index": index }).to_string(),
             revision: 0,
         });
+        let message = healthy.next().await.unwrap();
+        let peer_message = peer.next().await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&message, &peer_message));
+        assert_eq!(message.revision, (index + 1) as u64);
+        assert_eq!(message.data, json!({ "index": index }).to_string());
     }
+
+    assert!(
+        slow.next().await.is_none(),
+        "lag must end the stream before replaying a gap"
+    );
+    assert!(slow.next().await.is_none());
+    let mut reconnected = hub.subscribe();
+    let snapshot_revision = hub.revision();
     hub.publish(EventMessage {
-        event: "job.updated".to_owned(),
-        data: json!({ "index": EVENT_BUFFER_SIZE }).to_string(),
+        event: "queue.updated".to_owned(),
+        data: "{}".to_owned(),
         revision: 0,
     });
+    let resumed = reconnected.next().await.unwrap();
+    assert_eq!(resumed.revision, snapshot_revision + 1);
+    assert_eq!(resumed.event, "queue.updated");
+    assert_eq!(healthy.next().await.unwrap().revision, resumed.revision);
+    assert!(slow.next().await.is_none());
+}
 
-    for _ in 0..EVENT_BUFFER_SIZE {
-        assert!(stream.next().await.is_some());
+#[tokio::test]
+async fn concurrent_event_publications_keep_revision_order() {
+    let hub = EventHub::default();
+    let mut stream = hub.subscribe();
+    let per_publisher = EVENT_BUFFER_SIZE / 4;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..per_publisher {
+                    hub.publish(EventMessage {
+                        event: "job.updated".to_owned(),
+                        data: "{}".to_owned(),
+                        revision: 0,
+                    });
+                }
+            });
+        }
+    });
+    for revision in 1..=EVENT_BUFFER_SIZE as u64 {
+        assert_eq!(stream.next().await.unwrap().revision, revision);
     }
-    assert!(stream.next().await.is_none());
+    assert_eq!(hub.revision(), EVENT_BUFFER_SIZE as u64);
 }
 
 #[test]

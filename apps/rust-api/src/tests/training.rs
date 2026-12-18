@@ -5019,7 +5019,7 @@ async fn startup_drain_recovers_accepted_terminal_side_effect_failure_without_su
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
         while let Some(message) = recovery_events.next().await {
             let is_job_updated = message.event == "job.updated";
-            recovery_event_names.push(message.event);
+            recovery_event_names.push(message.event.clone());
             if is_job_updated {
                 break;
             }
