@@ -89,8 +89,29 @@ pub struct SessionLog {
     inner: Mutex<Inner>,
 }
 
+struct BufferedLogEntry {
+    entry: LogEntry,
+    // Only duplicate the redacted text if the ASCII case fold changes it.
+    search_text: Option<Box<str>>,
+}
+
+impl BufferedLogEntry {
+    fn new(entry: LogEntry) -> Self {
+        let search_text = entry
+            .raw
+            .bytes()
+            .any(|byte| byte.is_ascii_uppercase())
+            .then(|| entry.raw.to_ascii_lowercase().into_boxed_str());
+        Self { entry, search_text }
+    }
+
+    fn search_text(&self) -> &str {
+        self.search_text.as_deref().unwrap_or(&self.entry.raw)
+    }
+}
+
 struct Inner {
-    lanes: [VecDeque<LogEntry>; LANE_COUNT],
+    lanes: [VecDeque<BufferedLogEntry>; LANE_COUNT],
     next_seq: u64,
     capacity: usize,
 }
@@ -128,7 +149,7 @@ impl SessionLog {
             let entry = classify(source, &line, seq);
             let capacity = guard.capacity;
             let lane = &mut guard.lanes[lane_for_level(&entry.level)];
-            lane.push_back(entry);
+            lane.push_back(BufferedLogEntry::new(entry));
             while lane.len() > capacity {
                 lane.pop_front();
             }
@@ -141,8 +162,9 @@ impl SessionLog {
     pub fn query(&self, query: &LogQuery) -> Vec<LogEntry> {
         let guard = self.inner.lock().expect("session log lock");
         let limit = query.limit.unwrap_or(500).clamp(1, 5000);
-        let search = query.search.as_deref().map(str::as_bytes);
-        let matches = |entry: &LogEntry| {
+        let search = query.search.as_deref().map(str::to_ascii_lowercase);
+        let matches = |buffered: &BufferedLogEntry| {
+            let entry = &buffered.entry;
             query.after_seq.is_none_or(|seq| entry.seq > seq)
                 && query
                     .source
@@ -152,18 +174,11 @@ impl SessionLog {
                     .level
                     .as_deref()
                     .is_none_or(|level| entry.level == level)
-                && search.is_none_or(|needle| {
-                    // Match the previous ASCII-only case fold without allocating a
-                    // lowercase copy of every buffered line under the log's lock.
-                    needle.is_empty()
-                        || entry
-                            .raw
-                            .as_bytes()
-                            .windows(needle.len())
-                            .any(|window| window.eq_ignore_ascii_case(needle))
-                })
+                && search
+                    .as_deref()
+                    .is_none_or(|needle| buffered.search_text().contains(needle))
         };
-        let lanes: Vec<&VecDeque<LogEntry>> = match query.level.as_deref() {
+        let lanes: Vec<&VecDeque<BufferedLogEntry>> = match query.level.as_deref() {
             Some(level) => vec![&guard.lanes[lane_for_level(level)]],
             None => guard.lanes.iter().collect(),
         };
@@ -175,7 +190,13 @@ impl SessionLog {
         // polling path.
         let mut candidates: Vec<&LogEntry> = lanes
             .into_iter()
-            .flat_map(|lane| lane.iter().rev().filter(|entry| matches(entry)).take(limit))
+            .flat_map(|lane| {
+                lane.iter()
+                    .rev()
+                    .filter(|entry| matches(entry))
+                    .take(limit)
+                    .map(|buffered| &buffered.entry)
+            })
             .collect();
         // Lanes interleave in time; seq is the shared global order.
         candidates.sort_unstable_by_key(|entry| entry.seq);
