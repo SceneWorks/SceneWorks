@@ -1,4 +1,5 @@
 use super::*;
+use crate::registry::route_bindings::platform_worker_capabilities;
 use serde_json::json;
 
 fn job(job_type: JobType, payload: Value) -> JobSnapshot {
@@ -53,6 +54,19 @@ fn linked_sequence_exports_require_current_media_workers() {
         assert!(!worker_supports_claim_routing_facts(&old, &facts));
         assert!(worker_supports_job(&current, &linked));
         assert!(worker_supports_claim_routing_facts(&current, &facts));
+        for (gpu_id, backend) in [("mlx", "mlx"), ("0", "candle")] {
+            let capabilities = platform_worker_capabilities(backend);
+            assert!(
+                !capabilities.contains(&"linked_sequence_export"),
+                "{backend}"
+            );
+            let gpu = worker(gpu_id, capabilities);
+            assert!(!worker_supports_job(&gpu, &linked), "{backend}");
+            assert!(
+                !worker_supports_claim_routing_facts(&gpu, &facts),
+                "{backend}"
+            );
+        }
     }
 }
 
@@ -74,8 +88,8 @@ fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
         }),
     );
     let old_mlx = worker("mlx", &["gpu", "video_generate"]);
-    let new_mlx = worker("mlx", &["gpu", "video_generate", "video_windows"]);
-    let new_cuda = worker("0", &["gpu", "candle", "video_generate", "video_windows"]);
+    let new_mlx = worker("mlx", platform_worker_capabilities("mlx"));
+    let new_cuda = worker("0", platform_worker_capabilities("candle"));
     assert_eq!(required_capability(&continuous), "video_windows");
     assert_eq!(
         ClaimRoutingFacts::from_job(&continuous).required_capability,
@@ -114,7 +128,7 @@ fn native_h3_takes_require_continuity_capability_without_affecting_legacy_video(
     for (gpu_id, backend) in [("mlx", "mlx"), ("0", "candle")] {
         // Even a worker that already advertises continuous H3 windows cannot
         // claim a latent capture or linked Extend without the current contract.
-        let mut capabilities = vec![
+        let capabilities = [
             "gpu",
             backend,
             "video_generate",
@@ -122,8 +136,7 @@ fn native_h3_takes_require_continuity_capability_without_affecting_legacy_video(
             "video_windows",
         ];
         let old = worker(gpu_id, &capabilities);
-        capabilities.push("h3_continuity");
-        let current = worker(gpu_id, &capabilities);
+        let current = worker(gpu_id, platform_worker_capabilities(backend));
         for job in [&ordinary_capture, &ordinary_extend] {
             assert!(
                 worker_supports_job(&old, job),
@@ -181,7 +194,7 @@ fn native_ltx_workflows_require_their_current_worker_capabilities() {
         .insert("loras".into(), json!([{ "conditioningRole": "ic_lora" }]));
 
     for (gpu_id, backend) in [("mlx", "mlx"), ("0", "candle")] {
-        let mut capabilities = vec![
+        let capabilities = [
             "gpu",
             backend,
             "video_generate",
@@ -189,8 +202,7 @@ fn native_ltx_workflows_require_their_current_worker_capabilities() {
             "video_windows",
         ];
         let old = worker(gpu_id, &capabilities);
-        capabilities.extend(["ltx_continuity", "ltx_video_windows"]);
-        let current = worker(gpu_id, &capabilities);
+        let current = worker(gpu_id, platform_worker_capabilities(backend));
         assert!(!worker_supports_job(&old, &linked), "{backend}");
         assert!(!worker_supports_job(&old, &continuous), "{backend}");
         assert!(worker_supports_job(&current, &linked), "{backend}");
