@@ -1323,17 +1323,15 @@ pub(crate) fn slugify_preset_id(value: &str) -> String {
 
 pub(crate) fn next_duplicate_preset_id(entries: &[Value], base_id: &str) -> String {
     let base_id = base_id.trim().trim_end_matches("_copy");
-    let first = format!("{base_id}_copy");
-    if !preset_id_exists(entries, &first) {
-        return first;
-    }
-    for index in 2.. {
-        let candidate = format!("{base_id}_copy_{index}");
+    let mut candidate = format!("{base_id}_copy");
+    // At most entries.len() distinct candidates can already be occupied.
+    for index in 2..=entries.len().saturating_add(1) {
         if !preset_id_exists(entries, &candidate) {
-            return candidate;
+            break;
         }
+        candidate = format!("{base_id}_copy_{index}");
     }
-    unreachable!("infinite iterator should return a duplicate preset id")
+    candidate
 }
 
 pub(crate) fn preset_id_exists(entries: &[Value], id: &str) -> bool {
@@ -1343,17 +1341,14 @@ pub(crate) fn preset_id_exists(entries: &[Value], id: &str) -> bool {
 }
 
 pub(crate) fn next_duplicate_preset_name(entries: &[Value], base_name: &str) -> String {
-    let first = format!("{base_name} Copy");
-    if !preset_name_exists(entries, &first) {
-        return first;
-    }
-    for index in 2.. {
-        let candidate = format!("{base_name} Copy {index}");
+    let mut candidate = format!("{base_name} Copy");
+    for index in 2..=entries.len().saturating_add(1) {
         if !preset_name_exists(entries, &candidate) {
-            return candidate;
+            break;
         }
+        candidate = format!("{base_name} Copy {index}");
     }
-    unreachable!("infinite iterator should return a duplicate preset name")
+    candidate
 }
 
 pub(crate) fn preset_name_exists(entries: &[Value], name: &str) -> bool {
