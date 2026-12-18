@@ -179,9 +179,10 @@ describe("ImageStudio Save as Preset", () => {
     }));
     let sequence = 0;
     const createImageJob = vi.fn(async () => ({ id: `ratio-${sequence++}` }));
-    await render(baseContext({ createImageJob, imageModels: [{ ...Z_IMAGE, limits: {
+    const studioContext = () => baseContext({ createImageJob, imageModels: [{ ...Z_IMAGE, limits: {
       resolutions: ["1024x1024", "1280x1024", "1600x1280", "1920x1080", "768x1024", "896x1152", "1408x2048"],
-    } }] }));
+    } }] });
+    await render(studioContext());
     // The studio opens at 1024x1024, so ratios start at 1 MP.
     const previewSize = () => container.querySelector(".batch-preview-res")?.textContent;
     expect(previewSize()).toBe("1144×912");
@@ -193,6 +194,12 @@ describe("ImageStudio Save as Preset", () => {
     expect(imageSize(container)).toBe("2048x1152");
     await openSettingsTab("Sampling");
     await openSettingsTab("Model & output");
+    expect(field(container, "Megapixels").value).toBe("2.75");
+    expect(previewSize()).toBe("1896×1520");
+    // Leaving and reopening the studio restores the same request, not the capped 2.25 MP.
+    await act(async () => root.render(null));
+    await render(studioContext());
+    expect(imageSize(container)).toBe("2048x1152");
     expect(field(container, "Megapixels").value).toBe("2.75");
     expect(previewSize()).toBe("1896×1520");
     expect(container.querySelector(".batch-preview-text")?.textContent).toBe("first prompt");

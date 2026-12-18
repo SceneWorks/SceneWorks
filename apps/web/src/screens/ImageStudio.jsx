@@ -1630,7 +1630,8 @@ export function ImageStudio() {
     [selectedModel, resolutionOptions],
   );
   // The size picker's last request, and the Megapixels it shows: batch `[W:H]` prompts render at it.
-  const [sizeRequest, setSizeRequest] = useState(null);
+  // Saved with the draft: a side-capped `resolution` alone would restore a smaller batch.
+  const [sizeRequest, setSizeRequest] = useState(saved.sizeRequest ?? null);
   const batchMegapixels = selectedMegapixels(sizeRequest, resolution, sizeEnvelope);
   // Accepting a size the prompt expander/rewriter proposes. Width/Height overrides outrank the
   // Aspect preset, so a preset must clear them or the accepted size would silently not render; a
@@ -2781,6 +2782,7 @@ export function ImageStudio() {
     seed,
     negativePrompt: negativePromptDraft,
     resolution,
+    sizeRequest,
     widthOverride,
     heightOverride,
     fitMode,

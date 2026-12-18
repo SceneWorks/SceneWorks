@@ -27,7 +27,8 @@ export function AspectResolutionPicker({ resolution, onChange, envelope, request
   // back to reading the size itself.
   // Tied to the envelope as well as the size: a model switch that keeps the same pixels can change
   // the ratio menu (Mage-Flow's 4:1 is not on Krea's), so the remembered shape is dropped with it.
-  // The studio holds it (`request`), so it outlives this tab and sizes batch `[W:H]` prompts too.
+  // The studio holds it (`request`), so it outlives this tab, is saved with the draft, and
+  // sizes batch `[W:H]` prompts too.
   const current = activeSizeRequest(request, resolution, envelope);
   const ratio = current?.ratio ??
     (size ? nearestAspectRatio(size.width, size.height, envelope.availableRatios) : envelope.availableRatios[0]);
@@ -56,7 +57,7 @@ export function AspectResolutionPicker({ resolution, onChange, envelope, request
     const next = shape && resolutionFor(shape, nextMegapixels, envelope);
     if (!next) return;
     const clamped = Math.min(Math.max(nextMegapixels, envelope.minMegapixels), envelope.maxMegapixels);
-    onRequestChange({ resolution: next, envelope, ratio: shape, megapixels: clamped });
+    onRequestChange({ resolution: next, envelopeKey: envelope.key, ratio: shape, megapixels: clamped });
     if (next !== resolution) onChange(next);
   };
   const commitDraft = () => {
