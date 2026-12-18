@@ -1126,10 +1126,13 @@ pub(crate) async fn queue_lora_import_job(
             "LoRA scope must be global or project",
         ));
     }
-    if let Some(family) = payload.family.take() {
-        let models = model_catalog(&state).await?;
+    let explicit_family_catalog = if let Some(family) = payload.family.take() {
+        let models = crate::models::model_catalog_snapshot(&state).await?;
         payload.family = Some(validate_lora_family(&models, &family)?);
-    }
+        Some(models)
+    } else {
+        None
+    };
     let name = crate::uploads::import_display_name(
         payload.name.as_deref(),
         payload.repo.as_deref(),
@@ -1237,7 +1240,10 @@ pub(crate) async fn queue_lora_import_job(
         .as_deref()
         .is_some_and(|family| canonical_lora_family(family) == "ltx-video")
     {
-        let models = model_catalog(&state).await?;
+        let models = match explicit_family_catalog {
+            Some(models) => models,
+            None => crate::models::model_catalog_snapshot(&state).await?,
+        };
         validate_ltx_import_base_model(&models, payload.base_model.as_deref())?;
     }
     // Mint the id (see `derive_lora_id`): explicit caller id wins, else a
