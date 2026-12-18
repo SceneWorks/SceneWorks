@@ -294,6 +294,7 @@ fn pulid_raw_settings(
         "timestepToStartCfg".to_owned(),
         json!(timestep_to_start_cfg),
     );
+    raw.insert("timestepToStartCfgApplied".to_owned(), Value::Bool(false));
     raw.insert(
         "maxSequenceLength".to_owned(),
         json!(PULID_MAX_SEQUENCE_LENGTH),
@@ -796,6 +797,29 @@ pub(super) async fn generate_pulid_flux_stream(
 #[cfg(test)]
 mod pulid_tests {
     use super::*;
+
+    #[test]
+    fn legacy_cfg_start_is_recorded_as_inactive_on_mlx() {
+        let payload = json!({"projectId":"p", "model":PULID_MODEL,
+            "mode":"character_image", "referenceAssetId":"face", "advanced":{"timestepToStartCfg":7}});
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
+        let raw = pulid_raw_settings(
+            &request,
+            PULID_FLUX_REPO,
+            30,
+            Some(4),
+            4.0,
+            1.0,
+            pulid_timestep_to_start_cfg(&request),
+        );
+        assert_eq!(raw["timestepToStartCfg"], json!(7));
+        assert_eq!(raw["timestepToStartCfgApplied"], json!(false));
+        let manifest =
+            sceneworks_core::builtin_manifests::builtin_model_entry(PULID_MODEL).unwrap();
+        assert!(manifest["ui"].get("identityStructure").is_none());
+        assert_eq!(manifest["ui"]["referenceStrengthDefault"], json!(1.0));
+    }
 
     #[test]
     fn conditional_base_prefers_external_model_path_then_the_selected_tier() {
