@@ -132,7 +132,7 @@ export function mergeFreshJobs(currentJobs, serverJobs) {
   }
   for (const current of currentJobs) {
     const server = merged.get(current.id);
-    if (!server || jobFreshnessMs(current) > jobFreshnessMs(server)) {
+    if (!server || !acceptsJobUpdate([current], server)) {
       merged.set(current.id, current);
     }
   }
@@ -147,7 +147,7 @@ export function mergeFreshJobs(currentJobs, serverJobs) {
 // includes its uncapped active set, so a locally cached active row absent from
 // the snapshot has transitioned or been cleared while the stream was down.
 // Terminal client-only history remains retained because the server intentionally
-// caps its recent-job snapshot. Duplicate rows still resolve by updatedAt so an
+// caps its recent-job snapshot. Duplicate rows use durable revision ordering with timestamp fallback so an
 // in-flight live event cannot be regressed by an older snapshot.
 export function reconcileAuthoritativeJobs(currentJobs, serverJobs, clearedJobIds = []) {
   const cleared = new Set(clearedJobIds);
