@@ -150,9 +150,8 @@ mod ort_cuda;
 // lane rather than only where an upscaler backend compiles. The non-test build is unchanged.
 #[cfg(any(native_lane, test))]
 mod single_child_asset;
-// Lazy, on-demand download-credential pull from the macOS desktop credential socket
-// (sc-5891). Compiles on all targets; the socket I/O is `cfg(unix)` and inert unless
-// the desktop injects `SCENEWORKS_CRED_IPC_*`, so server/Docker/Windows are unaffected.
+// Lazy, on-demand download credentials via the desktop's authenticated Unix or TCP
+// bridge. Standalone workers retain their environment/file-store credential handling.
 mod credentials_ipc;
 // Generic single-resident, dedicated-thread model cache scaffolding (sc-11191, F-019): the
 // `CacheThread<K, M>` + `Fingerprint` + panic/idle-timeout/oneshot-seam machinery shared verbatim by
