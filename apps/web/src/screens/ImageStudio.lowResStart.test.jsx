@@ -103,6 +103,9 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
       expect(kmSlider.max).toBe("27");
       expect(scaleInput.value).toBe("0.5");
       expect(dimsReadout.textContent).toContain("512×512 → 1024×1024 (K=14 / M=28)");
+      // The scale is per side, so 0.5 is a quarter of the pixels; the readout and the (i) both say so.
+      expect(dimsReadout.textContent).toContain("0.25 MP → 1.00 MP");
+      expect(scaleInput.closest("label").querySelector(".info-tip").textContent).toContain("a quarter of the pixels");
 
       // 3. Linked K number input and K/M slider stay synchronized and scale quantizes to multiples of 16:
       await change(kmSlider, "8");

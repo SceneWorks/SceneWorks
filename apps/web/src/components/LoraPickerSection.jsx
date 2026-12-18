@@ -3,7 +3,8 @@ import { Icon } from "./Icons.jsx";
 import { LoraKeywordSummary } from "./LoraKeywordSummary.jsx";
 import { LoraPickerList } from "./LoraPickerList.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice } from "./StudioUpdateNotice.jsx";
-import { LORA_WEIGHT_MAX, LORA_WEIGHT_MIN, LORA_WEIGHT_STEP, MAX_USER_JOB_LORAS } from "../presetUtils.js";
+import { LORA_WEIGHT_MAX, LORA_WEIGHT_MIN, LORA_WEIGHT_STEP } from "../presetUtils.js";
+import { loraSelectionAtLimit } from "../hooks/useLoraSelectionState.js";
 
 // Shared LoRA picker for studios, Character, and editor rails.
 // Callers own selection and eligibility; the picker owns its open/search state.
@@ -35,7 +36,6 @@ export function LoraPickerSection({
   // .lora-picker-panel/.lora-pick-row) already live in styles.css.
   const [pickerOpen, setPickerOpen] = useState(false);
   const availableLoras = compatibleLoras.filter((lora) => !selectedLoraIds.includes(lora.id));
-  const atUserLimit = userSelectedLoraCount >= MAX_USER_JOB_LORAS;
   const loraMeta = (lora) => {
     const scope = lora.scope ?? "global";
     return lora.family ? `${scope} · ${lora.family}` : scope;
@@ -132,7 +132,7 @@ export function LoraPickerSection({
               toggleLora(lora);
               setPickerOpen(false);
             }}
-            isDisabled={isLoraDisabled ?? ((lora) => lora.scope !== "builtin" && atUserLimit)}
+            isDisabled={isLoraDisabled ?? ((lora) => loraSelectionAtLimit(lora, selectedLoraIds.length, userSelectedLoraCount, true))}
             emptyMessage={loraEmptyMessage}
           />
           {importPanel}

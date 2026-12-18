@@ -28,7 +28,6 @@ export function trainingCaptionJobPayload(settings) {
       topP: boundedNumber(settings.topP, 0.9, 0, 1),
       maxNewTokens: integerFromDraft(settings.maxNewTokens, 256, 1, 1024),
       captionPrompt,
-      lowVram: Boolean(settings.lowVram),
     },
   };
 }
