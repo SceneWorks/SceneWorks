@@ -2615,7 +2615,7 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
     );
     assert!(
         VACE.contains(
-            "generate_video, resolve_wan_model_dir, resolve_wan_vace_adapters, wan_load_quant,"
+            "generate_video, resolve_wan_candidate, resolve_wan_vace_adapters, wan_load_quant,"
         ) && VACE.contains("VideoGenInput,"),
         "VACE macOS implementation must import generation and MLX-only Wan resolvers separately"
     );
