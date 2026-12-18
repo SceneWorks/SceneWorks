@@ -13,7 +13,7 @@ export function selectWindowsCargoCache({ runnerName, cargoHome, runnerToolCache
   // These services have distinct dependency homes; never reuse USERPROFILE/.cargo
   // or a different listener's cache. Unknown installations use the isolated fallback.
   const listener = /^cuda-windows(?:-([2-4]))?$/.exec(runnerName);
-  const serviceCache = listener ? `D:\\cargo-home-${listener[1] ?? "1"}` : null;
+  const serviceCache = listener ? `D:\\cargo-home-${listener[1] ?? "1"}` : null; // dev-host: allow-path Windows listener cargo homes on D:, moved by SW-7254
   if (serviceCache && absoluteWindows(cargoHome) && path.win32.normalize(cargoHome).toLowerCase() === serviceCache.toLowerCase()) {
     return { runner: runnerName, mode: "service-cache", cache: serviceCache };
   }
