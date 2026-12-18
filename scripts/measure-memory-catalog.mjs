@@ -2776,6 +2776,7 @@ export async function resolveArtifactRoot(models, modelId, tier, artifact, hubs)
     return {
       root,
       revision,
+      ...(root ? { trustedRoot: path.resolve(root, ...Array(suffix.length + 2).fill("..")) } : {}),
       expected: snapshotPath(hubs[0], artifact.repo, revision, ...suffix),
       reason: `no ${artifact.repo}@${revision.slice(0, 8)}${label} on this host`,
     };
@@ -2788,7 +2789,10 @@ export async function resolveArtifactRoot(models, modelId, tier, artifact, hubs)
     for (const candidate of await hostSnapshotRevisions(hub, artifact.repo)) {
       const root = snapshotPath(hub, artifact.repo, candidate, ...suffix);
       if (!(await firstExistingDirectory([root]))) continue;
-      if (await directoryHasFiles(root)) return { root, revision: candidate, expected: root, reason: null };
+      if (await directoryHasFiles(root)) return {
+        root, revision: candidate, expected: root, reason: null,
+        trustedRoot: path.resolve(root, ...Array(suffix.length + 2).fill("..")),
+      };
       empty ??= root;
     }
   }
@@ -3123,6 +3127,7 @@ async function classifyFlux3Anchor(row, parts, models, hubs, nativeRoots) {
   row.tierRoot = root;
   row.inventoryFiles = required;
   const trustedOriginal = path.dirname(path.dirname(original));
+  row.inventoryTrustedRoot = conversion ? root : trustedOriginal;
   row.externalComponents = [
     { label: "text_encoder", root: path.join(original, "text_encoder"), trustedRoot: trustedOriginal },
     { label: "autoencoder", root: original, files: ["ae.safetensors"], trustedRoot: trustedOriginal },
@@ -3344,7 +3349,7 @@ export async function hashAnchorInventory(row) {
     return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
   }
   const packageOptions = row.inventoryFiles
-    ? { includeFiles: row.inventoryFiles, trustedRoot: path.dirname(path.dirname(row.tierRoot)) }
+    ? { includeFiles: row.inventoryFiles, trustedRoot: row.inventoryTrustedRoot ?? row.tierRoot }
     : {};
   if (!row.externalComponents) return hashArtifactInventory(row.tierRoot, packageOptions);
   if (!["flux3_klein", "flux3_klein_base"].includes(row.modelId) || row.externalComponents.length !== 2
@@ -3608,6 +3613,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // declared files — see the `iris_3b` family row.
   if (family.inventoryFiles) row.inventoryFiles = [...family.inventoryFiles];
   if (family.anima) row.inventoryFiles = [...family.requiredTierFiles];
+  // The root from resolveArtifactRoot can be nested under snapshots/<revision>.
+  // HF links may resolve anywhere inside THIS model repository's blob store;
+  // private converted packages must remain confined to their own directory.
+  if (row.inventoryFiles) row.inventoryTrustedRoot = tierRoot === resolved.root ? resolved.trustedRoot : tierRoot;
   // A converter-written file the ENGINE requires INSIDE the resolved tier root, beyond the weights
   // the manifest download ships (sc-22734 review). The SenseNova `_fast` rehosts are the live case:
   // `mlx-gen-sensenova`'s `production_calibration_identity` and `candle-gen-sensenova`'s

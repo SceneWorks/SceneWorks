@@ -1012,10 +1012,20 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
     }
   }
   for (const tier of ["fp8r", "nvfp4"]) {
-    await stage(path.join(original, "variants", tier), ["config.json", "model.safetensors", "hf_quant_config.json", "manifest.json"]);
+    const root = path.join(original, "variants", tier);
+    await stage(root, ["config.json", "model.safetensors", "hf_quant_config.json", "manifest.json"]);
+    const repository = path.dirname(path.dirname(original));
+    const blobs = path.join(repository, "blobs");
+    await mkdir(blobs, { recursive: true });
+    const blob = path.join(blobs, `named-${tier}`);
+    await writeFile(blob, tinySafetensors());
+    await rm(path.join(root, "model.safetensors"));
+    await symlink(blob, path.join(root, "model.safetensors"), "file");
     const row = await classify("candle", tier);
     assert.equal(row.status, "runnable", row.reason);
     assertComponents(row);
+    assert.equal(row.inventoryTrustedRoot, repository);
+    assert.ok((await hashAnchorInventory(row)).bytes > 0);
   }
   process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT = path.join(data, "explicit-missing");
   assert.equal((await classify("candle", "q4")).status, "weights_missing", "explicit root overrides the data-dir default");
@@ -1043,6 +1053,41 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
   const partial = await classify("mlx", "q8");
   assert.equal(partial.status, "weights_missing");
   assert.match(partial.reason, /missing-shard/);
+});
+
+test("Anima's nested HF split snapshot inventories its own repository blobs", async (t) => {
+  const models = (await readManifestModels()).filter(model => model.id === "anima_base");
+  const download = models[0].downloads.find(row => row.repo === "circlestone-labs/Anima");
+  const hub = await fakeHub([[download.repo, download.revision, "split_files"]], { empty: true });
+  t.after(() => rm(hub, { recursive: true, force: true }));
+  const snapshot = snapshotPath(hub, download.repo, download.revision);
+  const root = path.join(snapshot, "split_files");
+  const repository = path.dirname(path.dirname(snapshot));
+  const blobs = path.join(repository, "blobs");
+  await mkdir(blobs, { recursive: true });
+  const files = PROVIDER_FAMILIES.anima_base.requiredTierFiles;
+  for (const [index, relative] of files.entries()) {
+    const blob = path.join(blobs, `blob-${index}`);
+    const target = path.join(root, relative);
+    await writeFile(blob, tinySafetensors());
+    await mkdir(path.dirname(target), { recursive: true });
+    await symlink(blob, target, "file");
+  }
+  const row = await classifyAnchor("anima_base:bf16:mlx", { provider: "anima_base" }, {
+    models, backend: "mlx", hubs: [hub], current: new Map(), captured: new Map(),
+  });
+  assert.equal(row.status, "runnable", row.reason);
+  assert.equal(row.inventoryTrustedRoot, repository);
+  const inventory = await hashAnchorInventory(row);
+  assert.equal(inventory.files, files.length);
+  assert.equal(inventory.bytes, tinySafetensors().length * files.length);
+
+  const outside = path.join(hub, "another-repository-blob");
+  await writeFile(outside, tinySafetensors());
+  const target = path.join(root, files[0]);
+  await rm(target);
+  await symlink(outside, target, "file");
+  await assert.rejects(hashAnchorInventory(row), /escaped its trusted root/);
 });
 
 test("FLUX3 base probes retain base identity and refuse unpinned conversions on both lanes", async (t) => {
