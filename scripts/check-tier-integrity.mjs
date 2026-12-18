@@ -856,9 +856,8 @@ function renderMarkdown({ rows, unverifiedTiers }) {
     "**The same declared tier can yield different residency per backend**, so the `backends` column is",
     "part of each row's identity, not a footnote. The two ports make independent dtype decisions: the",
     "SenseNova-U1 vision conv kernels and `fm_head` are bf16 under `mlx-gen-sensenova` but **f32** under",
-    "`candle-gen-sensenova`, which widens every dense leaf it multiplies against an f32 activation; the",
-    "chroma T5-XXL is bf16 under `mlx-gen` but **f32** under `candle-gen-chroma`, which loads the bf16",
-    "checkpoint into f32 containers. Such a component is declared as one row PER LANE. A row listing both",
+    "`candle-gen-sensenova`, which widens every dense leaf it multiplies against an f32 activation.",
+    "Such a component is declared as one row PER LANE. A row listing both",
     "lanes claims the residency holds identically on both — which is now an explicit signature, not a",
     "default: `backends` is REQUIRED (sc-17395).",
     "",
@@ -1101,15 +1100,16 @@ async function selfTest() {
     expect("lane overlap", validate({ ...inputs, ledger }).errors, 'declared twice for "mlx"');
   }
 
-  // 7b. A row whose declared lane the ROUTER DOES NOT SERVE. `krea_realtime_14b` is MLX-only (no
-  //     Candle provider or bespoke route), so a fabricated Candle claim describes a lane no job can
-  //     reach. SCAIL-2 used to be this fixture, but its bespoke Candle lane is now part of the oracle.
+  // 7b. A row whose declared lane the ROUTER DOES NOT SERVE. `wan_2_2_vace_fun_14b` is MLX-only (no
+  //     Candle video dispatch routes it), so a fabricated Candle claim describes a lane no job can
+  //     reach. SCAIL-2 used to be this fixture, but its bespoke Candle lane is now part of the oracle;
+  //     the retired Krea Realtime 14B was the fixture after it.
   {
     const ledger = clone();
     const row = ledger.exceptions.find(
       (item) => item.model === "sana_1600m" && item.component === "vae",
     );
-    row.model = "krea_realtime_14b";
+    row.model = "wan_2_2_vace_fun_14b";
     row.backends = ["candle"];
     expect("wrong lane", validate({ ...inputs, ledger }).errors, "only on mlx");
   }
@@ -1131,7 +1131,7 @@ async function selfTest() {
     const row = ledger.exceptions.find(
       (item) => item.model === "sana_1600m" && item.component === "vae",
     );
-    row.model = "krea_realtime_14b";
+    row.model = "wan_2_2_vace_fun_14b";
     delete row.backends;
     const { errors } = validate({ ...inputs, ledger });
     expect("omitted backends still lane-checked", errors, "only on mlx");
@@ -1159,14 +1159,14 @@ async function selfTest() {
   }
 
   // 7f. A test that only asserts the oracle resolves something is a false green, so pin one row
-  //     directly: `sensenova_u1_8b_infographic_v2` (whose wrapped ModelCaps row the pre-sc-17395
+  //     directly: `sensenova_u1_8b_infographic_v3` (a multi-line row the pre-sc-17395
   //     regex missed) must resolve both lanes from its typed route-policy row.
   {
     const lanes = routedLanes(inputs);
-    const multiLine = lanes.get("sensenova_u1_8b_infographic_v2");
+    const multiLine = lanes.get("sensenova_u1_8b_infographic_v3");
     if (!multiLine || !multiLine.has("mlx") || !multiLine.has("candle")) {
       failures.push(
-        "route-policy lane oracle: sensenova_u1_8b_infographic_v2 must resolve to mlx+candle, got " +
+        "route-policy lane oracle: sensenova_u1_8b_infographic_v3 must resolve to mlx+candle, got " +
           `${multiLine ? [...multiLine].join(",") : "nothing"}`,
       );
     }

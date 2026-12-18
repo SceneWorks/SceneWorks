@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use sceneworks_core::h3_sequence::{H3SequencePlan, H3SequenceSegment};
+use sceneworks_core::project_store::LinkedVideoFamily;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
 
 use super::*;
@@ -18,12 +19,6 @@ const CANCEL_EXPORT: &str = "Linked take export canceled by user.";
 const AUDIO_SAMPLE_BYTES: u64 = 8; // Two little-endian f32 values per stereo sample frame.
 const VIDEO_RATE_BYTES: u64 = 3_000_000; // FFmpeg's 24 Mbps segment VBV rate.
 const VIDEO_BUFFER_BYTES: u64 = 1_500_000; // FFmpeg's 12 Mbit VBV buffer.
-
-#[derive(Clone, Copy)]
-pub(super) enum LinkedVideoFamily {
-    H3,
-    Ltx,
-}
 
 pub(super) async fn run_linked_export(
     api: &ApiClient,
@@ -40,8 +35,8 @@ pub(super) async fn run_linked_export(
         ));
     }
     let tip_key = match family {
-        LinkedVideoFamily::H3 => "h3SequenceTipAssetId",
-        LinkedVideoFamily::Ltx => "ltxSequenceTipAssetId",
+        LinkedVideoFamily::H3 => sceneworks_core::h3_sequence::H3_SEQUENCE_TIP_KEY,
+        LinkedVideoFamily::Ltx23 => sceneworks_core::h3_sequence::LTX_SEQUENCE_TIP_KEY,
     };
     let tip_id = required_payload_string(&job.payload, tip_key)?;
     let queued: H3SequencePlan =
@@ -53,7 +48,7 @@ pub(super) async fn run_linked_export(
         .collect();
     let plan = match family {
         LinkedVideoFamily::H3 => H3SequencePlan::build(takes, queued.audio_feather_samples),
-        LinkedVideoFamily::Ltx => {
+        LinkedVideoFamily::Ltx23 => {
             H3SequencePlan::build_ltx(takes, queued.fps, queued.audio_feather_samples)
         }
     }
@@ -80,7 +75,7 @@ pub(super) async fn run_linked_export(
     let asset_id = fresh_asset_id();
     let (slug, title) = match family {
         LinkedVideoFamily::H3 => ("linked-h3", "Linked H3 sequence"),
-        LinkedVideoFamily::Ltx => ("linked-ltx", "Linked LTX sequence"),
+        LinkedVideoFamily::Ltx23 => ("linked-ltx", "Linked LTX sequence"),
     };
     let media_rel = format!(
         "assets/renders/{}_{slug}-{}.mp4",
@@ -165,7 +160,7 @@ pub(super) async fn run_linked_export(
                 LinkedVideoFamily::H3 => {
                     store.resolve_h3_sequence_media(&owned_project, &source_id)
                 }
-                LinkedVideoFamily::Ltx => {
+                LinkedVideoFamily::Ltx23 => {
                     store.resolve_ltx_sequence_media(&owned_project, &source_id)
                 }
             }?;
@@ -282,14 +277,13 @@ pub(super) async fn run_linked_export(
             })).collect::<Vec<_>>()
         }
     });
-    if matches!(family, LinkedVideoFamily::Ltx) {
-        let media = tokio::fs::OpenOptions::new()
-            .write(true)
-            .open(&staged)
-            .await?;
-        media.sync_all().await?;
-        fact["byteSize"] = json!(media.metadata().await?.len());
-    }
+    let media = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&staged)
+        .await?;
+    media.sync_all().await?;
+    fact["byteSize"] = json!(media.metadata().await?.len());
+    drop(media);
     attach_staged_video_paths(&mut fact, &media_rel, staged_rel, &staged)?;
     let mut result = JsonObject::new();
     result.insert("assetWrites".to_owned(), json!([fact]));

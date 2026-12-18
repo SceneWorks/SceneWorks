@@ -240,11 +240,55 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844… (192 keys; every other row is unchanged).
 // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21… with the distilled
 // Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
+// SW-F407 removes the retired SceneWorks/bernini-mlx listing and SW-F380 adds the Kandinsky ImageSR 2.0
+// listing (every other row unchanged).
+// SW-F408 removes the fourteen retired Chroma1 and SenseNova-U1 8B / Infographic V2 listings
+// (SceneWorks/chroma1-{hd,base,flash}-{mlx,candle} and
+// SceneWorks/sensenova-u1-8b{,-fast,-infographic-v2{,-fast}}-{mlx,candle}): 182 keys; every other
+// row is unchanged.
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "c087274d9758e0ea7f9b987f494eb27cfe3cad76bd6dea38a946f746377c638d";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "9b4a46c577310987cc16b6374f6d7cbaa6a44ed0b5c9d5e53dfa63e16a042513";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
+
+// SW-F408 retired Chroma1 from the live catalog, but six cells of this frozen 19-cell campaign
+// (chroma1-{base,flash,hd}-{q4,q8}) were recorded against its manifest authorities. Their exact
+// former manifest download rows and download-pattern evidence rows are frozen verbatim in
+// RETIRED_AUTHORITIES_PATH, pinned below. They are consulted ONLY for an artifact whose manifest
+// authority model is one of these retired ids, and ONLY when the live source no longer carries it,
+// so a live row always wins and no retained authority can ever fall back to the frozen copy.
+export const RETIRED_AUTHORITIES_PATH = "config/terminal-evidence/epic-20738-retired-authorities.json";
+export const RETIRED_AUTHORITY_MODELS = Object.freeze(["chroma1_base", "chroma1_flash", "chroma1_hd"]);
+const RETIRED_AUTHORITIES_SHA256 = "c6e9f0bcca0d3717121687fa21b8f5b5cb3e63d500adf40eabf53d8f56a4bf21";
+let retiredAuthoritiesCache;
+
+export function parseRetiredAuthorities(bytes) {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (digest !== RETIRED_AUTHORITIES_SHA256) {
+    fail(`frozen retired-authority file digest drifted: ${digest}`);
+  }
+  const document = JSON.parse(bytes);
+  const models = Object.keys(document.manifestDownloads ?? {});
+  if (document.schemaVersion !== 1 || document.retiredBy !== "SW-F408"
+    || JSON.stringify(models) !== JSON.stringify(RETIRED_AUTHORITY_MODELS)
+    || !Array.isArray(document.downloadEvidence)) {
+    fail("frozen retired-authority file is not the reviewed SW-F408 Chroma1 freeze");
+  }
+  return document;
+}
+
+function retiredAuthorities() {
+  retiredAuthoritiesCache ??= parseRetiredAuthorities(
+    readFileSync(path.join(ROOT, RETIRED_AUTHORITIES_PATH), "utf8"),
+  );
+  return retiredAuthoritiesCache;
+}
+
+function isRetiredManifestAuthority(artifact) {
+  return artifact?.authority?.kind === "manifest"
+    && RETIRED_AUTHORITY_MODELS.includes(artifact.authority.model);
+}
 
 export function reviewedMissingDownloadPlan({
   frozenMissing, profile, artifactExpectedFiles, downloadEvidenceSha256,
@@ -859,12 +903,9 @@ export function validateProfile(profile) {
   return profile;
 }
 
-export function expectedArtifactFilesFromEvidence(profile, evidence) {
-  object(evidence, "download-pattern evidence");
-  exactKeys(evidence, ["repos"], "download-pattern evidence");
-  if (!Array.isArray(evidence.repos)) fail("download-pattern evidence repos must be an array");
+function exactEvidenceRows(repos) {
   const rows = new Map();
-  for (const row of evidence.repos) {
+  for (const row of repos) {
     object(row, "download-pattern evidence row");
     const key = claimKey(row.repo, row.revision);
     if (row.key !== key || rows.has(key) || row.resolvedSha !== row.revision
@@ -879,10 +920,23 @@ export function expectedArtifactFilesFromEvidence(profile, evidence) {
     }
     rows.set(key, row);
   }
+  return rows;
+}
+
+export function expectedArtifactFilesFromEvidence(profile, evidence) {
+  object(evidence, "download-pattern evidence");
+  exactKeys(evidence, ["repos"], "download-pattern evidence");
+  if (!Array.isArray(evidence.repos)) fail("download-pattern evidence repos must be an array");
+  const rows = exactEvidenceRows(evidence.repos);
+  let retiredRows;
   const result = {};
   for (const [id, artifact] of Object.entries(profile.artifacts)) {
     const key = claimKey(artifact.repository, artifact.revision);
-    const row = rows.get(key);
+    let row = rows.get(key);
+    if (!row && isRetiredManifestAuthority(artifact)) {
+      retiredRows ??= exactEvidenceRows(retiredAuthorities().downloadEvidence);
+      row = retiredRows.get(key);
+    }
     if (!row) fail(`download-pattern evidence is missing exact authority ${key}`);
     // This frozen campaign uses ungated authorities. New gated catalog entries outside its
     // selected profile are valid census evidence, not permission to gate a campaign download.
@@ -949,7 +1003,13 @@ export function validateManifestAuthorities(profile, manifest) {
   for (const [id, artifact] of Object.entries(profile.artifacts)) {
     const authority = artifact.authority;
     if (authority.kind === "manifest") {
-      const model = models.get(authority.model);
+      let model = models.get(authority.model);
+      if (!model && isRetiredManifestAuthority(artifact)) {
+        model = {
+          id: authority.model,
+          downloads: retiredAuthorities().manifestDownloads[authority.model],
+        };
+      }
       if (!model) fail(`artifact ${id} authority model is absent: ${authority.model}`);
       const row = (model.downloads ?? []).find((download) => {
         if (authority.variant) return download.variant === authority.variant;

@@ -438,13 +438,6 @@ const TEXT_AND_STYLE: &[MemoryRouteMode] = &[
     MemoryRouteMode::StyleVariations,
 ];
 const EDIT_MODES: &[MemoryRouteMode] = &[MemoryRouteMode::EditImage, MemoryRouteMode::ImageToImage];
-/// SC-20799: the two still modes candle-gen-bernini's `route_ok` admits — its still arm matches the
-/// mode keys "text_to_image" (0 references) and "edit" (exactly 1), the latter reached through
-/// `MemoryRouteMode::EditImage`. Deliberately NOT `MemoryRouteMode::ImageToImage`: that spelling maps
-/// to `MemoryMode::ImageToImage`, whose key the still arm does not match, and it is not in the
-/// `bernini_image` entry's `capabilities` either.
-const BERNINI_STILL_MODES: &[MemoryRouteMode] =
-    &[MemoryRouteMode::TextToImage, MemoryRouteMode::EditImage];
 /// SC-24114: Qwen-Image 2.1 serves ONE upstream call — an empty ordered reference list is
 /// text-to-image, a non-empty one is the edit — under four public modes.
 /// The provider's `MAX_REFERENCE_IMAGES` — this module compiles on every target, so it is restated
@@ -604,33 +597,6 @@ const LEGACY_RULES: &[MemoryRouteRule] = &[
     },
     MemoryRouteRule {
         backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_hd",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_base",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "chroma1_flash",
-        tiers: ALL_TIERS,
-        modes: TEXT_AND_STYLE,
-        load_profiles: PLAIN,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
         provider: "kolors",
         tiers: BF16_ONLY,
         modes: KOLORS_MODES,
@@ -644,25 +610,6 @@ const LEGACY_RULES: &[MemoryRouteRule] = &[
         tiers: Q4_Q8,
         modes: KOLORS_MODES,
         load_profiles: PLAIN_LORA_IP,
-        requires_sequential_selection: false,
-        legacy_shaping: true,
-    },
-    // sc-21609: the MLX twin, enabling the deferred shape Michael's coverage decision turned on.
-    // mlx-gen-bernini implements rung 4 at every tier behind `structurally_streamable` (Dir +
-    // DeferredMaterialization + no adapters); until this row existed no MLX bernini load was ever
-    // shaped deferred, so the whole surface was unreachable. `PLAIN` and not `PLAIN_LORA`: the MLX
-    // still lane builds its spec with no adapters at all (`image_jobs/bernini.rs`), so a Lora
-    // witness here would be fiction — and the block stream refuses adapters regardless. The MLX
-    // consult site passes `TextToImage` for every cold load, so plain VIDEO loads shape through
-    // this row too (adapted video loads keep their Wan adapters and stay off the stream at the
-    // engine gate); the registry's image-mode vocabulary cannot witness the video modes — that
-    // residue is recorded on the rung-4 survey.
-    MemoryRouteRule {
-        backend: MemoryRouteBackend::Mlx,
-        provider: "bernini",
-        tiers: BF16_Q4_Q8,
-        modes: BERNINI_STILL_MODES,
-        load_profiles: PLAIN,
         requires_sequential_selection: false,
         legacy_shaping: true,
     },
@@ -2697,7 +2644,6 @@ pub(crate) enum MemoryGateFamily {
     Flux1,
     Flux2Dev,
     Flux2Klein,
-    Chroma,
     Ideogram,
     Kolors,
     KolorsBespoke,
@@ -2719,7 +2665,6 @@ pub(crate) fn gate_family(engine_id: &str) -> Option<MemoryGateFamily> {
         "flux1_schnell" | "flux1_dev" | "flux1_dev_control" => Flux1,
         "flux2_dev" => Flux2Dev,
         "flux2_klein_9b" | "flux2_klein_9b_edit" | "flux2_klein_9b_kv_edit" => Flux2Klein,
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" => Chroma,
         "ideogram_4" | "ideogram_4_turbo" => Ideogram,
         "kolors" => Kolors,
         "candle_kolors_ipadapter" | "candle_kolors_control" => KolorsBespoke,
@@ -2761,10 +2706,6 @@ pub(crate) const IDEOGRAM_REQUEST_EVIDENCE_REVISION: &str =
     "sc-20789-candle-ideogram-request-scoped-staged-residency-v1";
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) const CHROMA_REQUEST_EVIDENCE_REVISION: &str =
-    "sc-20788-candle-chroma-staged-residency-v2";
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) const FLUX2_KLEIN_REQUEST_EVIDENCE_REVISION: &str =
     "sc-15831-candle-flux2-klein-request-scope-v1";
 
@@ -2792,7 +2733,6 @@ pub(crate) fn candle_gate_evidence_revision(engine_id: &str) -> Option<&'static 
         Some(Flux1) if engine_id != "flux1_dev_control" => FLUX1_REQUEST_EVIDENCE_REVISION,
         Some(Flux2Dev) => FLUX2_DEV_REQUEST_EVIDENCE_REVISION,
         Some(Flux2Klein) if engine_id == "flux2_klein_9b" => FLUX2_KLEIN_REQUEST_EVIDENCE_REVISION,
-        Some(Chroma) => CHROMA_REQUEST_EVIDENCE_REVISION,
         Some(Ideogram) => IDEOGRAM_REQUEST_EVIDENCE_REVISION,
         Some(Kolors | KolorsBespoke) => KOLORS_REQUEST_EVIDENCE_REVISION,
         Some(Sana) => SANA_REQUEST_EVIDENCE_REVISION,

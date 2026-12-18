@@ -12,6 +12,7 @@ import {
 export function useVideoModelSelection({
   videoModels,
   saved,
+  recipeModelNotice = "",
   setRecipeModelNotice,
   setRecipeTierRequest,
   macCapabilities,
@@ -46,11 +47,16 @@ export function useVideoModelSelection({
     [videoModels, macCapabilities],
   );
 
+  // A replayed recipe's unavailable model (SW-7541) is the one exception: catalog removal must not
+  // silently run saved work on a different model, so it stays until the user picks a replacement.
+  const preservedRecipeModel = Boolean(recipeModelNotice) && model === recipeModelNotice;
+
   useEffect(() => {
+    if (preservedRecipeModel) return;
     if (macVideoModels.length && !macVideoModels.some((item) => item.id === model)) {
       setModel(defaultVideoModelIdFor(macVideoModels));
     }
-  }, [macVideoModels, model]);
+  }, [macVideoModels, model, preservedRecipeModel]);
 
   const selectedModel =
     videoModels.find((item) => item.id === (model || defaultVideoModelId)) ?? videoModels[0];
@@ -101,5 +107,5 @@ export function useVideoModelSelection({
     () => (jobs ?? []).filter((job) => job.type === "model_download"),
     [jobs],
   );
-  return { defaultVideoModelId, model, setModel, expectedImportedModelRef, setExpectedImportedModelRef, replayReferenceResize, setReplayReferenceResize, setUserModel, macVideoModels, selectedModel, supportsLastOnly, acceptsLastOnly, importedLastOnly, platformGating, modelsForMode, modelReady, modelOffers, modelDownloadJobs };
+  return { defaultVideoModelId, model, setModel, preservedRecipeModel, expectedImportedModelRef, setExpectedImportedModelRef, replayReferenceResize, setReplayReferenceResize, setUserModel, macVideoModels, selectedModel, supportsLastOnly, acceptsLastOnly, importedLastOnly, platformGating, modelsForMode, modelReady, modelOffers, modelDownloadJobs };
 }

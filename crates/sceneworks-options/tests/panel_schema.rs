@@ -198,6 +198,35 @@ fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosu
     let char_slice = panel_schema::character_schema();
     assert_eq!(char_slice.character, exported.character);
 
+    // SW-7523: NAG is offered by image AND video studios (gated by the model's declared `nag`
+    // capability) and never by the document panel, whose interleave requests refuse it.
+    let has_nag = |options: &[panel_schema::PanelOptionSpec]| {
+        options.iter().any(|option| option.id == "advanced.nag")
+    };
+    assert!(has_nag(&panel_schema::image_schema().shared));
+    assert!(has_nag(&panel_schema::video_schema().shared));
+    let document = panel_schema::document_schema();
+    assert!(!has_nag(&document.shared) && !has_nag(&document.document));
+    let nag = find("advanced.nag");
+    for (model, expected) in [
+        (
+            serde_json::json!({"id": "v", "type": "video", "nag": {"cfgOffGuidance": 1, "defaultGuidance": 1}}),
+            true,
+        ),
+        (
+            serde_json::json!({"id": "undeclared", "type": "video"}),
+            false,
+        ),
+    ] {
+        let ctx = sceneworks_options::OptionContext {
+            operation: "text_to_video",
+            model: &model,
+            features: &Value::Null,
+            target: &Value::Null,
+        };
+        assert_eq!(nag.applies_when.matches(&ctx), expected, "{model}");
+    }
+
     // NB5: stepCache panel predicate admits supported multi-step models and excludes distilled
     // turbo siblings that validate_step_cache_route refuses.
     let step_cache = find("advanced.stepCache");

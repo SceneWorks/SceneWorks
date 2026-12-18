@@ -148,14 +148,13 @@ struct DecodedVideo {
     frames: Vec<RgbFrame>,
     fps: u32,
     audio: Option<AudioTrack>,
-    /// Actual provider-owned adapter install outcomes from this generation. Empty for providers that
-    /// do not expose partial-install reports.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    adapter_apply_reports: Vec<gen_core::AdapterApplyReport>,
     /// Post-generation provider observations; never reconstructed from request controls.
     veda_execution: Option<Value>,
     /// Observed diffusion step-cache telemetry (`GenerationReport::step_cache`, SW-7444).
     step_cache: Option<gen_core::StepCacheTelemetry>,
+    /// The provider's completed NAG execution (`GenerationReport::nag`, SW-7523); `None` when NAG
+    /// did not run. Never reconstructed from the request.
+    nag: Option<gen_core::NagExecutionReport>,
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
@@ -204,15 +203,8 @@ pub(crate) enum VideoRoute {
     Wan(&'static str),
     /// LTX+audio (sc-3035). Carries the resolved engine id.
     Ltx(&'static str),
-    /// Stable Video Diffusion. Carries the resolved engine id.
-    Svd(&'static str),
-    /// Bernini (epic 4699): Qwen2.5-VL planner + Wan2.2-T2V-A14B renderer. Carries the resolved engine id.
-    Bernini(&'static str),
     /// SCAIL-2 standalone character animation (epic 5439). Carries the resolved engine id.
     Scail2(&'static str),
-    /// Krea Realtime 14B autoregressive video (epic 8431 / sc-8443). t2v + i2v (`Reference`) + v2v
-    /// (`VideoClip`); mac-only. Carries the resolved engine id.
-    KreaRealtime(&'static str),
     /// Mochi 1 text-to-video (epic 1788 / sc-11992). Carries the resolved engine id. t2v ONLY —
     /// [`mochi_available`] gates the mode, since `conditioning: []` means there is no other shape.
     Mochi(&'static str),
@@ -307,25 +299,9 @@ fn resolve_video_route_with(
     {
         VideoRoute::Ltx(engine_id)
     } else if let Some(engine_id) =
-        svd_engine_id(&request.model).filter(|_| svd_available(request, settings))
-    {
-        VideoRoute::Svd(engine_id)
-    } else if let Some(engine_id) =
-        bernini_engine_id(&request.model).filter(|_| bernini_available(request, settings))
-    {
-        VideoRoute::Bernini(engine_id)
-    } else if let Some(engine_id) =
         scail2_engine_id(&request.model).filter(|_| scail2_available(request, settings))
     {
         VideoRoute::Scail2(engine_id)
-    } else if let Some(engine_id) = krea_realtime_engine_id(&request.model)
-        .filter(|_| krea_realtime_available(request, settings))
-    {
-        // Krea Realtime 14B (epic 8431 / sc-8443 S10). `krea_realtime_engine_id` matches only
-        // `krea_realtime_14b`, and no earlier predicate can match that id, so routing for every
-        // pre-existing model stays byte-identical. Weights unresolved ⇒ falls to Stub, whose fail-loud
-        // gate refuses rather than handing back a procedural fake clip.
-        VideoRoute::KreaRealtime(engine_id)
     } else if let Some(engine_id) =
         mochi_engine_id(&request.model).filter(|_| mochi_available(request, settings))
     {
@@ -376,11 +352,6 @@ pub(crate) enum CandleVideoRoute {
     AnimateScail2(&'static str),
     /// `extend_clip` / `video_bridge` → candle Wan-VACE extend/bridge (sc-5494).
     WanVaceExtendBridge,
-    /// A `bernini` VIDEO job (t2v + the editing/reference/multi-source modes) → `generate_candle_bernini`
-    /// (sc-10997, epic 6562). A DISTINCT engine (the full Qwen planner + Wan2.2-T2V-A14B renderer), NOT a
-    /// wan/ltx `is_candle_video_engine` id, so it is routed off the model id before the generic arm below.
-    /// Carries the resolved engine id.
-    Bernini(&'static str),
     /// A candle txt2video engine id → `generate_candle_video` (sc-5097).
     CandleVideo,
     /// MiniMax-H3's joint audio/video Candle provider. Current Candle capabilities route the base
@@ -508,15 +479,6 @@ fn resolve_candle_video_route(
         CandleVideoRoute::CandleVideo
     } else if matches!(request.mode.as_str(), "extend_clip" | "video_bridge") {
         CandleVideoRoute::WanVaceExtendBridge
-    } else if let Some(engine_id) = bernini_engine_id(&request.model) {
-        // Bernini (sc-10997, epic 6562): the full Qwen planner + Wan2.2-T2V-A14B renderer serves t2v +
-        // the editing/reference/multi-source modes (v2v / r2v / rv2v / mv2v / ads2v). A DISTINCT engine
-        // (`crate::inference_runtime::load("bernini")`), NOT a wan/ltx `is_candle_video_engine` id, so it is routed off the
-        // model id BEFORE the generic candle-video arm below. Routed by model id, not weight availability —
-        // `generate_candle_bernini` resolves-or-errors loudly if the `SceneWorks/bernini` snapshot is
-        // unprovisioned (sc-11003), never degrading to a stub. The per-mode source media is validated when
-        // the conditioning is assembled (`resolve_candle_bernini_conditioning`), mirroring the MLX lane.
-        CandleVideoRoute::Bernini(engine_id)
     } else if wan_comfyui_claims(request, settings)? {
         // In-place ComfyUI Wan2.2 base (sc-10671): an `external_base_*` id, or a plan-backed entry
         // (sc-20644), so it matches no `is_candle_video_engine` arm below — route it off the
@@ -553,7 +515,9 @@ fn resolve_candle_video_route(
 /// backstop for the API's `create_video_job` gate — which is the one that returns a caller a 400,
 /// but only covers what IT enqueues, not a job replayed from a pre-sc-12297 row or produced by any
 /// future non-HTTP path.
-fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
+fn video_preflight(
+    request: &VideoRequest,
+) -> WorkerResult<Option<sceneworks_core::video_request::VideoWindowOptions>> {
     request
         .h3_veda_settings()
         .map_err(WorkerError::InvalidPayload)?;
@@ -568,12 +532,30 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     // — "does this fit THIS machine's RAM", not "is this within what the model can do". Memory is
     // not capability: a machine with the headroom to decode a 30s Mochi clip would render 30s off
     // a model trained for 5. Neither gate subsumes the other.
-    if let Some(message) = duration_limit_error(
-        &request.model,
-        request.duration,
-        &request.model_manifest_entry,
-    ) {
-        return Err(WorkerError::InvalidPayload(message));
+    let video_windows = request
+        .video_windows()
+        .map_err(WorkerError::InvalidPayload)?;
+    if video_windows.is_some()
+        && !sceneworks_core::options::video_windows::model_supports_video_windows(
+            &request.model,
+            &request.model_manifest_entry,
+        )
+    {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video requires catalog MiniMax-H3 or LTX-2.3 in Video Studio.".into(),
+        ));
+    }
+    // The shared resolver has validated the native window/overlap lattice and
+    // normalized duration to its largest physical window. Only ordinary clips
+    // still use the catalog's single-clip duration cap.
+    if video_windows.is_none() {
+        if let Some(message) = duration_limit_error(
+            &request.model,
+            request.duration,
+            &request.model_manifest_entry,
+        ) {
+            return Err(WorkerError::InvalidPayload(message));
+        }
     }
     // The model's declared `limits.fps`. NOT redundant with the duration cap above — they bound
     // different axes, and the cost/quality axis is `frames = duration × fps`, which only both
@@ -644,7 +626,8 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
-    ref_mod_preflight(request)
+    ref_mod_preflight(request)?;
+    Ok(video_windows)
 }
 
 /// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
@@ -699,15 +682,12 @@ pub(crate) async fn run_video_generate_job(
             WorkerError::InvalidPayload(format!("invalid resolved video option: {error:?}"))
         })?;
     request.portable_aux = portable_aux.clone();
-    let video_windows = request
-        .video_windows()
-        .map_err(WorkerError::InvalidPayload)?;
+    let video_windows = video_preflight(&request)?;
     if video_windows.is_some() && job.project_id.as_deref() != Some(request.project_id.as_str()) {
         return Err(WorkerError::InvalidPayload(
             "Continuous video's project does not match the authorized job project.".to_owned(),
         ));
     }
-    video_preflight(&request)?;
     let linked_h3 = request
         .h3_continuity(request.frame_count())
         .map_err(WorkerError::InvalidPayload)?
@@ -813,19 +793,6 @@ pub(crate) async fn run_video_generate_job(
         ),
     )
     .await?;
-    // Krea Realtime 14B (epic 8431 / sc-8443) is `mac_only` (descriptor) and has NO candle engine, so
-    // an off-Mac job must fail honestly here rather than fall through to the candle stub / a different
-    // backend — the same silent-degradation trap the VACE-Fun guard above closes. The full candle port
-    // is out of this story's scope.
-    #[cfg(not(target_os = "macos"))]
-    if request.model == "krea_realtime_14b" {
-        return Err(WorkerError::InvalidPayload(
-            "krea_realtime_14b: the native Krea Realtime engine is macOS-only (there is no candle \
-             backend). The job will not be routed to a different backend. Choose another model on \
-             this platform."
-                .to_owned(),
-        ));
-    }
     // Generate: real MLX on macOS for Wan (sc-3034) / LTX+audio (sc-3035) models with
     // resolvable weights, else the procedural stub (non-macOS or missing weights = stub).
     // replace_person (sc-3521) always routes to the native Wan-VACE provider regardless of the
@@ -1029,6 +996,7 @@ pub(crate) async fn run_video_generate_job(
     // than merely fixed for today's models. `video_asset_fact` cannot be called without it.
     let raw_settings = record_veda_outcome(raw_settings, decoded.veda_execution.as_ref());
     let raw_settings = record_step_cache_outcome(raw_settings, decoded.step_cache.as_ref());
+    let raw_settings = record_nag_outcome(raw_settings, decoded.nag.as_ref());
     if let Some(telemetry) = decoded.step_cache.as_ref() {
         emit_event(
             "step_cache_telemetry",
@@ -1107,7 +1075,7 @@ pub(crate) async fn run_video_generate_job(
     encoded?;
 
     let mut fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
-    if linked_ltx {
+    if linked_h3 || linked_ltx {
         let media = tokio::fs::OpenOptions::new()
             .write(true)
             .open(&staged_media_abs)
@@ -1138,11 +1106,7 @@ pub(crate) async fn run_video_generate_job(
     let terminal_chunk = crate::generation_lane::video_adapter::deliver_terminal_chunk(
         fact,
         &gen_core::CancelFlag::new(),
-        Some(if request.model == "krea_realtime_14b" {
-            gen_core::CausalCodecStatePolicy::FullSequenceKv
-        } else {
-            gen_core::CausalCodecStatePolicy::Stateless
-        }),
+        Some(gen_core::CausalCodecStatePolicy::Stateless),
     )?;
     let fact = terminal_chunk.payload;
     let result = streaming_result(&plan, &fact, adapter);
@@ -1280,6 +1244,23 @@ fn video_workflow_metadata(
             report,
         );
     }
+    // SW-7523: the NAG receipt follows the same rule as the image lane's: output-specific, never
+    // seeded from a replayed payload, present only when the provider reported active steps.
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::nag::NAG_REPORT_KEY))
+        .and_then(sceneworks_core::options::nag::sanitize_share_nag_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::nag::NAG_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     match sceneworks_core::workflow_mp4::write_workflow_metadata_file(&share, metadata_path) {
         Ok(()) => {
             tracing::debug!(
@@ -1405,9 +1386,9 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         frames,
         fps,
         audio,
-        adapter_apply_reports: Vec::new(),
         veda_execution: None,
         step_cache: None,
+        nag: None,
         execution_report: None,
         #[cfg(native_lane)]
         continuity_capture: None,
@@ -1466,14 +1447,13 @@ fn stub_audio_track(frame_count: u32, fps: u32) -> AudioTrack {
 /// `duration` must describe the mp4 that exists, not the one that was ordered. They used to be
 /// predictions — `request.frame_count()` re-ran the temporal lattice and `request.duration` echoed
 /// the user's ask — and the predictions were wrong: the arms driving a Wan engine under a non-Wan
-/// model id (`bernini`, `scail2_14b`, `external_base_*`) rendered `wan_frame_count(raw)` = 149 while
+/// model id (`scail2_14b`, `external_base_*`) rendered `wan_frame_count(raw)` = 149 while
 /// the asset claimed 150 frames at the requested 6.0 s. Nothing failed loudly; a wrong clip length
 /// is invisible in the output (epic 1788).
 ///
 /// Making the predictions agree with the engine would only fix today's models. Measuring removes the
 /// prediction: there is no second computation left to drift, and it also covers what agreement never
-/// could — an engine returning a count nobody predicted (SVD's burst clamps to its own `numFrames`;
-/// a `validate()` re-snap or truncated decode would too).
+/// could — an engine returning a count nobody predicted (a `validate()` re-snap or truncated decode).
 ///
 /// [`video_asset_fact`] takes one of these BY VALUE for that reason: an asset fact cannot be built
 /// without measuring the clip, so the record cannot silently fall back to a prediction. That is a
@@ -1560,6 +1540,29 @@ fn record_step_cache_outcome(
             raw.insert(
                 sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
                 sceneworks_core::step_cache::telemetry_to_json(report),
+            );
+        }
+    }
+    raw_settings
+}
+
+/// Record the provider's completed [`gen_core::NagExecutionReport`] into `rawAdapterSettings` under
+/// `nagExecutionReport`, exactly as the image lane does (SW-7523). Always scrubs any client-supplied
+/// receipt keys, so a replayed payload can never present a receipt this render did not produce.
+fn record_nag_outcome(
+    mut raw_settings: Value,
+    report: Option<&gen_core::NagExecutionReport>,
+) -> Value {
+    if let Some(raw) = raw_settings.as_object_mut() {
+        raw.remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+        raw.remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+        if let Some(value) = report
+            .map(sceneworks_core::options::nag::NagExecutionReportWire::from)
+            .and_then(|wire| serde_json::to_value(wire).ok())
+        {
+            raw.insert(
+                sceneworks_core::options::nag::NAG_REPORT_KEY.to_owned(),
+                value,
             );
         }
     }
@@ -1666,7 +1669,7 @@ fn video_asset_fact(
         // The multi-source ids and the fit are top-level payload fields, NOT `advanced` — so the
         // `advanced.clone()` every real `*_raw_settings` builder starts with does not carry them.
         // They must be written here or the recipe cannot reproduce the modes that use them
-        // (mv2v / reference_to_video / reference_video_to_video / ads2v / animate_character, and
+        // (reference_to_video / animate_character, and
         // the fit for image_to_video / first_last_frame). sc-12345, prereq for sc-12324 replay.
         "fitMode": request.fit_mode,
         "sourceClipAssetIds": request.source_clip_asset_ids,
@@ -1682,7 +1685,6 @@ fn video_asset_fact(
         // SW-6059: the request-level composition (per-RefMod options and the pinned artifact
         // identity ride in `refModIds` above), so a replay composes the same blocks.
         "refModComposition": request.ref_mod_composition,
-        "referenceClipAssetId": request.reference_clip_asset_id,
         "characterId": request.character_id,
         "characterLookId": request.character_look_id,
         "personTrackId": request.person_track_id,
@@ -1789,20 +1791,9 @@ mod window_plan;
 #[cfg(target_os = "macos")]
 use wan::{generate_wan, wan_available, wan_engine_id, wan_raw_settings, WAN_ADAPTER};
 #[cfg(native_lane)]
-pub(crate) mod bernini;
-#[cfg(native_lane)]
 // `pub(crate)` since sc-18814: the shared video memory gate reads this lane's VRAM budget from
-// `candle_video_vram_budget` — the same figure `wan_video_fit_error` / `svd_fit_error` are handed
-// — rather than probing the card a second way.
+// `candle_video_vram_budget` — the same figure `wan_video_fit_error` is handed — rather than probing the card a second way.
 pub(crate) mod candle;
-#[cfg(target_os = "macos")]
-use bernini::{
-    bernini_available, bernini_engine_id, bernini_raw_settings, generate_bernini, BERNINI_ADAPTER,
-};
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use bernini::{
-    bernini_engine_id, bernini_raw_settings, generate_candle_bernini, CANDLE_BERNINI_ADAPTER,
-};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use candle::{
     generate_candle_scail2, generate_candle_scail2_replace, generate_candle_video,
@@ -1818,11 +1809,6 @@ use scail2::{
 };
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use scail2::{scail2_engine_id, scail2_raw_settings};
-mod krea_realtime;
-#[cfg(target_os = "macos")]
-use krea_realtime::{
-    generate_krea_realtime, krea_realtime_available, krea_realtime_engine_id, KREA_REALTIME_ADAPTER,
-};
 pub(crate) mod ltx;
 #[cfg(all(test, target_os = "macos"))]
 use ltx::ltx_raw_settings;
@@ -1848,9 +1834,6 @@ use minimax_h3::{generate_candle_minimax_h3, CANDLE_MINIMAX_H3_ADAPTER};
 use minimax_h3::{generate_minimax_h3, minimax_h3_available, MINIMAX_H3_ADAPTER};
 #[cfg(native_lane)]
 use minimax_h3::{imported_minimax_h3_checkpoint_id, minimax_h3_engine_id, MINIMAX_H3_ENGINE_ID};
-mod svd;
-#[cfg(target_os = "macos")]
-use svd::{generate_svd, svd_available, svd_engine_id, svd_raw_settings, SVD_ADAPTER};
 mod vace;
 #[cfg(not(native_lane))]
 use vace::validate_vace_fun_capability;
@@ -1956,17 +1939,16 @@ fn resolve_dense_adapters(
     Ok(specs)
 }
 
-/// MLX quantization for a dense video load (Bernini / SCAIL-2). Explicit `mlxQuantize`: `<= 0` ⇒ bf16
+/// MLX quantization for a dense video load (SCAIL-2). Explicit `mlxQuantize`: `<= 0` ⇒ bf16
 /// (power users with ample RAM), `<= 4` ⇒ Q4, `>= 5` ⇒ Q8. **No explicit pick ⇒ Q4** — a deliberate,
 /// owned exception to epic 10721's app-wide **Q8** generation default (sc-10750, owner-confirmed
 /// 2026-07-11). It is NOT an oversight, and it does NOT hold dense video back from "Q8 app-wide":
 ///
-/// - The primary default path is the turnkey tier machinery [`bernini_tier_order`] /
-///   [`scail2_tier_order`], which ALREADY defaults to Q8 clamped-to-installed (sc-10726). So a modern
+/// - The primary default path is the turnkey tier machinery [`scail2_tier_order`], which ALREADY defaults to Q8 clamped-to-installed (sc-10726). So a modern
 ///   tier-subdir install resolves Q8 whenever the `q8/` tier is on disk. This resolver only feeds two
 ///   narrow spots, and Q4 is the safe answer for BOTH:
 ///     1. `legacy_quant` for a LEGACY flat snapshot (no tier subdirs, pre-sc-9944/9945): the flat bf16
-///        layout (~93 GB Bernini) is quantized AT LOAD, so Q4 (~37 GB resident) is the OOM-safe floor;
+///        layout is quantized AT LOAD, so Q4 (~37 GB resident) is the OOM-safe floor;
 ///        Q8 (~55 GB) would risk an OOM on the default box for zero gain on a deprecated path.
 ///     2. the on-demand tier-fetch gate [`ensure_scail2_tier_present`]: a Q8 default here would
 ///        auto-pull the ~55 GB `q8/` tier on EVERY default job — Q4 keeps a default job from
@@ -1978,8 +1960,7 @@ fn resolve_dense_adapters(
 /// which owns the Apple-Silicon, video-workload-aware transient calibration; it must NOT be duplicated
 /// with a divergent probe here (epic 10721 R4: one capability calc, no drift).
 ///
-/// Shared by both MLX dense families (sc-8830; formerly the byte-identical `resolve_bernini_quant`
-/// / `resolve_scail2_quant`).
+/// Formerly `resolve_scail2_quant` (sc-8830).
 #[cfg(target_os = "macos")]
 fn resolve_mlx_dense_quant(request: &VideoRequest) -> Option<Quant> {
     match crate::payload::tier_for_bits(request.resolved_quant_bits(), "q4") {

@@ -120,7 +120,7 @@ describe("Dataset sources across the shared picker family", () => {
         sourceAssetId: first, lastFrameAssetId: last, mode: "reference_to_video",
         setSourceAssetId: setFirst, setLastFrameAssetId: setLast, setReferenceAssetIds: setReferences,
         setSourceClipAssetId: noop, setBridgeRightClipAssetId: noop,
-        setReferenceClipAssetId: noop, setSourceClipAssetIds: noop, setPersonTrackId: noop,
+        setSourceClipAssetIds: noop, setPersonTrackId: noop,
       });
       return <>
         <VideoSourcePanel mode="reference_to_video" h3Keyframes imageAssets={assets} characters={[]}

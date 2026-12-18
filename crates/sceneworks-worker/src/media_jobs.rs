@@ -2082,29 +2082,22 @@ pub(crate) async fn run_timeline_export_job(
     )
     .await?;
     check_cancel(api, &job.id, "Timeline export canceled before rendering.").await?;
-    if let Some(queued) = job
-        .payload
-        .get(sceneworks_core::h3_sequence::H3_SEQUENCE_KEY)
-    {
+    // The claim policy, retry validation, and dispatch classify the same server-authored plan.
+    if let Some(family) = sceneworks_core::h3_sequence::linked_sequence_family(job) {
+        let plan_key = match family {
+            sceneworks_core::project_store::LinkedVideoFamily::H3 => {
+                sceneworks_core::h3_sequence::H3_SEQUENCE_KEY
+            }
+            sceneworks_core::project_store::LinkedVideoFamily::Ltx23 => {
+                sceneworks_core::h3_sequence::LTX_SEQUENCE_KEY
+            }
+        };
         return linked_h3_export::run_linked_export(
             api,
             settings,
             job,
-            queued,
-            linked_h3_export::LinkedVideoFamily::H3,
-        )
-        .await;
-    }
-    if let Some(queued) = job
-        .payload
-        .get(sceneworks_core::h3_sequence::LTX_SEQUENCE_KEY)
-    {
-        return linked_h3_export::run_linked_export(
-            api,
-            settings,
-            job,
-            queued,
-            linked_h3_export::LinkedVideoFamily::Ltx,
+            &job.payload[plan_key],
+            family,
         )
         .await;
     }

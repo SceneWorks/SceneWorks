@@ -62,53 +62,6 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
     vaeSpatialScale: 8,
     activationDtypeWidth: 2,
   },
-  bernini: {
-    attentionHeads: 40,
-    headDim: 128,
-    transformerBlocks: 40,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    vaeTemporalScale: 4,
-    activationDtypeWidth: 2,
-  },
-  bernini_image: {
-    attentionHeads: 40,
-    headDim: 128,
-    transformerBlocks: 40,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    vaeTemporalScale: 4,
-    activationDtypeWidth: 2,
-  },
-  chroma1_base: {
-    attentionHeads: 24,
-    headDim: 128,
-    transformerBlocks: 57,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    activationDtypeWidth: 4,
-  },
-  chroma1_flash: {
-    attentionHeads: 24,
-    headDim: 128,
-    transformerBlocks: 57,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    activationDtypeWidth: 4,
-  },
-  chroma1_hd: {
-    attentionHeads: 24,
-    headDim: 128,
-    transformerBlocks: 57,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    activationDtypeWidth: 4,
-  },
   flux_dev: {
     attentionHeads: 24,
     headDim: 128,
@@ -246,16 +199,6 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
     patchSize: 2,
     latentChannels: 16,
     vaeSpatialScale: 8,
-    activationDtypeWidth: 2,
-  },
-  krea_realtime_14b: {
-    attentionHeads: 40,
-    headDim: 128,
-    transformerBlocks: 40,
-    patchSize: 2,
-    latentChannels: 16,
-    vaeSpatialScale: 8,
-    vaeTemporalScale: 4,
     activationDtypeWidth: 2,
   },
   ltx_2_3: {
@@ -469,34 +412,6 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
     vaeSpatialScale: 8,
     activationDtypeWidth: 2,
   },
-  sensenova_u1_8b: {
-    attentionHeads: 32,
-    headDim: 128,
-    transformerBlocks: 42,
-    patchSize: 16,
-    activationDtypeWidth: 2,
-  },
-  sensenova_u1_8b_fast: {
-    attentionHeads: 32,
-    headDim: 128,
-    transformerBlocks: 42,
-    patchSize: 16,
-    activationDtypeWidth: 2,
-  },
-  sensenova_u1_8b_infographic_v2: {
-    attentionHeads: 32,
-    headDim: 128,
-    transformerBlocks: 42,
-    patchSize: 16,
-    activationDtypeWidth: 2,
-  },
-  sensenova_u1_8b_infographic_v2_fast: {
-    attentionHeads: 32,
-    headDim: 128,
-    transformerBlocks: 42,
-    patchSize: 16,
-    activationDtypeWidth: 2,
-  },
   sensenova_u1_8b_infographic_v3: {
     attentionHeads: 32,
     headDim: 128,
@@ -518,13 +433,6 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
     patchSize: 2,
     latentChannels: 4,
     vaeSpatialScale: 8,
-    activationDtypeWidth: 2,
-  },
-  svd: {
-    headDim: 64,
-    latentChannels: 4,
-    vaeSpatialScale: 8,
-    vaeTemporalScale: 1,
     activationDtypeWidth: 2,
   },
   wan_2_2: {
@@ -606,8 +514,6 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
  */
 const FAMILY_COMPONENT_PROFILES = Object.freeze({
   anima: { decoderBytes: 167_772_160, conditioningShare: 0.40, modeEncoderBytes: 0 },
-  bernini: { decoderBytes: 508_000_000, conditioningShare: 0.28, modeEncoderBytes: 254_000_000 },
-  chroma: { decoderBytes: 167_772_160, conditioningShare: 0.45, modeEncoderBytes: 0 },
   flux: { decoderBytes: 167_772_160, conditioningShare: 0.34, modeEncoderBytes: 167_772_160 },
   "flux2-dev": { decoderBytes: 335_544_320, conditioningShare: 0.42, modeEncoderBytes: 167_772_160 },
   "flux2-klein": { decoderBytes: 335_544_320, conditioningShare: 0.47, modeEncoderBytes: 167_772_160 },
@@ -615,7 +521,6 @@ const FAMILY_COMPONENT_PROFILES = Object.freeze({
   ideogram: { decoderBytes: 335_544_320, conditioningShare: 0.35, modeEncoderBytes: 167_772_160 },
   kolors: { decoderBytes: 167_772_160, conditioningShare: 0.55, modeEncoderBytes: 167_772_160 },
   krea_2: { decoderBytes: 167_772_160, conditioningShare: 0.21, modeEncoderBytes: 167_772_160 },
-  "krea-realtime": { decoderBytes: 508_000_000, conditioningShare: 0.30, modeEncoderBytes: 254_000_000 },
   "ltx-video": { decoderBytes: 1_200_000_000, conditioningShare: 0.42, modeEncoderBytes: 520_000_000 },
   "minimax-h3": { decoderBytes: 2_336_975_375, conditioningShare: 0.48, modeEncoderBytes: 1_168_487_688 },
   "minimax-h3-image": { decoderBytes: 2_336_975_375, conditioningShare: 0.48, modeEncoderBytes: 1_168_487_688 },
@@ -630,7 +535,6 @@ const FAMILY_COMPONENT_PROFILES = Object.freeze({
   // conditioning and denoise share one unified backbone.
   "sensenova-u1": { decoderBytes: 0, conditioningShare: 0.0, modeEncoderBytes: 0 },
   supra2: { decoderBytes: 335_544_320, conditioningShare: 0.56, modeEncoderBytes: 0 },
-  svd: { decoderBytes: 167_772_160, conditioningShare: 0.18, modeEncoderBytes: 0 },
   "wan-video": { decoderBytes: 508_000_000, conditioningShare: 0.35, modeEncoderBytes: 254_000_000 },
   "z-image": { decoderBytes: 160_000_000, conditioningShare: 0.39, modeEncoderBytes: 160_000_000 },
 });
@@ -644,7 +548,6 @@ const IMAGE_CONDITIONED_MODES = new Set([
   "style_variations",
   "image_to_video",
   "first_last_frame",
-  "video_to_video",
   "extend_clip",
   "video_bridge",
   "replace_person",
@@ -702,7 +605,7 @@ function ltx25ComponentFacts(ltx25Inventory, tier, transformerVariant, decoder) 
 
   const modeComponentBytes = {};
   if (vaeEncoder > 0) {
-    for (const mode of ["image_to_video", "first_last_frame", "video_to_video", "extend_clip", "video_bridge"]) {
+    for (const mode of ["image_to_video", "first_last_frame", "extend_clip", "video_bridge"]) {
       modeComponentBytes[mode] = vaeEncoder;
     }
   }
@@ -835,9 +738,8 @@ export function resolveModelQuantFacts({
     if (tierDownloads.length > 0) {
       primaryTotal = tierDownloads.reduce((acc, d) => acc + downloadSizeBytes(d), 0);
     } else {
-      // Check whether another backend publishes an exact bundle for this tier (e.g. `bernini` /
-      // `bernini_image` ship quantized q4/q8 bundles on macOS while Candle quantizes the dense
-      // bundle on the fly). Pick one matching download rather than summing across platforms.
+      // Check whether another backend publishes an exact bundle for this tier (e.g. a model that
+      // ships quantized q4/q8 bundles on macOS while Candle quantizes the dense bundle on the fly). Pick one matching download rather than summing across platforms.
       const crossBackendMatch = (model.downloads ?? []).find(
         (d) => !d.coRequisite && downloadMatchesTier(d, tier) && downloadSizeBytes(d) > 0,
       );

@@ -377,8 +377,8 @@ pub(super) const SHAPE_MAX_IMAGE_DIMENSION: u32 =
 // enforced in `create_video_job` against the resolved manifest entry, and mirrored in the
 // worker's `video_preflight`. Its defaults are 8 images / 8 clips / 0 audio / no combined
 // ceiling, so raising the image blanket from 8 to 9 here does NOT hand a 9th reference to
-// any already-shipped model — bernini and every other family still refuse it, one layer
-// down, on `limits.maxReferenceAssets`.
+// any already-shipped model — every other family still refuses it, one layer down, on
+// `limits.maxReferenceAssets`.
 //
 // The COMBINED cap has no blanket at all, only a per-model declaration, for the same reason
 // in the opposite direction: see the note where the per-list checks end.

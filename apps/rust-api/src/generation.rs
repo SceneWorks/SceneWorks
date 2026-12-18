@@ -1283,7 +1283,7 @@ async fn vector_replay_raster_source(
         if store.model_verification_unfinished(&original_id)? {
             return Ok(None);
         }
-        sceneworks_core::request_validation::reject_retired_image_job(
+        sceneworks_core::request_validation::reject_retired_model_job(
             &parent.job_type,
             &parent.payload,
         )
@@ -1325,7 +1325,7 @@ async fn vector_replay_source(
     .to_owned();
     store_call(state.clone(), move |store, _timeout| {
         let parent = store.get_job(&original_id)?;
-        sceneworks_core::request_validation::reject_retired_image_job(
+        sceneworks_core::request_validation::reject_retired_model_job(
             &parent.job_type,
             &parent.payload,
         )
@@ -1355,7 +1355,7 @@ async fn vector_replay_source(
             .as_deref()
             .map(|child_id| {
                 let job = store.get_job(child_id)?;
-                sceneworks_core::request_validation::reject_retired_image_job(
+                sceneworks_core::request_validation::reject_retired_model_job(
                     &job.job_type,
                     &job.payload,
                 )
@@ -3277,6 +3277,14 @@ pub(crate) async fn create_video_job(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<VideoJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    // SW-7541: a retired video model, or a Video Studio mode only retired models served, is
+    // refused with the retired-model error before any other validation — never remapped onto a
+    // supported family.
+    sceneworks_core::request_validation::reject_retired_model_identity("model", &payload.model)
+        .and_then(|()| {
+            sceneworks_core::request_validation::reject_retired_video_mode(payload.mode.as_str())
+        })
+        .map_err(crate::jobs::retired_model_error)?;
     validate_video_job(&payload)?;
     // The mode → job-type mapping lives in core (sc-19570) because the UI-gating probes must build
     // the SAME pair this route enqueues before asking the claim predicates about it. Two copies
@@ -3307,6 +3315,10 @@ pub(crate) async fn create_video_job(
         .await?;
     }
 
+    // A recipe preset can supply the model, checkpoint or adapters: refuse a retired identity it
+    // names exactly as a directly requested one, before anything is resolved or enqueued.
+    sceneworks_core::request_validation::reject_retired_model_job(&job_type, &job_payload)
+        .map_err(crate::jobs::retired_model_error)?;
     let prompt_loras = crate::loras::prompt_directives::take_from_payload(&mut job_payload);
 
     // Resolve the model manifest entry here so the GPU worker never re-parses
@@ -3374,7 +3386,11 @@ pub(crate) async fn create_video_job(
     // 6s", a value the caller never set, with a lever ("shorten the clip") for a field they never
     // touched. Enforcing a manifest constraint requires the layer's own default to be
     // manifest-aware first, or the gate refuses a payload this route constructed itself.
-    if !auto_duration_active {
+    // Portable validation above has already checked the native window plan.
+    // Its duration is derived from the largest physical window, not the single-clip catalog limit.
+    if !auto_duration_active
+        && !sceneworks_core::options::video_windows::video_windows_authored(&job_payload)
+    {
         if let Some(entry) = model_manifest_entry.as_object() {
             let duration = resolve_duration(job_payload.get("duration"), entry);
             if let Some(message) = duration_limit_error(&model_id, duration, entry) {
@@ -3458,7 +3474,7 @@ pub(crate) async fn create_video_job(
     // It is what makes raising the image blanket 8 -> 9 for MiniMax-H3 safe for every OTHER video
     // model: `reference_caps` defaults to 8 images / 8 clips / 0 audio / no combined ceiling, so a
     // family that declares nothing behaves byte-for-byte as it did before this key had a reader — a
-    // 9th reference to bernini is still refused, just here instead of one layer up. A per-family cap
+    // 9th reference to any other family is still refused, just here instead of one layer up. A per-family cap
     // rather than a global bump, which is what the "raising a shared constant affects every video
     // model" warning on the story asks for.
     //

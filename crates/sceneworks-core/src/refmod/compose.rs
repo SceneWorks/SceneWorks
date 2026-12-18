@@ -596,6 +596,7 @@ pub fn native_condition_tokens(
             refmods: None,
             checkpoint: None,
             trailing_scene: false,
+            nag_negative_prompt: None,
         })
         .map_err(|error| error.to_string())?;
     Ok(grids

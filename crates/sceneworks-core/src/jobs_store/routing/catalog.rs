@@ -205,15 +205,9 @@ pub(crate) const VIDEO_UI_MODES: &[&str] = &[
     "extend_clip",
     "video_bridge",
     "replace_person",
-    // Bernini editing / reference-driven video modes (sc-4703) + multi-source modes
-    // (sc-5425: `multi_video_to_video` / `ads2v`): only `bernini` is eligible (see
-    // `video_mode_is_mlx_eligible`); they surface disabled on the other models, the same
-    // per-model gating as `replace_person` / the LTX clip modes.
-    "video_to_video",
+    // Reference-driven video (MiniMax-H3 References); surfaces disabled on the other models, the
+    // same per-model gating as `replace_person` / the LTX clip modes.
     "reference_to_video",
-    "reference_video_to_video",
-    "multi_video_to_video",
-    "ads2v",
     // SCAIL-2 standalone character animation (epic 5439 / sc-5448): only `scail2_14b` is
     // eligible; surfaces disabled on the other models. Reference character + driving video
     // → animated clip. (Cross-identity replacement reuses `replace_person`, wired in sc-5452.)
@@ -308,18 +302,7 @@ pub(crate) fn video_mode_probe_payload(model: &str, mode: &str) -> Map<String, V
             ("personTrackId", probe.clone()),
             ("characterId", probe.clone()),
         ],
-        "video_to_video" => vec![("sourceClipAssetId", probe.clone())],
         "reference_to_video" => vec![("referenceAssetIds", json!(["probe"]))],
-        "reference_video_to_video" => vec![
-            ("sourceClipAssetId", probe.clone()),
-            ("referenceAssetIds", json!(["probe"])),
-        ],
-        "multi_video_to_video" => vec![("sourceClipAssetIds", json!(["probe-a", "probe-b"]))],
-        "ads2v" => vec![
-            ("sourceClipAssetId", probe.clone()),
-            ("referenceClipAssetId", probe.clone()),
-            ("referenceAssetIds", json!(["probe"])),
-        ],
         "animate_character" => vec![
             ("referenceAssetIds", json!(["probe"])),
             ("sourceClipAssetId", probe.clone()),
@@ -539,34 +522,11 @@ pub fn mac_capabilities(platform: &str, mac_gating_active: bool) -> MacCapabilit
     // per-model `features.lycoris` flag is `true` and the web LyCORIS upload control is un-gated.
     features.insert(
         // Real-ESRGAN image upscaling is ported to the Rust worker (sc-3489), so the
-        // Image Editor upscale tool works on a Python-free Mac. The tool stays available;
-        // only the second engine (AuraSR) is dropped, gated per-engine below.
+        // Image Editor upscale tool works on a Python-free Mac.
         "imageUpscale".to_owned(),
         MacFeatureSupport {
             supported: true,
             reason: None,
-        },
-    );
-    features.insert(
-        // The AuraSR upscale engine (`engine=aura-sr`) is dropped on Mac (sc-3668, port-or-drop
-        // spike): it is a 617M-param legacy GigaGAN with no viable Rust path and only a marginal,
-        // ~35-50x-slower quality difference vs the already-ported Real-ESRGAN x4. As of sc-5499 it is
-        // also dropped as an OFFERED engine off-Mac — there is no native (MLX/candle) path and the
-        // historical Python backend that served it on Windows/Linux is retired, so exposing it would
-        // point users at a nonexistent path. `supported: false` on every
-        // platform (platform-intrinsic, like `imageUpscaleSeedvr2`), so the UI hides the engine
-        // everywhere. Must agree with the AuraSR arm of `mac_rust_supported` (UI-hidden == routing
-        // refuses): the native MLX/candle workers refuse it, so an explicitly submitted AuraSR job
-        // remains queued.
-        "imageUpscaleAuraSr".to_owned(),
-        MacFeatureSupport {
-            supported: false,
-            reason: Some(UnsupportedReason::new(
-                None,
-                "image_upscale (AuraSR)",
-                "AuraSR is a legacy GAN upscaler, dropped as an offered engine on all platforms (sc-3668 / sc-5499); Real-ESRGAN is the cross-platform upscaler (SeedVR2 the high-fidelity option).",
-                Some("sc-5499"),
-            )),
         },
     );
     features.insert(
@@ -576,7 +536,7 @@ pub fn mac_capabilities(platform: &str, mac_gating_active: bool) -> MacCapabilit
         // `engine=seedvr2` image upscale + the net-new `video_upscale`. This flag is platform-intrinsic
         // (a backend exists, regardless of the gating rollout flag) so the web upscale picker offers
         // SeedVR2 on every platform that has a backend (Mac, Windows, Linux) and hides it only where
-        // there is none (contrast AuraSR, which the UI hides only under active gating). Must agree with
+        // there is none. Must agree with
         // the routing oracle (mlx OR candle claims SeedVR2; every other descriptor refuses it).
         "imageUpscaleSeedvr2".to_owned(),
         MacFeatureSupport {
@@ -614,6 +574,27 @@ pub fn mac_capabilities(platform: &str, mac_gating_active: bool) -> MacCapabilit
                     "image_upscale (Iris restoration)",
                     "Iris restoration runs on Mac (native MLX) and Windows/Linux (the Candle CUDA/NVIDIA backend); this platform has no Iris backend.",
                     Some("sc-25683"),
+                ))
+            },
+        },
+    );
+    features.insert(
+        // Kandinsky ImageSR 2.0 (`engine=kandinsky-imagesr`, epic SW-F380 / SW-7281): the
+        // `kandinsky_imagesr_2` transform is registered by BOTH native bundles
+        // (`mlx-gen-kandinsky-imagesr` on Mac, `candle-gen-kandinsky-imagesr` on Windows/Linux
+        // NVIDIA), so — like SeedVR2 and Iris — the flag is platform-intrinsic. Installation state
+        // is gated separately via `kandinsky_imagesr_2.installState` in the model catalog.
+        "imageUpscaleKandinskyImagesr".to_owned(),
+        MacFeatureSupport {
+            supported: seedvr2_supported,
+            reason: if seedvr2_supported {
+                None
+            } else {
+                Some(UnsupportedReason::new(
+                    None,
+                    "image_upscale (Kandinsky ImageSR 2.0)",
+                    "Kandinsky ImageSR 2.0 runs on Mac (native MLX) and Windows/Linux (the Candle CUDA/NVIDIA backend); this platform has no Kandinsky ImageSR backend.",
+                    Some("SW-7281"),
                 ))
             },
         },
@@ -2003,8 +1984,7 @@ derive_model_list! {
 /// Built-in image model ids whose native, unconditioned shape is routed to the Candle worker.
 ///
 /// This is the public read-only oracle for worker/scheduler parity checks. Callers must still apply
-/// request-shape routing: some ids (currently `bernini_image`) use a bespoke Candle lane rather than
-/// the generic txt2img engine, and imported `external_base_*` rows are routed from their forwarded
+/// request-shape routing: imported `external_base_*` rows are routed from their forwarded
 /// manifest instead of this built-in catalog.
 pub fn candle_routed_image_models() -> &'static [&'static str] {
     CANDLE_ROUTED_MODELS
@@ -2037,13 +2017,13 @@ derive_model_list! {
 derive_model_list! {
     /// The video models the candle (Windows/CUDA) lane serves for base txt2video (derived from
     /// [`VIDEO_MODEL_CAPS`]`.candle_video_routed`, sc-9495). Mirrors `video_jobs::candle_video_engine_id`.
-    /// The 14B I2V + SVD are image→video (see [`CANDLE_VIDEO_I2V_ROUTED_MODELS`]).
+    /// The 14B I2V is image→video (see [`CANDLE_VIDEO_I2V_ROUTED_MODELS`]).
     pub(crate) CANDLE_VIDEO_ROUTED_MODELS, VIDEO_MODEL_CAPS, candle_video_routed
 }
 
 derive_model_list! {
     /// The candle video models that run image→video ONLY (a source image is required), not txt2video —
-    /// Wan2.2 14B I2V + SVD (derived from [`VIDEO_MODEL_CAPS`]`.candle_video_i2v`, sc-9495). Subset of
+    /// Wan2.2 14B I2V (derived from [`VIDEO_MODEL_CAPS`]`.candle_video_i2v`, sc-9495). Subset of
     /// [`CANDLE_VIDEO_ROUTED_MODELS`].
     pub(crate) CANDLE_VIDEO_I2V_ROUTED_MODELS, VIDEO_MODEL_CAPS, candle_video_i2v
 }
@@ -2078,20 +2058,14 @@ pub(crate) fn video_model_is_mlx_video_routed(model: &str) -> bool {
 /// Whether `model` has ANY candle video route (sc-18814) — the candle half of
 /// [`video_model_is_mlx_video_routed`], and **not** simply the `candle_video_routed` column.
 ///
-/// Two families reach candle through their OWN distinct engines rather than through
-/// `CANDLE_VIDEO_ROUTED_MODELS`, so reading that column alone would report them unroutable:
+/// One family reaches candle through its OWN distinct engine rather than through
+/// `CANDLE_VIDEO_ROUTED_MODELS`, so reading that column alone would report it unroutable:
 ///
 /// * `scail2_14b` — `candle_video_routed = false` by design (it is not a Wan-VACE model), yet
 ///   [`super::candle::scail2_animate_candle_eligible`] /
 ///   [`super::candle::scail2_replace_candle_eligible`] route it to the distinct candle SCAIL-2
 ///   engine (sc-6837), which the worker dispatches as `CandleVideoRoute::AnimateScail2` /
 ///   `::ReplacePersonScail2`.
-/// * `bernini` — in the column, but reached via
-///   [`super::candle::bernini_video_candle_eligible`] rather than the generic txt2video arm.
-///
-/// `krea_realtime_14b` is the one video family with genuinely NO candle engine: there is no
-/// `candle-gen-krea-realtime` at all, its MLX descriptor is `mac_only`, and
-/// `run_video_generate_job` fails an off-Mac krea job loudly rather than routing it elsewhere.
 ///
 /// Pinned against the per-model predicates by `crate::video_request`'s
 /// `video_admission_surface_matches_the_routing_catalog`.
@@ -2320,8 +2294,6 @@ mod tests {
     #[test]
     fn infographic_and_lightning_edit_models_reach_the_native_mlx_predicate() {
         for id in [
-            "sensenova_u1_8b_infographic_v2",
-            "sensenova_u1_8b_infographic_v2_fast",
             "sensenova_u1_8b_infographic_v3",
             "sensenova_u1_8b_infographic_v3_fast",
         ] {
@@ -3156,7 +3128,7 @@ mod tests {
     fn every_declared_video_capability_is_claimable_by_some_lane() {
         let models = builtin_video_models();
         assert!(
-            models.len() >= 12,
+            models.len() >= 10,
             "the shipped video catalog shrank unexpectedly ({}) — this guard reads the real \
              manifest and would be asserting almost nothing",
             models.len()
@@ -3241,7 +3213,7 @@ mod tests {
     fn every_declared_video_mode_with_no_off_mac_lane_is_hidden_and_unreachable() {
         let models = builtin_video_models();
         assert!(
-            models.len() >= 12,
+            models.len() >= 10,
             "the shipped video catalog shrank unexpectedly ({}) — this guard reads the real \
              manifest and would be asserting almost nothing",
             models.len()
@@ -3347,14 +3319,7 @@ mod tests {
             ("ltx_2_3", "text_to_video"),
             // `ltx_2_3_eros` is deliberately NOT here: SC-18902 withdrew its failed candle route,
             // so its modes are asserted MLX-only in MLX_ONLY_ADVERTISED_PAIRS above instead.
-            ("svd", "image_to_video"),
             ("mochi_1", "text_to_video"),
-            ("bernini", "text_to_video"),
-            ("bernini", "video_to_video"),
-            ("bernini", "reference_to_video"),
-            ("bernini", "reference_video_to_video"),
-            ("bernini", "multi_video_to_video"),
-            ("bernini", "ads2v"),
             ("scail2_14b", "animate_character"),
             ("scail2_14b", "replace_person"),
         ];

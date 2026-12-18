@@ -309,6 +309,9 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
 
     let steps = sdxl_edit_candle_steps(request);
     let guidance = sdxl_edit_candle_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the model's declared capability at the guidance
+    // this lane sends, before any load; the admission below charges its workspace once.
+    let nag = super::lane_controls::resolve_declared_lane_nag(request, Some(guidance))?;
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| sdxl_edit_candle_default_repo(&request.model))
         .to_owned();
@@ -428,6 +431,7 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                         return Ok(None);
                     }
                     let req = SdxlEditRequest {
+                        nag: nag.clone(),
                         prompt,
                         negative: negative.clone(),
                         width,
@@ -484,6 +488,10 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        completed.generation.nag.as_ref(),
                     );
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out.width, out.height, out.pixels)))

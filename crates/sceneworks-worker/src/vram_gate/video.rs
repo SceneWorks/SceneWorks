@@ -145,94 +145,6 @@ pub(super) fn mochi_too_big_error(
 }
 
 // ---------------------------------------------------------------------------------------------
-// SVD candle-video long-burst gate (sc-14492)
-// ---------------------------------------------------------------------------------------------
-
-/// Pure SVD CUDA admission decision for the candle lane.
-///
-/// A 32 GB RTX PRO 4500 completed the supported/default 25-frame, decode-chunk-8, 25-step 1024x576
-/// render after sc-14625's sequential CFG/residency and live-free VAE tiling changes. That complete
-/// measured profile (or lower settings) is admitted on 32 GB; requests beyond any measured dimension
-/// remain rejected on that card class. Missing telemetry admits, matching every other fit gate: no
-/// invented signal means no rejection.
-///
-/// The check keys off physical `total_gb`, not momentary `free_gb`. This story establishes a hardware
-/// boundary, not a trustworthy transient-working-set threshold for a busy card.
-pub(crate) fn svd_fit_error(
-    frames: u32,
-    decode_chunk_size: u32,
-    steps: u32,
-    width: u32,
-    height: u32,
-    gpu_id: &str,
-    budget: Option<VramBudget>,
-) -> Option<WorkerError> {
-    let decision = crate::admission::video::admit_video_svd_plan(
-        "svd_xt",
-        frames,
-        decode_chunk_size,
-        steps,
-        width,
-        height,
-        budget.map(|b| b.total_gb),
-    );
-    let crate::admission::AdmissionDecision::Refuse(refusal) = decision else {
-        return None;
-    };
-    let total_gb = budget.map_or(0.0, |b| b.total_gb);
-    let message = format!(
-        "Stable Video Diffusion's {frames}-frame, decode-chunk-{decode_chunk_size}, {steps}-step \
-         {width}x{height} CUDA profile is outside the measured admission envelope on \
-         GPU {gpu_id}'s {total} GB VRAM class. A real 32 GB RTX PRO 4500 completed up to \
-         {validated_width}x{validated_height}, {validated_frames} frames, \
-         decodeChunkSize={validated_chunk}, and {validated_steps} steps at a 17.521 GiB peak, so \
-         even that bounded profile requires at least an {minimum} GB physical-card class. Requests \
-         beyond any measured dimension remain unvalidated through 32 GB. Use a card and recipe \
-         inside that measured envelope, or choose a larger GPU. The job was rejected before model \
-         load.",
-        total = total_gb.round() as i64,
-        validated_width = crate::fit_gate::SVD_32GB_VALIDATED_MAX_WIDTH,
-        validated_height = crate::fit_gate::SVD_32GB_VALIDATED_MAX_HEIGHT,
-        validated_frames = crate::fit_gate::SVD_32GB_VALIDATED_MAX_FRAMES,
-        validated_chunk = crate::fit_gate::SVD_32GB_VALIDATED_MAX_DECODE_CHUNK,
-        validated_steps = crate::fit_gate::SVD_32GB_VALIDATED_MAX_STEPS,
-        minimum = crate::fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB.round() as i64,
-    );
-    Some(crate::admission::refusal_to_worker_error(
-        refusal.with_message(message),
-    ))
-}
-
-/// D4-aware Candle SVD admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
-/// minimum exists and the live budget covers it, never refuse; otherwise delegate to today's
-/// 18 GB / validated-profile refusal rule (`svd_fit_error`).
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn svd_fit_error_with_minimum(
-    frames: u32,
-    decode_chunk_size: u32,
-    steps: u32,
-    width: u32,
-    height: u32,
-    gpu_id: &str,
-    budget: Option<VramBudget>,
-    minimum: Option<&crate::admission::ComputedMinimum>,
-) -> Option<WorkerError> {
-    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
-        return None;
-    }
-    svd_fit_error(
-        frames,
-        decode_chunk_size,
-        steps,
-        width,
-        height,
-        gpu_id,
-        budget,
-    )
-}
-
-// ---------------------------------------------------------------------------------------------
 // The Wan candle video weights-floor gate (epic 1788 / sc-12344)
 // ---------------------------------------------------------------------------------------------
 //
@@ -246,8 +158,8 @@ pub(crate) fn svd_fit_error_with_minimum(
 // bytes of the components the loader actually reads. Three facts make that a sound admission check for
 // **Wan** rather than a guess:
 //
-//  1. **The engines this FLOOR still gates hold all components resident for the whole run.** ltx / svd /
-//     mochi declare `supports_sequential_offload: false` (candle-gen-ltx / -svd / -mochi), so
+//  1. **The engines this FLOOR still gates hold all components resident for the whole run.** ltx /
+//     mochi declare `supports_sequential_offload: false` (candle-gen-ltx / -mochi), so
 //     `resolve_offload` is a no-op for them and Σweights is a genuine LOWER BOUND. **The Wan A14B T2V/I2V
 //     and the dense TI2V-5B are the exception as of sc-12631 / epic sc-12732 (5B: sc-13175):** the candle
 //     engine stages components **one-resident-at-a-time** (`render_sequential`,
@@ -266,7 +178,7 @@ pub(crate) fn svd_fit_error_with_minimum(
 //     have rendered — the sc-12179 regression this lane must not repeat.
 //
 // ⚠️ **(2) holds only where the on-disk bytes ARE the loaded set** — which is why [`wan_weight_bytes`]
-// sums NAMED component subdirs and why `ltx`/`svd` are exempt. See that function's note; getting this
+// sums NAMED component subdirs and why `ltx` is exempt. See that function's note; getting this
 // wrong turns the floor from a lower bound into an over-count, i.e. straight into the sc-12179
 // wall-reject.
 //
@@ -331,7 +243,7 @@ pub(crate) fn svd_fit_error_with_minimum(
 /// `model_dir` is a root holding `q4/`+`q8/`, there is no top-level `transformer/`, so this reads 0 and
 /// admits rather than summing two tiers at once.
 ///
-/// **Why `ltx_2_3_distilled` and `svd_xt` are `None` (sc-12344's recorded exemptions).** Their on-disk
+/// **Why `ltx_2_3_distilled` is `None` (sc-12344's recorded exemption).** Its on-disk
 /// bytes are categorically not their loaded set, so ANY floor built from a directory sum would
 /// wall-reject working cards:
 ///  * **ltx dense** — `ltx_checkpoint()` (candle-gen-ltx lib.rs:129-159) picks exactly ONE root-level
@@ -342,12 +254,8 @@ pub(crate) fn svd_fit_error_with_minimum(
 ///  * **ltx packed tier** — reads 3 exact files (`transformer` / `connector` / `vae_decoder`,
 ///    tier.rs:152-173) while the tier dir also ships `vae_encoder` + `audio_vae` + `vocoder` +
 ///    `upsampler`, which the T2V render never loads (tier.rs:30).
-///  * **svd_xt** — resolves ONE exact file per component (candle-gen-svd lib.rs:128-141), but the
-///    upstream `stabilityai/stable-video-diffusion-img2vid-xt` snapshot ships `X.safetensors` AND
-///    `X.fp16.safetensors` side by side in each of `unet`/`vae`/`image_encoder`, so a dir sum roughly
-///    DOUBLES a ~8.9 GiB model — enough to false-reject a small card that runs it today.
 ///
-/// Closing those two honestly needs the provider to own its split (`register_generators! { …;
+/// Closing that honestly needs the provider to own its split (`register_generators! { …;
 /// footprint = … }` — gen-core's `PerComponentBytes`, whose own doc explains that a consumer guessing
 /// component sizes is exactly this failure). None of the video crates registers one today, so that is a
 /// cross-repo change on the inference monorepo: **sc-12397**. Not a fudge factor — the LTX dense case is
@@ -358,7 +266,7 @@ pub(super) fn wan_weight_components(engine_id: &str) -> Option<&'static [&'stati
         "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
             Some(&["transformer", "transformer_2", "text_encoder", "vae"])
         }
-        // `mochi_1` has its own frame-dependent gate above; `ltx_2_3_distilled` / `svd_xt` are exempt.
+        // `mochi_1` has its own frame-dependent gate above; `ltx_2_3_distilled` is exempt.
         _ => None,
     }
 }
@@ -498,7 +406,7 @@ pub(crate) fn video_weights_fit_error_with_minimum(
 ///
 /// Missing either signal admits, exactly like [`fit_decision`]'s [`FitDecision::Unknown`]: no budget
 /// (`nvidia-smi` unreadable) ⇒ `None`, and an engine with neither a `candle` block nor countable
-/// weights (`ltx`/`svd`) ⇒ `None` through the floor.
+/// weights (`ltx`) ⇒ `None` through the floor.
 #[cfg(any(test, doc))]
 pub(crate) fn wan_video_fit_error(
     model_label: &str,

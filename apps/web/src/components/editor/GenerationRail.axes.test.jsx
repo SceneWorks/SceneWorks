@@ -22,7 +22,6 @@ function generationState(capabilities) {
     model: "video-model",
     setModel: vi.fn(),
     qualityChoices: [["balanced", "Balanced"]],
-    showQualitySegment: false,
     quality: "balanced",
     setQuality: vi.fn(),
     resolution: "1280x720",
@@ -103,15 +102,12 @@ describe("GenerationRail catalog axes (sc-15441)", () => {
     expect(container.textContent).toContain("Negative prompt");
   });
 
-  // SW-7506: the Quality segment follows `showQualitySegment` (SVD only), and the rail draws no
-  // Motion field.
-  it("draws the Quality segment only when the model reads it, and no Motion field", () => {
+  // SW-7506 / SW-7541: the Quality segment was read only by the retired SVD adapter, so the rail
+  // draws neither it nor a Motion field.
+  it("draws no Quality segment and no Motion field", () => {
     render(generationState());
     expect(container.querySelector('[role="radiogroup"][aria-label="Quality"]')).toBeNull();
     expect(container.textContent).not.toContain("Motion");
-
-    render(generationState({ showQualitySegment: true }));
-    expect(container.querySelector('[role="radiogroup"][aria-label="Quality"]')).not.toBeNull();
   });
 
   it("catches a rejected preset save and shows a safe fallback", async () => {

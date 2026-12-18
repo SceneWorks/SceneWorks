@@ -14,7 +14,6 @@
 /// registers the product ID directly (e.g. Candle registers `qwen_image_edit_2509`,
 /// `qwen_image_edit_2511`, and `qwen_image_edit_2511_lightning` directly in `sga.capabilities/2`).
 pub const IMAGE_MODEL_ALIASES: &[(&str, &str)] = &[
-    ("bernini_image", "bernini"),
     ("flux2_klein_9b_kv", "flux2_klein_9b"),
     ("flux2_klein_9b_true_v2", "flux2_klein_9b"),
     ("flux_dev", "flux1_dev"),
@@ -26,11 +25,6 @@ pub const IMAGE_MODEL_ALIASES: &[(&str, &str)] = &[
     ("qwen_image_edit_2511_lightning", "qwen_image_edit"),
     ("realvisxl", "sdxl"),
     ("realvisxl_lightning", "sdxl"),
-    ("sensenova_u1_8b_infographic_v2", "sensenova_u1_8b"),
-    (
-        "sensenova_u1_8b_infographic_v2_fast",
-        "sensenova_u1_8b_fast",
-    ),
     ("sensenova_u1_8b_infographic_v3", "sensenova_u1_8b"),
     (
         "sensenova_u1_8b_infographic_v3_fast",
@@ -78,18 +72,14 @@ pub fn bespoke_image_route_id(product_id: &str) -> Option<&'static str> {
 /// Ordered video modes considered when projecting `ModelSpec.video_routes`.
 #[allow(dead_code)]
 pub const VIDEO_MODES: &[&str] = &[
-    "ads2v",
     "animate_character",
     "extend_clip",
     "first_last_frame",
     "image_to_video",
-    "multi_video_to_video",
     "reference_to_video",
-    "reference_video_to_video",
     "replace_person",
     "text_to_video",
     "video_bridge",
-    "video_to_video",
 ];
 
 /// Canonical `(backend, model_id, mode)` -> inference video `route_id`s mapping.
@@ -99,18 +89,6 @@ pub const VIDEO_MODES: &[&str] = &[
 pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&'static str] {
     match backend {
         "mlx" => match (model_id, mode) {
-            (
-                "bernini",
-                "ads2v"
-                | "multi_video_to_video"
-                | "reference_to_video"
-                | "reference_video_to_video"
-                | "text_to_video"
-                | "video_to_video",
-            ) => &["bernini"],
-            ("krea_realtime_14b", "image_to_video" | "text_to_video" | "video_to_video") => {
-                &["krea_realtime_14b"]
-            }
             (
                 "ltx_2_3" | "ltx_2_3_eros",
                 "extend_clip" | "first_last_frame" | "image_to_video" | "replace_person"
@@ -128,7 +106,6 @@ pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&
             ) => &["minimax_h3"],
             ("minimax_h3_ref", "extend_clip" | "reference_to_video") => &["minimax_h3"],
             ("scail2_14b", "animate_character" | "replace_person") => &["scail2_14b"],
-            ("svd", "image_to_video") => &["svd_xt"],
             ("wan_2_2", "extend_clip" | "video_bridge") => &["wan2_2_ti2v_5b", "wan_vace"],
             ("wan_2_2", "first_last_frame" | "image_to_video" | "text_to_video") => {
                 &["wan2_2_ti2v_5b"]
@@ -140,15 +117,6 @@ pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&
             _ => &[],
         },
         "candle" => match (model_id, mode) {
-            (
-                "bernini",
-                "ads2v"
-                | "multi_video_to_video"
-                | "reference_to_video"
-                | "reference_video_to_video"
-                | "text_to_video"
-                | "video_to_video",
-            ) => &["bernini"],
             (
                 "ltx_2_3",
                 "extend_clip" | "first_last_frame" | "image_to_video" | "replace_person"
@@ -166,7 +134,6 @@ pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&
             ) => &["minimax_h3"],
             ("minimax_h3_ref", "extend_clip" | "reference_to_video") => &["minimax_h3"],
             ("scail2_14b", "animate_character" | "replace_person") => &["scail2_14b"],
-            ("svd", "image_to_video") => &["svd_xt"],
             ("wan_2_2", "extend_clip" | "replace_person" | "video_bridge") => &["wan_vace"],
             ("wan_2_2", "first_last_frame" | "image_to_video" | "text_to_video") => {
                 &["wan2_2_ti2v_5b"]

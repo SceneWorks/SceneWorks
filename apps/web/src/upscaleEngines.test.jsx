@@ -5,9 +5,11 @@ import {
   UPSCALE_ENGINES,
   upscaleFactorsForEngine,
   upscaleEngineHasSoftness,
+  upscaleEngineHasCreativity,
   availableUpscaleEngines,
   useUpscaleEngineFallback,
   DEFAULT_UPSCALE_ENGINE,
+  isOfferedUpscaleEngine,
 } from "./upscaleEngines.js";
 
 // sc-8853: the upscale table + gating hook are now single-sourced. These lock in
@@ -44,26 +46,34 @@ describe("UPSCALE_ENGINES table (canonical key shape)", () => {
     }
   });
 
-  it("exposes the known engines (Iris restoration joined in sc-25683)", () => {
-    expect(UPSCALE_ENGINES.map((e) => e.key)).toEqual(["real-esrgan", "seedvr2", "iris", "aura-sr"]);
+  it("exposes the known engines (Iris joined in sc-25683, Kandinsky ImageSR 2.0 in SW-7281; AuraSR retired in SW-7541)", () => {
+    expect(UPSCALE_ENGINES.map((e) => e.key)).toEqual(["real-esrgan", "seedvr2", "kandinsky-imagesr", "iris"]);
     expect(UPSCALE_ENGINES.find((e) => e.key === "iris").restoration).toBe(true);
+    expect(UPSCALE_ENGINES.find((e) => e.key === "kandinsky-imagesr").creativity).toBe(true);
   });
 
   it("resolves factors per engine key, defaulting to [2,4]", () => {
     expect(upscaleFactorsForEngine("real-esrgan")).toEqual([2, 4]);
-    expect(upscaleFactorsForEngine("aura-sr")).toEqual([4]);
+    expect(upscaleFactorsForEngine("kandinsky-imagesr")).toEqual([2, 4]);
+    // The retired engine has no table entry any more, so it resolves like any unknown key.
+    expect(upscaleFactorsForEngine("aura-sr")).toEqual([2, 4]);
     expect(upscaleFactorsForEngine("nonexistent")).toEqual([2, 4]);
   });
 
-  it("reports softness only for seedvr2", () => {
+  it("reports softness only for seedvr2 and creativity only for kandinsky-imagesr", () => {
     expect(upscaleEngineHasSoftness("seedvr2")).toBe(true);
     expect(upscaleEngineHasSoftness("real-esrgan")).toBe(false);
+    expect(upscaleEngineHasSoftness("kandinsky-imagesr")).toBe(false);
     expect(upscaleEngineHasSoftness("aura-sr")).toBe(false);
+    expect(upscaleEngineHasCreativity("kandinsky-imagesr")).toBe(true);
+    expect(upscaleEngineHasCreativity("seedvr2")).toBe(false);
+    expect(upscaleEngineHasCreativity("real-esrgan")).toBe(false);
+    expect(upscaleEngineHasCreativity("iris")).toBe(false);
   });
 });
 
 describe("availableUpscaleEngines", () => {
-  it("drops aura-sr and seedvr2 when their capabilities are absent", () => {
+  it("drops seedvr2 when its capability is absent", () => {
     const caps = { features: {} };
     expect(availableUpscaleEngines(caps).map((e) => e.key)).toEqual(["real-esrgan"]);
   });
@@ -97,6 +107,16 @@ describe("availableUpscaleEngines", () => {
     ).not.toContain("iris");
     expect(availableUpscaleEngines(caps, [{ ...trained, installState: "missing" }]).map((e) => e.key)).not.toContain("iris");
   });
+
+  it("offers Kandinsky ImageSR 2.0 only where a lane exists AND kandinsky_imagesr_2 is installed (SW-7281)", () => {
+    const caps = { features: { imageUpscaleKandinskyImagesr: { supported: true } } };
+    const installed = [{ id: "kandinsky_imagesr_2", installState: "installed" }];
+    expect(availableUpscaleEngines(caps, installed).map((e) => e.key)).toEqual(["real-esrgan", "kandinsky-imagesr"]);
+    expect(availableUpscaleEngines(caps, [{ id: "kandinsky_imagesr_2", installState: "missing" }]).map((e) => e.key)).not.toContain("kandinsky-imagesr");
+    expect(availableUpscaleEngines(caps, [{ id: "kandinsky_imagesr_2", installState: "incomplete" }]).map((e) => e.key)).not.toContain("kandinsky-imagesr");
+    expect(availableUpscaleEngines(caps).map((e) => e.key)).not.toContain("kandinsky-imagesr");
+    expect(availableUpscaleEngines({ features: {} }, installed).map((e) => e.key)).not.toContain("kandinsky-imagesr");
+  });
 });
 
 describe("useUpscaleEngineFallback", () => {
@@ -104,10 +124,10 @@ describe("useUpscaleEngineFallback", () => {
     const setUpscaleEngine = vi.fn();
     const setUpscaleFactor = vi.fn();
     renderHook({
-        macCapabilities: { features: {} }, // aura-sr gated out
-        upscaleEngine: "aura-sr",
+        macCapabilities: { features: {} }, // seedvr2 gated out
+        upscaleEngine: "seedvr2",
         setUpscaleEngine,
-        upscaleFactor: 4, // aura-sr's factor, not supported by real-esrgan? it is (2,4)
+        upscaleFactor: 4,
         setUpscaleFactor,
       });
     expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);
@@ -120,13 +140,35 @@ describe("useUpscaleEngineFallback", () => {
     const setUpscaleFactor = vi.fn();
     renderHook({
         macCapabilities: { features: {} },
-        upscaleEngine: "aura-sr",
+        upscaleEngine: "seedvr2",
         setUpscaleEngine,
         upscaleFactor: 3, // not in real-esrgan factors [2,4]
         setUpscaleFactor,
       });
     expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);
     expect(setUpscaleFactor).toHaveBeenCalledWith(2);
+  });
+
+  // SW-7541: a saved or replayed selection of the retired AuraSR engine keeps its recorded identity
+  // — the studio names it and blocks Generate — rather than silently running on Real-ESRGAN.
+  it("leaves a retired engine selection alone instead of swapping it", () => {
+    const setUpscaleEngine = vi.fn();
+    const setUpscaleFactor = vi.fn();
+    renderHook({
+        macCapabilities: { features: {} },
+        upscaleEngine: "aura-sr",
+        setUpscaleEngine,
+        upscaleFactor: 4,
+        setUpscaleFactor,
+      });
+    expect(setUpscaleEngine).not.toHaveBeenCalled();
+    expect(setUpscaleFactor).not.toHaveBeenCalled();
+    expect(isOfferedUpscaleEngine("aura-sr")).toBe(false);
+    expect(isOfferedUpscaleEngine("real-esrgan")).toBe(true);
+    // Spellings the worker still canonicalizes to Real-ESRGAN are the shipped engine, not retired.
+    expect(isOfferedUpscaleEngine("real_esrgan")).toBe(true);
+    expect(isOfferedUpscaleEngine("realesrgan")).toBe(true);
+    expect(upscaleFactorsForEngine("real_esrgan")).toEqual([2, 4]);
   });
 
   it("snaps a restored Iris selection back only once the catalog shows it uninstalled", () => {
@@ -144,6 +186,25 @@ describe("useUpscaleEngineFallback", () => {
       upscaleEngine: "iris",
       setUpscaleEngine,
       upscaleFactor: 4,
+      setUpscaleFactor,
+    });
+    expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);
+  });
+
+  it("snaps a restored Kandinsky selection back only once the catalog shows it uninstalled", () => {
+    const caps = { features: { imageUpscaleKandinskyImagesr: { supported: true } } };
+    const setUpscaleEngine = vi.fn();
+    const setUpscaleFactor = vi.fn();
+    renderHook({ macCapabilities: caps, models: [], upscaleEngine: "kandinsky-imagesr", setUpscaleEngine, upscaleFactor: 2, setUpscaleFactor });
+    expect(setUpscaleEngine).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    root = null;
+    renderHook({
+      macCapabilities: caps,
+      models: [{ id: "kandinsky_imagesr_2", installState: "missing" }],
+      upscaleEngine: "kandinsky-imagesr",
+      setUpscaleEngine,
+      upscaleFactor: 2,
       setUpscaleFactor,
     });
     expect(setUpscaleEngine).toHaveBeenCalledWith(DEFAULT_UPSCALE_ENGINE);

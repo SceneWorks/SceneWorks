@@ -120,7 +120,10 @@ pub(crate) fn fixed_runtime_model_ids(
         {
             Vec::new()
         }
-        JobType::ImageVqa | JobType::ImageInterleave => vec!["sensenova_u1_8b"],
+        // The shared portable SenseNova default (Infographic V3 since SW-F408 retired U1 8B / V2).
+        JobType::ImageVqa | JobType::ImageInterleave => {
+            vec![sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID]
+        }
         JobType::ImageAiAnalysis => vec![sceneworks_core::image_ai_analysis::MODEL_ID],
         JobType::PersonDetect => vec!["person_detector"],
         JobType::PersonTrack => vec!["person_detector", "sam3_person_segment"],
@@ -153,25 +156,43 @@ pub(crate) fn fixed_runtime_model_ids(
                 // Iris restoration runs from its OWN task entry (sc-25683): the `upscaler/` export
                 // alone — never the generation backbone or its text encoder.
                 sceneworks_core::image_restoration::IRIS_RESTORE_MODEL_ID
+            } else if sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                // Kandinsky ImageSR 2.0 (SW-7281): baked zero-text checkpoint + bundled VAE.
+                sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID
             } else {
                 "real_esrgan"
             }]
         }
-        // The Image Studio inline post-processing pass with the Iris engine carries the restoration
-        // task as well as the generation model (sc-25683).
+        // Image Studio inline post-processing pass with Iris restoration or Kandinsky ImageSR 2.0
+        // carries the upscaler's catalog entry alongside the generation model so local/external
+        // snapshot binding and installation checks run cleanly.
         JobType::ImageGenerate | JobType::ImageEdit
             if payload
                 .get("upscale")
                 .and_then(Value::as_object)
                 .is_some_and(|upscale| {
                     upscale.get("enabled").and_then(Value::as_bool) == Some(true)
-                        && upscale
-                            .get("engine")
-                            .and_then(Value::as_str)
-                            .is_some_and(sceneworks_core::image_restoration::is_iris_engine)
+                        && upscale.get("engine").and_then(Value::as_str).is_some_and(
+                            |engine| {
+                                sceneworks_core::image_restoration::is_iris_engine(engine)
+                                    || sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(
+                                        engine,
+                                    )
+                            },
+                        )
                 }) =>
         {
-            vec![sceneworks_core::image_restoration::IRIS_RESTORE_MODEL_ID]
+            let engine = payload
+                .get("upscale")
+                .and_then(Value::as_object)
+                .and_then(|upscale| upscale.get("engine"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+                vec![sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID]
+            } else {
+                vec![sceneworks_core::image_restoration::IRIS_RESTORE_MODEL_ID]
+            }
         }
         JobType::DatasetUpscale => vec!["real_esrgan"],
         JobType::PromptRefine
@@ -1165,5 +1186,51 @@ mod tests {
         ];
         let refreshed = refresh_live_external_availability_blocking(&data, rows.clone()).unwrap();
         assert_eq!(refreshed, rows);
+    }
+
+    #[test]
+    fn kandinsky_imagesr_binds_standalone_and_inline_model_source() {
+        let standalone = json!({
+            "engine": "kandinsky-imagesr",
+            "factor": 2,
+            "creativity": 4,
+            "sourceAssetId": "asset-1",
+        });
+        assert_eq!(
+            fixed_runtime_model_ids(&JobType::ImageUpscale, standalone.as_object().unwrap()),
+            vec!["kandinsky_imagesr_2"]
+        );
+
+        let inline_enabled = json!({
+            "model": "z_image_turbo",
+            "upscale": {
+                "enabled": true,
+                "engine": "kandinsky-imagesr",
+                "factor": 4,
+                "creativity": 5,
+            }
+        });
+        assert_eq!(
+            fixed_runtime_model_ids(&JobType::ImageGenerate, inline_enabled.as_object().unwrap()),
+            vec!["kandinsky_imagesr_2"]
+        );
+        assert_eq!(
+            fixed_runtime_model_ids(&JobType::ImageEdit, inline_enabled.as_object().unwrap()),
+            vec!["kandinsky_imagesr_2"]
+        );
+
+        let inline_disabled = json!({
+            "model": "z_image_turbo",
+            "upscale": {
+                "enabled": false,
+                "engine": "kandinsky-imagesr",
+                "factor": 2,
+            }
+        });
+        assert!(fixed_runtime_model_ids(
+            &JobType::ImageGenerate,
+            inline_disabled.as_object().unwrap()
+        )
+        .is_empty());
     }
 }

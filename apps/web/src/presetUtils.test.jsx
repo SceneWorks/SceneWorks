@@ -297,8 +297,8 @@ describe("loraMatchesModel", () => {
   it("offers no LoRA for SenseNova when its schema-valid catalog rows omit the advertisement", () => {
     const seededSenseNova = fallbackModels.filter((model) => model.id.startsWith("sensenova_u1_"));
     expect(seededSenseNova.map((model) => model.id)).toEqual(expect.arrayContaining([
-      "sensenova_u1_8b",
-      "sensenova_u1_8b_fast",
+      "sensenova_u1_8b_infographic_v3",
+      "sensenova_u1_8b_infographic_v3_fast",
     ]));
     for (const model of seededSenseNova) {
       expect(model.loraCompatibility).toBeUndefined();
@@ -339,25 +339,25 @@ describe("loraMatchesModel", () => {
   // model does NOT thereby accept the variant's. A blind two-way table would pass the first
   // assertion of every pair and fail the second.
   describe("extra-compatible families are honored one-directionally", () => {
-    // Transcribed from config/manifests/builtin.models.jsonc: Krea Realtime declares its OWN
-    // family, precisely so `wan-video` membership is not inherited by every other family-keyed gate.
-    const kreaRealtime = {
-      id: "krea_realtime_14b",
-      family: "krea-realtime",
-      loraCompatibility: { families: ["krea-realtime"], types: ["style", "motion", "character", "enhance"] },
+    // SCAIL-2 declares its OWN family, precisely so `wan-video` membership is not inherited by
+    // every other family-keyed gate.
+    const scail2 = {
+      id: "scail2_14b",
+      family: "scail2",
+      loraCompatibility: { families: ["scail2"] },
     };
     const wanModel = { id: "wan_2_2_t2v_14b", family: "wan-video", loraCompatibility: { families: ["wan-video"] } };
     const wanLora = { id: "origami", name: "Origami_WanLora", family: "wan-video" };
-    const kreaRealtimeLora = { id: "kr", family: "krea-realtime" };
+    const scail2Lora = { id: "sc", family: "scail2" };
 
-    it("offers a Wan-family LoRA on Krea Realtime 14B (its DiT IS Wan 2.1 T2V 14B)", () => {
-      expect(loraMatchesModel(wanLora, kreaRealtime)).toBe(true);
+    it("offers a Wan-family LoRA on SCAIL-2 (its DiT is Wan2.1-I2V-14B-derived)", () => {
+      expect(loraMatchesModel(wanLora, scail2)).toBe(true);
       // …and its own family still matches, so the extra is additive, not a replacement.
-      expect(loraMatchesModel(kreaRealtimeLora, kreaRealtime)).toBe(true);
+      expect(loraMatchesModel(scail2Lora, scail2)).toBe(true);
     });
 
-    it("does NOT offer a Krea-Realtime LoRA on a Wan model (the relation is one-directional)", () => {
-      expect(loraMatchesModel(kreaRealtimeLora, wanModel)).toBe(false);
+    it("does NOT offer a SCAIL-2 LoRA on a Wan model (the relation is one-directional)", () => {
+      expect(loraMatchesModel(scail2Lora, wanModel)).toBe(false);
       // Control: the Wan model does accept its OWN family, so the `false` above is the direction
       // and not a broken fixture.
       expect(loraMatchesModel(wanLora, wanModel)).toBe(true);
@@ -366,24 +366,25 @@ describe("loraMatchesModel", () => {
     it("does not leak the relation to an unrelated video family", () => {
       const ltx = { id: "ltx_2_3", family: "ltx-video", loraCompatibility: { families: ["ltx-video"] } };
       expect(loraMatchesModel(wanLora, ltx)).toBe(false);
-      expect(loraMatchesModel(kreaRealtimeLora, ltx)).toBe(false);
+      expect(loraMatchesModel(scail2Lora, ltx)).toBe(false);
     });
 
     it("keeps the pre-existing image-side entries working in the same one direction", () => {
-      const chroma = { id: "chroma", family: "chroma", loraCompatibility: { families: ["chroma"] } };
       const fluxModel = { id: "flux", family: "flux", loraCompatibility: { families: ["flux"] } };
-      expect(loraMatchesModel({ id: "l", family: "flux" }, chroma)).toBe(true);
-      expect(loraMatchesModel({ id: "l", family: "chroma" }, fluxModel)).toBe(false);
       const klein = { id: "flux2_klein", family: "flux2-klein", loraCompatibility: { families: ["flux2-klein"] } };
       expect(loraMatchesModel({ id: "l", family: "flux2" }, klein)).toBe(true);
+      // The reverse direction stays closed: a klein LoRA is not a FLUX.1 LoRA.
+      expect(loraMatchesModel({ id: "l", family: "flux2-klein" }, fluxModel)).toBe(false);
+      // SW-F408: the retired Chroma family no longer borrows FLUX.1 LoRAs.
+      expect(EXTRA_COMPATIBLE_LORA_FAMILIES.chroma).toBeUndefined();
     });
   });
 });
 
 describe("acceptedLoraFamilies", () => {
   it("is the declared families plus the extra-compatible ones, de-duplicated", () => {
-    expect(acceptedLoraFamilies({ loraCompatibility: { families: ["krea-realtime"] } })).toEqual([
-      "krea-realtime",
+    expect(acceptedLoraFamilies({ loraCompatibility: { families: ["scail2"] } })).toEqual([
+      "scail2",
       "wan-video",
     ]);
     // A model with no extras is unchanged — the expansion is not applied blindly.
@@ -391,14 +392,22 @@ describe("acceptedLoraFamilies", () => {
       "wan-video",
     ]);
     // The underscore spelling normalizes first, so the registry lookup still hits.
-    expect(acceptedLoraFamilies({ loraCompatibility: { families: ["krea_realtime"] } })).toEqual([
-      "krea-realtime",
-      "wan-video",
+    expect(acceptedLoraFamilies({ loraCompatibility: { families: ["flux2_klein"] } })).toEqual([
+      "flux2-klein",
+      "flux2",
     ]);
     // Already-present extras are not duplicated.
     expect(
-      acceptedLoraFamilies({ loraCompatibility: { families: ["krea-realtime", "wan-video"] } }),
-    ).toEqual(["krea-realtime", "wan-video"]);
+      acceptedLoraFamilies({ loraCompatibility: { families: ["scail2", "wan-video"] } }),
+    ).toEqual(["scail2", "wan-video"]);
+  });
+
+  // SW-7541: Krea Realtime is retired, so its `krea-realtime` -> `wan-video` extra is gone. A
+  // stale record carrying the family gains nothing from the registry.
+  it("no longer extends the retired krea-realtime family", () => {
+    expect(acceptedLoraFamilies({ loraCompatibility: { families: ["krea-realtime"] } })).toEqual([
+      "krea-realtime",
+    ]);
   });
 
   it("is empty for a model that declares nothing (callers treat that as 'cannot gate')", () => {
@@ -442,7 +451,8 @@ describe("acceptedLoraFamilies", () => {
       `parsed ${parsedArms} literal arm(s) + ${catchAll} catch-all, but the registry body has ${totalArrows} \`=>\`. An arm shape this parser cannot read (a wrapped/reformatted arm?) would be dropped silently — update the parser in this test.`,
     ).toBe(totalArrows);
     expect(parsedArms).toBeGreaterThan(0);
-    expect(rust["krea-realtime"]).toEqual(["wan-video"]);
+    expect(rust.scail2).toEqual(["wan-video"]);
+    expect(rust).not.toHaveProperty("krea-realtime");
     expect(rust).toEqual(EXTRA_COMPATIBLE_LORA_FAMILIES);
   });
 });

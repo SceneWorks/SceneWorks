@@ -455,8 +455,8 @@ pub(super) async fn generate_stream_using(
         &job.id,
         backend,
     );
-    // True-CFG families (Chroma) carry the CFG scale in `true_cfg`, not `guidance` (which their
-    // engine rejects); `None` for every other family. The recipe records the effective CFG knob.
+    // True-CFG families carry the CFG scale in `true_cfg`, not `guidance` (which their engine
+    // rejects); `None` for every other family. The recipe records the effective CFG knob.
     let model_true_cfg = resolve_true_cfg(request, &model);
     let negative_prompt = resolve_negative_prompt(request, &model);
     // Per-generation PiD decode (epic 7840, sc-7849): resolve the PiD checkpoint + Gemma for this
@@ -538,7 +538,7 @@ pub(super) async fn generate_stream_using(
         )?,
     );
     // The CFG scale passed to the engine as `true_cfg`: the FLUX.1-dev reference path's scale if
-    // present, otherwise the true-CFG family scale (Chroma). `None` for the guidance-scalar and
+    // present, otherwise the true-CFG family scale. `None` for the guidance-scalar and
     // distilled families, which carry CFG (if any) through `guidance` instead.
     let true_cfg = flux_true_cfg.or(model_true_cfg);
     let hires_fix = HiresRefinement::from_request(request, steps, guidance, true_cfg);
@@ -683,8 +683,8 @@ pub(super) async fn generate_stream_using(
                 && ideogram_edit_mask.is_none()
                 && hires_fix.is_none();
         // Finalize caller-selected text-encoder state before asking the provider about the real
-        // candidate. Chroma must see and reject an external encoder rather than being admitted against
-        // an incomplete LoadSpec which is mutated afterward.
+        // candidate. A provider must see and reject an external encoder rather than being admitted
+        // against an incomplete LoadSpec which is mutated afterward.
         let unattached_spec = spec;
         let attached_spec =
             attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;

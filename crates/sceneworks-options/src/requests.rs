@@ -1002,7 +1002,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "vqa",
         "model",
         Shape::Text,
-        DefaultRule::Literal("\"sensenova_u1_8b\""),
+        DefaultRule::Literal(crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_LITERAL),
         IntentClass::WhatToMake,
         "VqaRequest.model",
     )
@@ -1129,7 +1129,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "interleave",
         "model",
         Shape::Text,
-        DefaultRule::Literal("\"sensenova_u1_8b\""),
+        DefaultRule::Literal(crate::sensenova_validation::DEFAULT_SENSENOVA_MODEL_LITERAL),
         IntentClass::WhatToMake,
         "InterleaveRequest.model",
     )
@@ -1424,18 +1424,6 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .applies(Predicate::Modality("video"))
     .ui("Height", "number"),
-    // apps/rust-api/src/dto.rs:1189
-    OptionSpec::new(
-        "video.quality",
-        "video",
-        "quality",
-        Shape::Text,
-        DefaultRule::Literal("\"balanced\""),
-        IntentClass::WhatToMake,
-        "VideoRequest.quality",
-    )
-    .applies(Predicate::Modality("video"))
-    .ui("Quality", "text"),
     // apps/rust-api/src/dto.rs:1191
     OptionSpec::new(
         "video.seed",
@@ -3117,6 +3105,80 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .applies(Predicate::Family("iris"))
     .ui("Iris model", "text"),
+    // crates/sceneworks-options/src/kandinsky_imagesr.rs
+    OptionSpec::new(
+        "image.upscale.creativity",
+        "image.upscale",
+        "creativity",
+        Shape::Integer,
+        DefaultRule::Literal("4"),
+        IntentClass::WhatToMake,
+        "KandinskyImageSrParams.creativity",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: integer 0..=8 (default 4); Kandinsky ImageSR only",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .ui("Creativity", "range")
+    .ui_group("finish")
+    .ui_bounds(Some("0"), Some("8"), Some("1"))
+    .ui_tooltip("0 stays faithful; 4 is balanced; 8 adds the most detail."),
+    OptionSpec::new(
+        "image.upscale.oneStepT",
+        "image.upscale",
+        "oneStepT",
+        Shape::Number,
+        DefaultRule::Absent,
+        IntentClass::WhatToMake,
+        "KandinskyImageSrParams.one_step_t",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: baked flow timestep in (0, 1); mutually exclusive with creativity",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .internal(),
+    OptionSpec::new(
+        "image.upscale.overlap",
+        "image.upscale",
+        "overlap",
+        Shape::Number,
+        DefaultRule::Literal("0.25"),
+        IntentClass::WhatToMake,
+        "KandinskyImageSrParams.overlap",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: finite overlap fraction in [0, 0.5]",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .internal(),
+    OptionSpec::new(
+        "image.upscale.tileBatchSize",
+        "image.upscale",
+        "tileBatchSize",
+        Shape::Integer,
+        DefaultRule::Literal("1"),
+        IntentClass::MachineBudget,
+        "KandinskyImageSrParams.tile_batch_size",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: integer >= 1",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .internal(),
+    OptionSpec::new(
+        "image.upscale.tileSize",
+        "image.upscale",
+        "tileSize",
+        Shape::Integer,
+        DefaultRule::Literal("1024"),
+        IntentClass::MachineBudget,
+        "KandinskyImageSrParams.tile_size",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/kandinsky_imagesr.rs: integer 1024 (baked checkpoint tile size)",
+    ])
+    .applies(Predicate::Family("kandinsky-imagesr"))
+    .internal(),
 
     // image.appearance
     // crates/sceneworks-core/src/appearance.rs:13

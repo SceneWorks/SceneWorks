@@ -11,7 +11,7 @@ import { isMinimaxH3Entry } from "../../minimaxH3ReferenceResize.js";
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoSubmission({
   submitting,
-  executionTierBlockMessage,
+  generationBlocked = false,
   setSubmitting,
   stackActive,
   composedStack,
@@ -54,13 +54,10 @@ export function useVideoSubmission({
   h3ContinuationAdvanced = null,
   h3Continuity = null,
   h3RecipeAssetId = null,
-  continuityBlocked = false,
   ltxContinuity = null,
   ltxRecipeAssetId = null,
   noAudio = false,
   videoWindows = null,
-  videoWindowsBlocked = false,
-  referenceClipAssetId,
   personTrackId,
   replacementMode,
   selectedLoras,
@@ -77,7 +74,9 @@ export function useVideoSubmission({
   appearanceNegative,
   replayReferenceResize,
   selectedModel,
-  transformerVariant,
+  // SW-7523: the checkpoint-variant options this request carries (`{ transformerVariant }` or `{}`),
+  // the same object Video Studio selects the model's NAG variant facts from.
+  checkpointVariants = {},
   vaeDecoder,
   autoDuration,
   autoDurationMinSeconds,
@@ -90,6 +89,11 @@ export function useVideoSubmission({
   lossyAttention,
   // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (`null` when off / unsupported).
   stepCache,
+  // SW-7523: the resolved `advanced.nag` block ({ negativePrompt, phi, tau, alpha }; null when off).
+  nag = null,
+  // The CFG-off guidance an active NAG request sends when Guidance is blank but the mode's declared
+  // default is CFG on (the Wan Lightning recipe); null otherwise.
+  nagGuidanceScale = null,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
@@ -185,21 +189,17 @@ export function useVideoSubmission({
         "extend_clip",
         "replace_person",
         "video_bridge",
-        "video_to_video",
-        "reference_video_to_video",
-        "ads2v",
         // SCAIL-2 character animation (sc-5449): the driving video.
         "animate_character",
       ].includes(mode)
         ? sourceClipAssetId || null
         : null,
-      // Bernini multi-source clips (sc-5425) — mv2v carries the array, and so does a
-      // reference→video on a model that DECLARES a reference-clip cap (MiniMax-H3 Ref2VA takes
-      // up to 3 clips alongside its images and audio, sc-17160).
+      // A reference→video on a model that DECLARES a reference-clip cap carries the clip array
+      // (MiniMax-H3 Ref2VA takes up to 3 clips alongside its images and audio, sc-17160).
       sourceClipAssetIds: outgoingSourceClipAssetIds,
       bridgeRightClipAssetId: mode === "video_bridge" ? bridgeRightClipAssetId || null : null,
-      // Bernini subject references (sc-4703 / sc-5425) — the reference-driven modes + ads2v carry
-      // them; SCAIL-2 character animation (sc-5449) carries the reference character image.
+      // Subject references (sc-4703) — reference→video carries them; SCAIL-2 character
+      // animation (sc-5449) carries the reference character image.
       referenceAssetIds: outgoingReferenceAssetIds,
       // Reference AUDIO clips (sc-17160). Gated on the MODEL's declared cap, not on a hardcoded
       // mode list like the two above: which modes take audio references is a model fact,
@@ -212,8 +212,6 @@ export function useVideoSubmission({
       refModIds: outgoingRefModIds,
       // SW-6059: the request-level RefMod composition, only when it is not the identity.
       ...(outgoingRefModComposition ? { refModComposition: outgoingRefModComposition } : {}),
-      // Bernini ads2v reference video (sc-5425).
-      referenceClipAssetId: mode === "ads2v" ? referenceClipAssetId || null : null,
       personTrackId: mode === "replace_person" ? personTrackId || null : null,
       // Gated on the MODEL as well as the mode (sc-20262), for the same reason
       // `referenceAudioAssetIds` above is: hiding a control does not unset the state behind it,
@@ -257,9 +255,13 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
+        // SW-7523: the checkpoint-variant option Video Studio judged the NAG offer on
+        // (`checkpointVariants`), named so the workflow-share lint classifies the key it sends.
+        ...(checkpointVariants.transformerVariant !== undefined
+          ? { transformerVariant: checkpointVariants.transformerVariant }
+          : {}),
         ...(isLtx25VideoModel(selectedModel)
           ? {
-              transformerVariant,
               vaeDecoder,
               autoDuration,
               autoDurationMinSeconds,
@@ -274,6 +276,9 @@ export function useVideoSubmission({
         ...(lossyAttention ? { lossyAttention } : {}),
         // SW-7444 / OPT-17: explicit user opt-in diffusion step caching; omitted when off.
         ...(stepCache ? { stepCache } : {}),
+        // SW-7523: Normalized Attention Guidance, the same wire object as the image request; sent
+        // only while active (phi and alpha non-zero), so every other job is unchanged.
+        ...(nag ? { nag } : {}),
         ...(supportsPromptEnhancement && enhancePrompt
           ? { enhancePrompt: true }
           : {}),
@@ -319,11 +324,12 @@ export function useVideoSubmission({
         guidanceOverride !== "" &&
         Number.isFinite(Number(guidanceOverride))
           ? { guidanceScale: Number(guidanceOverride) }
-          : {}),
-        // Clip-conditioning strengths (sc-3522, sc-3755; sc-8445 for Krea Realtime v2v). The
-        // worker reads these from `advanced`, defaulting to 1.0 when absent — extend uses the
-        // source-clip strength, bridge uses both left and right, and Krea Realtime's v2v uses
-        // the source-clip strength. `showClipStrength` is the same predicate that renders the
+          : Number.isFinite(nagGuidanceScale)
+            ? { guidanceScale: nagGuidanceScale }
+            : {}),
+        // Clip-conditioning strengths (sc-3522, sc-3755). The worker reads these from
+        // `advanced`, defaulting to 1.0 when absent — extend uses the source-clip strength and
+        // bridge uses both left and right. `showClipStrength` is the same predicate that renders the
         // control, so the payload can never carry a strength the user was never offered.
         ...(showClipStrength &&
         videoConditioningStrength !== "" &&
@@ -341,8 +347,8 @@ export function useVideoSubmission({
 
   async function submit(event) {
     event.preventDefault();
-    // Also gate direct form submission on the native tier and linked source checks.
-    if (submitting || executionTierBlockMessage || continuityBlocked || videoWindowsBlocked) {
+    // Match the form button's synchronous validation when submitting by keyboard or form event.
+    if (submitting || generationBlocked) {
       return;
     }
     setSubmitting(true);

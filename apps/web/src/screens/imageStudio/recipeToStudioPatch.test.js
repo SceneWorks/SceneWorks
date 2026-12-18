@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recipeToStudioPatch } from "./recipeToStudioPatch.js";
+import { isOfferedUpscaleEngine } from "../../upscaleEngineCatalog.js";
 const context = { model: "old", advancedDefaultsModel: "old", mossEditActive: false,
   recipeMode: (recipe) => recipe.mode ?? "text_to_image", ipAdapterScale: 0.7,
   controlnetScale: 0.8, trueCfgScale: 4, img2imgStrength: 0.5, textStyleGain: 1, controlScale: 1 };
@@ -56,10 +57,59 @@ describe("recipeToStudioPatch", () => {
     expect(recipeToStudioPatch({ ...launch({}, multi), sourceAssetId: "lineage-source" }, context).values.referenceAssetIds).toEqual(["a", "b"]);
     expect(recipeToStudioPatch({ ...launch({}, { mode: "edit_image", normalizedSettings: { referenceAssetIds: [] } }), assetId: "edited-output" }, context).values.referenceAssetIds).toEqual([]);
   });
+  it("restores a recorded Real-ESRGAN alias as the shipped engine and keeps a retired engine as recorded", () => {
+    for (const engine of ["real_esrgan", "realesrgan", "Real-ESRGAN"]) {
+      const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine } }), context);
+      expect(values.upscaleEngine).toBe("real-esrgan");
+      expect(isOfferedUpscaleEngine(values.upscaleEngine)).toBe(true);
+    }
+    const retired = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "aura-sr" } }), context).values;
+    expect(retired.upscaleEngine).toBe("aura-sr");
+    expect(isOfferedUpscaleEngine(retired.upscaleEngine)).toBe(false);
+  });
   it("keeps engine and factor application order in the patch", () => {
     const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "real_esrgan", softness: 0.5 } }), context);
     expect(Object.keys(values).filter((key) => key.startsWith("upscale")))
       .toEqual(["upscaleEnabled", "upscaleFactor", "upscaleEngine", "upscaleSoftness"]);
+
+    const kandinsky = recipeToStudioPatch(
+      launch({ upscale: { enabled: true, factor: 2, engine: "kandinsky-imagesr", creativity: 7 } }),
+      context,
+    ).values;
+    expect(kandinsky).toMatchObject({
+      upscaleEnabled: true,
+      upscaleFactor: 2,
+      upscaleEngine: "kandinsky-imagesr",
+      upscaleCreativity: 7,
+      upscaleKandinsky: null,
+    });
+
+    const kandinskyRawT = recipeToStudioPatch(
+      launch({
+        upscale: {
+          enabled: true,
+          factor: 4,
+          engine: "kandinsky-imagesr",
+          oneStepT: 0.21,
+          overlap: 0.25,
+          tileBatchSize: 2,
+          tileSize: 1024,
+        },
+      }),
+      context,
+    ).values;
+    expect(kandinskyRawT).toMatchObject({
+      upscaleEnabled: true,
+      upscaleFactor: 4,
+      upscaleEngine: "kandinsky-imagesr",
+      upscaleCreativity: 4,
+      upscaleKandinsky: {
+        oneStepT: 0.21,
+        overlap: 0.25,
+        tileBatchSize: 2,
+        tileSize: 1024,
+      },
+    });
   });
   it("restores raw appearance inputs and multiple look IDs rather than already composed text", () => {
     const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: ["look-moody-dark", "look-light-leaks"], lighting: null };

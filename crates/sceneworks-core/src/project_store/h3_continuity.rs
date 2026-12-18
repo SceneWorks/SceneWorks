@@ -433,6 +433,10 @@ pub(crate) fn validate_h3_continuity_result(
         || attachment.tail_frames != options.capture_tail_frames as usize
         || fact.get("model").and_then(Value::as_str) != Some(request.model.as_str())
         || fact.get("encodedFrameCount").and_then(Value::as_u64) != Some(u64::from(frames))
+        || !fact
+            .get("byteSize")
+            .and_then(Value::as_u64)
+            .is_some_and(|bytes| bytes > 0)
         || !attachment.has_audio
         || fact.get("hasAudio").and_then(Value::as_bool) != Some(attachment.has_audio)
         || fact.get(H3_CONTINUITY_SETTINGS_KEY) != Some(&expected_settings)

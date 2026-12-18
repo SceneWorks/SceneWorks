@@ -28,24 +28,8 @@
       "candle": true,
       "mlx": true
     },
-    "bernini_image": {
-      "candle": false,
-      "mlx": false
-    },
     "chatterbox_tts": {
       "candle": false
-    },
-    "chroma1_base": {
-      "candle": true,
-      "mlx": true
-    },
-    "chroma1_flash": {
-      "candle": true,
-      "mlx": true
-    },
-    "chroma1_hd": {
-      "candle": true,
-      "mlx": true
     },
     "flux2_dev": {
       "candle": true,
@@ -212,22 +196,6 @@
     "sdxl": {
       "candle": true,
       "mlx": true
-    },
-    "sensenova_u1_8b": {
-      "candle": true,
-      "mlx": false
-    },
-    "sensenova_u1_8b_fast": {
-      "candle": true,
-      "mlx": false
-    },
-    "sensenova_u1_8b_infographic_v2": {
-      "candle": true,
-      "mlx": false
-    },
-    "sensenova_u1_8b_infographic_v2_fast": {
-      "candle": true,
-      "mlx": false
     },
     "sensenova_u1_8b_infographic_v3": {
       "candle": true,

@@ -402,6 +402,7 @@ impl AdmittedCandleStrictControl for KolorsStrictControl {
         on_progress: &mut dyn FnMut(Progress),
     ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
         let req = KolorsControlRequest {
+            nag: None,
             prompt: self.prompt.clone(),
             negative: self.negative.clone(),
             width: self.width,

@@ -944,7 +944,7 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   const manifest = {
     models: [
       {
-        id: "sensenova_u1_8b",
+        id: "sensenova_u1_8b_infographic_v3",
         candle: {
           memoryStrategyStructuralExemptions: {
             staged_residency: { overlays: ["none"], evidence: [] },
@@ -962,7 +962,7 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   const lanes = stagedResidencyExemptLanes(manifest);
   assert.deepEqual(
     [...lanes].sort(),
-    ["sensenova_u1_8b:candle", "sensenova_u1_8b:mlx"],
+    ["sensenova_u1_8b_infographic_v3:candle", "sensenova_u1_8b_infographic_v3:mlx"],
     "the exempt lanes are derived from the manifest, never hand-kept",
   );
 
@@ -986,16 +986,16 @@ test("a candle lane whose engine has no staged composition is anchored by its re
 
   // The exempt cell: resident derives, and the staged shape it can never actually be measured in
   // is refused rather than silently preferred.
-  assert.equal(isDerivable(candle("sensenova_u1_8b", {}), lanes), true);
+  assert.equal(isDerivable(candle("sensenova_u1_8b_infographic_v3", {}), lanes), true);
   assert.equal(
-    isDerivable(candle("sensenova_u1_8b", { staged: true }), lanes),
+    isDerivable(candle("sensenova_u1_8b_infographic_v3", { staged: true }), lanes),
     false,
     "a staged anchor on a cell that declares staging impossible is not a record the law can price",
   );
   // Deeper rungs stay refused on the exempt lane too.
   for (const deeper of ["decodeTiled", "attentionChunked", "transformerWindowed"]) {
     assert.equal(
-      isDerivable(candle("sensenova_u1_8b", { [deeper]: true }), lanes),
+      isDerivable(candle("sensenova_u1_8b_infographic_v3", { [deeper]: true }), lanes),
       false,
       `${deeper} is deeper than the law prices, exemption or not`,
     );
@@ -1004,19 +1004,20 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   assert.equal(isDerivable(candle("qwen_image", {}), lanes), false);
   assert.equal(isDerivable(candle("qwen_image", { staged: true }), lanes), true);
   // The default argument is what every existing caller and every packaged row still takes.
-  assert.equal(isDerivable(candle("sensenova_u1_8b", {})), false);
-  assert.equal(isDerivable(candle("sensenova_u1_8b", { staged: true })), true);
+  assert.equal(isDerivable(candle("sensenova_u1_8b_infographic_v3", {})), false);
+  assert.equal(isDerivable(candle("sensenova_u1_8b_infographic_v3", { staged: true })), true);
 
   // Representative selection follows the same rule, so an exempt cell's resident capture wins.
   assert.equal(
     selectRepresentative(
-      [candle("sensenova_u1_8b", { staged: true }), candle("sensenova_u1_8b", {})],
+      [candle("sensenova_u1_8b_infographic_v3", { staged: true }), candle("sensenova_u1_8b_infographic_v3", {})],
       lanes,
     ).measuredRegime.staged,
     false,
   );
 
-  // The real manifest declares the exemption for all six SenseNova ids on both lanes.
+  // The real manifest declares the exemption for both shipped SenseNova ids (Infographic V3 and its
+  // distilled twin; SW-F408 retired U1 8B and Infographic V2) on both lanes.
   const realManifest = await effectiveManifest();
   const realLanes = stagedResidencyExemptLanes(realManifest);
   for (const modelId of realManifest.models
@@ -1053,20 +1054,17 @@ test("a candle lane whose engine has no staged composition is anchored by its re
       `${anchor.id}: the field is emitted only when true, so every other packaged row is byte-identical`,
     );
   }
-  // Both campaigns captured all three tiers on each SenseNova lane.
+  // Both campaigns captured all three tiers on each SenseNova lane. SW-F408 retired the U1 8B and
+  // Infographic V2 catalog ids, whose anchors left the store with them.
   assert.deepEqual(
     [...new Set(onExemptLane.map((anchor) => `${anchor.modelId}:${anchor.backend}`))].sort(),
     [
-      "sensenova_u1_8b",
-      "sensenova_u1_8b_fast",
-      "sensenova_u1_8b_infographic_v2",
-      "sensenova_u1_8b_infographic_v2_fast",
       "sensenova_u1_8b_infographic_v3",
       "sensenova_u1_8b_infographic_v3_fast",
     ].flatMap((modelId) => ["candle", "mlx"].map((backend) => `${modelId}:${backend}`)).sort(),
     "both campaigns' SenseNova lanes are the exempt lanes the store carries",
   );
-  assert.equal(onExemptLane.length, 36, "three tiers on each of those twelve lanes");
+  assert.equal(onExemptLane.length, 12, "three tiers on each of those four lanes");
 });
 
 // The staged-residency inversion in isDerivable applies to every structurally exempt Candle
@@ -1098,6 +1096,9 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     // classify staged residency structurally not applicable and their anchors invert the same way.
     "iris_3b_depth",
     "iris_3b_restore",
+    // SW-F380: Kandinsky ImageSR 2.0 ships a baked zero-text checkpoint (no text encoder to stage),
+    // so its candle contract classifies staged residency structurally not applicable.
+    "kandinsky_imagesr_2",
   ];
   for (const modelId of NON_SENSENOVA_EXEMPT) {
     assert.ok(

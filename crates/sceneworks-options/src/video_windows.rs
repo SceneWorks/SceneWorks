@@ -13,6 +13,7 @@ use crate::ltx_continuity::{
 use crate::video_request::{MINIMAX_H3_FPS, MINIMAX_H3_LEGAL_FRAME_COUNTS};
 
 pub const VIDEO_WINDOWS_KEY: &str = "videoWindows";
+pub const VIDEO_WINDOWS_NAG_REFUSAL: &str = "Turn off NAG to generate Continuous video.";
 const MAX_H3_TIMELINE_FRAMES: u32 = 1 << 22;
 const H3_SAMPLE_RATE: u64 = 32_000;
 const DEFAULT_WINDOW: u32 = 192;
@@ -279,6 +280,12 @@ pub fn video_windows_options(
     let Some(value) = advanced.get(VIDEO_WINDOWS_KEY) else {
         return Ok(None);
     };
+    if crate::nag::authored_active_nag(advanced)
+        .map_err(|error| error.detail)?
+        .is_some()
+    {
+        return Err(VIDEO_WINDOWS_NAG_REFUSAL.to_owned());
+    }
     let empty = JsonObject::new();
     let entry = payload
         .get("modelManifestEntry")
@@ -592,6 +599,26 @@ mod tests {
         assert!(plan(&payload, "minimax_h3", "extend_clip").is_err());
         payload["advanced"]["h3Continuity"] = json!({});
         assert!(plan(&payload, "minimax_h3", "text_to_video").is_err());
+    }
+
+    #[test]
+    fn video_windows_refuses_active_nag_on_both_families() {
+        let mut payload = json!({
+            "fps": 24,
+            "advanced": {"videoWindows": {"totalFrames": 1027}}
+        });
+        let plan = |value: &Value, model| {
+            video_windows_options(value.as_object().unwrap(), model, "text_to_video")
+        };
+        for model in ["minimax_h3", "ltx_2_3"] {
+            payload["advanced"]["nag"] = json!({"negativePrompt":"flicker","phi":3});
+            assert_eq!(
+                plan(&payload, model).unwrap_err(),
+                VIDEO_WINDOWS_NAG_REFUSAL
+            );
+            payload["advanced"]["nag"] = json!({"phi":0});
+            assert!(plan(&payload, model).unwrap().is_some());
+        }
     }
 
     #[test]

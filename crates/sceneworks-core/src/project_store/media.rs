@@ -182,7 +182,10 @@ pub(super) fn generated_movie_path(fact: &Value, set_id: &str) -> ProjectStoreRe
     Ok(media.to_owned())
 }
 
-pub(crate) fn linked_render_movie_path(fact: &Value) -> ProjectStoreResult<String> {
+pub(crate) fn linked_render_movie_path(
+    fact: &Value,
+    family: LinkedVideoFamily,
+) -> ProjectStoreResult<String> {
     let invalid =
         || ProjectStoreError::BadRequest("Invalid linked sequence render path.".to_owned());
     let asset_id = fact
@@ -198,9 +201,13 @@ pub(crate) fn linked_render_movie_path(fact: &Value) -> ProjectStoreResult<Strin
         return Err(invalid());
     };
     let asset_suffix = &asset_id[asset_id.len().saturating_sub(8)..];
+    let slug = match family {
+        LinkedVideoFamily::H3 => "linked-h3",
+        LinkedVideoFamily::Ltx23 => "linked-ltx",
+    };
     if assets != "assets"
         || renders != "renders"
-        || !filename.ends_with(&format!("_linked-ltx-{asset_suffix}.mp4"))
+        || !filename.ends_with(&format!("_{slug}-{asset_suffix}.mp4"))
         || crate::safe_path::portable_relative_path_parts(target).is_err()
     {
         return Err(invalid());
@@ -218,13 +225,14 @@ impl ProjectStore {
         attempt_id: &str,
         set_id: &str,
         fact: &Value,
+        sequence_family: Option<LinkedVideoFamily>,
     ) -> ProjectStoreResult<()> {
         use crate::attempt_staging::{
             cleanup_attempt_staging, staged_relative_path, AttemptStagingError,
         };
         let (root, _guard) = self.lock_project(project_id)?;
-        let media = if fact.get("type").and_then(Value::as_str) == Some("render") {
-            linked_render_movie_path(fact)?
+        let media = if let Some(family) = sequence_family {
+            linked_render_movie_path(fact, family)?
         } else {
             generated_movie_path(fact, set_id)?
         };

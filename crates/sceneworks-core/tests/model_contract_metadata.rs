@@ -34,7 +34,8 @@ fn film_and_enqueue_use_the_same_canonical_one_directional_family_gate() {
             );
         }
     }
-    assert!(lora_family::accepted_lora_families("chroma").contains(&"flux".to_owned()));
+    // SW-7546: Chroma is retired; it no longer borrows FLUX LoRAs, and FLUX never accepts Chroma's.
+    assert!(!lora_family::accepted_lora_families("chroma").contains(&"flux".to_owned()));
     assert!(!lora_family::accepted_lora_families("flux").contains(&"chroma".to_owned()));
 }
 
@@ -49,7 +50,6 @@ fn manifest_gates_preserve_every_existing_generation_and_size_pair() {
         "wan_2_2_i2v_14b",
         "wan_2_2_vace_fun_14b",
         "scail2_14b",
-        "krea_realtime_14b",
     ];
     for model in ids {
         let row = builtin_manifests::builtin_model_entry(model).unwrap();
@@ -61,11 +61,7 @@ fn manifest_gates_preserve_every_existing_generation_and_size_pair() {
                         ["ltx_2_3", "ltx_2_3_eros"].contains(&model)
                             && ["ltx_2_3", "ltx_2_3_eros"].contains(&base)
                     }
-                    "scail2" | "krea-realtime" => {
-                        model.ends_with("_14b")
-                            && base.ends_with("_14b")
-                            && (family == "scail2" || !base.split('_').any(|part| part == "i2v"))
-                    }
+                    "scail2" => model.ends_with("_14b") && base.ends_with("_14b"),
                     _ => false,
                 };
             assert_eq!(
@@ -75,15 +71,22 @@ fn manifest_gates_preserve_every_existing_generation_and_size_pair() {
             );
         }
     }
+    // Unregistered custom ids keep the historical family policy: SCAIL-2 is image-conditioned, so
+    // both a T2V and an I2V 14B base satisfy it, while a retired family has no relaxation at all.
     assert!(lora_family::base_model_satisfies_gate(
-        "krea-realtime",
+        "scail2",
         "custom_14b",
         "custom_t2v_14b"
+    ));
+    assert!(lora_family::base_model_satisfies_gate(
+        "scail2",
+        "custom_14b",
+        "custom_i2v_14b"
     ));
     assert!(!lora_family::base_model_satisfies_gate(
         "krea-realtime",
         "custom_14b",
-        "custom_i2v_14b"
+        "custom_t2v_14b"
     ));
 }
 
@@ -183,7 +186,8 @@ fn explicit_family_metadata_preserves_identity_without_manufacturing_loader_supp
     use sceneworks_core::base_weights::{
         import_supported, BaseWeightVerdict, ComponentRole, QuantFormat,
     };
-    for family in ["qwen-image-2-1", "krea-realtime"] {
+    {
+        let family = "qwen-image-2-1";
         for key in [
             "baseModel",
             "ss_base_model_version",
@@ -204,11 +208,7 @@ fn explicit_family_metadata_preserves_identity_without_manufacturing_loader_supp
             None
         )
         .is_ok());
-        let wrong_host = if family == "qwen-image-2-1" {
-            "qwen-image"
-        } else {
-            "wan-video"
-        };
+        let wrong_host = "qwen-image";
         assert!(lora_family::validate_lora_compatibility(
             &[adapter],
             Some(wrong_host),
@@ -226,13 +226,21 @@ fn explicit_family_metadata_preserves_identity_without_manufacturing_loader_supp
             "identity recognition must not authorize a new {family} loader"
         );
     }
-    assert!(lora_family::validate_lora_compatibility(
-        &[json!({"family":"wan-video", "baseModel":"wan_2_2_t2v_14b"})],
-        Some("krea-realtime"),
-        "krea_realtime",
-        Some("krea_realtime_14b")
+    // A retired family is still RECOGNIZED (so the guard can name it), but an adapter declaring
+    // it is refused with the retired-model detail rather than validated (SW-7541).
+    let header = json!({"__metadata__":{"family":"krea-realtime"}});
+    assert_eq!(
+        lora_family::detect_lora_family(&header).as_deref(),
+        Some("krea-realtime")
+    );
+    let error = lora_family::validate_lora_compatibility(
+        &[json!({"id":"fixture", "family":"krea-realtime"})],
+        Some("wan-video"),
+        "wan_video",
+        Some("wan_2_2_t2v_14b"),
     )
-    .is_ok());
+    .expect_err("a retired-family LoRA must be refused");
+    assert!(error.contains("no longer supported"), "{error}");
 }
 
 #[test]

@@ -36,6 +36,10 @@ export function videoGenerateValidation({
   promptless,
   prompt,
   implementedMode,
+  // SW-7541: a replayed recipe's recorded mode the studio no longer offers, and a recorded model
+  // that is no longer available here. Each blocks with its own reason until the user picks.
+  unsupportedModeMessage = null,
+  unavailableModelMessage = null,
   hasInputs,
   replaceReady,
   // A backend/model execution tier can be intentionally narrower than Model Manager's installable
@@ -47,6 +51,8 @@ export function videoGenerateValidation({
   lossyAttentionBlockMessage = null,
   // SW-7444 / OPT-17: an invalid or route-incompatible diffusion step caching setting.
   stepCacheBlockMessage = null,
+  // SW-7523: an invalid NAG setting, NAG on a model that declares no NAG capability, or NAG with CFG on.
+  nagBlockMessage = null,
   // SW-6056: more RefMods selected than the model declares (`limits.maxRefMods`), e.g. after a
   // restore or a model switch. Refused with a reason rather than silently truncated.
   refModBlockMessage = null,
@@ -91,9 +97,14 @@ export function videoGenerateValidation({
   if (!hasInputs) {
     issues.push(issue.requirement("inputs", "Add the inputs this mode needs"));
   }
-  // An entry point without a runtime still needs a product-level notice.
-  if (!implementedMode) {
+  if (unsupportedModeMessage) {
+    issues.push(issue.error(null, unsupportedModeMessage));
+  } else if (!implementedMode) {
+    // An entry point without a runtime still needs a product-level notice.
     issues.push(issue.error(null, "This entry point is reserved for the next runtime slice."));
+  }
+  if (unavailableModelMessage) {
+    issues.push(issue.error(null, unavailableModelMessage));
   }
   if (!replaceReady) {
     issues.push(issue.error(null, "No live GPU worker can run person replacement yet."));
@@ -106,6 +117,9 @@ export function videoGenerateValidation({
   }
   if (stepCacheBlockMessage) {
     issues.push(issue.error(null, stepCacheBlockMessage));
+  }
+  if (nagBlockMessage) {
+    issues.push(issue.error(null, nagBlockMessage));
   }
   if (refModBlockMessage) {
     issues.push(issue.error(null, refModBlockMessage));

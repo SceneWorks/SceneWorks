@@ -224,28 +224,6 @@ fn guidance_and_adapter_axes_remain_backend_specific() {
             ));
         }
     }
-    for model in ["bernini", "bernini_image"] {
-        let spec = builtin_model_spec(model).unwrap();
-        assert!(
-            spec.routes
-                .get("mlx")
-                .is_none_or(|route| !route.supports_lora && !route.supports_lokr),
-            "{model} must not advertise native MLX adapter execution"
-        );
-        let candle_adapters = spec.routes.get("candle").into_iter().chain(
-            spec.video_routes
-                .get("candle")
-                .into_iter()
-                .flatten()
-                .flat_map(|route| &route.engines),
-        );
-        assert!(
-            candle_adapters
-                .into_iter()
-                .any(|route| route.supports_lora && route.supports_lokr),
-            "{model} retains its Candle-only adapters"
-        );
-    }
 }
 
 #[test]
@@ -422,7 +400,7 @@ fn former_audit_regressions_follow_typed_image_and_video_owners() {
 #[test]
 fn former_audit_upscale_examples_use_live_dispatch_predicates() {
     use crate::contracts::JobType;
-    for engine in ["aura-sr", "real-esrgan", "seedvr2"] {
+    for engine in ["not-a-native-upscaler", "real-esrgan", "seedvr2"] {
         let mut job = super::canonical_video_route_probe("wan_2_2", "text_to_video").unwrap();
         job.job_type = JobType::ImageUpscale;
         job.payload = serde_json::json!({"engine":engine})
@@ -433,7 +411,11 @@ fn former_audit_upscale_examples_use_live_dispatch_predicates() {
             super::mlx::upscale_job_is_mlx_eligible(&job),
             super::candle::upscale_job_is_candle_eligible(&job),
         ] {
-            assert_eq!(eligible, engine != "aura-sr", "{engine} dispatch");
+            assert_eq!(
+                eligible,
+                engine != "not-a-native-upscaler",
+                "{engine} dispatch"
+            );
         }
     }
 }
@@ -980,7 +962,6 @@ mod residual {
         let has = |op: &str| operations.iter().any(|item| item == op);
         let mut kind = job_type;
         match shape {
-            "reference" if id == "bernini_image" => return operation_request(spec, "edit_image"),
             "reference"
                 if (id.starts_with("sensenova_")
                     || id.starts_with("qwen_image_edit")
@@ -1363,7 +1344,7 @@ mod residual {
             )
         })
         .collect();
-        for engine in ["real-esrgan", "seedvr2", "aura-sr"] {
+        for engine in ["real-esrgan", "seedvr2", "not-a-native-upscaler"] {
             probes.push((
                 format!("gpuJobTypes/image_upscale/engine:{engine}"),
                 job(
@@ -1537,11 +1518,7 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
     }
     // sc18476_conditioning_cells_match_production_routes
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
         "qwen_image_edit_2511",
         "qwen_image_edit_2511_lightning",
@@ -1562,7 +1539,6 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
     }
     // sc18481_existing_candle_image_lanes_are_not_descriptor_false_negatives
     for (model, shape) in [
-        ("bernini_image", "reference"),
         ("flux_dev", "reference"),
         ("flux_schnell", "reference"),
         ("sdxl", "reference"),
@@ -1644,15 +1620,6 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
         add(format!("models/{model}/guidanceMethod/cfg"), BOTH);
         add(format!("models/{model}/guidanceMethod/cfg_pp"), MLX_ONLY);
     }
-    // sc18481_bernini_preserves_candle_only_adapters_without_global_ui_exposure
-    for model in ["bernini", "bernini_image"] {
-        for adapter in ["lora", "lokr"] {
-            add(
-                format!("models/{model}/userAdapters/{adapter}"),
-                CANDLE_ONLY,
-            );
-        }
-    }
     // advanced_video_gpu_rows_use_models_that_advertise_each_operation +
     // audit_regressions_are_derived_from_production_truth
     add(
@@ -1698,27 +1665,8 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
             MLX_ONLY,
         );
     }
-    for (shape, answer) in [
-        ("reference", NEITHER),
-        ("multiReference", BOTH),
-        ("videoClip", BOTH),
-    ] {
-        add(format!("models/bernini/conditioningShape/{shape}"), answer);
-    }
-    for model in [
-        "bernini",
-        "bernini_image",
-        "ltx_2_3",
-        "sana_1600m",
-        "sana_sprint_1600m",
-        "scail2_14b",
-    ] {
+    for model in ["ltx_2_3", "sana_1600m", "sana_sprint_1600m", "scail2_14b"] {
         add(format!("models/{model}/precisionTier/bf16"), BOTH);
-    }
-    for model in ["bernini", "bernini_image"] {
-        for tier in ["q4", "q8"] {
-            add(format!("models/{model}/precisionTier/{tier}"), BOTH);
-        }
     }
     add(
         "models/krea_2_turbo/precisionTier/int8-convrot".into(),
@@ -1739,7 +1687,10 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
         );
         add(format!("models/{model}/conditioningShape/reference"), BOTH);
     }
-    add("gpuJobTypes/image_upscale/engine:aura-sr".into(), NEITHER);
+    add(
+        "gpuJobTypes/image_upscale/engine:not-a-native-upscaler".into(),
+        NEITHER,
+    );
     for engine in ["real-esrgan", "seedvr2"] {
         add(format!("gpuJobTypes/image_upscale/engine:{engine}"), BOTH);
     }
@@ -1983,8 +1934,9 @@ fn builtin_mac_support_is_exactly_the_route_policy_admission() {
         );
         checked += 1;
     }
+    // 54 after SW-F408 retired Chroma1 and SenseNova-U1 8B / Infographic V2 (seven image builtins).
     assert!(
-        checked > 60,
+        checked > 50,
         "only {checked} image/video builtins were checked"
     );
 }

@@ -217,6 +217,14 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    // SW-7541: a raw payload naming a retired model, engine or video mode gets the retired-model
+    // refusal first — before the typed-route redirect below, so a raw caller learns the model is
+    // gone rather than being sent to a route that would refuse it anyway.
+    sceneworks_core::request_validation::reject_retired_model_job(
+        &payload.job_type,
+        &payload.payload,
+    )
+    .map_err(retired_model_error)?;
     crate::long_video::reject_private_options(&payload.payload)?;
     if sceneworks_core::options::video_windows::video_windows_authored(&payload.payload) {
         return Err(ApiError::bad_request(
@@ -648,7 +656,7 @@ async fn upgrade_historical_carrier(
     state: &AppState,
     original: &JobSnapshot,
 ) -> Result<bool, ApiError> {
-    if let Err(error) = sceneworks_core::request_validation::reject_retired_image_job(
+    if let Err(error) = sceneworks_core::request_validation::reject_retired_model_job(
         &original.job_type,
         &original.payload,
     ) {
@@ -1947,6 +1955,10 @@ async fn validate_and_canonicalize_merged_generation_payload(
             )
         })
     };
+    // SW-7541: a retry/duplicate that still names a retired model, engine or video mode gets the
+    // retired-model refusal before its carrier is upgraded. The recorded identity is never
+    // remapped; only an explicit supported replacement in the patch clears it.
+    reject_retired_replay_identity(&job_type, &job.payload, payload_changes)?;
     // Each source must be internally consistent. A patch is allowed to override a stored
     // value using either spelling, so normalize before merging rather than treating the two
     // sources as conflicting authorship in one document.
@@ -3047,7 +3059,7 @@ async fn canonicalize_image_model_payload_with_replay_changes(
         return Ok(None);
     };
     validate_model_id(&model_id)?;
-    sceneworks_core::request_validation::reject_retired_image_identity("model", &model_id)
+    sceneworks_core::request_validation::reject_retired_model_identity("model", &model_id)
         .map_err(retired_model_error)?;
 
     // A retried/duplicated request for a trained checkpoint was aliased onto its engine model at
@@ -3404,7 +3416,34 @@ fn is_license_gated_fetching_job(job_type: &JobType) -> bool {
     )
 }
 
-/// Jobs created through the raw queue route do not pass a typed request validator. Keep this
+/// Refuse a retry/duplicate whose effective model, engine or video mode is retired. The patch wins
+/// over the recorded payload, so a caller who explicitly picks a supported replacement is admitted
+/// (and then validated like any fresh request); the server-derived carriers of the recorded model
+/// are not consulted once the patch names a different model.
+fn reject_retired_replay_identity(
+    job_type: &JobType,
+    recorded: &JsonObject,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
+    let mut requested = recorded.clone();
+    if changes
+        .get("model")
+        .is_some_and(|model| Some(model) != recorded.get("model"))
+    {
+        for key in [
+            "modelManifestEntry",
+            "baseModelManifestEntry",
+            "modelManifestEntries",
+            "checkpointModelId",
+        ] {
+            requested.remove(key);
+        }
+    }
+    requested.extend(changes.clone());
+    sceneworks_core::request_validation::reject_retired_model_job(job_type, &requested)
+        .map_err(retired_model_error)
+}
+
 pub(crate) fn retired_model_error(
     error: sceneworks_core::request_validation::ValidationRefusal,
 ) -> ApiError {
@@ -3416,6 +3455,7 @@ pub(crate) fn retired_model_error(
     )
 }
 
+/// Jobs created through the raw queue route do not pass a typed request validator. Keep this
 /// inventory aligned with worker payload fields that reach filesystem model resolution:
 /// `image_upscale`, `image_detail`, and `prompt_refine` consume `model`; the model-management jobs
 /// consume `modelId`, and `model_convert.outputDir` selects its final install location. Other raw
@@ -3430,7 +3470,7 @@ async fn validate_raw_job_payload(
     payload: &mut JsonObject,
     license_validation: FetchingLicenseValidation,
 ) -> Result<(), ApiError> {
-    sceneworks_core::request_validation::reject_retired_image_job(job_type, payload)
+    sceneworks_core::request_validation::reject_retired_model_job(job_type, payload)
         .map_err(retired_model_error)?;
     if matches!(
         job_type,
@@ -3594,13 +3634,22 @@ async fn validate_raw_job_payload(
     Ok(())
 }
 
-/// The engine-specific controls of a raw `image_upscale` job (sc-25683). The Iris restoration engine
-/// is sized by `scale` (with `inputSizing` / `colorFix`) and refuses the other engines' `factor` /
-/// `softness` / `seed`; every other engine refuses the Iris-only keys. Refusing at submission keeps a
-/// control from being silently ignored by the worker (which applies the same rules).
+/// The engine-specific controls of a raw `image_upscale` job (sc-25683, SW-7281).
+/// - Iris restoration is sized by `scale` (with `inputSizing` / `colorFix`) and refuses `factor` /
+///   `softness` / `seed` and Kandinsky-only keys.
+/// - Kandinsky ImageSR 2.0 is sized by `factor` (2 or 4) with `creativity` (`0..=8`) or raw baked
+///   `oneStepT` (mutually exclusive), plus optional `overlap` / `tileBatchSize`, and refuses
+///   `softness` and Iris-only keys.
+/// - Every other engine refuses both Iris-only and Kandinsky-only keys.
+///
+/// Refusing at submission keeps a control from being silently ignored by the worker (which applies
+/// the same rules).
 fn validate_image_upscale_engine_controls(payload: &JsonObject) -> Result<(), ApiError> {
     use sceneworks_core::image_restoration::{
         is_iris_engine, parse_iris_restore_params, reject_iris_only_keys,
+    };
+    use sceneworks_core::kandinsky_imagesr::{
+        is_kandinsky_imagesr_engine, parse_kandinsky_imagesr_params, reject_kandinsky_only_keys,
     };
     let engine = payload
         .get("engine")
@@ -3615,10 +3664,31 @@ fn validate_image_upscale_engine_controls(payload: &JsonObject) -> Result<(), Ap
                 "{key} is not a control of the Iris restoration engine; it is sized by scale"
             )));
         }
+        reject_kandinsky_only_keys(payload, engine).map_err(ApiError::bad_request)?;
         parse_iris_restore_params(payload).map_err(ApiError::bad_request)?;
         Ok(())
+    } else if is_kandinsky_imagesr_engine(engine) {
+        if let Some(factor_val) = payload.get("factor").filter(|v| !v.is_null()) {
+            let factor = factor_val.as_u64().ok_or_else(|| {
+                ApiError::bad_request("Image upscale supports only factor 2 or 4.")
+            })?;
+            sceneworks_core::contracts::image_upscale_factor(factor)
+                .map_err(ApiError::bad_request)?;
+        }
+        if payload
+            .get("softness")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(ApiError::bad_request(
+                "softness is not a control of the Kandinsky ImageSR engine; use creativity (0..=8)",
+            ));
+        }
+        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)?;
+        parse_kandinsky_imagesr_params(payload).map_err(ApiError::bad_request)?;
+        Ok(())
     } else {
-        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)
+        reject_iris_only_keys(payload, engine).map_err(ApiError::bad_request)?;
+        reject_kandinsky_only_keys(payload, engine).map_err(ApiError::bad_request)
     }
 }
 
@@ -4042,6 +4112,7 @@ const INVALID_LTX_CARRY_OUTPUT: &str = "invalid_ltx_carry_output";
 const INVALID_H3_CARRY_OUTPUT: &str = "invalid_h3_carry_output";
 const MISSING_LONG_VIDEO_OUTPUT: &str = "missing_long_video_output";
 const MISSING_LTX_MOVIE: &str = "missing_ltx_movie";
+const MISSING_H3_MOVIE: &str = "missing_h3_movie";
 
 fn project_staging_error(
     error: sceneworks_core::attempt_staging::AttemptStagingError,
@@ -4070,22 +4141,55 @@ fn project_staging_error(
     }
 }
 
-fn lost_staged_movie(is_long_video: bool) -> ProjectStoreError {
-    let (detail, code) = if is_long_video {
-        (
-            "The staged movie could not be recovered. Retry to resume from the saved windows.",
-            MISSING_LONG_VIDEO_OUTPUT,
-        )
-    } else {
-        (
-            "The staged LTX-2.3 movie could not be recovered. Retry to render it again.",
-            MISSING_LTX_MOVIE,
-        )
-    };
-    ProjectStoreError::FieldInvalid {
-        detail: detail.to_owned(),
-        code,
-        field: "assetWrites",
+#[derive(Clone, Copy)]
+enum StagedMovieKind {
+    Continuous,
+    H3,
+    Ltx23,
+}
+
+impl StagedMovieKind {
+    fn for_job(job: &JobSnapshot) -> Option<Self> {
+        use sceneworks_core::project_store::LinkedVideoFamily;
+        if job
+            .payload
+            .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY)
+        {
+            Some(Self::Continuous)
+        } else if let Some(family) = sceneworks_core::h3_sequence::linked_sequence_family(job) {
+            Some(match family {
+                LinkedVideoFamily::H3 => Self::H3,
+                LinkedVideoFamily::Ltx23 => Self::Ltx23,
+            })
+        } else if sceneworks_core::options::h3_continuity::h3_continuity_authored(&job.payload) {
+            Some(Self::H3)
+        } else if sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload) {
+            Some(Self::Ltx23)
+        } else {
+            None
+        }
+    }
+
+    fn lost(self) -> ProjectStoreError {
+        let (detail, code) = match self {
+            Self::Continuous => (
+                "The staged movie could not be recovered. Retry to resume from the saved windows.",
+                MISSING_LONG_VIDEO_OUTPUT,
+            ),
+            Self::H3 => (
+                "The staged H3 movie could not be recovered. Retry to render it again.",
+                MISSING_H3_MOVIE,
+            ),
+            Self::Ltx23 => (
+                "The staged LTX-2.3 movie could not be recovered. Retry to render it again.",
+                MISSING_LTX_MOVIE,
+            ),
+        };
+        ProjectStoreError::FieldInvalid {
+            detail: detail.to_owned(),
+            code,
+            field: "assetWrites",
+        }
     }
 }
 
@@ -4178,6 +4282,7 @@ async fn fail_unpublished_movie(
     })
     .await?;
     let project_id = job.project_id.clone();
+    let sequence_family = sceneworks_core::h3_sequence::linked_sequence_family(&job);
     let set_id = job
         .result
         .get("generationSetId")
@@ -4192,7 +4297,14 @@ async fn fail_unpublished_movie(
         .cloned();
     if let (Some(project), Some(attempt), Some(fact)) = (project_id, attempt_id, fact) {
         project_call(state.clone(), move |store| {
-            store.discard_unpublished_movie(&project, &job_id, &attempt, &set_id, &fact)
+            store.discard_unpublished_movie(
+                &project,
+                &job_id,
+                &attempt,
+                &set_id,
+                &fact,
+                sequence_family,
+            )
         })
         .await?;
     }
@@ -4578,6 +4690,7 @@ async fn apply_progress_side_effects(
                             | INVALID_LTX_CARRY_OUTPUT
                             | MISSING_LONG_VIDEO_OUTPUT
                             | MISSING_LTX_MOVIE
+                            | MISSING_H3_MOVIE
                     )
                 )
             {
@@ -4902,14 +5015,7 @@ pub(crate) async fn persist_reported_assets(
         return Ok(());
     };
     let job_id_owned = job_id.to_owned();
-    let is_long_video = job
-        .payload
-        .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY);
-    let checked_movie = is_long_video
-        || job
-            .payload
-            .contains_key(crate::h3_sequences::LTX_SEQUENCE_KEY)
-        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload);
+    let movie = StagedMovieKind::for_job(&job);
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
         let project = store.get_project(&project_id)?;
@@ -4930,23 +5036,25 @@ pub(crate) async fn persist_reported_assets(
             use sceneworks_core::attempt_staging::AttemptStagingError::{
                 InvalidPath, MissingStagedFile,
             };
-            if checked_movie && matches!(&error, MissingStagedFile { .. } | InvalidPath(_)) {
-                lost_staged_movie(is_long_video)
-            } else {
-                project_staging_error(error)
+            match movie {
+                Some(movie) if matches!(&error, MissingStagedFile { .. } | InvalidPath(_)) => {
+                    movie.lost()
+                }
+                _ => project_staging_error(error),
             }
         };
         for fact in &mut asset_writes {
-            if checked_movie
-                && !sceneworks_core::attempt_staging::staged_media_size_matches(
+            if let Some(movie) = movie {
+                if !sceneworks_core::attempt_staging::staged_media_size_matches(
                     &project_path,
                     &job_id_owned,
                     expected_attempt_id.as_deref(),
                     fact,
                 )
                 .map_err(staging_error)?
-            {
-                return Err(lost_staged_movie(is_long_video));
+                {
+                    return Err(movie.lost());
+                }
             }
             if let Some(attempt_id) =
                 sceneworks_core::attempt_staging::promote_asset_write_staged_files(
@@ -5404,8 +5512,8 @@ pub(crate) async fn register_trained_base_checkpoint(
         .and_then(Value::as_str)
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| ApiError::internal("Training plan requires a base model identity"))?;
-    if sceneworks_core::model_family::retired_image_family(source_model_id).is_some()
-        || sceneworks_core::model_family::retired_image_entry(&manifest_entry).is_some()
+    if sceneworks_core::model_family::retired_model_family(source_model_id).is_some()
+        || sceneworks_core::model_family::retired_model_entry(&manifest_entry).is_some()
     {
         return Ok(None);
     }
@@ -7034,44 +7142,47 @@ mod submit_minimum_warning_tests {
         .expect("fitting video submit succeeds");
         assert!(fitting_job.memory_warning.is_none());
 
-        // 2. SVD Candle on 16 GiB card warns at submit (never refuses at API, E4 / D8) and fits on 24 GiB.
-        let svd_payload: JsonObject = serde_json::from_value(json!({
-            "model": "svd",
+        // 2. A Candle video request on a small card warns at submit (never refuses at API, E4 / D8)
+        //    and fits on a large one. (SVD drove this leg until SW-7541 retired it.)
+        let ltx_q8_payload: JsonObject = serde_json::from_value(json!({
+            "model": "ltx_2_3",
             "mode": "image_to_video",
-            "width": 1024,
-            "height": 576
+            "sourceAssetId": "img-1",
+            "width": 768,
+            "height": 512,
+            "frames": 97,
+            "variant": "q8"
         }))
         .unwrap();
-        let gpu_16gb = Some(HostCapacity::new(
+        let gpu_4gb = Some(HostCapacity::new(
             BudgetDomain::DeviceVram,
-            16 * GIB,
+            4 * GIB,
             2 * GIB,
         ));
-        let svd_warn = evaluate_submit_memory_warning_with_capacity(
+        let ltx_q8_warn = evaluate_submit_memory_warning_with_capacity(
             &JobType::VideoGenerate,
-            &svd_payload,
+            &ltx_q8_payload,
             "candle",
-            gpu_16gb,
+            gpu_4gb,
         )
-        .expect("16 GiB GPU must emit submit warning for SVD");
-        assert_eq!(svd_warn.phase, MemoryWarningPhase::Submit);
-        assert_eq!(svd_warn.basis, EvidenceBasis::Floor);
-        assert_eq!(svd_warn.minimum_bytes, 18 * GIB);
+        .expect("4 GiB GPU must emit submit warning for LTX-2.3 q8");
+        assert_eq!(ltx_q8_warn.phase, MemoryWarningPhase::Submit);
+        assert!(ltx_q8_warn.minimum_bytes > 2 * GIB, "{ltx_q8_warn:?}");
 
-        let gpu_24gb = Some(HostCapacity::new(
+        let gpu_96gb = Some(HostCapacity::new(
             BudgetDomain::DeviceVram,
-            24 * GIB,
+            96 * GIB,
             2 * GIB,
         ));
         assert!(
             evaluate_submit_memory_warning_with_capacity(
                 &JobType::VideoGenerate,
-                &svd_payload,
+                &ltx_q8_payload,
                 "candle",
-                gpu_24gb,
+                gpu_96gb,
             )
             .is_none(),
-            "24 GiB GPU covers 18 GiB SVD floor and must not warn"
+            "a 96 GiB GPU covers LTX-2.3 q8 and must not warn"
         );
     }
 
@@ -7258,5 +7369,66 @@ mod submit_minimum_warning_tests {
             pinned_large_warning.is_none(),
             "pinning to 24 GiB GPU 1 covers the minimum and must not warn: {pinned_large_warning:?}"
         );
+    }
+
+    #[test]
+    fn kandinsky_imagesr_upscale_controls_validate_and_reject_foreign_keys() {
+        let obj = |v: Value| v.as_object().cloned().unwrap();
+
+        // Valid standalone Kandinsky requests (2x/4x, creativity, raw baked oneStepT, overlap, tileBatchSize).
+        for valid in [
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 4 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 4, "creativity": 0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 4, "creativity": 8, "overlap": 0.25, "tileBatchSize": 2 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "oneStepT": 0.15 }),
+        ] {
+            validate_image_upscale_engine_controls(&obj(valid.clone()))
+                .unwrap_or_else(|e| panic!("expected valid {valid}, got {e:?}"));
+        }
+
+        // Invalid Kandinsky controls + foreign keys.
+        for invalid in [
+            json!({ "engine": "kandinsky-imagesr", "factor": 3 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 9 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "creativity": 4, "oneStepT": 0.15 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "oneStepT": 0.1234 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "overlap": 1.0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "tileBatchSize": 0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "softness": 0.2 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "scale": 2.0 }),
+            json!({ "engine": "kandinsky-imagesr", "factor": 2, "colorFix": true }),
+            // Foreign Kandinsky keys refused on Real-ESRGAN, SeedVR2, Iris.
+            json!({ "engine": "real-esrgan", "factor": 2, "creativity": 4 }),
+            json!({ "engine": "seedvr2", "factor": 2, "oneStepT": 0.15 }),
+            json!({ "engine": "seedvr2", "factor": 2, "overlap": 0.25 }),
+            json!({ "engine": "iris", "scale": 2.0, "creativity": 4 }),
+            json!({ "engine": "iris", "scale": 2.0, "tileBatchSize": 2 }),
+        ] {
+            assert!(
+                validate_image_upscale_engine_controls(&obj(invalid.clone())).is_err(),
+                "expected refusal for {invalid}"
+            );
+        }
+
+        // Inline ImageUpscaleRequest contract agrees with standalone validation.
+        let inline_valid: sceneworks_core::contracts::ImageUpscaleRequest = serde_json::from_value(
+            json!({ "enabled": true, "engine": "kandinsky-imagesr", "factor": 4, "creativity": 6 }),
+        )
+        .unwrap();
+        assert!(inline_valid.validate().is_ok());
+        assert_eq!(inline_valid.kandinsky_params().unwrap().creativity, Some(6));
+
+        let inline_bad: sceneworks_core::contracts::ImageUpscaleRequest = serde_json::from_value(
+            json!({ "enabled": true, "engine": "kandinsky-imagesr", "factor": 2, "softness": 0.5 }),
+        )
+        .unwrap();
+        assert!(inline_bad.validate().is_err());
+
+        let inline_foreign: sceneworks_core::contracts::ImageUpscaleRequest =
+            serde_json::from_value(
+                json!({ "enabled": true, "engine": "seedvr2", "factor": 2, "creativity": 4 }),
+            )
+            .unwrap();
+        assert!(inline_foreign.validate().is_err());
     }
 }

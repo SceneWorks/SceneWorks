@@ -56,7 +56,6 @@ pub use minimum::{
     MinimumResolution, OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility,
     RefusalRuleContext, RefusalRuleProvider, ResolvedVideoAnchorMinimum, SubmitCapacityDecision,
     TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery,
-    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

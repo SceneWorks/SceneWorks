@@ -3,16 +3,13 @@ use super::ltx::resolve_keyframe_conditioning;
 #[allow(unused_imports)]
 use super::prelude::*;
 #[cfg(target_os = "macos")]
+use super::{ltx::resolve_clip_media_path, vace::FRAME_PAD_COLOR};
+#[cfg(target_os = "macos")]
 use super::{
-    bernini::{bernini_engine_id, resolve_bernini_model_dir},
-    krea_realtime::{krea_realtime_engine_id, resolve_krea_realtime_tier_dir_and_quant},
     ltx::{ltx_engine_id, resolve_ltx_model_dir},
     mochi::{mochi_engine_id, resolve_mochi_model_dir},
     scail2::{resolve_scail2_model_dir, scail2_engine_id},
-    svd::{resolve_svd_model_dir, svd_engine_id},
 };
-#[cfg(target_os = "macos")]
-use super::{ltx::resolve_clip_media_path, vace::FRAME_PAD_COLOR};
 
 // ---------------------------------------------------------------------------
 // Real MLX Wan2.2 generation (macOS, via mlx-gen-wan, sc-3034): T2V/TI2V (5B
@@ -124,7 +121,7 @@ pub(super) fn wan_engine_id(model: &str) -> Option<&'static str> {
 /// resolvable on-disk weights. Off macOS / non-Wan / weights-absent → the stub
 /// (mirrors the image `mlx_available` weights gate).
 /// Fail-loud gate for the stub fallback (sc-4176): when the requested model id
-/// maps to an MLX video engine family (Wan/LTX/SVD) but its weights/snapshot
+/// maps to an MLX video engine family (Wan/LTX) but its weights/snapshot
 /// can't be resolved, surface the resolver's precise re-download error instead
 /// of silently degrading the job to procedural stub output. Non-engine model
 /// ids pass through (the stub is their intended path).
@@ -154,17 +151,6 @@ pub(crate) fn ensure_video_engine_weights(
     if ltx_engine_id(&request.model).is_some() {
         resolve_ltx_model_dir(settings, request)?;
     }
-    if svd_engine_id(&request.model).is_some() {
-        if request.source_asset_id.is_none() {
-            return Err(WorkerError::InvalidPayload(
-                "SVD image-to-video requires a source image asset.".to_owned(),
-            ));
-        }
-        resolve_svd_model_dir(settings)?;
-    }
-    if bernini_engine_id(&request.model).is_some() {
-        resolve_bernini_model_dir(settings)?;
-    }
     if scail2_engine_id(&request.model).is_some() {
         resolve_scail2_model_dir(settings)?;
     }
@@ -175,21 +161,11 @@ pub(crate) fn ensure_video_engine_weights(
     if mochi_engine_id(&request.model).is_some() {
         resolve_mochi_model_dir(settings, request)?;
     }
-    // Krea Realtime 14B (epic 8431 / sc-8443). Without this arm a Krea job whose weights don't resolve
-    // falls to `VideoRoute::Stub` and the user is handed a PROCEDURAL FAKE VIDEO instead of the
-    // resolver's precise "download the snapshot" error — the silent degradation sc-4176 added this gate
-    // to prevent. It asks the TIER resolver, not `resolve_krea_realtime_model_dir` (sc-15258): every
-    // published Krea file lives under a `q4/`/`q8/`/`bf16/` prefix, so a resolvable snapshot ROOT is no
-    // evidence of loadable weights — a torn install would otherwise pass this gate and, since
-    // `krea_realtime_available` refuses it, get the fake clip anyway.
-    if krea_realtime_engine_id(&request.model).is_some() {
-        resolve_krea_realtime_tier_dir_and_quant(settings, request)?;
-    }
     // MiniMax-H3 (epic 17137 / sc-19508). Without an arm here a MiniMax-H3 job whose engine or
     // weights are absent falls to `VideoRoute::Stub` and the user is handed a PROCEDURAL FAKE CLIP
     // — silently, since a generated-looking mp4 at the requested geometry is indistinguishable from
     // a real render until watched. That is the degradation sc-4176 added this gate to prevent, and
-    // the same arm Mochi and Krea each needed.
+    // the same arm Mochi needed.
     //
     // sc-17159 filled this slot with an UNCONDITIONAL refusal carrying a hard-coded "not in the
     // pinned inference revision" string, because at that commit there was no dispatch arm to fall
@@ -717,7 +693,7 @@ pub(super) fn resolve_wan_adapters(
         )));
     }
     let is_wan_a14b = engine_id == "wan2_2_t2v_14b" || engine_id == "wan2_2_i2v_14b";
-    let is_moe = is_wan_a14b || matches!(engine_id, "bernini" | "wan2_2_vace_fun_14b");
+    let is_moe = is_wan_a14b || engine_id == "wan2_2_vace_fun_14b";
     let mut specs = PreparedVideoAdapters::default();
 
     // Lightning distill (both A14B MoE models — T2V + I2V, sc-4997): 4-step, applied per-expert at
@@ -1630,12 +1606,17 @@ pub(super) struct VideoGenInput {
     /// shared funnel [`generate_video`] reads them from the job's `advanced` block and N3-guards them
     /// against the resolved engine descriptor's advertised surface before they reach `req`. A video
     /// engine that does not advertise the curated sampler/scheduler axis (everything but the Wan
-    /// fold-in + the SVD/LTX sampler-only outliers, until candle adoption) leaves these `None`.
+    /// fold-in + the LTX sampler-only outlier, until candle adoption) leaves these `None`.
     pub(super) sampler: Option<String>,
     pub(super) scheduler: Option<String>,
     /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444 / OPT-17).
     /// Default is `None`; never auto-enabled by admission or memory strategy.
     pub(super) step_cache: Option<gen_core::StepCacheConfig>,
+    /// The job's validated `advanced.nag` (SW-7523), `Some` only while it is active (`phi` and
+    /// `alpha` non-zero), so an inactive config stays byte-identical to an absent one. Resolved by
+    /// the shared funnel [`generate_video_using`] and moved onto `GenerationRequest::features.nag`;
+    /// the loaded provider's declared capability accepts or refuses it with a typed error.
+    pub(super) nag: Option<gen_core::NagConfig>,
     pub(super) seed: u64,
     /// Per-request control-clip conditioning scale (Wan-VACE `conditioning_scale`, sc-3441 /
     /// sc-3521); `None` ⇒ the engine default (1.0). Unused by the non-control paths.
@@ -1646,12 +1627,6 @@ pub(super) struct VideoGenInput {
     pub(super) use_uncensored_enhancer: bool,
     pub(super) enhance_max_tokens: Option<u32>,
     pub(super) enhance_temperature: Option<f32>,
-    // SVD-only micro-conditioning knobs (sc-3523); `None` on the other models.
-    pub(super) motion_bucket_id: Option<f32>,
-    pub(super) noise_aug_strength: Option<f32>,
-    pub(super) decode_chunk_size: Option<u32>,
-    // SVD motion-conditioning fps, decoupled from the output `fps` (sc-3764); `None` elsewhere.
-    pub(super) conditioning_fps: Option<u32>,
     // SeedVR2 input pre-blur (sc-4816); `None` on the other models.
     pub(super) softness: Option<f32>,
     // LTX-only external Gemma-3 text-encoder snapshot dir (sc-8827): rides `LoadSpec::text_encoder` so
@@ -1697,8 +1672,7 @@ pub(super) struct VideoGenInput {
     /// one-resident-at-a-time) and the dense 5B (TE/VAE flushed off-GPU around the denoise, sc-13175) flip
     /// this to [`OffloadPolicy::Sequential`] so the measured `candle.vramGbByTier` peak (the SEQUENTIAL
     /// working set) is the one actually loaded; see `candle_video_offload_policy`. Left `Resident` on the
-    /// MLX (macOS) path and the resident-only LTX candle engine. SVD-XT also selects Sequential in
-    /// sc-14625 for its conditioner → UNet → VAE lifecycle.
+    /// MLX (macOS) path and the resident-only LTX candle engine.
     pub(super) offload_policy: OffloadPolicy,
     // Standalone provider fixtures can supply a preselected scope. Production admission
     // attaches the result directly to the owned GenerationRequest and its execution call.
@@ -1770,6 +1744,7 @@ impl Default for VideoGenInput {
             sampler: None,
             scheduler: None,
             step_cache: None,
+            nag: None,
             seed: 0,
             control_scale: None,
             video_mode: None,
@@ -1777,10 +1752,6 @@ impl Default for VideoGenInput {
             use_uncensored_enhancer: false,
             enhance_max_tokens: None,
             enhance_temperature: None,
-            motion_bucket_id: None,
-            noise_aug_strength: None,
-            decode_chunk_size: None,
-            conditioning_fps: None,
             softness: None,
             text_encoder_dir: None,
             uncensored_enhancer_dir: None,
@@ -1896,26 +1867,10 @@ pub(super) fn video_admission_overlay_for_carrier(
     input: &VideoGenInput,
     conditioning: &[Conditioning],
     mode: &str,
-    contract: Option<&gen_core::MemoryProviderContract>,
 ) -> WorkerResult<Option<String>> {
     let mut overlays = Vec::new();
     if !input.adapters.is_empty() {
-        if input.engine_id == "bernini" {
-            // The provider contract seals the exact files the loader opened, after its stability
-            // read, and prices them according to dense-folded versus packed-additive residency.
-            // Re-reading paths or formatting f32s here would create a second, weaker receipt.
-            let loaded_receipt = contract.and_then(|contract| {
-                contract
-                    .resident_components()
-                    .iter()
-                    .find(|component| component.kind == gen_core::MemoryComponentKind::AdapterStack)
-                    .map(|component| {
-                        crate::video_admission::bernini_adapter_receipt_axis(&component.id)
-                    })
-            });
-            overlays
-                .push(loaded_receipt.unwrap_or_else(|| "bernini-adapter-unverified".to_owned()));
-        } else if input.engine_id == "scail2_14b" {
+        if input.engine_id == "scail2_14b" {
             // SCAIL-2's step-distill recipe is one fixed advertised stack; the seam spells its
             // overlay as the literal `adapter`, so keying anything else here can never match a
             // real record. The per-request carrier is sealed separately below.
@@ -1954,43 +1909,9 @@ pub(super) fn video_admission_overlay_for_carrier(
     if let Some(rounds) = input.temporal_upsample_rounds.filter(|rounds| *rounds > 0) {
         overlays.push(format!("temporal_upsample_rounds:{rounds}"));
     }
-    if input.engine_id == "bernini" && matches!(input.video_mode.as_deref(), Some("r2v" | "rv2v")) {
-        overlays.push(
-            crate::video_admission::bernini_r2v_reference_receipt(
-                crate::video_admission::LANE,
-                input.width,
-                input.height,
-                conditioning,
-            )
-            .map_err(WorkerError::InvalidPayload)?,
-        );
-    }
-    if input.engine_id == "bernini" && input.video_mode.as_deref() == Some("mv2v") {
-        overlays.push(
-            crate::video_admission::bernini_mv2v_clip_receipt(
-                crate::video_admission::LANE,
-                input.width,
-                input.height,
-                conditioning,
-            )
-            .map_err(WorkerError::InvalidPayload)?,
-        );
-    }
-    if input.engine_id == "bernini" && input.video_mode.as_deref() == Some("ads2v") {
-        overlays.push(
-            crate::video_admission::bernini_ads2v_source_receipt(
-                crate::video_admission::LANE,
-                input.width,
-                input.height,
-                conditioning,
-            )
-            .map_err(WorkerError::InvalidPayload)?,
-        );
-    }
     // sc-20799: seal the carriers that were keyed shape-`other` + `conditioning.len()` before any
-    // curve exists for them. Each fails CLOSED on a shape it cannot price exactly, exactly as the
-    // Bernini receipts do — an unpriceable carrier is a refusal, never an "unknown" token another
-    // request could also mint.
+    // curve exists for them. Each fails CLOSED on a shape it cannot price exactly — an unpriceable
+    // carrier is a refusal, never an "unknown" token another request could also mint.
     if input.engine_id == "scail2_14b" && matches!(mode, "animate_character" | "replace_person") {
         overlays.push(
             crate::video_admission::scail2_carrier_receipt(
@@ -2011,16 +1932,6 @@ pub(super) fn video_admission_overlay_for_carrier(
     {
         overlays.push(
             crate::video_admission::wan_vace_replace_person_receipt(
-                crate::video_admission::LANE,
-                input.width,
-                input.height,
-                conditioning,
-            )
-            .map_err(WorkerError::InvalidPayload)?,
-        );
-    } else if input.engine_id == "krea_realtime_14b" && mode == "video_to_video" {
-        overlays.push(
-            crate::video_admission::krea_v2v_clip_receipt(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
@@ -2209,9 +2120,8 @@ pub(super) fn video_admission_overlay_for_carrier(
     Ok((!overlays.is_empty()).then(|| overlays.join("+")))
 }
 
-/// Bernini v2v carries one normalized [`Conditioning::VideoClip`]. A count-only identity would
-/// let another temporal carrier borrow the same evidence, so admission records the resolved
-/// carrier shape explicitly.
+/// A count-only identity would let one temporal carrier borrow another's evidence, so admission
+/// records the resolved carrier shape explicitly.
 #[cfg(native_lane)]
 pub(super) fn video_admission_reference_shape(
     model_id: &str,
@@ -2220,52 +2130,6 @@ pub(super) fn video_admission_reference_shape(
 ) -> &'static str {
     if conditioning.is_empty() {
         return "none";
-    }
-    if model_id == "bernini"
-        && mode == "video_to_video"
-        && matches!(conditioning, [Conditioning::VideoClip { .. }])
-    {
-        return "video";
-    }
-    if model_id == "bernini"
-        && mode == "reference_to_video"
-        && matches!(conditioning, [Conditioning::MultiReference { images }] if (1..=8).contains(&images.len()))
-    {
-        return "multi_image";
-    }
-    if model_id == "bernini"
-        && mode == "reference_video_to_video"
-        && matches!(
-            conditioning,
-            [
-                Conditioning::VideoClip { .. },
-                Conditioning::MultiReference { images }
-            ] if (1..=8).contains(&images.len())
-        )
-    {
-        return "video+multi_image";
-    }
-    if model_id == "bernini"
-        && mode == "multi_video_to_video"
-        && matches!(
-            conditioning,
-            [
-                Conditioning::VideoClip { .. },
-                Conditioning::VideoClip { .. },
-                ..
-            ]
-        )
-        && conditioning.len() <= 8
-    {
-        return "multi_video";
-    }
-    if model_id == "bernini"
-        && mode == "ads2v"
-        && matches!(conditioning,
-        [Conditioning::VideoClip { .. }, Conditioning::VideoClip { .. }, Conditioning::MultiReference { images }]
-        if (1..=8).contains(&images.len()))
-    {
-        return "ads2v";
     }
     if matches!(
         model_id,
@@ -2294,13 +2158,6 @@ pub(super) fn video_admission_reference_shape(
             // engine tasks with different working sets, so the task stays part of the shape.
             "animate_character" => "reference+mask+driving_video:animation",
             "replace_person" => "reference+mask+driving_video:replacement",
-            _ => "none",
-        };
-    }
-    if model_id == "krea_realtime_14b" {
-        return match conditioning {
-            [Conditioning::VideoClip { .. }] => "video",
-            [Conditioning::Reference { .. }] => "image",
             _ => "none",
         };
     }
@@ -2380,7 +2237,7 @@ pub(super) fn video_admission_references(
     let conditioning = &request.conditioning;
     if engine_id != "minimax_h3" {
         return (
-            video_admission_reference_count(model_id, mode, conditioning),
+            video_admission_reference_count(model_id, conditioning),
             video_admission_reference_shape(model_id, mode, conditioning),
         );
     }
@@ -2420,7 +2277,6 @@ fn h3_admission_reference_shape(count: u32, conditioning: &[Conditioning]) -> &'
 #[cfg(native_lane)]
 pub(super) fn video_admission_reference_count(
     model_id: &str,
-    mode: &str,
     conditioning: &[Conditioning],
 ) -> u32 {
     if matches!(
@@ -2439,38 +2295,6 @@ pub(super) fn video_admission_reference_count(
                 .count(),
         )
         .unwrap_or(u32::MAX);
-    }
-    if model_id == "bernini" && mode == "reference_to_video" {
-        if let [Conditioning::MultiReference { images }] = conditioning {
-            return u32::try_from(images.len()).unwrap_or(u32::MAX);
-        }
-    }
-    if model_id == "bernini" && mode == "reference_video_to_video" {
-        if let [Conditioning::VideoClip { .. }, Conditioning::MultiReference { images }] =
-            conditioning
-        {
-            return u32::try_from(images.len())
-                .unwrap_or(u32::MAX)
-                .saturating_add(1);
-        }
-    }
-    if model_id == "bernini"
-        && mode == "multi_video_to_video"
-        && (2..=8).contains(&conditioning.len())
-        && conditioning
-            .iter()
-            .all(|entry| matches!(entry, Conditioning::VideoClip { .. }))
-    {
-        return u32::try_from(conditioning.len()).unwrap_or(u32::MAX);
-    }
-    if model_id == "bernini" && mode == "ads2v" {
-        if let [Conditioning::VideoClip { .. }, Conditioning::VideoClip { .. }, Conditioning::MultiReference { images }] =
-            conditioning
-        {
-            return u32::try_from(images.len())
-                .unwrap_or(u32::MAX)
-                .saturating_add(2);
-        }
     }
     // sc-20799: `conditioning.len()` collapses a MultiReference of ONE image and a MultiReference
     // of EIGHT into the same count — one entry either way — so two very different working sets
@@ -2538,6 +2362,9 @@ pub(super) fn take_video_request(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    // SW-7523: the validated NAG config reaches the engine unchanged. The provider's declared
+    // capability (`Capabilities::resolve_nag`) refuses it on a route that does not declare NAG.
+    req.features.nag = input.nag.take();
     let veda = input.veda.take();
     let ref_mod_composition = input.h3_ref_mod_composition.take();
     let continuity = input.h3_continuity.take();
@@ -2577,17 +2404,6 @@ pub(super) fn take_video_request(
         ltx.use_uncensored_enhancer = input.use_uncensored_enhancer;
         ltx.continuity = ltx_continuity;
     }
-    if input.motion_bucket_id.is_some()
-        || input.noise_aug_strength.is_some()
-        || input.decode_chunk_size.is_some()
-        || input.conditioning_fps.is_some()
-    {
-        let svd = req.extensions.svd_mut();
-        svd.motion_bucket_id = input.motion_bucket_id;
-        svd.noise_aug_strength = input.noise_aug_strength;
-        svd.decode_chunk_size = input.decode_chunk_size;
-        svd.conditioning_fps = input.conditioning_fps;
-    }
     if let Some(softness) = input.softness {
         req.extensions.seedvr2_mut().softness = Some(softness);
     }
@@ -2608,7 +2424,7 @@ pub(super) fn prepare_video_reservation(
     else {
         return Ok(None);
     };
-    let overlay = video_admission_overlay_for_carrier(input, &request.conditioning, mode, None)?;
+    let overlay = video_admission_overlay_for_carrier(input, &request.conditioning, mode)?;
     crate::video_admission::PlannedVideoReservation::new(
         plan,
         model,
@@ -2707,8 +2523,8 @@ fn run_prepared_video_generation_with_receipts(
         .veda_report()
         .filter(|report| report.requested)
         .map(|report| report.outcome_json());
-    let adapter_apply_reports = completed.generation.adapter_apply_reports;
     let step_cache = completed.generation.step_cache;
+    let nag = completed.generation.nag;
     let output = completed
         .generation
         .output
@@ -2729,9 +2545,9 @@ fn run_prepared_video_generation_with_receipts(
                 sample_rate: track.sample_rate,
                 channels: track.channels,
             }),
-            adapter_apply_reports,
             veda_execution,
             step_cache,
+            nag,
             execution_report: Some(completed.execution),
             continuity_capture: None,
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
@@ -2887,6 +2703,11 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
                 .h3_protection
                 .as_ref()
                 .is_some_and(|protection| protection.trailing.is_some()),
+            nag_negative_prompt: input
+                .nag
+                .as_ref()
+                .filter(|nag| nag.is_active())
+                .map(|nag| nag.negative_prompt.as_str()),
         },
     ))
 }
@@ -3298,9 +3119,9 @@ pub(super) async fn generate_video_with_windows_using(
     }
     // Per-generation sampler / scheduler axis for video (epic 7114 P5, sc-7127). The handlers leave
     // `input.sampler`/`scheduler` `None`; read them from the caller's already-parsed `advanced` block
-    // here — the single funnel every Wan / LTX / SVD path passes through — and N3-guard each against
+    // here — the single funnel every Wan / LTX path passes through — and N3-guard each against
     // the resolved engine descriptor's advertised surface. A name the engine does not advertise (every
-    // video engine but the Wan fold-in + the SVD/LTX sampler-only outliers, until candle adoption) is
+    // video engine but the Wan fold-in + the LTX sampler-only outlier, until candle adoption) is
     // dropped to the engine default + a `sampling_knob_unsupported` event, never a hard-fail. Taking
     // `advanced` by reference avoids re-parsing the whole payload into a throwaway VideoRequest per
     // generation (F-118).
@@ -3362,6 +3183,15 @@ pub(super) async fn generate_video_with_windows_using(
             .resolved_step_cache(&admission_model_id, &manifest_entry)
             .map_err(WorkerError::InvalidPayload)?;
     }
+    // SW-7523: the job's `advanced.nag`, carried to the engine for every video route. Whether the
+    // route runs it is the loaded provider's declared capability, checked below before any load
+    // (registered descriptor) and again by the provider itself; it is never silently dropped.
+    if input.nag.is_none() {
+        input.nag = video_request_nag(options)?;
+    }
+    // The checkpoint variant the request selects, so the pre-load check reads the selected
+    // variant's declared NAG capability rather than the route's.
+    let checkpoint_variant_choices = video_checkpoint_variant_choices(options);
     let admission_manifest_entry = manifest_entry.clone();
     let admission_model_family =
         super::resolve_catalog_video_family(&admission_model_id, &admission_manifest_entry);
@@ -3558,6 +3388,12 @@ pub(super) async fn generate_video_with_windows_using(
             let prepare_mode = admission_mode.clone();
             let prepared = crate::load_progress::spawn_blocking(move || {
                 let request = take_video_request(&mut input, &prepare_cancel);
+                if windows.is_some() && request.active_nag().is_some() {
+                    return Err(WorkerError::InvalidPayload(
+                        "Continuous video windows require disabling active Normalized Attention Guidance (NAG).".into(),
+                    ));
+                }
+                refuse_undeclared_video_nag(engine_id, &request, &checkpoint_variant_choices)?;
                 let ltx_carry =
                     super::ltx_continuity::memory_allowance(&request).map_err(|error| {
                         crate::classify_engine_error(
@@ -3658,7 +3494,9 @@ pub(super) async fn generate_video_with_windows_using(
             let load_generator = move |id: &str, spec: &LoadSpec| {
                 #[cfg(not(target_os = "macos"))]
                 if let Some(fit) = &cold_fit {
-                    fit.check_live(spec, gen_core::MemoryCacheState::Cold, "cold_load", 0)
+                    // The NAG workspace is a denoise-time activation only the loaded provider
+                    // prices; the execution-stage check below charges it before any denoise.
+                    fit.check_live(spec, gen_core::MemoryCacheState::Cold, "cold_load", 0, 0)
                         .map_err(|error| match error {
                             WorkerError::ProcessPoisoned(detail) => {
                                 gen_core::Error::ProcessPoisoned(detail)
@@ -3732,6 +3570,18 @@ pub(super) async fn generate_video_with_windows_using(
                     admission_spec.load_shape_declaration_result =
                         loaded_policy.load_shape_declaration_result;
                 }
+                // SW-7523: every memory figure below (packaged evidence, anchors, provider
+                // contracts, the SCAIL-2 plural witnesses) is NAG-off. The loaded provider prices
+                // what its active NAG adds; it is charged once on each budget this admission
+                // grades (the plural fit, the ladder's headroom, the anchor minimum, and the Veda
+                // floor).
+                let nag_workspace_bytes = query_video_nag_workspace_bytes(
+                    generator,
+                    &mut request,
+                    input.width,
+                    input.height,
+                    input.frames,
+                )?;
                 if let (Some(fit), Some(plan)) = (&plural_fit, &plan) {
                     fit.check_live(
                         &admission_spec,
@@ -3740,6 +3590,7 @@ pub(super) async fn generate_video_with_windows_using(
                         generator
                             .video_plan_resident_weight_bytes(&plan.plan)
                             .unwrap_or(0),
+                        nag_workspace_bytes,
                     )?;
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled(
@@ -3844,7 +3695,6 @@ pub(super) async fn generate_video_with_windows_using(
                         &input,
                         &request.conditioning,
                         &admission_mode,
-                        generator.memory_strategy_contract(),
                     )?;
                     unplanned_overlay.as_deref()
                 };
@@ -3909,11 +3759,7 @@ pub(super) async fn generate_video_with_windows_using(
                     width: geometry.map_or(input.width, |g| g.width),
                     height: geometry.map_or(input.height, |g| g.height),
                     frames: geometry.map_or(input.frames, |g| g.frames),
-                    decode_chunk_size: request
-                        .extensions
-                        .svd
-                        .as_ref()
-                        .and_then(|ext| ext.decode_chunk_size),
+                    decode_chunk_size: None,
                     fps: input.fps,
                     runtime: None,
                     headroom_bytes: spec_headroom_bytes,
@@ -3921,6 +3767,7 @@ pub(super) async fn generate_video_with_windows_using(
                     manifest_entry: (!admission_manifest_entry.is_empty())
                         .then_some(&admission_manifest_entry),
                     exact_replay_pinned,
+                    nag_workspace_bytes,
                 };
                 // Evidence is the preflight: an unsupported request stays direct generation without
                 // attempting a platform memory probe that could fail independently of admission.
@@ -3967,14 +3814,15 @@ pub(super) async fn generate_video_with_windows_using(
                     None => spec_headroom_bytes,
                 };
                 admission_inputs.runtime = admission_runtime;
-                admission_inputs.headroom_bytes = admission_headroom_bytes;
+                admission_inputs.headroom_bytes =
+                    admission_headroom_bytes.saturating_add(nag_workspace_bytes);
                 // Native CUDA composes sparse execution in its selected denoise phase; the
                 // legacy unified-memory routes retain their existing accounting.
                 let outcome = crate::video_admission::admit_video_generation_with_veda(
                     generator,
                     admission_inputs,
                     sparse_bound.as_ref(),
-                    spec_headroom_bytes,
+                    spec_headroom_bytes.saturating_add(nag_workspace_bytes),
                 )?;
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" && outcome.refusal.is_none() {
@@ -4404,11 +4252,7 @@ pub(super) async fn generate_video_with_windows_using(
                 .await
             };
             let (decoded, facts) = result?;
-            let causal_policy = if engine_id == "krea_realtime_14b" {
-                Some(gen_core::CausalCodecStatePolicy::FullSequenceKv)
-            } else {
-                Some(gen_core::CausalCodecStatePolicy::Stateless)
-            };
+            let causal_policy = Some(gen_core::CausalCodecStatePolicy::Stateless);
             gen_core::emit_terminal_chunk(
                 &mut *chunk_collector_for_task
                     .lock()
@@ -4669,4 +4513,120 @@ pub(super) fn query_video_workspace_bound(
     result
         .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))
         .map(|bound| bound.and_then(gen_core::RequestWorkspaceBound::into_sparse_attention))
+}
+
+/// The job's typed `advanced.nag` binding as the engine config, `Some` only while active (SW-7523).
+///
+/// Read through the resolved [`VideoOptions`](sceneworks_core::video_request::VideoOptions)
+/// binding (never the raw payload), so a malformed config is a typed payload refusal here too,
+/// never a silently dropped field. An inactive config (`phi` 0 or `alpha` 0) is the exact bypass
+/// and maps to `None`, keeping the request byte-identical to one that never carried NAG.
+#[cfg(native_lane)]
+pub(super) fn video_request_nag(
+    options: &sceneworks_core::video_request::VideoOptions,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    options.active_nag().map_err(WorkerError::InvalidPayload)
+}
+
+/// A NAG policy refusal from the engine (`Capabilities::resolve_nag`) as a typed payload refusal:
+/// the route does not declare NAG, or the request keeps CFG/PAG on beside it. Fatal provider
+/// states keep their own classification.
+#[cfg(native_lane)]
+fn video_nag_refusal(engine_id: &str, error: gen_core::Error) -> WorkerError {
+    match error {
+        error @ (gen_core::Error::Unsupported(_) | gen_core::Error::Msg(_)) => {
+            WorkerError::InvalidPayload(format!("{engine_id}: advanced.nag refused: {error}"))
+        }
+        other => crate::classify_engine_error("video NAG request rejected", other),
+    }
+}
+
+/// The job's checkpoint-variant selections (SW-7523), read once from the typed option binding:
+/// each registered selecting option ([`sceneworks_core::options::nag::CHECKPOINT_VARIANT_FIELDS`])
+/// the request sets, by option name. Owned so it can travel into the blocking load task.
+#[cfg(native_lane)]
+pub(super) fn video_checkpoint_variant_choices(
+    options: &sceneworks_core::video_request::VideoOptions,
+) -> BTreeMap<&'static str, String> {
+    sceneworks_core::options::nag::CHECKPOINT_VARIANT_FIELDS
+        .iter()
+        .filter_map(|field| Some((*field, options.checkpoint_variant(field)?)))
+        .collect()
+}
+
+/// Refuse an active NAG request on a video route whose registered provider declares no NAG
+/// capability (or rejects this request's guidance), before any weight load (SW-7523). Reads the
+/// weights-free registered descriptor, the same declaration the loaded provider validates against;
+/// an engine id with no registration defers to that provider-side check.
+///
+/// A route whose capability export declares checkpoint variants (`checkpoint_variants`) loads the
+/// variant the request selects (`choices`, else the declared default), and the provider loaded with
+/// it serves that variant's capability, not the route-level one: a selected variant that declares
+/// no NAG refuses here, naming the selecting option, before its weights are touched.
+#[cfg(native_lane)]
+pub(super) fn refuse_undeclared_video_nag(
+    engine_id: &str,
+    request: &GenerationRequest,
+    choices: &BTreeMap<&'static str, String>,
+) -> WorkerResult<()> {
+    if request.active_nag().is_none() {
+        return Ok(());
+    }
+    let Some(registration) = crate::inference_runtime::media()
+        .generators()
+        .find(|registration| (registration.descriptor)().id == engine_id)
+    else {
+        return Ok(());
+    };
+    let descriptor = (registration.descriptor)();
+    if let Some(declared) = sceneworks_core::sga_capabilities::route_checkpoint_variant_nag(
+        descriptor.backend,
+        engine_id,
+    ) {
+        let selected = declared.select(|field| choices.get(field).cloned());
+        if selected.nag.is_none() {
+            let option = selected.field.map_or_else(
+                || format!("checkpoint variant ({})", declared.axis),
+                |field| format!("advanced.{field}"),
+            );
+            return Err(WorkerError::InvalidPayload(format!(
+                "{engine_id}: advanced.nag refused: {} with {option} {:?}; the selected checkpoint \
+                 variant declares no NAG capability",
+                sceneworks_core::options::nag::NagPolicyError::Unsupported,
+                selected.value
+            )));
+        }
+    }
+    descriptor
+        .capabilities
+        .resolve_nag(request)
+        .map(|_| ())
+        .map_err(|error| video_nag_refusal(engine_id, error))
+}
+
+/// The NAG bytes the loaded provider says an active request adds above its NAG-off peak
+/// (`Generator::request_nag_workspace_bytes`, SW-7523), priced at the effective admission geometry
+/// exactly like [`query_video_workspace_bound`]. `0` without active NAG or when the provider's own
+/// estimate already carries it (`Some(0)`); a provider refusal is a typed payload refusal.
+#[cfg(native_lane)]
+pub(super) fn query_video_nag_workspace_bytes(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    width: u32,
+    height: u32,
+    frames: u32,
+) -> WorkerResult<u64> {
+    if request.active_nag().is_none() {
+        return Ok(0);
+    }
+    let saved = (request.width, request.height, request.frames, request.count);
+    request.width = width;
+    request.height = height;
+    request.frames = Some(frames);
+    request.count = 1;
+    let result = generator.request_nag_workspace_bytes(request);
+    (request.width, request.height, request.frames, request.count) = saved;
+    result
+        .map(|bytes| bytes.unwrap_or(0))
+        .map_err(|error| video_nag_refusal(generator.descriptor().id, error))
 }

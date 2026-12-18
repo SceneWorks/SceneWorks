@@ -3329,8 +3329,8 @@ fn new_candle_routes_never_fall_through_when_the_declaration_is_absent() {
 /// `memory-candle-adapter`'s `sensenova_candle_spec_at` hard-codes `OffloadPolicy::Resident` +
 /// `LoadShape::EagerMaterialization`, and its own test asserts those constants straight back —
 /// so the claim that this is the WORKER's shape rested on a doc comment. This case asks the
-/// production function instead: `evaluate_declared_candle_load_shape_with` over each of the six
-/// catalog models' shipped manifest blocks. None declares a `memoryStrategyContract`, so the
+/// production function instead: `evaluate_declared_candle_load_shape_with` over each retained
+/// catalog model's shipped manifest block. None declares a `memoryStrategyContract`, so the
 /// declaration is `NotEvaluated`, the provider predicate is never consulted, and the spec comes
 /// back with the shape it went in with. The moment a SenseNova block gains a BTR route entry,
 /// the adapter's captured shape stops being the worker's and this reds.
@@ -3340,15 +3340,10 @@ fn new_candle_routes_never_fall_through_when_the_declaration_is_absent() {
 /// first half is reading the manifest rather than restating a constant.
 #[test]
 fn shipped_sensenova_candle_routes_load_resident_and_eager() {
-    const SENSENOVA_CATALOG: [(&str, &str); 6] = [
-        ("sensenova_u1_8b", "sensenova_u1_8b"),
-        ("sensenova_u1_8b_infographic_v2", "sensenova_u1_8b"),
+    // SW-F408 retired the U1 8B / Infographic V2 catalog ids; the retained V3 pair rides the
+    // same `sensenova_u1_8b` / `sensenova_u1_8b_fast` runtime providers.
+    const SENSENOVA_CATALOG: [(&str, &str); 2] = [
         ("sensenova_u1_8b_infographic_v3", "sensenova_u1_8b"),
-        ("sensenova_u1_8b_fast", "sensenova_u1_8b_fast"),
-        (
-            "sensenova_u1_8b_infographic_v2_fast",
-            "sensenova_u1_8b_fast",
-        ),
         (
             "sensenova_u1_8b_infographic_v3_fast",
             "sensenova_u1_8b_fast",
@@ -3401,11 +3396,11 @@ fn shipped_sensenova_candle_routes_load_resident_and_eager() {
     // `RULES` — a manifest declaration alone never shapes a route the registry does not route,
     // which is the second, independent reason the adapter's Resident + Eager spec is the
     // worker's. Both would have to change for a SenseNova Candle load to defer.
-    let mut declared = shipped_model("sensenova_u1_8b");
+    let mut declared = shipped_model("sensenova_u1_8b_infographic_v3");
     declared.insert(
         "candle".to_owned(),
         candle_declaration(
-            "sensenova_u1_8b",
+            "sensenova_u1_8b_infographic_v3",
             "sensenova_u1_8b",
             "sensenova_u1_8b",
             &["q4"],
@@ -3420,7 +3415,7 @@ fn shipped_sensenova_candle_routes_load_resident_and_eager() {
         Some(MemoryRouteMode::TextToImage),
         &declared,
         LoadSpec::new(WeightsSource::Dir("sensenova-fixture".into()))
-            .with_resolved_route("sensenova_u1_8b")
+            .with_resolved_route("sensenova_u1_8b_infographic_v3")
             .with_offload_policy(OffloadPolicy::Resident)
             .with_load_shape(LoadShape::EagerMaterialization),
         false,
@@ -3769,33 +3764,6 @@ fn declaration_axes_source_and_alias_population_fail_closed() {
 }
 
 #[test]
-fn chroma_external_text_encoder_is_visible_to_the_provider_predicate() {
-    let manifest = declaration(
-        "chroma1_base",
-        &["bf16", "q4", "q8"],
-        &["text_to_image", "style_variations"],
-        &["none"],
-    );
-    let mut external = spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain);
-    external.text_encoder = Some(WeightsSource::File("external-te.safetensors".into()));
-
-    let shaped = evaluate_declared_mlx_load_shape_with(
-        "chroma1_base",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &manifest,
-        external,
-        |candidate| candidate.text_encoder.is_none(),
-    );
-    assert_eq!(
-        shaped.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Refused
-    );
-    assert_eq!(shaped.load_shape, LoadShape::EagerMaterialization);
-    assert!(shaped.text_encoder.is_some());
-}
-
-#[test]
 fn qwen_tier_mode_and_overlay_axes_are_semantic() {
     let apply = |tier, mode, overlay| {
         apply_registered_load_shape(
@@ -3835,38 +3803,6 @@ fn qwen_tier_mode_and_overlay_axes_are_semantic() {
 
 #[test]
 fn sc21609_enabled_lanes_shape_deferred_and_unrouted_coordinates_stay_eager() {
-    // Bernini: plain loads defer at every tier (the consult site passes TextToImage for every
-    // MLX cold load, video included); a load carrying adapters maps to the Lora profile, which
-    // this provider's row deliberately omits — the MLX still lane never builds one and the
-    // block stream refuses adapters.
-    for tier in [
-        MemoryRouteTier::Bf16,
-        MemoryRouteTier::Q4,
-        MemoryRouteTier::Q8,
-    ] {
-        assert_eq!(
-            apply_registered_load_shape(
-                MemoryRouteBackend::Mlx,
-                "bernini",
-                MemoryRouteMode::TextToImage,
-                spec(tier, MemoryRouteLoadProfile::Plain),
-                false
-            )
-            .load_shape,
-            LoadShape::DeferredMaterialization
-        );
-    }
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "bernini",
-            MemoryRouteMode::TextToImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Lora),
-            false
-        )
-        .load_shape,
-        LoadShape::EagerMaterialization
-    );
     // Z-Image control lanes consult under the `_control` engine ids; the single-control
     // profile now defers there, and the base provider's id no longer carries control profiles
     // at all — a control consult against the base id stays eager in both directions.
@@ -4316,19 +4252,6 @@ fn shipped_sc18457_declarations_have_exact_nonoverlapping_axes() {
     // advertised `capabilities` (06f8ac80d, "complete backend capability reconciliation"), and
     // the rail withdrew the `control` overlay from the base Z-Image MLX rows. A declaration may
     // not name a mode the model no longer advertises, so both withdrawals flow through here.
-    for id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        assert_eq!(
-            axes(id),
-            (
-                id.to_owned(),
-                vec![serde_json::json!({
-                    "tiers": ["bf16", "q4", "q8"],
-                    "modes": ["text_to_image"],
-                    "overlays": ["none"],
-                })]
-            )
-        );
-    }
     // Base Z-Image MLX declares its control lane as its OWN row bound to the registered
     // `z_image_control` runtime provider, rather than folding `control` into the base row. That
     // split is the engine truth at pin 931366f62 — `mlx-gen-z-image` registers `z_image_control`
@@ -4424,9 +4347,6 @@ fn shipped_sc18457_declarations_have_exact_nonoverlapping_axes() {
         "anima_base",
         "anima_aesthetic",
         "anima_turbo",
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
         "z_image",
         "z_image_edit",
         "kolors",
@@ -5036,90 +4956,6 @@ fn shipped_anima_candle_declarations_keep_lora_resident_only_and_bf16_only() {
     }
 }
 
-/// SC-20799 gap 1. The Candle Bernini STILL lane. The declaration hangs off the `bernini_image`
-/// catalog entry but names the ENGINE id `bernini`, because that is the provider
-/// `evaluate_shared_image` looks up. candle-gen-bernini implements Resident and BoundedDecode and
-/// deliberately leaves StagedResidency, BoundedAttention and BoundedTransformerResidency Missing
-/// rather than inheriting the MLX claims, so bounded decode engages straight on top of resident.
-#[test]
-fn shipped_bernini_still_candle_declaration_is_resident_and_bounded_decode_only() {
-    let manifest = shipped_model("bernini_image");
-    let candle = &manifest["candle"]["memoryStrategyContract"];
-    assert_eq!(
-        candle["provider"], "bernini",
-        "the still declaration is keyed on the engine id the MODEL_TABLE row maps onto"
-    );
-    let rows = candle["implementations"].as_array().unwrap();
-
-    let rungs = rows
-        .iter()
-        .map(|row| row["rung"].as_str().unwrap())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        rungs,
-        ["bounded_decode", "resident"].into(),
-        "Bernini Candle stills declare no staged, attention or transformer rung"
-    );
-
-    for row in rows {
-        assert_eq!(row["tiers"], serde_json::json!(["bf16", "q4", "q8"]));
-        assert_eq!(
-            row["modes"],
-            serde_json::json!(["text_to_image", "edit_image"])
-        );
-        // Staged residency is Missing on this provider, so bounded decode must engage directly
-        // on resident. An engagedRungs list that inserted staged_residency here would claim a
-        // rung the provider does not implement.
-        let engaged = row["engagedRungs"].as_array().unwrap();
-        assert!(
-            !engaged.iter().any(|rung| rung == "staged_residency"),
-            "Bernini bounded decode must not engage a staged rung the provider leaves Missing"
-        );
-        if row["rung"] == "bounded_decode" {
-            assert_eq!(
-                engaged,
-                &vec![
-                    serde_json::json!("resident"),
-                    serde_json::json!("bounded_decode")
-                ]
-            );
-            // DECODE_TILE_EDGES / DECODE_OVERLAP, verbatim from the provider.
-            assert_eq!(
-                row["parameterRanges"]["decodeTileEdges"],
-                serde_json::json!([512, 448, 384, 320, 256, 192])
-            );
-            assert_eq!(
-                row["parameterRanges"]["decodeOverlaps"],
-                serde_json::json!([64])
-            );
-        }
-        // The still route admits exactly 0 references for text_to_image and exactly 1 for edit.
-        for context in row["requestContexts"].as_array().unwrap() {
-            let mode = context["mode"].as_str().unwrap();
-            let expected_references = if mode == "edit_image" { 1 } else { 0 };
-            assert_eq!(
-                context["referenceCounts"],
-                serde_json::json!([expected_references]),
-                "Bernini still {mode} admits exactly {expected_references} references"
-            );
-            let route_mode = MemoryRouteMode::from_request(mode).expect("known public mode");
-            assert_eq!(
-                context["providerMode"].as_str().unwrap(),
-                expected_provider_mode(
-                    "bernini",
-                    MemoryRouteRequestContext {
-                        mode: route_mode,
-                        reference_count: expected_references,
-                        use_pid: false,
-                        has_phases: false,
-                    },
-                ),
-                "Bernini {mode} providerMode must match the registry mapping"
-            );
-        }
-    }
-}
-
 #[test]
 fn shipped_sana_candle_declarations_are_dense_route_exact_and_complete() {
     for (provider, revision, fingerprint) in [
@@ -5340,118 +5176,6 @@ fn shipped_sana_candle_declarations_are_dense_route_exact_and_complete() {
             DeclaredCandleStrategyContract::Refused
         ));
     }
-}
-
-#[test]
-fn shipped_chroma_candle_declarations_bind_every_route_tier_and_load_profile() {
-    let context = |use_pid| MemoryRouteRequestContext {
-        mode: MemoryRouteMode::TextToImage,
-        reference_count: 0,
-        use_pid,
-        has_phases: false,
-    };
-    for provider in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let manifest = shipped_model(provider);
-        assert_eq!(
-            manifest["candle"]["memoryStrategyContract"]["exhaustive"],
-            true
-        );
-        assert_eq!(manifest["candle"]["measured"], false);
-        for tier in ["bf16", "q4", "q8"] {
-            let resident = manifest["candle"]["vramGbByTier"][tier]
-                .as_f64()
-                .expect("Chroma resident structural row");
-            let staged = manifest["candle"]["sequentialPeakGb"][tier]
-                .as_f64()
-                .expect("Chroma staged structural row");
-            assert!(staged > 0.0 && staged < resident, "{provider}:{tier}");
-            for profile in [
-                MemoryRouteLoadProfile::Plain,
-                MemoryRouteLoadProfile::Lora,
-                MemoryRouteLoadProfile::Pid,
-                MemoryRouteLoadProfile::LoraPid,
-            ] {
-                let numeric = MemoryRouteTier::from_resolved_tier(tier).unwrap();
-                let mut load = spec(numeric, profile).with_resolved_route(provider);
-                // Chroma's physical turnkey tier owns quantization; the load-time selector is
-                // intentionally None for q4/q8 as well as bf16.
-                load.quantize = None;
-                assert!(
-                    matches!(
-                        declared_candle_request_strategy_contract_with(
-                            provider,
-                            Some(tier),
-                            &manifest,
-                            &load,
-                            context(matches!(
-                                profile,
-                                MemoryRouteLoadProfile::Pid | MemoryRouteLoadProfile::LoraPid
-                            )),
-                            |_| Some(staged_contract(provider)),
-                        ),
-                        DeclaredCandleStrategyContract::Applied { provider_mode, .. }
-                            if provider_mode == "text_to_image"
-                    ),
-                    "{provider}:{tier}:{profile:?}"
-                );
-            }
-        }
-
-        let plain =
-            LoadSpec::new(WeightsSource::Dir("fixture".into())).with_resolved_route(provider);
-        for crossed in [
-            MemoryRouteRequestContext {
-                mode: MemoryRouteMode::StyleVariations,
-                ..context(false)
-            },
-            MemoryRouteRequestContext {
-                reference_count: 1,
-                ..context(false)
-            },
-            MemoryRouteRequestContext {
-                has_phases: true,
-                ..context(false)
-            },
-        ] {
-            assert!(matches!(
-                declared_candle_request_strategy_contract_with(
-                    provider,
-                    Some("q4"),
-                    &manifest,
-                    &plain,
-                    crossed,
-                    |_| Some(staged_contract(provider)),
-                ),
-                DeclaredCandleStrategyContract::Refused
-            ));
-        }
-        assert!(matches!(
-            declared_candle_request_strategy_contract_with(
-                provider,
-                Some("nvfp4"),
-                &manifest,
-                &plain,
-                context(false),
-                |_| Some(staged_contract(provider)),
-            ),
-            DeclaredCandleStrategyContract::Refused
-        ));
-    }
-
-    let hd_manifest = shipped_model("chroma1_hd");
-    let crossed_route =
-        LoadSpec::new(WeightsSource::Dir("fixture".into())).with_resolved_route("chroma1_base");
-    assert!(matches!(
-        declared_candle_request_strategy_contract_with(
-            "chroma1_hd",
-            Some("q4"),
-            &hd_manifest,
-            &crossed_route,
-            context(false),
-            |_| Some(staged_contract("chroma1_hd")),
-        ),
-        DeclaredCandleStrategyContract::Refused
-    ));
 }
 
 #[test]

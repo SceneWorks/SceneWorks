@@ -73,8 +73,6 @@ pub(super) fn candle_base_memory_request_mode<'a>(
     if engine_id == "flux2_dev"
         || (engine_id == "flux2_klein_9b"
             && matches!(request_mode, "image_generation" | "text_to_image"))
-        || (matches!(engine_id, "chroma1_hd" | "chroma1_base" | "chroma1_flash")
-            && matches!(request_mode, "image_generation" | "text_to_image"))
         || (matches!(engine_id, "ideogram_4" | "ideogram_4_turbo")
             && matches!(request_mode, "image_generation" | "text_to_image"))
         || (matches!(engine_id, "sana_1600m" | "sana_sprint_1600m")
@@ -562,13 +560,7 @@ pub(super) fn rejects_unverified_shared_memory_fallback(
 ) -> bool {
     matches!(
         engine_id,
-        "z_image"
-            | "z_image_turbo"
-            | "flux2_dev"
-            | "flux2_klein_9b"
-            | "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
+        "z_image" | "z_image_turbo" | "flux2_dev" | "flux2_klein_9b"
     ) && !optimized_strategy_selected
 }
 
@@ -578,7 +570,6 @@ pub(super) fn verified_only_memory_family_label(engine_id: &str) -> Option<&'sta
         "z_image" | "z_image_turbo" => Some("Z-Image"),
         "flux2_dev" => Some("FLUX.2-dev"),
         "flux2_klein_9b" => Some("FLUX.2 Klein"),
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" => Some("Chroma1"),
         _ => None,
     }
 }
@@ -987,6 +978,11 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
     };
     let reserve_gb = budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
     let exact_replay_pin = request.exact_replay_memory_pin();
+    // SW-7523: an active NAG's guided working set above the NAG-off peak, priced from the model's
+    // declared capability and charged exactly once (0 when NAG is off). A lane that does not
+    // forward NAG has already refused an active request before reaching this admission.
+    let nag_workspace_bytes =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,
@@ -996,7 +992,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         height,
         1,
         reference_count,
-        runtime_overlay_bytes,
+        runtime_overlay_bytes.saturating_add(nag_workspace_bytes),
         request_mode,
         exact_replay_pin.is_some(),
     );
@@ -1016,7 +1012,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         free_b.saturating_sub(res)
     });
     let evaluation =
-        match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+        match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag_and_minimum(
             "sdxl",
             &request.model,
             &spec,
@@ -1037,6 +1033,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
             gen_core::MemoryCacheState::Cold,
             contract.clone(),
             crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
+            nag_workspace_bytes,
             cell_minimum.as_ref(),
         )? {
             Some(evaluation) => evaluation,
@@ -1128,7 +1125,7 @@ pub(super) fn candle_quant_for_resolved_tier(
     }
     // Two families reach here with physically packed q4/q8 transformer tensors that the provider
     // discovers from the selected directory rather than from `LoadSpec.quantize`:
-    //   * the Chroma/SD3.5 turnkeys, detected from their exact header/config receipt — setting
+    //   * the SD3.5 turnkeys, detected from their exact header/config receipt — setting
     //     `quantize` would request a second on-the-fly quantization and the provider refuses it;
     //   * the pinned candle-gen-flux descriptor, which advertises `supported_quants: []` and
     //     rejects a nonempty `LoadSpec.quantize` outright.
@@ -1146,10 +1143,7 @@ pub(super) fn candle_quant_for_resolved_tier(
     // with an empty list are dense-only and must not acquire a packed-tier receipt.
     if matches!(
         request.model.as_str(),
-        "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
-            | "sd3_5_large"
+        "sd3_5_large"
             | "sd3_5_large_turbo"
             | "sd3_5_medium"
             | "flux_schnell"

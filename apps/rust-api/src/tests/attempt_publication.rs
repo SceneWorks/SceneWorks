@@ -2781,6 +2781,15 @@ async fn sw7063_m11_audio_stems_and_depth_companion_staged_commit_and_redelivery
 
 #[tokio::test]
 async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_failure() {
+    linked_h3_terminal_recovery(false).await;
+}
+
+#[tokio::test]
+async fn linked_h3_terminal_recovers_truncated_movie_with_intact_carry() {
+    linked_h3_terminal_recovery(true).await;
+}
+
+async fn linked_h3_terminal_recovery(truncated_movie: bool) {
     let (_temp, app, state) = setup_app();
     let (project, root) = create_test_project(app.clone(), "Linked H3 terminal").await;
     let job = state
@@ -2814,6 +2823,7 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
     bind_inserted_test_job(&state, &job.id, test_route());
     let caps = [
         "video_generate",
+        "h3_continuity",
         "gpu",
         if cfg!(target_os = "macos") {
             "mlx"
@@ -2825,14 +2835,9 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
     let claim = register_and_claim(&app, &state, worker, &caps, &job.id).await;
     let media_rel = "assets/videos/gs_h3_terminal/take.mp4";
     let carry_rel = sceneworks_core::project_store::h3_continuity_file_rel("linked-take").unwrap();
-    let (staged_media_rel, media_hash) = stage_file(
-        &root,
-        &job.id,
-        &claim.attempt_id,
-        worker,
-        media_rel,
-        b"fixture video",
-    );
+    let movie = b"fixture video";
+    let (staged_media_rel, media_hash) =
+        stage_file(&root, &job.id, &claim.attempt_id, worker, media_rel, movie);
     // This fixture isolates transport and filesystem handling. Native carry serialization and
     // shape validation use their own packed-state fixture in sceneworks-core.
     let mut carry = b"fixture packed H3 carry bytes".to_vec();
@@ -2859,7 +2864,7 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
             "assetWrites":[{
                 "assetId":"linked-take", "model":"minimax_h3", "type":"video",
                 "displayName":"Linked take", "createdAt":"2026-12-16T20:00:00Z",
-                "encodedFrameCount":124, "hasAudio":true, "mediaPath":media_rel,
+                "encodedFrameCount":124, "hasAudio":true, "mediaPath":media_rel, "byteSize":movie.len(),
                 STAGED_MEDIA_PATH_KEY: staged_media_rel,
                 STAGED_COMPANIONS_KEY: [{"stagedPath":staged_carry_rel, "targetPath":carry_rel}],
                 "h3ContinuitySettings":{"captureTailFrames":22},
@@ -2884,6 +2889,17 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
     assert!(!root.join(media_rel).exists());
 
     std::fs::write(&staged_carry_path, &carry).unwrap();
+    std::fs::write(root.join(&staged_media_rel), &movie[..3]).unwrap();
+    let (status, error) = request(app.clone(), "POST", &endpoint, terminal.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "invalid_h3_carry_output");
+    assert_eq!(
+        state.jobs_store.get_job(&job.id).unwrap().status,
+        JobStatus::Preparing
+    );
+    assert!(!root.join(media_rel).exists());
+    std::fs::write(root.join(&staged_media_rel), movie).unwrap();
+
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     *state.test_hooks.progress_after_accept_once.lock() = Some(barrier.clone());
     let timeout = std::time::Duration::from_secs(30);
@@ -2910,11 +2926,17 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
     assert!(public_fact.get(STAGED_COMPANIONS_KEY).is_none());
     assert!(public_fact.get(STAGED_MEDIA_PATH_KEY).is_none());
 
-    // Reproduce an interrupted promotion with the video already moved and no carry left.
+    // Reproduce interrupted publication after the movie's rename. A valid carry alone
+    // cannot authorize a damaged movie, and a valid movie cannot authorize a missing carry.
     let media = root.join(media_rel);
     std::fs::create_dir_all(media.parent().unwrap()).unwrap();
     std::fs::rename(root.join(staged_media_rel), &media).unwrap();
-    std::fs::remove_file(staged_carry_path).unwrap();
+    if truncated_movie {
+        std::fs::write(&media, &movie[..3]).unwrap();
+        assert_eq!(std::fs::read(&staged_carry_path).unwrap(), carry);
+    } else {
+        std::fs::remove_file(&staged_carry_path).unwrap();
+    }
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     barrier.wait().await;
     let (status, _) = tokio::time::timeout(timeout, submitting)
@@ -2930,7 +2952,12 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
         .get_job_with_side_effects_pending(&job.id)
         .unwrap();
     assert_eq!(failed.status, JobStatus::Failed);
-    assert!(failed.error.unwrap().contains("ordinary Extend"));
+    let expected = if truncated_movie {
+        "staged H3 movie"
+    } else {
+        "ordinary Extend"
+    };
+    assert!(failed.error.unwrap().contains(expected));
     assert!(!pending);
     assert!(!state.jobs_store.completion_event_pending(&job.id).unwrap());
     assert!(
@@ -2938,10 +2965,30 @@ async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_fai
         "the partially promoted video must be reclaimed"
     );
     assert!(!root.join(carry_rel).exists());
+    assert!(!staged_carry_path.exists());
+    assert_eq!(project_db_asset_count(&state, &project), 0);
     assert!(!state
         .jobs_store
         .is_attempt_staging_live(&job.id, &claim.attempt_id)
         .unwrap());
+    let binding = state.jobs_store.portable_model_binding(&job.id).unwrap();
+    let retry = state
+        .jobs_store
+        .retry_job_with_portable_binding(
+            &job.id,
+            sceneworks_core::jobs_store::RetryJob {
+                payload_changes: Default::default(),
+            },
+            None,
+            None,
+            binding.as_ref(),
+        )
+        .unwrap();
+    assert_eq!(retry.source_job_id.as_deref(), Some(job.id.as_str()));
+    assert_eq!(
+        retry.payload["advanced"]["h3Continuity"],
+        job.payload["advanced"]["h3Continuity"]
+    );
 }
 
 #[tokio::test]
@@ -3040,8 +3087,34 @@ async fn linked_h3_replay_refuses_same_id_parent_replacement() {
 
 #[tokio::test]
 async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
+    linked_h3_export_publication(false).await;
+}
+
+#[tokio::test]
+async fn linked_h3_export_recovers_missing_movie_as_failure() {
+    linked_h3_export_publication(true).await;
+}
+
+async fn linked_h3_export_publication(lost_movie: bool) {
+    use sceneworks_core::h3_sequence::{
+        H3SequencePlan, H3SequenceTake, H3_SEQUENCE_KEY, H3_SEQUENCE_TIP_KEY,
+    };
+
     let (_temp, app, state) = setup_app();
     let (project_id, root) = create_test_project(app.clone(), "Linked sequence publication").await;
+    let plan = H3SequencePlan::build(
+        vec![H3SequenceTake {
+            asset_id: "tip".to_owned(),
+            media_sha256: Some("a".repeat(64)),
+            width: 768,
+            height: 512,
+            window_frames: 124,
+            has_audio: true,
+            join: None,
+        }],
+        0,
+    )
+    .unwrap();
     let job = state
         .jobs_store
         .create_job(CreateJob {
@@ -3049,7 +3122,7 @@ async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
             project_id: Some(project_id.clone()),
             project_name: None,
             payload: json!({
-                "projectId":project_id, "h3Sequence":{}, "h3SequenceTipAssetId":"tip"
+                "projectId":project_id, H3_SEQUENCE_KEY:plan, H3_SEQUENCE_TIP_KEY:"tip"
             })
             .as_object()
             .unwrap()
@@ -3063,30 +3136,39 @@ async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
         })
         .unwrap();
     let worker = "linked-export-worker";
-    let claim = register_and_claim(&app, &state, worker, &["timeline_export"], &job.id).await;
-    let media = "assets/renders/test-linked-export.mp4";
-    let (staged, digest) = stage_file(
-        &root,
-        &job.id,
-        &claim.attempt_id,
-        worker,
-        media,
-        b"export fixture",
-    );
+    let claim =
+        register_and_claim(&app, &state, worker, &["linked_sequence_export"], &job.id).await;
+    let media = "assets/renders/2026-12-17_linked-h3-linktest.mp4";
+    let movie = b"export fixture";
+    let (staged, digest) = stage_file(&root, &job.id, &claim.attempt_id, worker, media, movie);
     let terminal = json!({
         "status":"completed","stage":"completed","progress":1.0,"message":"Export ready",
         "workerId":worker, ATTEMPT_ID_KEY:claim.attempt_id, ATTEMPT_TOKEN_KEY:claim.attempt_token,
         FINALIZATION_KEY_KEY:"linked-export-final","executionClaimCapability":claim.capability,
-        "executionReceipt":unavailable_receipt_for(vec![(0, vec!["linked-render".to_owned()], vec![digest])]),
+        "executionReceipt":unavailable_receipt_for(vec![(0, vec!["asset_linktest".to_owned()], vec![digest])]),
         "result": {
-            "renderPath":media,
+            "renderPath":media,"sequenceTipAssetId":"tip",
+            "frameCount":plan.frame_count,"audioSampleCount":plan.audio_sample_count,
             "assetWrites":[{
-                "assetId":"linked-render","type":"render","mimeType":"video/mp4",
+                "assetId":"asset_linktest","type":"render","mimeType":"video/mp4",
+                "width":plan.width,"height":plan.height,"encodedFrameCount":plan.frame_count,
+                "encodedFps":plan.fps,"byteSize":movie.len(),"hasAudio":plan.has_audio,
+                "sourceClipAssetIds":["tip"],
                 "displayName":"Linked render","createdAt":"2026-12-17T00:00:00Z",
                 "mediaPath":media, STAGED_MEDIA_PATH_KEY:staged,
             }]
         }
     });
+    let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
+    let mut wrong_clock = terminal.clone();
+    wrong_clock["result"]["audioSampleCount"] = json!(plan.audio_sample_count + 1);
+    let (status, refused) = request(app.clone(), "POST", &endpoint, wrong_clock).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused["detail"]
+        .as_str()
+        .unwrap()
+        .contains("authorized export"));
+
     let mut events = state.events.subscribe();
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     let (status, detail) = request(
@@ -3125,13 +3207,40 @@ async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
         assert!(snapshot["result"].get("renderPath").is_none());
         assert!(snapshot["result"].get("assetIds").is_none());
     }
+    if lost_movie {
+        std::fs::remove_file(root.join(&staged)).unwrap();
+    }
     assert_eq!(
         crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
             .await
             .unwrap(),
         1
     );
-    assert_eq!(std::fs::read(root.join(media)).unwrap(), b"export fixture");
+    if lost_movie {
+        let (failed, pending) = state
+            .jobs_store
+            .get_job_with_side_effects_pending(&job.id)
+            .unwrap();
+        assert_eq!(failed.status, JobStatus::Failed);
+        assert!(failed.error.unwrap().contains("staged H3 movie"));
+        assert!(!pending);
+        assert!(!state.jobs_store.completion_event_pending(&job.id).unwrap());
+        assert!(!root.join(media).exists());
+        assert_eq!(project_db_asset_count(&state, &project_id), 0);
+        let retry = state
+            .jobs_store
+            .retry_job(
+                &job.id,
+                sceneworks_core::jobs_store::RetryJob {
+                    payload_changes: Default::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(retry.source_job_id.as_deref(), Some(job.id.as_str()));
+        assert_eq!(retry.payload[H3_SEQUENCE_KEY], job.payload[H3_SEQUENCE_KEY]);
+        return;
+    }
+    assert_eq!(std::fs::read(root.join(media)).unwrap(), movie);
     assert_eq!(project_db_asset_count(&state, &project_id), 1);
     let (status, completed) = request(
         app,
@@ -3143,7 +3252,7 @@ async fn linked_h3_export_defers_completion_until_the_render_is_promoted() {
     assert_eq!(status, StatusCode::OK, "{completed}");
     assert_eq!(completed["status"], "completed");
     assert_eq!(completed["result"]["renderPath"], media);
-    assert_eq!(completed["result"]["assetIds"], json!(["linked-render"]));
+    assert_eq!(completed["result"]["assetIds"], json!(["asset_linktest"]));
     assert_eq!(
         drain_event_names(&mut events)
             .await
@@ -3696,7 +3805,8 @@ async fn linked_ltx_export_refuses_wrong_clock_and_recovers_lost_movie() {
         })
         .unwrap();
     let worker = "linked-ltx-export-worker";
-    let claim = register_and_claim(&app, &state, worker, &["timeline_export"], &job.id).await;
+    let claim =
+        register_and_claim(&app, &state, worker, &["linked_sequence_export"], &job.id).await;
     let media = "assets/renders/2026-12-17_linked-ltx-linktake.mp4";
     let movie = b"LTX render fixture";
     let (staged, digest) = stage_file(&root, &job.id, &claim.attempt_id, worker, media, movie);

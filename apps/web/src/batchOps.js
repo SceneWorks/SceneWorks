@@ -55,6 +55,7 @@ export function buildBatchJob({ op, asset, params = {}, project, requestedGpu, d
         engine: params.engine,
         displayName,
         softness: params.softness,
+        creativity: params.creativity,
         // Iris restoration controls (sc-25683); ignored by the factor engines.
         restore: params.restore,
       }),

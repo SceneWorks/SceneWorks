@@ -1,0 +1,298 @@
+{
+  "schemaVersion": 1,
+  "retiredBy": "SW-F408",
+  "description": "Frozen epic-20738 terminal-campaign authorities for the retired Chroma1 cells: the exact builtin manifest download rows and download-pattern evidence rows the campaign was recorded against, copied verbatim from SceneWorks 91d9fae48 before SW-F408 removed Chroma from the live catalog. Consulted only for the retired chroma1_* authorities and only when absent from the live sources.",
+  "sourceRevision": "91d9fae48",
+  "manifestDownloads": {
+    "chroma1_base": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-base-mlx",
+        "revision": "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
+        "variant": "q4",
+        "default": true,
+        "files": [
+          "q4/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 15121207547,
+        "footprint": {
+          "diskSizeBytes": 15121207547
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-base-mlx",
+        "revision": "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
+        "variant": "q8",
+        "files": [
+          "q8/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 19424563899,
+        "footprint": {
+          "diskSizeBytes": 19424563899
+        }
+      }
+    ],
+    "chroma1_flash": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-flash-mlx",
+        "revision": "6a9cb6178709559461506bf247f708d0d1008d00",
+        "variant": "q4",
+        "default": true,
+        "files": [
+          "q4/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 15121207973,
+        "footprint": {
+          "diskSizeBytes": 15121207973
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-flash-mlx",
+        "revision": "6a9cb6178709559461506bf247f708d0d1008d00",
+        "variant": "q8",
+        "files": [
+          "q8/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 19424564095,
+        "footprint": {
+          "diskSizeBytes": 19424564095
+        }
+      }
+    ],
+    "chroma1_hd": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-hd-mlx",
+        "revision": "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
+        "variant": "q4",
+        "default": true,
+        "files": [
+          "q4/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 15121207891,
+        "footprint": {
+          "diskSizeBytes": 15121207891
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/chroma1-hd-mlx",
+        "revision": "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
+        "variant": "q8",
+        "files": [
+          "q8/*"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "estimatedSizeBytes": 19424564251,
+        "footprint": {
+          "diskSizeBytes": 19424564251
+        }
+      }
+    ]
+  },
+  "downloadEvidence": [
+    {
+      "key": "SceneWorks/chroma1-base-mlx@e7330dda29d00ffdeeb719b28e92ee74cff0884c",
+      "repo": "SceneWorks/chroma1-base-mlx",
+      "revision": "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
+      "resolvedSha": "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
+      "servedRepo": "SceneWorks/chroma1-base-mlx",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "bf16/LICENSE",
+        "bf16/README.md",
+        "bf16/model_index.json",
+        "bf16/scheduler/scheduler_config.json",
+        "bf16/text_encoder/config.json",
+        "bf16/text_encoder/model-00001-of-00002.safetensors",
+        "bf16/text_encoder/model-00002-of-00002.safetensors",
+        "bf16/text_encoder/model.safetensors.index.json",
+        "bf16/tokenizer/added_tokens.json",
+        "bf16/tokenizer/special_tokens_map.json",
+        "bf16/tokenizer/spiece.model",
+        "bf16/tokenizer/tokenizer_config.json",
+        "bf16/transformer/config.json",
+        "bf16/transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model.safetensors.index.json",
+        "bf16/vae/config.json",
+        "bf16/vae/diffusion_pytorch_model.safetensors",
+        "q4/LICENSE",
+        "q4/README.md",
+        "q4/model_index.json",
+        "q4/scheduler/scheduler_config.json",
+        "q4/text_encoder/config.json",
+        "q4/text_encoder/model-00001-of-00002.safetensors",
+        "q4/text_encoder/model-00002-of-00002.safetensors",
+        "q4/text_encoder/model.safetensors.index.json",
+        "q4/tokenizer/added_tokens.json",
+        "q4/tokenizer/special_tokens_map.json",
+        "q4/tokenizer/spiece.model",
+        "q4/tokenizer/tokenizer_config.json",
+        "q4/transformer/config.json",
+        "q4/transformer/diffusion_pytorch_model.safetensors",
+        "q4/vae/config.json",
+        "q4/vae/diffusion_pytorch_model.safetensors",
+        "q8/LICENSE",
+        "q8/README.md",
+        "q8/model_index.json",
+        "q8/scheduler/scheduler_config.json",
+        "q8/text_encoder/config.json",
+        "q8/text_encoder/model-00001-of-00002.safetensors",
+        "q8/text_encoder/model-00002-of-00002.safetensors",
+        "q8/text_encoder/model.safetensors.index.json",
+        "q8/tokenizer/added_tokens.json",
+        "q8/tokenizer/special_tokens_map.json",
+        "q8/tokenizer/spiece.model",
+        "q8/tokenizer/tokenizer_config.json",
+        "q8/transformer/config.json",
+        "q8/transformer/diffusion_pytorch_model.safetensors",
+        "q8/vae/config.json",
+        "q8/vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    {
+      "key": "SceneWorks/chroma1-flash-mlx@6a9cb6178709559461506bf247f708d0d1008d00",
+      "repo": "SceneWorks/chroma1-flash-mlx",
+      "revision": "6a9cb6178709559461506bf247f708d0d1008d00",
+      "resolvedSha": "6a9cb6178709559461506bf247f708d0d1008d00",
+      "servedRepo": "SceneWorks/chroma1-flash-mlx",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "bf16/LICENSE",
+        "bf16/README.md",
+        "bf16/model_index.json",
+        "bf16/scheduler/scheduler_config.json",
+        "bf16/text_encoder/config.json",
+        "bf16/text_encoder/model-00001-of-00002.safetensors",
+        "bf16/text_encoder/model-00002-of-00002.safetensors",
+        "bf16/text_encoder/model.safetensors.index.json",
+        "bf16/tokenizer/added_tokens.json",
+        "bf16/tokenizer/special_tokens_map.json",
+        "bf16/tokenizer/spiece.model",
+        "bf16/tokenizer/tokenizer_config.json",
+        "bf16/transformer/config.json",
+        "bf16/transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model.safetensors.index.json",
+        "bf16/vae/config.json",
+        "bf16/vae/diffusion_pytorch_model.safetensors",
+        "q4/LICENSE",
+        "q4/README.md",
+        "q4/model_index.json",
+        "q4/scheduler/scheduler_config.json",
+        "q4/text_encoder/config.json",
+        "q4/text_encoder/model-00001-of-00002.safetensors",
+        "q4/text_encoder/model-00002-of-00002.safetensors",
+        "q4/text_encoder/model.safetensors.index.json",
+        "q4/tokenizer/added_tokens.json",
+        "q4/tokenizer/special_tokens_map.json",
+        "q4/tokenizer/spiece.model",
+        "q4/tokenizer/tokenizer_config.json",
+        "q4/transformer/config.json",
+        "q4/transformer/diffusion_pytorch_model.safetensors",
+        "q4/vae/config.json",
+        "q4/vae/diffusion_pytorch_model.safetensors",
+        "q8/LICENSE",
+        "q8/README.md",
+        "q8/model_index.json",
+        "q8/scheduler/scheduler_config.json",
+        "q8/text_encoder/config.json",
+        "q8/text_encoder/model-00001-of-00002.safetensors",
+        "q8/text_encoder/model-00002-of-00002.safetensors",
+        "q8/text_encoder/model.safetensors.index.json",
+        "q8/tokenizer/added_tokens.json",
+        "q8/tokenizer/special_tokens_map.json",
+        "q8/tokenizer/spiece.model",
+        "q8/tokenizer/tokenizer_config.json",
+        "q8/transformer/config.json",
+        "q8/transformer/diffusion_pytorch_model.safetensors",
+        "q8/vae/config.json",
+        "q8/vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    {
+      "key": "SceneWorks/chroma1-hd-mlx@9d99afe1ebca67032476756bc70d4a7152bc1bd5",
+      "repo": "SceneWorks/chroma1-hd-mlx",
+      "revision": "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
+      "resolvedSha": "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
+      "servedRepo": "SceneWorks/chroma1-hd-mlx",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "bf16/LICENSE",
+        "bf16/README.md",
+        "bf16/model_index.json",
+        "bf16/scheduler/scheduler_config.json",
+        "bf16/text_encoder/config.json",
+        "bf16/text_encoder/model-00001-of-00002.safetensors",
+        "bf16/text_encoder/model-00002-of-00002.safetensors",
+        "bf16/text_encoder/model.safetensors.index.json",
+        "bf16/tokenizer/added_tokens.json",
+        "bf16/tokenizer/special_tokens_map.json",
+        "bf16/tokenizer/spiece.model",
+        "bf16/tokenizer/tokenizer_config.json",
+        "bf16/transformer/config.json",
+        "bf16/transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+        "bf16/transformer/diffusion_pytorch_model.safetensors.index.json",
+        "bf16/vae/config.json",
+        "bf16/vae/diffusion_pytorch_model.safetensors",
+        "q4/LICENSE",
+        "q4/README.md",
+        "q4/model_index.json",
+        "q4/scheduler/scheduler_config.json",
+        "q4/text_encoder/config.json",
+        "q4/text_encoder/model-00001-of-00002.safetensors",
+        "q4/text_encoder/model-00002-of-00002.safetensors",
+        "q4/text_encoder/model.safetensors.index.json",
+        "q4/tokenizer/added_tokens.json",
+        "q4/tokenizer/special_tokens_map.json",
+        "q4/tokenizer/spiece.model",
+        "q4/tokenizer/tokenizer_config.json",
+        "q4/transformer/config.json",
+        "q4/transformer/diffusion_pytorch_model.safetensors",
+        "q4/vae/config.json",
+        "q4/vae/diffusion_pytorch_model.safetensors",
+        "q8/LICENSE",
+        "q8/README.md",
+        "q8/model_index.json",
+        "q8/scheduler/scheduler_config.json",
+        "q8/text_encoder/config.json",
+        "q8/text_encoder/model-00001-of-00002.safetensors",
+        "q8/text_encoder/model-00002-of-00002.safetensors",
+        "q8/text_encoder/model.safetensors.index.json",
+        "q8/tokenizer/added_tokens.json",
+        "q8/tokenizer/special_tokens_map.json",
+        "q8/tokenizer/spiece.model",
+        "q8/tokenizer/tokenizer_config.json",
+        "q8/transformer/config.json",
+        "q8/transformer/diffusion_pytorch_model.safetensors",
+        "q8/vae/config.json",
+        "q8/vae/diffusion_pytorch_model.safetensors"
+      ]
+    }
+  ]
+}

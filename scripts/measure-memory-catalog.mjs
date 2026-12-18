@@ -1653,11 +1653,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // it gets its own env family: a raw plan satisfied by Turbo weights would re-label Turbo's peaks
   // as the true-CFG base model's, the `z_image` / `z_image_turbo` split for the same reason.
   krea_2_raw: { env: "KREA_RAW", repo: "SceneWorks/krea-2-raw-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
-  // sc-22735. The VIDEO member of the family, and MLX-ONLY: `mlx-gen-krea-realtime` is the only
-  // engine that registers it, the worker's video route table has no candle arm for it, and every
-  // manifest download is `platforms: ["macos"]`. The tier root is the `<tier>/` subdir of the one
-  // rehost, the same shape as every other tiered family here.
-  krea_realtime_14b: { env: "KREA_REALTIME", repo: "SceneWorks/krea-realtime-14b-mlx", arms: ["mlx"] },
   // sc-22729. The SDXL FAMILY: five catalog models the worker routes onto ONE engine id (`sdxl`)
   // on both lanes, each with its own independently pinned tiered rehost. These rows are keyed by
   // MODEL id rather than provider id — `classifyAnchor` prefers a model-keyed family — because the
@@ -1805,12 +1800,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
       },
     },
   },
-  // The three Chroma1 routes (sc-22731). Separate receipt/evidence domains (SC-20788) over three
-  // separate rehosts, so three env families — never one shared `CHROMA1`, which would let a Flash
-  // plan be satisfied by HD weights. Both lanes open the SAME per-tier turnkey.
-  chroma1_hd: { env: "CHROMA1_HD", repo: "SceneWorks/chroma1-hd-mlx", arms: ["mlx", "candle"] },
-  chroma1_base: { env: "CHROMA1_BASE", repo: "SceneWorks/chroma1-base-mlx", arms: ["mlx", "candle"] },
-  chroma1_flash: { env: "CHROMA1_FLASH", repo: "SceneWorks/chroma1-flash-mlx", arms: ["mlx", "candle"] },
   // MiniMax-H3 (sc-18663; the Candle lane and the reference entry added by sc-22737). ONE engine
   // provider id serves BOTH catalog entries — `mlx-gen-minimax-h3` and `candle-gen-minimax-h3` each
   // register a single `MODEL_ID`, and the two entries are two DiT partitions of it (`transformer/`
@@ -2091,23 +2080,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // `platforms: ["macos", "windows", "linux"]`, and BOTH engine lanes open that same per-tier
   // turnkey — which is exactly why the two lanes' calibration identities carry a backend token.
   scail2_14b: { env: "SCAIL2", repo: "SceneWorks/scail2-mlx", arms: ["mlx", "candle"] },
-  // Bernini (sc-22737). ONE engine provider id (`bernini`) serves BOTH shipped catalog entries —
-  // the video entry `bernini` and the still entry `bernini_image` — because they are not two
-  // providers: `crates/sceneworks-worker/src/engines.rs` maps `bernini_image` onto `engine_id:
-  // "bernini"`, and `video_jobs/bernini.rs` calls `inference_runtime::load("bernini")` for the
-  // video entry. The plan row's `provider` is what selects the family, so ONE row serves both, and
-  // no `variants` override is needed: the two entries load the SAME artifact at the same tier and
-  // differ only in the modality of the render.
-  //
-  // The two lanes load DIFFERENT repositories, which is why this needs the per-lane override: the
-  // manifest ships `SceneWorks/bernini-mlx` per-tier on `["macos"]` and `SceneWorks/bernini` — a
-  // single untiered download — on `["windows","linux"]`. The off-Mac download names no `variant`
-  // because the tier subtrees (`q4/`, `q8/`, `bf16/`) live INSIDE that one snapshot, so the load
-  // root is still the tier directory and the layout stays `tiered`.
-  bernini: {
-    env: "BERNINI", repo: "SceneWorks/bernini-mlx", arms: ["mlx", "candle"],
-    artifacts: { candle: { "*": { env: "BERNINI_CANDLE", repo: "SceneWorks/bernini" } } },
-  },
   // LTX-2.3 (sc-22737). Like LTX-2.5 above, the Candle arm loads this family under its OWN engine
   // id (`candle-gen-ltx`'s distilled `MODEL_ID`, spelled `ltx_2_3_distilled` in candle.rs), so the
   // Candle plan rows name that provider while the anchor key — and therefore the manifest download
@@ -2149,44 +2121,23 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "LTX", repo: LTX_2_3_REPOSITORY, arms: ["candle"],
     siblingRoots: [{ env: "LTX_TEXT_ENCODER", dir: "gemma" }],
   },
-  // sc-22734. The SenseNova-U1 FAMILY: six catalog models the worker routes onto TWO engine ids on
+  // sc-22734. The SenseNova-U1 FAMILY: catalog models the worker routes onto TWO engine ids on
   // both lanes — `sensenova_u1_8b` (the 50-step quality path) and `sensenova_u1_8b_fast` (the
-  // 8-step distill), each carrying a base id and two infographic finetunes.
+  // 8-step distill). SW-F408 retired the U1 8B base and Infographic V2 catalog ids; Infographic V3
+  // and its distilled twin remain, riding those two engine ids.
   //
   // These rows are keyed by MODEL id rather than provider id — `familyFor` prefers a model-keyed
   // row that declares the plan's provider — because the engine id is NOT the artifact identity
-  // here. The six models ship six INDEPENDENTLY PINNED tiered rehosts (six repositories, six
-  // revisions), and both engines mint a per-ROUTE calibration fingerprint, so an infographic anchor
+  // here. The models ship INDEPENDENTLY PINNED tiered rehosts (one repository and revision
+  // each), and both engines mint a per-ROUTE calibration fingerprint, so an infographic anchor
   // bound to the base SenseNova env family would load base weights and re-label base SenseNova's
   // peaks as the finetune's. A provider-keyed table cannot express that: it has one repo per engine
   // id, and `tierDownload` would be asked for a base-repo download the finetune's manifest entry
   // does not ship.
-  sensenova_u1_8b: {
-    validateTierWeights: true,
-    provider: "sensenova_u1_8b", env: "SENSENOVA_U1_8B",
-    repo: "SceneWorks/sensenova-u1-8b-mlx", arms: ["mlx", "candle"],
-  },
-  sensenova_u1_8b_infographic_v2: {
-    validateTierWeights: true,
-    provider: "sensenova_u1_8b", env: "SENSENOVA_U1_8B_INFOGRAPHIC_V2",
-    repo: "SceneWorks/sensenova-u1-8b-infographic-v2-mlx", arms: ["mlx", "candle"],
-  },
   sensenova_u1_8b_infographic_v3: {
     validateTierWeights: true,
     provider: "sensenova_u1_8b", env: "SENSENOVA_U1_8B_INFOGRAPHIC_V3",
     repo: "SceneWorks/sensenova-u1-8b-infographic-v3-mlx", arms: ["mlx", "candle"],
-  },
-  sensenova_u1_8b_fast: {
-    validateTierWeights: true,
-    requiredTierFiles: [SENSENOVA_DISTILL_MERGED_MARKER],
-    provider: "sensenova_u1_8b_fast", env: "SENSENOVA_U1_8B_FAST",
-    repo: "SceneWorks/sensenova-u1-8b-fast-mlx", arms: ["mlx", "candle"],
-  },
-  sensenova_u1_8b_infographic_v2_fast: {
-    validateTierWeights: true,
-    requiredTierFiles: [SENSENOVA_DISTILL_MERGED_MARKER],
-    provider: "sensenova_u1_8b_fast", env: "SENSENOVA_U1_8B_INFOGRAPHIC_V2_FAST",
-    repo: "SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx", arms: ["mlx", "candle"],
   },
   sensenova_u1_8b_infographic_v3_fast: {
     validateTierWeights: true,

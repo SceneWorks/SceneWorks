@@ -4099,7 +4099,7 @@ async fn interleave_shifts_survive_typed_and_raw_job_ingress() {
     let project_id = project["id"].as_str().expect("project id");
     let payload = json!({
         "projectId": project_id,
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "advanced": {"schedulerShift": 9, "timestepShift": 1.5},
     });
@@ -8171,6 +8171,683 @@ async fn retired_image_models_stay_unavailable_at_image_enqueue() {
     assert!(model_path.join("model.safetensors").is_file());
 }
 
+/// SW-7541: the video and utility identities retired with Bernini, Krea Realtime, SVD and AuraSR.
+const RETIRED_VIDEO_AND_UTILITY_IDS: [&str; 5] = [
+    "bernini",
+    "bernini_image",
+    "krea_realtime_14b",
+    "svd",
+    "aura_sr_v2",
+];
+
+fn count_jobs(jobs_db_path: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(jobs_db_path)
+        .expect("jobs db opens")
+        .query_row("select count(*) from jobs", [], |row| row.get(0))
+        .expect("job count reads")
+}
+
+/// SW-7541 AC2: every retired video/utility id, the retired AuraSR engine and the four Video
+/// Studio modes only those models served are refused with `retired_model` BEFORE enqueue, on the
+/// typed AND raw routes, and never remapped onto a supported family. A retained video and image
+/// model are still admitted, so the refusal is not "every request fails".
+#[tokio::test]
+async fn retired_video_models_engines_and_modes_are_refused_before_enqueue() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    crate::tests::support::create_project(app.clone(), &"Retired").await;
+
+    let assert_retired = |label: String, status: StatusCode, error: &Value| {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
+        assert_eq!(error["code"], "retired_model", "{label}: {error}");
+        assert!(
+            error["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer supported"),
+            "{label}: {error}"
+        );
+    };
+
+    // Typed video route: every retired id (and an engine alias) as the requested model.
+    for model in RETIRED_VIDEO_AND_UTILITY_IDS
+        .into_iter()
+        .chain(["mlx_bernini", "krea-realtime"])
+    {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({"projectId":"project-1","model":model,"mode":"text_to_video","prompt":"a fox"}),
+        )
+        .await;
+        assert_retired(format!("typed video {model}"), status, &error);
+        assert_eq!(error["context"]["identity"], model, "{error}");
+    }
+    // Typed image route: the Bernini still-image companion.
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":"project-1","model":"bernini_image","mode":"text_to_image","prompt":"a fox","count":1}),
+    )
+    .await;
+    assert_retired("typed image bernini_image".into(), status, &error);
+
+    // The four retired modes on a RETAINED model: the mode alone is the refusal.
+    for mode in sceneworks_core::model_family::RETIRED_VIDEO_MODES {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({
+                "projectId": "project-1", "model": "wan_2_2", "mode": mode, "prompt": "a fox",
+                "sourceClipAssetId": "clip-src", "referenceAssetIds": ["ref-1"],
+                "sourceClipAssetIds": ["clip-a", "clip-b"]
+            }),
+        )
+        .await;
+        assert_retired(format!("typed mode {mode}"), status, &error);
+        assert_eq!(error["context"]["field"], "mode", "{error}");
+        assert_eq!(error["context"]["identity"], *mode, "{error}");
+    }
+
+    // Raw queue route: retired video model, retired mode, and the AuraSR upscale engine.
+    for (label, body) in [
+        (
+            "raw video model",
+            json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"bernini","mode":"text_to_video","prompt":"a fox"}}),
+        ),
+        (
+            "raw retired model with continuous options",
+            json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"bernini","mode":"text_to_video","prompt":"a fox",
+                              "advanced":{"videoWindows":{"totalFrames":482}}}}),
+        ),
+        (
+            "raw video mode",
+            json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"wan_2_2","mode":"ads2v","prompt":"a fox"}}),
+        ),
+        (
+            "raw krea realtime",
+            json!({"type":"video_generate","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"krea_realtime_14b","mode":"text_to_video","prompt":"a fox"}}),
+        ),
+        (
+            "raw aura-sr engine",
+            json!({"type":"image_upscale","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"engine":"aura-sr","sourceAssetId":"image-1","scale":4}}),
+        ),
+        (
+            "raw aura_sr_v2 model",
+            json!({"type":"image_upscale","requestedGpu":"auto","projectId":"project-1",
+                   "payload":{"model":"aura_sr_v2","sourceAssetId":"image-1"}}),
+        ),
+    ] {
+        let (status, error) = request(app.clone(), "POST", "/api/v1/jobs", body).await;
+        assert_retired(label.into(), status, &error);
+    }
+    assert_eq!(
+        count_jobs(&jobs_db_path),
+        0,
+        "no refused request may leave a jobs row"
+    );
+
+    // Retained families are still admitted on the same app.
+    for (model, mode) in [("wan_2_2", "text_to_video"), ("ltx_2_3", "text_to_video")] {
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({"projectId":"project-1","model":model,"mode":mode,"prompt":"a fox runs"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{model}: {job}");
+        assert_eq!(job["payload"]["model"], model, "never remapped: {job}");
+    }
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":"project-1","model":"z_image_turbo","mode":"text_to_image","prompt":"a fox","count":1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["model"], "z_image_turbo");
+    assert_eq!(count_jobs(&jobs_db_path), 3);
+}
+
+/// SW-7541 AC2/E4: history that names a retired video model or mode stays readable, but retry,
+/// duplicate and exact replay are refused with `retired_model` and create no row. The recorded
+/// identity is never rewritten; only a caller's explicit supported replacement is admitted.
+#[tokio::test]
+async fn retired_video_history_is_readable_but_cannot_be_replayed() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    crate::tests::support::create_project(app.clone(), &"Retired history").await;
+    let mut seeded = Vec::new();
+    for payload in [
+        json!({"projectId":"project-1","model":"bernini","mode":"text_to_video","prompt":"a fox"}),
+        json!({"projectId":"project-1","model":"svd","mode":"image_to_video","prompt":"",
+               "sourceAssetId":"image-1"}),
+        json!({"projectId":"project-1","model":"wan_2_2","mode":"video_to_video","prompt":"a fox",
+               "sourceClipAssetId":"clip-src"}),
+    ] {
+        let job = state
+            .jobs_store
+            .create_job(crate::CreateJob {
+                job_type: crate::JobType::VideoGenerate,
+                project_id: Some("project-1".into()),
+                project_name: None,
+                payload: payload.as_object().unwrap().clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 0,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        seeded.push((job.id, payload));
+    }
+    let connection = rusqlite::Connection::open(&jobs_db_path).unwrap();
+    connection
+        .execute("update jobs set status = 'completed'", [])
+        .unwrap();
+    drop(connection);
+
+    for (id, payload) in &seeded {
+        let job_url = format!("/api/v1/jobs/{id}");
+        let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["payload"]["model"], payload["model"], "identity kept");
+        assert_eq!(saved["payload"]["mode"], payload["mode"], "mode kept");
+        for (operation, body) in [
+            ("retry", json!({"payloadChanges": {}})),
+            ("duplicate", json!({"payloadChanges": {}})),
+            ("exact-replay", json!({})),
+        ] {
+            let (status, error) =
+                request(app.clone(), "POST", &format!("{job_url}/{operation}"), body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {error}");
+            assert_eq!(error["code"], "retired_model", "{operation}: {error}");
+        }
+    }
+    assert_eq!(count_jobs(&jobs_db_path), 3, "refused replays added jobs");
+
+    // Explicitly picking a supported replacement is the user's choice, and it is admitted.
+    let (bernini_id, _) = &seeded[0];
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{bernini_id}/duplicate"),
+        json!({"payloadChanges": {"model": "wan_2_2"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(duplicate["payload"]["model"], "wan_2_2");
+    let (status, original) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{bernini_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        original["payload"]["model"], "bernini",
+        "history never rewritten"
+    );
+}
+
+/// SW-F408: the catalog IDs retired with Chroma and SenseNova-U1 8B / Infographic V2. The two
+/// SenseNova ones without a suffix are ALSO the engine IDs the retained Infographic V3 entries ride,
+/// so only the requested/catalog identity is refused — never V3 through its engine or family.
+const RETIRED_CHROMA_AND_SENSENOVA_IDS: [&str; 7] = [
+    "chroma1_hd",
+    "chroma1_base",
+    "chroma1_flash",
+    "sensenova_u1_8b",
+    "sensenova_u1_8b_fast",
+    "sensenova_u1_8b_infographic_v2",
+    "sensenova_u1_8b_infographic_v2_fast",
+];
+
+const RETIRED_SENSENOVA_IDS: [&str; 4] = [
+    "sensenova_u1_8b",
+    "sensenova_u1_8b_fast",
+    "sensenova_u1_8b_infographic_v2",
+    "sensenova_u1_8b_infographic_v2_fast",
+];
+
+const SENSENOVA_V3_IDS: [&str; 2] = [
+    "sensenova_u1_8b_infographic_v3",
+    "sensenova_u1_8b_infographic_v3_fast",
+];
+
+fn assert_retired_refusal(label: &str, status: StatusCode, error: &Value) {
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
+    assert_eq!(error["code"], "retired_model", "{label}: {error}");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no longer supported"),
+        "{label}: {error}"
+    );
+}
+
+/// SW-F408 AC2: every retired Chroma / SenseNova-U1 8B / Infographic V2 catalog ID (and the Chroma
+/// engine/adapter aliases) is refused with `retired_model` BEFORE enqueue on the typed image,
+/// interleave and VQA routes and the raw queue, and never remapped (Chroma onto FLUX, SenseNova
+/// onto V3). Infographic V3 and V3 Fast — which ride the `sensenova_u1_8b` / `_fast` ENGINE ids and
+/// share the `sensenova-u1` family and `sensenova_u1` adapter — are admitted on every one of those
+/// routes and keep their requested identity.
+#[tokio::test]
+async fn retired_chroma_and_sensenova_ids_are_refused_before_enqueue_and_v3_still_routes() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"Retired F408").await;
+    let project_id = project["id"].as_str().expect("project id");
+
+    // Typed image route: every retired catalog id plus the Chroma family/engine/adapter aliases.
+    for model in RETIRED_CHROMA_AND_SENSENOVA_IDS.into_iter().chain([
+        "chroma",
+        "mlx_chroma",
+        "candle_chroma",
+    ]) {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"model":model,"mode":"text_to_image","prompt":"a fox","count":1}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed image {model}"), status, &error);
+        assert_eq!(error["context"]["identity"], model, "{error}");
+    }
+    // Typed understanding routes: the retired SenseNova ids on interleave and VQA.
+    for model in RETIRED_SENSENOVA_IDS {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/interleave/jobs",
+            json!({"projectId":project_id,"model":model,"prompt":"a short illustrated guide"}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed interleave {model}"), status, &error);
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/vqa/jobs",
+            json!({"projectId":project_id,"model":model,"sourceAssetId":"asset_1","question":"what is this?"}),
+        )
+        .await;
+        assert_retired_refusal(&format!("typed vqa {model}"), status, &error);
+    }
+    // Raw queue route, one per job type a retired id could ride.
+    for (label, body) in [
+        (
+            "raw image chroma",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"chroma1_flash","mode":"text_to_image","prompt":"a fox"}}),
+        ),
+        (
+            "raw image sensenova",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b","mode":"text_to_image","prompt":"a fox"}}),
+        ),
+        (
+            "raw interleave v2",
+            json!({"type":"image_interleave","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b_infographic_v2","prompt":"a guide"}}),
+        ),
+        (
+            "raw vqa fast",
+            json!({"type":"image_vqa","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"sensenova_u1_8b_fast","sourceAssetId":"asset_1",
+                              "question":"what is this?"}}),
+        ),
+        (
+            "raw chroma manifest entry",
+            json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+                   "payload":{"model":"my_import","mode":"text_to_image","prompt":"a fox",
+                              "modelManifestEntry":{"id":"my_import","family":"chroma",
+                                                    "adapter":"chroma_diffusers"}}}),
+        ),
+    ] {
+        let (status, error) = request(app.clone(), "POST", "/api/v1/jobs", body).await;
+        assert_retired_refusal(label, status, &error);
+    }
+    assert_eq!(
+        count_jobs(&jobs_db_path),
+        0,
+        "no refused request may leave a jobs row"
+    );
+
+    // Infographic V3 and V3 Fast: admitted on the typed image route, never remapped.
+    for model in SENSENOVA_V3_IDS {
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"model":model,"mode":"text_to_image","prompt":"a fox","count":1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{model}: {job}");
+        assert_eq!(job["payload"]["model"], model, "never remapped: {job}");
+        assert_eq!(job["payload"]["modelManifestEntry"]["id"], model, "{job}");
+        assert_eq!(
+            job["payload"]["modelManifestEntry"]["family"], "sensenova-u1",
+            "V3 keeps the shared SenseNova family: {job}"
+        );
+    }
+    // ...and on the understanding routes, including a raw caller whose carrier names the shared
+    // engine/family/adapter identities — those are V3's own and must never read as retired.
+    let v3 = sceneworks_core::options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID;
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/interleave/jobs",
+        json!({"projectId":project_id,"model":v3,"prompt":"a short illustrated guide"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["model"], v3);
+    let v3_fast_carrier = json!({"id":"sensenova_u1_8b_infographic_v3_fast",
+                                 "family":"sensenova-u1","adapter":"sensenova_u1",
+                                 "engineModel":"sensenova_u1_8b_fast",
+                                 "providerModel":"sensenova_u1_8b_fast"});
+    // A raw image job clears the retirement gate and reaches the typed-route redirect (not a
+    // retired-model refusal)...
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type":"image_generate","requestedGpu":"auto","projectId":project_id,
+               "payload":{"model":"sensenova_u1_8b_infographic_v3_fast","mode":"text_to_image",
+                          "prompt":"a fox","count":1,"modelManifestEntry":v3_fast_carrier}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_ne!(
+        error["code"], "retired_model",
+        "V3 Fast must never be refused through its engine id: {error}"
+    );
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("POST /api/v1/image/jobs"),
+        "{error}"
+    );
+    // ...and a raw interleave job (raw-admissible) carrying the same engine identities queues.
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type":"image_interleave","requestedGpu":"auto","projectId":project_id,
+               "payload":{"projectId":project_id,"model":"sensenova_u1_8b_infographic_v3_fast",
+                          "prompt":"a guide","modelManifestEntry":v3_fast_carrier}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(
+        job["payload"]["model"],
+        "sensenova_u1_8b_infographic_v3_fast"
+    );
+    assert_eq!(count_jobs(&jobs_db_path), 4);
+}
+
+/// SW-F408 AC2/E4: history naming a retired Chroma or SenseNova V1/V2 id stays readable with its
+/// recorded identity, but retry, duplicate and exact replay are refused with `retired_model` and
+/// create no row. Only the caller's explicit choice of a supported model (V3) is admitted — the
+/// server never silently swaps it in.
+#[tokio::test]
+async fn retired_chroma_and_sensenova_history_is_readable_but_cannot_be_replayed() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"F408 history").await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let mut seeded = Vec::new();
+    for (job_type, payload) in [
+        (
+            crate::JobType::ImageGenerate,
+            json!({"projectId":project_id,"model":"chroma1_hd","mode":"text_to_image",
+                   "prompt":"a fox","count":1}),
+        ),
+        (
+            crate::JobType::ImageGenerate,
+            json!({"projectId":project_id,"model":"sensenova_u1_8b_fast","mode":"text_to_image",
+                   "prompt":"a fox","count":1}),
+        ),
+        (
+            crate::JobType::ImageInterleave,
+            json!({"projectId":project_id,"model":"sensenova_u1_8b_infographic_v2",
+                   "prompt":"a short illustrated guide"}),
+        ),
+    ] {
+        let job = state
+            .jobs_store
+            .create_job(crate::CreateJob {
+                job_type,
+                project_id: Some(project_id.clone()),
+                project_name: None,
+                payload: payload.as_object().unwrap().clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 0,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        seeded.push((job.id, payload));
+    }
+    let connection = rusqlite::Connection::open(&jobs_db_path).unwrap();
+    connection
+        .execute("update jobs set status = 'completed'", [])
+        .unwrap();
+    drop(connection);
+
+    for (id, payload) in &seeded {
+        let job_url = format!("/api/v1/jobs/{id}");
+        let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["payload"]["model"], payload["model"], "identity kept");
+        for (operation, body) in [
+            ("retry", json!({"payloadChanges": {}})),
+            ("duplicate", json!({"payloadChanges": {}})),
+            ("exact-replay", json!({})),
+        ] {
+            let (status, error) =
+                request(app.clone(), "POST", &format!("{job_url}/{operation}"), body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {error}");
+            assert_eq!(error["code"], "retired_model", "{operation}: {error}");
+        }
+    }
+    assert_eq!(count_jobs(&jobs_db_path), 3, "refused replays added jobs");
+
+    // Explicitly picking Infographic V3 is the user's choice, and it is admitted.
+    let (interleave_id, _) = &seeded[2];
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{interleave_id}/duplicate"),
+        json!({"payloadChanges": {"model": "sensenova_u1_8b_infographic_v3"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(
+        duplicate["payload"]["model"],
+        "sensenova_u1_8b_infographic_v3"
+    );
+    let (status, original) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{interleave_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        original["payload"]["model"], "sensenova_u1_8b_infographic_v2",
+        "history never rewritten"
+    );
+}
+
+/// SW-F408 AC2: a recipe preset that names a retired model is refused exactly like a directly
+/// requested one — the preset never silently runs on FLUX or Infographic V3 — while a preset naming
+/// Infographic V3 still expands and queues.
+#[tokio::test]
+async fn recipe_presets_naming_retired_chroma_or_sensenova_are_refused() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let preset = |id: &str, model: &str| {
+        json!({"id": id, "name": id, "workflow": "text_to_image", "model": model,
+               "defaults": {}, "prompt": {"prefix": "poster", "suffix": ""}})
+    };
+    std::fs::write(
+        settings
+            .config_dir
+            .join("manifests/user.recipe-presets.jsonc"),
+        json!({"schemaVersion": 1, "presets": [
+            preset("chroma_preset", "chroma1_base"),
+            preset("sensenova_v1_preset", "sensenova_u1_8b"),
+            preset("sensenova_v2_preset", "sensenova_u1_8b_infographic_v2_fast"),
+            preset("sensenova_v3_preset", "sensenova_u1_8b_infographic_v3"),
+        ]})
+        .to_string(),
+    )
+    .expect("user recipe presets write");
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"F408 presets").await;
+    let project_id = project["id"].as_str().expect("project id");
+    for preset_id in [
+        "chroma_preset",
+        "sensenova_v1_preset",
+        "sensenova_v2_preset",
+    ] {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project_id,"mode":"text_to_image","prompt":"a fox",
+                   "count":1,"recipePresetId":preset_id}),
+        )
+        .await;
+        assert_retired_refusal(preset_id, status, &error);
+    }
+    assert_eq!(count_jobs(&jobs_db_path), 0);
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":project_id,"mode":"text_to_image","prompt":"a fox","count":1,
+               "recipePresetId":"sensenova_v3_preset"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["model"], "sensenova_u1_8b_infographic_v3");
+}
+
+/// SW-F408 AC2: new Chroma LoRA and checkpoint imports are refused by family, catalog id or alias,
+/// while a SenseNova import declaring only the shared `sensenova-u1` family is not.
+#[tokio::test]
+async fn new_chroma_lora_and_checkpoint_imports_are_refused() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).expect("app creates");
+    for (route, body) in [
+        (
+            "/api/v1/loras/import",
+            json!({"sourceUrl": "https://example.com/loras/chroma.safetensors",
+                   "name": "Chroma Style", "family": "chroma"}),
+        ),
+        (
+            "/api/v1/loras/import",
+            json!({"repo": "owner/chroma-lora", "name": "Chroma Style",
+                   "files": ["adapter.safetensors"], "family": "chroma1_hd"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "name": "My Chroma", "family": "chroma"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "family": "flux", "modelId": "chroma1_flash"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/chroma-finetune", "family": "flux", "name": "Candle Chroma"}),
+        ),
+        (
+            "/api/v1/models/import",
+            json!({"repo": "owner/sensenova-finetune", "family": "sensenova-u1",
+                   "baseModel": "sensenova_u1_8b"}),
+        ),
+    ] {
+        let (status, error) = request(app.clone(), "POST", route, body.clone()).await;
+        assert_retired_refusal(&format!("{route} {body}"), status, &error);
+    }
+    assert_eq!(
+        count_jobs(&jobs_db_path),
+        0,
+        "a refused import queues nothing"
+    );
+}
+
+/// The retired-family identity a persisted user checkpoint carries (its own `family`, `adapter`
+/// and `baseModel`), so one cleanup proof covers every retired family.
+struct RetiredCheckpointFamily {
+    family: &'static str,
+    adapter: &'static str,
+    base_model: &'static str,
+}
+
+const MAGE_CHECKPOINT: RetiredCheckpointFamily = RetiredCheckpointFamily {
+    family: "mage-flow",
+    adapter: "candle_mage_finetuned",
+    base_model: "mage_flow_base",
+};
+
+/// SW-F408: Chroma user checkpoints (any Chroma identity) are retired whole-family, like Mage.
+const CHROMA_CHECKPOINT: RetiredCheckpointFamily = RetiredCheckpointFamily {
+    family: "chroma",
+    adapter: "chroma_diffusers",
+    base_model: "chroma1_hd",
+};
+
 #[tokio::test]
 async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
     for (model_id, alias_name) in [
@@ -8178,11 +8855,29 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
         ("mage_flow_lora", Some("Mage Flow LoRA")),
         ("candle_mage_finetuned", Some("Candle Mage Finetuned")),
     ] {
-        assert_retired_user_checkpoint_cleanup(model_id, alias_name).await;
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name, &MAGE_CHECKPOINT).await;
     }
 }
 
-async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Option<&str>) {
+/// SW-F408 AC2: an installed Chroma checkpoint stays listed as a cleanup-only management row
+/// (removable, never usable or downloadable), a new Chroma import is refused, and the recorded job
+/// stays readable but cannot be replayed — the F384/F407 contract, for the Chroma family.
+#[tokio::test]
+async fn retired_chroma_user_checkpoint_can_only_be_managed_and_deleted() {
+    for (model_id, alias_name) in [
+        ("customer_chroma_checkpoint", None),
+        ("chroma_lora", Some("Chroma LoRA")),
+        ("candle_chroma", Some("Candle Chroma")),
+    ] {
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name, &CHROMA_CHECKPOINT).await;
+    }
+}
+
+async fn assert_retired_user_checkpoint_cleanup(
+    model_id: &str,
+    alias_name: Option<&str>,
+    retired_family: &RetiredCheckpointFamily,
+) {
     let directory = tempfile::tempdir().unwrap();
     let settings = test_settings(&directory);
     let owned_path = settings.data_dir.join("models/imports").join(model_id);
@@ -8193,9 +8888,9 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
         std::fs::write(path.join(".sceneworks-download-complete.json"), b"{}").unwrap();
     }
     let retired = json!({
-        "id": model_id, "name": "Customer Mage Checkpoint",
-        "type": "image", "family": "mage-flow", "adapter": "candle_mage_finetuned",
-        "baseModel": "mage_flow_base", "capabilities": ["text_to_image"],
+        "id": model_id, "name": "Customer Retired Checkpoint",
+        "type": "image", "family": retired_family.family, "adapter": retired_family.adapter,
+        "baseModel": retired_family.base_model, "capabilities": ["text_to_image"],
         "importSourceShape": "transformer_directory", "paths": {"model": owned_path}
     });
     let manifest_dir = settings.config_dir.join("manifests");
@@ -8212,7 +8907,12 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
                "family": "flux", "paths": {"model": retained_path}}),
     ];
     // Stale user overrides of real built-in IDs must never return to the management catalog.
-    user_models.extend(FORMER_SHIPPED_IMAGE_IDS.map(|id| json!({"id": id, "type": "image"})));
+    user_models.extend(
+        FORMER_SHIPPED_IMAGE_IDS
+            .into_iter()
+            .chain(RETIRED_CHROMA_AND_SENSENOVA_IDS)
+            .map(|id| json!({"id": id, "type": "image"})),
+    );
     std::fs::write(
         manifest_dir.join("user.models.jsonc"),
         json!({"schemaVersion": 1, "models": user_models}).to_string(),
@@ -8280,7 +8980,10 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
     ] {
         assert!(cleanup.get(field).is_none(), "{field}: {cleanup}");
     }
-    for former_builtin in FORMER_SHIPPED_IMAGE_IDS {
+    for former_builtin in FORMER_SHIPPED_IMAGE_IDS
+        .into_iter()
+        .chain(RETIRED_CHROMA_AND_SENSENOVA_IDS)
+    {
         assert!(
             !rows.iter().any(|row| row["id"] == former_builtin),
             "{former_builtin}"
@@ -8300,7 +9003,9 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
         .as_array()
         .unwrap()
         .iter()
-        .all(|target| { target["id"] != model_id && target["baseModel"] != "mage_flow_base" }));
+        .all(|target| {
+            target["id"] != model_id && target["baseModel"] != retired_family.base_model
+        }));
     let (status, error) = request(
         app.clone(),
         "POST",
@@ -12829,54 +13534,6 @@ async fn image_and_video_job_routes_normalize_payloads() {
     assert_eq!(queue["counts"]["queued"], 5);
 }
 
-/// THE regression test the cap change required: a video model that declares none of the four new
-/// `limits` keys keeps the exact reference budget it had before sc-17160.
-///
-/// The shape that matters is 8 images + 8 clips — SIXTEEN reference files on one request, which
-/// this route accepts today because the pre-story caps were per-list only. Introducing the combined
-/// cap as a payload-sanity BLANKET of 12 (the reading the story's wording invites) would have
-/// refused it, silently narrowing every already-shipped video model. That is why the combined cap
-/// is per-model declaration only, and why this test asserts an ACCEPT rather than a reject: the
-/// rejecting tests would all still pass with the regression in place.
-#[tokio::test]
-async fn existing_video_models_keep_their_pre_sc_17160_reference_budget() {
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let app = create_app(test_settings(&temp_dir)).expect("app creates");
-    crate::tests::support::create_project(app.clone(), &"Budget").await;
-
-    let (status, job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "ads2v",
-            "prompt": "drive the edit",
-            "sourceClipAssetId": "clip-src",
-            "referenceClipAssetId": "clip-ref",
-            "referenceAssetIds": ["i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8"],
-            "sourceClipAssetIds": ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"],
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CREATED,
-        "16 reference files was legal before this story and must stay legal: {job}"
-    );
-    assert_eq!(
-        job["payload"]["referenceAssetIds"].as_array().map(Vec::len),
-        Some(8)
-    );
-    assert_eq!(
-        job["payload"]["sourceClipAssetIds"]
-            .as_array()
-            .map(Vec::len),
-        Some(8)
-    );
-}
-
 /// The story's acceptance pair at the ROUTE, against a model that declares the Ref2VA reference
 /// surface: 9 images + 3 clips + 3 audio is 15 reference files and must be refused; 9 + 2 + 1 is
 /// 12 and must be accepted, with all three lists on the enqueued payload.
@@ -12895,7 +13552,7 @@ async fn existing_video_models_keep_their_pre_sc_17160_reference_budget() {
 /// The combined budget has NO payload-sanity blanket, only this per-model declaration — see the
 /// note in `validate_video_job`. 12 is MiniMax-H3's number and today's per-list caps already admit
 /// a 16-file request (8 images + 8 clips), so a blanket 12 would have narrowed every existing
-/// video model. `existing_video_models_keep_their_pre_sc_17160_reference_budget` holds that line.
+/// video model. The `legacy_probe` 8 + 8 leg at the end holds that line.
 #[tokio::test]
 async fn ref2va_reference_caps_refuse_fifteen_files_and_admit_twelve() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
@@ -13025,324 +13682,18 @@ async fn ref2va_reference_caps_refuse_fifteen_files_and_admit_twelve() {
         "legacy_probe takes up to 8 reference images, but this request supplies 9. Reduce \
          referenceAssetIds to 8 or fewer, or choose a model that takes more."
     );
-}
 
-#[tokio::test]
-async fn bernini_video_modes_validate_required_media() {
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let app = create_app(test_settings(&temp_dir)).expect("app creates");
-    crate::tests::support::create_project(app.clone(), &"Bernini").await;
-
-    // video_to_video without a source clip is rejected.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "video_to_video",
-            "prompt": "make it golden hour"
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // reference_to_video without reference images is rejected.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances"
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // reference_video_to_video needs BOTH a source clip and references.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_video_to_video",
-            "prompt": "swap the subject",
-            "referenceAssetIds": ["ref-1"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Blank reference ids are rejected.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances",
-            "referenceAssetIds": ["  "]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Reference id lists are bounded before the worker has to encode them.
-    //
-    // THE REGRESSION ASSERTION FOR sc-17160. This 9-reference request 400'd before that story and
-    // must keep 400ing after it, even though the API's payload-sanity blanket was raised from 8 to
-    // 9 for MiniMax-H3 — bernini declares no `limits.maxReferenceAssets`, so the per-model gate in
-    // `create_video_job` holds it at the historical 8. The status alone would pass for the wrong
-    // reason (any 400 satisfies it), so the message is asserted too: it has to be bernini's own cap
-    // talking, not the blanket.
-    let (status, over_cap) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances",
-            "referenceAssetIds": ["ref-1", "ref-2", "ref-3", "ref-4", "ref-5", "ref-6", "ref-7", "ref-8", "ref-9"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        over_cap["detail"],
-        "bernini takes up to 8 reference images, but this request supplies 9. Reduce \
-         referenceAssetIds to 8 or fewer, or choose a model that takes more."
+    // THE regression the cap change required: a model that declares none of the four `limits`
+    // keys keeps the per-list budget it had before sc-17160 — 8 images + 8 clips, SIXTEEN reference
+    // files — because the combined cap is a per-model declaration, never a blanket. No reference
+    // cap may refuse it (it was the retired `ads2v` shape that proved this before SW-7541).
+    let (_, legacy_budget) = submit("legacy_probe", 8, 8, 0).await;
+    let detail = legacy_budget["detail"].as_str().unwrap_or_default();
+    assert!(
+        !detail.contains("takes up to") && !detail.contains("in total"),
+        "16 reference files was legal before sc-17160 and no reference cap may refuse it: \
+         {legacy_budget}"
     );
-
-    // 8 is still admitted — the cap moved for nobody, in either direction.
-    let (status, at_cap) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances",
-            "referenceAssetIds": ["ref-1", "ref-2", "ref-3", "ref-4", "ref-5", "ref-6", "ref-7", "ref-8"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(
-        at_cap["payload"]["referenceAssetIds"]
-            .as_array()
-            .map(Vec::len),
-        Some(8)
-    );
-    // And the new list is present-but-empty on a model that has nothing to do with it, so a replay
-    // reader never has to tell "absent" from "empty" (sc-12345).
-    assert_eq!(at_cap["payload"]["referenceAudioAssetIds"], json!([]));
-
-    // The new audio list is INERT for every already-shipped video model: bernini declares no
-    // `limits.maxReferenceAudioAssets`, which defaults to 0, so a single audio reference is
-    // refused rather than accepted-and-silently-dropped by an engine that cannot consume it.
-    let (status, audio_refused) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances",
-            "referenceAssetIds": ["ref-1"],
-            "referenceAudioAssetIds": ["voice-1"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        audio_refused["detail"],
-        "bernini takes no audio references, but this request supplies 1. Remove \
-         referenceAudioAssetIds, or choose a model that conditions on audio references."
-    );
-
-    // Blank audio ids are rejected exactly as blank image and clip ids are, and by the blanket —
-    // so the refusal does not depend on the model declaring anything.
-    let (status, blank_audio) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_to_video",
-            "prompt": "the subject dances",
-            "referenceAssetIds": ["ref-1"],
-            "referenceAudioAssetIds": ["  "]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(blank_audio["code"], "invalid_generation_option");
-    assert_eq!(blank_audio["field"], "referenceAudioAssetIds");
-
-    // A complete video_to_video request creates a base video_generate job that
-    // carries the source clip.
-    let (status, v2v_job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "video_to_video",
-            "prompt": "make it golden hour",
-            "sourceClipAssetId": "clip-a"
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(v2v_job["type"], "video_generate");
-    assert_eq!(v2v_job["payload"]["mode"], "video_to_video");
-    assert_eq!(v2v_job["payload"]["sourceClipAssetId"], "clip-a");
-
-    // A complete reference_video_to_video request carries both the clip and the refs.
-    let (status, rv2v_job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "reference_video_to_video",
-            "prompt": "swap the subject",
-            "sourceClipAssetId": "clip-a",
-            "referenceAssetIds": ["ref-1", "ref-2"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(rv2v_job["type"], "video_generate");
-    assert_eq!(rv2v_job["payload"]["referenceAssetIds"][0], "ref-1");
-    assert_eq!(rv2v_job["payload"]["referenceAssetIds"][1], "ref-2");
-
-    // multi_video_to_video (sc-5425) needs at least two source clips.
-    for clips in [json!([]), json!(["clip-a"])] {
-        let (status, _) = request(
-            app.clone(),
-            "POST",
-            "/api/v1/video/jobs",
-            json!({
-                "projectId": "project-1",
-                "model": "bernini",
-                "mode": "multi_video_to_video",
-                "prompt": "blend the takes",
-                "sourceClipAssetIds": clips
-            }),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-    }
-
-    // Blank source-clip ids are rejected.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "multi_video_to_video",
-            "prompt": "blend the takes",
-            "sourceClipAssetIds": ["clip-a", "  "]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Source clip lists are bounded before worker-side video conditioning.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "multi_video_to_video",
-            "prompt": "blend the takes",
-            "sourceClipAssetIds": ["clip-1", "clip-2", "clip-3", "clip-4", "clip-5", "clip-6", "clip-7", "clip-8", "clip-9"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // A complete multi_video_to_video request carries the clip array.
-    let (status, mv2v_job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "multi_video_to_video",
-            "prompt": "blend the takes",
-            "sourceClipAssetIds": ["clip-a", "clip-b"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(mv2v_job["type"], "video_generate");
-    assert_eq!(mv2v_job["payload"]["sourceClipAssetIds"][0], "clip-a");
-    assert_eq!(mv2v_job["payload"]["sourceClipAssetIds"][1], "clip-b");
-
-    // ads2v (sc-5425) needs a source clip, a reference video, AND >=1 reference image.
-    let ads2v_incomplete = [
-        json!({ "referenceClipAssetId": "clip-ref", "referenceAssetIds": ["ref-1"] }),
-        json!({ "sourceClipAssetId": "clip-src", "referenceAssetIds": ["ref-1"] }),
-        json!({ "sourceClipAssetId": "clip-src", "referenceClipAssetId": "clip-ref" }),
-    ];
-    for extra in ads2v_incomplete {
-        let mut body = json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "ads2v",
-            "prompt": "drive the edit with the reference clip"
-        });
-        let object = body.as_object_mut().unwrap();
-        for (key, value) in extra.as_object().unwrap() {
-            object.insert(key.clone(), value.clone());
-        }
-        let (status, _) = request(app.clone(), "POST", "/api/v1/video/jobs", body).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-    }
-
-    // A complete ads2v request carries the source clip, reference video, and references.
-    let (status, ads2v_job) = request(
-        app,
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "bernini",
-            "mode": "ads2v",
-            "prompt": "drive the edit with the reference clip",
-            "sourceClipAssetId": "clip-src",
-            "referenceClipAssetId": "clip-ref",
-            "referenceAssetIds": ["ref-1"]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(ads2v_job["type"], "video_generate");
-    assert_eq!(ads2v_job["payload"]["sourceClipAssetId"], "clip-src");
-    assert_eq!(ads2v_job["payload"]["referenceClipAssetId"], "clip-ref");
-    assert_eq!(ads2v_job["payload"]["referenceAssetIds"][0], "ref-1");
 }
 
 /// SCAIL-2 standalone character animation reaches the queue (GH #2074). `animate_character` was
@@ -15629,7 +15980,7 @@ fn vqa_job_validation_requires_question_and_asset() {
         project_name: None,
         source_asset_id: "asset_1".to_owned(),
         question: "What is in this image?".to_owned(),
-        model: "sensenova_u1_8b".to_owned(),
+        model: "sensenova_u1_8b_infographic_v3".to_owned(),
         max_new_tokens: Some(json!(256)),
         max_image_pixels: None,
         requested_gpu: "auto".to_owned(),
@@ -15668,7 +16019,7 @@ fn interleave_job_validation_bounds_prompt_images_and_assets() {
         project_name: None,
         prompt: "A short illustrated guide to brewing tea".to_owned(),
         source_asset_ids: Vec::new(),
-        model: "sensenova_u1_8b".to_owned(),
+        model: "sensenova_u1_8b_infographic_v3".to_owned(),
         max_images: Some(json!(6)),
         width: Some(json!(1024)),
         height: Some(json!(1024)),
@@ -16063,6 +16414,72 @@ async fn claim_sweeps_stale_jobs_once_and_still_refreshes_the_queue() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(job["status"], "interrupted");
     assert_eq!(job["workerId"], Value::Null);
+}
+
+#[tokio::test]
+async fn video_windows_enqueue_accepts_native_ltx_durations_above_single_clip_cap() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp_dir);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .unwrap();
+    let app = create_app(settings).unwrap();
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Native continuous duration").await;
+    let project_id = project["id"].as_str().unwrap();
+
+    for (frames, windows) in [
+        (9, json!({"totalFrames":7})),
+        (361, json!({"totalFrames":1027})),
+        (1025, json!({"totalFrames":1025,"windowFrames":1025})),
+    ] {
+        let (status, body) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({
+                "projectId":project_id, "model":"ltx_2_3", "mode":"text_to_video",
+                "prompt":"A continuous scene.", "width": 256, "height": 256,
+                "fps":24, "duration":f64::from(frames)/24.0,
+                "advanced":{"videoWindows":windows}
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{frames} frames: {body}");
+    }
+
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": project_id, "model": "ltx_2_3", "mode": "text_to_video",
+            "prompt": "One scene.", "fps":24, "duration":361.0/24.0
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["detail"].as_str().unwrap().contains("15s"));
+
+    let (status, body) = request(
+        app,
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId":project_id, "model":"ltx_2_3", "mode":"text_to_video",
+            "prompt":"A continuous scene.", "fps":24, "duration":1033.0/24.0,
+            "advanced":{"videoWindows":{"totalFrames":1033,"windowFrames":1033}}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["detail"].as_str().unwrap().contains("8n + 1"),
+        "{body}"
+    );
 }
 
 /// sc-12297: `limits.hardMaxDuration` is enforced at enqueue, and — the part that makes WHERE it
@@ -16600,7 +17017,7 @@ async fn image_steps_under_the_models_hard_floor_is_rejected() {
 #[tokio::test]
 async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others() {
     // The refusal half needs a registered image model that is neither SDXL nor img2img-capable; the
-    // compiled z_image_turbo row now advertises img2img, so chroma1_base (which does not) is used.
+    // compiled z_image_turbo row now advertises img2img, so flux_schnell (which does not) is used.
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let config_dir = temp_dir.path().join("config/manifests");
@@ -16627,7 +17044,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
               "ui": { "label": "Img2Img", "img2img": true }
             },
             {
-              "id": "chroma1_base",
+              "id": "flux_schnell",
               "name": "Plain",
               "family": "z-image",
               "type": "image",
@@ -16717,7 +17134,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "/api/v1/image/jobs",
         json!({
             "projectId": project_id,
-            "model": "chroma1_base",
+            "model": "flux_schnell",
             "prompt": "a lighthouse",
             "hiresFix": { "enabled": true }
         }),
@@ -16729,7 +17146,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "a non-img2img model must refuse Hires.fix at enqueue: {body}"
     );
     let detail = body["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("chroma1_base"), "names the model: {detail}");
+    assert!(detail.contains("flux_schnell"), "names the model: {detail}");
     assert!(
         detail.contains("img2img-capable"),
         "names the missing capability: {detail}"
@@ -16743,7 +17160,7 @@ async fn image_hires_fix_is_forwarded_for_capable_models_and_refused_for_others(
         "/api/v1/image/jobs",
         json!({
             "projectId": project_id,
-            "model": "chroma1_base",
+            "model": "flux_schnell",
             "prompt": "a lighthouse"
         }),
     )
@@ -18439,13 +18856,12 @@ async fn a_video_request_naming_no_duration_is_admitted_at_the_models_own_defaul
     //
     // Each row now carries a mode the model actually SERVES, plus that mode's required media
     // (sc-19504). It used to submit `text_to_video` for all seven, which three of them do not do at
-    // all — `scail2_14b` is animate/replace only, `wan_2_2_vace_fun_14b` is replace only, `svd` is
-    // image-conditioned only — so those three rows were asserting a 201 on a job NO lane would have
+    // all — `scail2_14b` is animate/replace only, `wan_2_2_vace_fun_14b` is replace only — so those
+    // rows were asserting a 201 on a job NO lane would have
     // claimed, i.e. one that would have sat queued forever. The enqueue no-lane gate refuses that
     // shape now, and the fix is to drive each model where it lives: the duration default this test
     // is about is resolved from the manifest entry and is mode-independent, so nothing is weakened.
     for (model, mode, media, want_duration) in [
-        ("bernini", "text_to_video", json!({}), 5.0),
         (
             "scail2_14b",
             "animate_character",
@@ -18468,12 +18884,6 @@ async fn a_video_request_naming_no_duration_is_admitted_at_the_models_own_defaul
                 "characterId": "character-1"
             }),
             5.0,
-        ),
-        (
-            "svd",
-            "image_to_video",
-            json!({ "sourceAssetId": "img-1" }),
-            4.0,
         ),
         ("ltx_2_3", "text_to_video", json!({}), 6.0),
     ] {
@@ -18510,7 +18920,7 @@ async fn a_video_request_naming_no_duration_is_admitted_at_the_models_own_defaul
             "projectId": project_id,
             "mode": "text_to_video",
             "prompt": "a fox runs",
-            "model": "bernini",
+            "model": "wan_2_2_t2v_14b",
             "duration": 30
         }),
     )
@@ -18526,12 +18936,11 @@ async fn a_video_request_naming_no_duration_is_admitted_at_the_models_own_defaul
         .contains("asks for 30s"));
 
     // The GEOMETRY axis of the same bug — the third dead `defaults.*` key. No 400 to observe here
-    // (dimensions coerce), so the observable is the enqueued size itself: `bernini` must take its
-    // declared 848x480 native bucket (stride 16), NOT the blanket 768x512 it never advertises.
-    // `wan_2_2_t2v_14b` (1280x720) and `ltx_2_3` (768x512) come along to prove this reads the
-    // per-model value rather than one hardcoded pair.
+    // (dimensions coerce), so the observable is the enqueued size itself: `wan_2_2_t2v_14b` must
+    // take its declared 1280x720 native bucket (stride 16), NOT the blanket 768x512 it never
+    // advertises. `ltx_2_3` (768x512) comes along to prove this reads the per-model value rather
+    // than one hardcoded pair.
     for (model, want_w, want_h) in [
-        ("bernini", 848, 480),
         // True 720p since sc-12308 (#1581) lifted the A14B area cap to its real 921,600.
         ("wan_2_2_t2v_14b", 1280, 720),
         ("ltx_2_3", 768, 512),
@@ -18569,7 +18978,7 @@ async fn a_video_request_naming_no_duration_is_admitted_at_the_models_own_defaul
             "projectId": project_id,
             "mode": "text_to_video",
             "prompt": "a fox runs",
-            "model": "bernini",
+            "model": "ltx_2_3",
             "width": 640,
             "height": 384
         }),
@@ -18628,13 +19037,15 @@ async fn an_image_request_naming_no_size_renders_the_models_own_declared_resolut
         // BOTH axes discriminate. 2048x2048 + count 1: the blankets rendered this at HALF
         // resolution and FOUR times over, on the text/infographic family where pixels are the
         // entire point — and honoring only the size made the bare call 4x MORE expensive.
-        ("sensenova_u1_8b", 2048, 2048, 1),
-        ("sensenova_u1_8b_fast", 2048, 2048, 1),
+        ("sensenova_u1_8b_infographic_v3", 2048, 2048, 1),
+        ("sensenova_u1_8b_infographic_v3_fast", 2048, 2048, 1),
         // COUNT discriminates, resolution coincides — red if the count reader is dropped, green if
         // only the size reader works.
         ("z_image", 1024, 1024, 1),
-        // RESOLUTION discriminates, count coincides — the mirror image.
-        ("chroma1_flash", 768, 768, 4),
+        // A resolution BELOW the blanket (the other rows only ever raise it). The resolution-only
+        // mirror row was Chroma1 Flash (768x768, count 4); since SW-F408 retired it no shipped
+        // image model declares a non-blanket resolution with the blanket count.
+        ("supra2_img", 256, 256, 1),
         // NEITHER discriminates: a real model whose declarations equal both blankets. Keeps the
         // rows above from passing for a reader that returns some other model's values.
         ("z_image_turbo", 1024, 1024, 4),
@@ -18685,7 +19096,7 @@ async fn an_image_request_naming_no_size_renders_the_models_own_declared_resolut
             "projectId": project_id,
             "mode": "text_to_image",
             "prompt": "a fox",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "width": 512,
             "height": 512
         }),
@@ -19066,8 +19477,9 @@ fn every_declared_video_capability_is_submittable() {
         .iter()
         .filter(|entry| entry["type"] == "video")
         .collect();
+    // Ten since SW-7541 retired Bernini, Krea Realtime 14B and SVD.
     assert!(
-        videos.len() >= 12,
+        videos.len() >= 10,
         "only {} shipped video models were read — the manifest parse is wrong and this guard is \
          vacuous",
         videos.len()
@@ -19614,7 +20026,7 @@ async fn minimax_h3_refusals_each_name_their_own_reason() {
     );
     // SW-6060: on the MiniMax-H3 reference entry a request with NO reference is a plain text
     // render on the reference checkpoint (what a zero-strength comparison needs), so it enqueues;
-    // every other reference_to_video model still needs a visual reference (Bernini below).
+    // every other model still needs a visual reference for reference_to_video (below).
     let (status, no_refs) = submit("minimax_h3_ref", json!({ "mode": "reference_to_video" })).await;
     assert_eq!(status, StatusCode::CREATED, "{no_refs}");
     // THE sc-19574 SHAPE: audio references and nothing else. sc-17159's widening went one list too
@@ -19657,38 +20069,21 @@ async fn minimax_h3_refusals_each_name_their_own_reason() {
         "audio alongside a visual reference is the shape Ref2VA serves — it must enqueue, never \
          be caught by the reference rule above: {audio_with_image}"
     );
-    // Bernini's engine takes image references alone, so the loosened arm must not become a way to
-    // hand its r2v path a clips-only conditioning set. The API admits it (the arm is
-    // model-independent by design) and the worker's own `resolve_bernini_conditioning` refuses it,
-    // naming bernini — the model-specific half of the requirement lives with the model.
-    let (status, bernini_clips) = request(
+    // The no-reference allowance is MiniMax-H3 Reference's alone: the shape rule refuses a bare
+    // reference_to_video on any other model before routing is consulted.
+    let (status, other_bare) = request(
         app.clone(),
         "POST",
         "/api/v1/video/jobs",
         json!({
-            "projectId": project_id, "model": "bernini", "mode": "reference_to_video",
-            "prompt": "a fox", "sourceClipAssetIds": ["clip-0"]
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CREATED,
-        "the enqueue arm is model-independent: {bernini_clips}"
-    );
-    let (status, bernini_bare) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": project_id, "model": "bernini", "mode": "reference_to_video",
+            "projectId": project_id, "model": "wan_2_2", "mode": "reference_to_video",
             "prompt": "a fox"
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{other_bare}");
     assert_eq!(
-        bernini_bare["detail"],
+        other_bare["detail"],
         "Reference to Video requires at least one reference image or video clip. Audio references \
          condition the soundtrack and cannot be the only reference."
     );
@@ -19831,45 +20226,75 @@ async fn a_video_mode_no_lane_serves_is_refused_at_submission() {
     assert_eq!(status, StatusCode::CREATED, "{bridge}");
 }
 
-/// The measured MLX-only, candle-unclaimable pairs (sc-19570), each with the media its mode
-/// requires so the request is legal in every OTHER respect — a 400 from a missing asset would be
-/// the wrong outcome entirely and would leave a guard below passing for a reason that has nothing
-/// to do with platform.
-///
-/// The two remaining mac-only-download families (`krea_realtime_14b`, `minimax_h3_ref`) ride
-/// the same route as everything else, because "install state is not a reachability gate" is only an
-/// argument until the REST leg actually exercises it.
+/// The MLX-only, candle-unclaimable pairs (sc-19570), each with the media its mode requires so the
+/// row is legal in every OTHER respect — a failure from a missing asset would leave a guard below
+/// passing for a reason that has nothing to do with platform.
 ///
 /// It listed ALL TWENTY when sc-19570 measured it. Syncing `main` into this epic branch gave
-/// thirteen of them a candle lane, and sc-20755 gave the three MiniMax-H3 base modes a Candle lane,
-/// so four remain — exactly the two mac-only families above.
+/// thirteen of them a candle lane, sc-20755 gave the three MiniMax-H3 base modes a Candle lane, and
+/// SW-7541 retired Krea Realtime 14B, whose three modes were the last pairs a client could still
+/// SUBMIT off-Mac. What remains MLX-only is `ltx_2_3_eros`, whose Candle route SC-18902 withdrew —
+/// and the route refuses it off-Mac at submission (`video_model_withdrawn_on_platform`). Its jobs
+/// still reach an off-Mac queue the other way: queued on a Mac whose database then moves to a
+/// Windows or Linux host. The guards below build exactly that — submitted through the real route on
+/// a macOS app, then claimed by an off-Mac app over the same data directory — which is the shape
+/// the claim sweep exists to terminate.
 fn mlx_only_stranded_pairs() -> Vec<(&'static str, Value)> {
     vec![
-        // SIXTEEN PAIRS WERE REMOVED HERE: thirteen when `main` was synced into the epic branch
-        // and MiniMax-H3 base's three modes when sc-20755 added its measured Candle lane. The
-        // `ltx_2_3` / `ltx_2_3_eros` five apiece, `wan_2_2`'s two keyframe shapes, and
-        // `wan_2_2_vace_fun_14b`'s `replace_person`, plus MiniMax-H3 t2va and both fl2va shapes.
-        // They now belong to `candle_served_pairs` rather than here. Keeping them would assert that
-        // a served pair must TERMINATE off-Mac — the exact inversion of this guard. The same rows
-        // left `MLX_ONLY_ADVERTISED_PAIRS` in
-        // `routing/catalog.rs`, which is this table's core-side twin; the two must agree.
-        // The four pairs the story's measurement did NOT list, because these two families ship
-        // `platforms: ["macos"]` downloads and it scoped itself to Windows/Linux-installable
-        // models. They belong on the REST leg specifically: the whole argument for having an
-        // enqueue gate at all is that it must refuse a raw REST call REGARDLESS of install state,
-        // and a core-predicate assertion cannot exercise that. Install state is not a reachability
-        // gate — a mac-only download list is one manifest edit from changing — and the route
-        // resolves these ids from the seeded manifest on every OS, so there is nothing to exempt.
-        ("krea_realtime_14b", json!({ "mode": "text_to_video" })),
+        ("ltx_2_3_eros", json!({ "mode": "text_to_video" })),
         (
-            "krea_realtime_14b",
+            "ltx_2_3_eros",
             json!({ "mode": "image_to_video", "sourceAssetId": "img-1" }),
         ),
         (
-            "krea_realtime_14b",
-            json!({ "mode": "video_to_video", "sourceClipAssetId": "clip-1" }),
+            "ltx_2_3_eros",
+            json!({ "mode": "first_last_frame", "sourceAssetId": "img-1", "lastFrameAssetId": "img-2" }),
         ),
     ]
+}
+
+/// Submit each stranded pair through the real route on a macOS app (where it is servable), so each
+/// row carries everything a queued job normally does, then drop that app. Returns
+/// `(job id, model, mode)` for every row.
+async fn queue_stranded_jobs_on_a_mac(
+    temp_dir: &tempfile::TempDir,
+) -> Vec<(String, String, String)> {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let mut settings = test_settings(temp_dir);
+    settings.host_os = "macos".to_owned();
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let (mac_app, state) = create_app_with_state(settings).expect("app creates");
+    install_pinned_jobs_fixture_metadata(&state);
+    // The submitting host IS a Mac: the off-Mac withdrawal reads the platform the route runs on.
+    *state.test_hooks.video_platform_override.lock() = Some("macos");
+    let (_, project) = crate::tests::support::create_project(mac_app.clone(), &"Mac queue").await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let mut queued = Vec::new();
+    for (model, case) in mlx_only_stranded_pairs() {
+        let mode = case["mode"].as_str().expect("case names a mode").to_owned();
+        let body_json = video_job_body(&project_id, model, &case);
+        let (status, body) =
+            request(mac_app.clone(), "POST", "/api/v1/video/jobs", body_json).await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "{model} + {mode} on macos: {body}"
+        );
+        assert_eq!(
+            body["status"], "queued",
+            "{model} + {mode} on macos: {body}"
+        );
+        queued.push((
+            body["id"].as_str().expect("job id").to_owned(),
+            model.to_owned(),
+            mode,
+        ));
+    }
+    queued
 }
 
 /// The pairs the candle lane genuinely serves off-Mac — the other half of every guard below. A
@@ -19920,15 +20345,6 @@ fn candle_served_pairs() -> Vec<(&'static str, Value)> {
             "minimax_h3_ref",
             json!({ "mode": "reference_to_video", "referenceAssetIds": ["img-1"] }),
         ),
-        (
-            "svd",
-            json!({ "mode": "image_to_video", "sourceAssetId": "img-1" }),
-        ),
-        ("bernini", json!({ "mode": "text_to_video" })),
-        (
-            "bernini",
-            json!({ "mode": "video_to_video", "sourceClipAssetId": "clip-1" }),
-        ),
     ]
 }
 
@@ -19942,8 +20358,8 @@ fn video_job_body(project_id: &str, model: &str, case: &Value) -> Value {
 }
 
 /// **THE HTTP CONTRACT GUARD (sc-19570).** `POST /api/v1/video/jobs` answers `201 Created` for
-/// byte-identical bodies on macOS, Windows and Linux alike — for the MLX-only pairs AND for
-/// the candle-served ones.
+/// byte-identical bodies on macOS, Windows and Linux alike. (Since SW-7541 no MLX-only pair is
+/// submittable off-Mac — see [`mlx_only_stranded_pairs`] — so the rows are the served ones.)
 ///
 /// This is the property Michael ruled on: *"http contracts are not platform dependant and never
 /// should be."* sc-19570's first shipped fix refused the MLX-only pairs with a `400` off-Mac, so
@@ -19954,28 +20370,16 @@ fn video_job_body(project_id: &str, model: &str, case: &Value) -> Value {
 /// The assertion is deliberately status-code-shaped and platform-blind: every row, every OS, one
 /// expected value. A future edit that reintroduces ANY platform-conditional refusal on this route
 /// — for any subset, with any message — turns this red. The companion guard
-/// [`an_mlx_only_video_job_reaches_a_terminal_failed_state_off_mac`] owns the other half, that
-/// accepting these off-Mac does not resurrect the hang.
+/// [`an_mlx_only_video_job_reaches_a_terminal_failed_state_off_mac`] owns the other half, that a
+/// queued MLX-only job off-Mac does not hang.
 #[tokio::test]
 async fn the_video_enqueue_contract_is_identical_on_every_platform() {
     let _hf_cache = isolate_hf_cache();
-    let stranded = mlx_only_stranded_pairs();
     let served = candle_served_pairs();
-    // Was 20 when sc-19570 measured it. Syncing `main` into this epic branch gave thirteen of those
-    // pairs a real Candle lane; sc-20755 moved the three MiniMax-H3 base modes, and sc-20756 moved
-    // Ref2VA. The guard is KEPT, not deleted, and kept EXACT: a drop below three means a genuinely
-    // stranded pair stopped being covered without its replacement lane being recorded here.
-    assert_eq!(
-        stranded.len(),
-        3,
-        "the stranded set is the three remaining mac-only-download pairs that enqueue — a shrunken table \
-         would narrow every guard that reads it"
-    );
-
     for os in ["macos", "windows", "linux"] {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let (app, project_id) = shipped_manifest_app_on_os(&temp_dir, os).await;
-        for (model, case) in stranded.iter().chain(served.iter()) {
+        for (model, case) in &served {
             let mode = case["mode"].as_str().expect("case names a mode");
             let body_json = video_job_body(&project_id, model, case);
             let (status, body) =
@@ -20047,84 +20451,110 @@ async fn the_parity_replace_person_fixture_is_platform_independent() {
 }
 
 /// **THE TERMINAL-STATE GUARD (sc-19570) — the property this story actually owns.** An MLX-only
-/// pair submitted off-Mac must reach a terminal `failed` state with a legible reason, NOT sit
-/// `queued` forever.
+/// job queued off-Mac must reach a terminal `failed` state with a legible reason, NOT sit `queued`
+/// forever.
 ///
-/// That hang is the real defect. `ltx_2_3` + `image_to_video` and the other nineteen were admitted
-/// by sc-19504's (correct, platform-independent) gate, offered as Video Studio tabs off-Mac, and
-/// then claimed by nothing — no `mlx` worker can register on Windows or Linux — leaving the job at
-/// `queued` / "Waiting for an available worker." with no error and no terminal state. None of the
-/// four pre-existing sweeps rescues it: `fail_stranded_candle_jobs` bails the instant any live
-/// candle worker exists (the job is unclaimable, not unserved), its `mlx` twin is inert off-Mac,
-/// and both `fail_unsupported_*` sweeps default to warn.
+/// That hang is the real defect: such a job is claimed by nothing — no `mlx` worker can register
+/// on Windows or Linux — leaving it at `queued` / "Waiting for an available worker." with no error
+/// and no terminal state. None of the four pre-existing sweeps rescues it:
+/// `fail_stranded_candle_jobs` bails the instant any live candle worker exists (the job is
+/// unclaimable, not unserved), its `mlx` twin is inert off-Mac, and both `fail_unsupported_*`
+/// sweeps default to warn. So the store sweep runs on every `POST /api/v1/jobs/claim` (and on
+/// every video submission).
 ///
-/// The current stranded-pair table drives it, on BOTH off-Mac platforms, so coverage does not shrink
-/// when the refusal moved off the HTTP boundary. Three further arms keep it honest:
-///   * the terminal state is asserted on the enqueue RESPONSE, proving it does not wait for a
-///     worker poll — the deployments that need this most are the ones where no worker ever polls;
+/// Driven by rows queued on a Mac and claimed on BOTH off-Mac platforms (see
+/// [`mlx_only_stranded_pairs`]), with
+/// a LIVE, capable candle worker polling — the exact condition under which
+/// `fail_stranded_candle_jobs` declines to act. Further arms keep it honest:
 ///   * the failure names WHICH reason (`platform_unreachable:`), because a `status == "failed"`
 ///     assertion alone would be satisfied by any unrelated failure path;
-///   * the same pairs stay `queued` on macOS, and the candle-served pairs stay `queued` off-Mac,
+///   * the claim does not also HAND the unreachable job to the worker;
+///   * the same rows stay `queued` on macOS, and the candle-served pairs stay `queued` off-Mac,
 ///     so a sweep that failed everything cannot pass.
 #[tokio::test]
 async fn an_mlx_only_video_job_reaches_a_terminal_failed_state_off_mac() {
     let _hf_cache = isolate_hf_cache();
-    let stranded = mlx_only_stranded_pairs();
-    let served = candle_served_pairs();
-
-    for os in ["windows", "linux"] {
+    for os in ["windows", "linux", "macos"] {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
+        let seeded = queue_stranded_jobs_on_a_mac(&temp_dir).await;
+        assert_eq!(seeded.len(), 3, "the stranded set is exact");
+        // The same data directory, now served on `os`.
         let (app, project_id) = shipped_manifest_app_on_os(&temp_dir, os).await;
-        for (model, case) in &stranded {
-            let mode = case["mode"].as_str().expect("case names a mode");
-            let body_json = video_job_body(&project_id, model, case);
-            let (status, body) =
-                request(app.clone(), "POST", "/api/v1/video/jobs", body_json).await;
-            assert_eq!(
-                status,
-                StatusCode::CREATED,
-                "{model} + {mode} on {os}: {body}"
-            );
-            assert_eq!(
-                body["status"], "failed",
-                "{model} + {mode} on {os} has no lane here — the job must TERMINATE, not sit \
-                 queued waiting for a worker that can never exist: {body}"
-            );
-            // WHICH failure, not merely "a failure". Every one of these requests is well-formed, so
-            // a bare `status == failed` assertion could be satisfied by an unrelated terminal path
-            // and would still be green if the platform verdict never ran.
-            let error = body["error"].as_str().unwrap_or_default();
-            assert!(
-                error.starts_with("platform_unreachable: "),
-                "{model} + {mode} on {os} must fail for the PLATFORM reason, not some other \
-                 terminal path: {body}"
-            );
-            assert!(
-                error.contains(model) && error.contains(mode) && error.contains(os),
-                "{model} + {mode} on {os}: the reason must name the model, the mode and the host \
-                 so the job card explains itself: {error}"
-            );
-            // Terminal means terminal: re-reading the job returns the same failed state, so this is
-            // a persisted transition and not a response-only decoration.
-            let job_id = body["id"].as_str().expect("job id");
-            let (status, reread) = request(
+
+        let (status, registered) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/workers/register",
+            json!({
+                "workerId": "worker-sweep-probe",
+                "gpuId": "0",
+                "gpuName": "Test GPU",
+                "capabilities": ["gpu", "candle", "video_generate"],
+                "loadedModels": []
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{registered}");
+        let (status, claimed) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/jobs/claim",
+            json!({ "workerId": "worker-sweep-probe" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{claimed}");
+        assert!(
+            claimed["job"].is_null(),
+            "a candle worker must never be handed an MLX-only job on {os}: {claimed}"
+        );
+
+        for (job_id, model, mode) in &seeded {
+            let (status, job) = request(
                 app.clone(),
                 "GET",
                 &format!("/api/v1/jobs/{job_id}"),
                 Value::Null,
             )
             .await;
-            assert_eq!(status, StatusCode::OK, "{reread}");
+            assert_eq!(status, StatusCode::OK, "{job}");
+            if os == "macos" {
+                // On a Mac every stranded pair stays QUEUED, because the MLX engine renders it
+                // there. Without this arm a sweep that failed these everywhere would pass.
+                assert_eq!(
+                    job["status"], "queued",
+                    "{model} + {mode} renders on macOS and must stay claimable there: {job}"
+                );
+                assert!(
+                    job["error"].as_str().unwrap_or_default().is_empty(),
+                    "{model} + {mode} on macOS must carry no error: {job}"
+                );
+                continue;
+            }
             assert_eq!(
-                reread["status"], "failed",
-                "{model} + {mode} on {os}: the terminal state must be PERSISTED: {reread}"
+                job["status"], "failed",
+                "{model} + {mode} on {os} has no lane here — the job must TERMINATE, not sit \
+                 queued waiting for a worker that can never exist: {job}"
             );
-            assert_eq!(reread["error"], body["error"]);
+            let error = job["error"].as_str().unwrap_or_default();
+            assert!(
+                error.starts_with("platform_unreachable: "),
+                "{model} + {mode} on {os} must fail for the PLATFORM reason: {job}"
+            );
+            assert!(
+                error.contains(model.as_str())
+                    && error.contains(mode.as_str())
+                    && error.contains(os),
+                "{model} + {mode} on {os}: the reason must name the model, the mode and the host \
+                 so the job card explains itself: {error}"
+            );
         }
 
+        if os == "macos" {
+            continue;
+        }
         // The sweep is not "fail everything off-Mac": a candle-served pair stays queued on the same
         // host, in the same run, waiting for the worker that will claim it.
-        for (model, case) in &served {
+        for (model, case) in &candle_served_pairs() {
             let mode = case["mode"].as_str().expect("case names a mode");
             let body_json = video_job_body(&project_id, model, case);
             let (status, body) =
@@ -20140,132 +20570,6 @@ async fn an_mlx_only_video_job_reaches_a_terminal_failed_state_off_mac() {
             );
         }
     }
-
-    // …and on a Mac every stranded pair stays QUEUED, because the MLX engine renders it there.
-    // Without this arm the assertions above would be satisfied by a sweep that failed these pairs
-    // on every platform — which would break the Mac to fix Windows.
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let (app, project_id) = shipped_manifest_app_on_os(&temp_dir, "macos").await;
-    for (model, case) in &stranded {
-        let mode = case["mode"].as_str().expect("case names a mode");
-        let body_json = video_job_body(&project_id, model, case);
-        let (status, body) = request(app.clone(), "POST", "/api/v1/video/jobs", body_json).await;
-        assert_eq!(status, StatusCode::CREATED, "{model} + {mode}: {body}");
-        assert_eq!(
-            body["status"], "queued",
-            "{model} + {mode} renders on macOS and must stay claimable there: {body}"
-        );
-        assert!(
-            body["error"].as_str().unwrap_or_default().is_empty(),
-            "{model} + {mode} on macOS must carry no error: {body}"
-        );
-    }
-}
-
-/// The claim-path arm of the same sweep (sc-19570). `POST /api/v1/video/jobs` terminates an
-/// unreachable job inline, but that route is not the only way a job reaches `queued`: **retry**
-/// and **duplicate** re-queue an existing job without passing through it, and a job already sitting
-/// `queued` from a build that predates this sweep never saw it at all.
-///
-/// So the store method also runs on every `POST /api/v1/jobs/claim`. This drives the retry door: a
-/// stranded pair is submitted (terminal off-Mac), retried back to `queued` with no reachability
-/// check anywhere on that path, and must be terminal again after a single claim.
-#[tokio::test]
-async fn a_requeued_unreachable_job_is_failed_by_the_claim_sweep() {
-    let _hf_cache = isolate_hf_cache();
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let (app, project_id) = shipped_manifest_app_on_os(&temp_dir, "windows").await;
-
-    // `krea_realtime_14b`, not `ltx_2_3`: syncing `main` gave the LTX pair a candle lane, so it is
-    // no longer stranded off-Mac and this test would assert `failed` on a job that is correctly
-    // `queued`. Krea Realtime has no candle generator at all and stays in the stranded set.
-    let (status, created) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/video/jobs",
-        json!({
-            "projectId": project_id,
-            "prompt": "a fox runs",
-            "model": "krea_realtime_14b",
-            "mode": "image_to_video",
-            "sourceAssetId": "img-1",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["status"], "failed", "{created}");
-    let job_id = created["id"].as_str().expect("job id").to_owned();
-
-    // Retry re-queues verbatim — no video validation, no reachability check. Without the claim-path
-    // arm this is the hang, reopened one button-press later.
-    let (status, retried) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/jobs/{job_id}/retry"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{retried}");
-    assert_eq!(
-        retried["status"], "queued",
-        "retry re-queues without a reachability check, which is why the claim path needs the \
-         sweep: {retried}"
-    );
-
-    let retry_id = retried["id"].as_str().expect("retry id").to_owned();
-    assert_ne!(retry_id, job_id, "retry creates a fresh queued row");
-
-    // A LIVE, capable candle worker polls — the realistic off-Mac deployment, and the exact
-    // condition under which `fail_stranded_candle_jobs` declines to act. The job is unclaimable,
-    // not unserved, so only the reachability sweep can terminate it.
-    let (status, registered) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/workers/register",
-        json!({
-            "workerId": "worker-sweep-probe",
-            "gpuId": "0",
-            "gpuName": "Test GPU",
-            "capabilities": ["gpu", "candle", "video_generate"],
-            "loadedModels": []
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{registered}");
-    let (status, claimed) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/jobs/claim",
-        json!({ "workerId": "worker-sweep-probe" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{claimed}");
-
-    let (status, after) = request(
-        app.clone(),
-        "GET",
-        &format!("/api/v1/jobs/{retry_id}"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{after}");
-    assert_eq!(
-        after["status"], "failed",
-        "a queued job no lane on this host can claim must be swept terminal at claim time: {after}"
-    );
-    assert!(
-        after["error"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("platform_unreachable: "),
-        "the claim sweep must fail it for the PLATFORM reason: {after}"
-    );
-    // The claim itself must not have HANDED the unreachable job to the worker — the sweep runs
-    // first, so there is nothing left for `claim_next_job_routed` to return.
-    assert!(
-        claimed["job"].is_null(),
-        "the swept job must not also be claimed: {claimed}"
-    );
 }
 
 /// **sc-19504 IS INTACT AND DISTINGUISHABLE (sc-19570).** The no-lane-ANYWHERE gate is a correct
@@ -20274,8 +20578,10 @@ async fn a_requeued_unreachable_job_is_failed_by_the_claim_sweep() {
 ///
 /// The two must never be collapsed again, so this asserts them side by side on the SAME host:
 /// `wan_2_2_i2v_14b` + `first_last_frame` (no lane anywhere) is a 400 on macOS, Windows AND Linux
-/// with the same wording, while `krea_realtime_14b` + `image_to_video` (no lane HERE) is a 201 on
-/// all three.
+/// with the same wording, while a served pair (`wan_2_2_i2v_14b` + `image_to_video`) is a 201 on
+/// all three. (The MLX-only platform case — no lane HERE — is no longer submittable after SW-7541;
+/// its terminal verdict is pinned on seeded rows by
+/// [`an_mlx_only_video_job_reaches_a_terminal_failed_state_off_mac`].)
 /// A future edit that turns either into the other turns this red.
 #[tokio::test]
 async fn the_no_lane_anywhere_gate_still_400s_and_is_distinct_from_the_platform_case() {
@@ -20319,9 +20625,8 @@ async fn the_no_lane_anywhere_gate_still_400s_and_is_distinct_from_the_platform_
             "the two refusals must stay distinguishable to a reader on {os}: {body}"
         );
 
-        // NO LANE *HERE* → 201 on every platform, with the verdict on the job instead.
-        // `krea_realtime_14b` since the `main` sync: LTX gained a candle lane and so is served
-        // everywhere now, which would make this arm assert nothing about the platform case.
+        // A pair some lane serves → 201 on every platform, queued, so the 400 above is the
+        // no-lane-anywhere refusal and not a blanket one.
         let (status, body) = request(
             app.clone(),
             "POST",
@@ -20329,7 +20634,7 @@ async fn the_no_lane_anywhere_gate_still_400s_and_is_distinct_from_the_platform_
             json!({
                 "projectId": project_id,
                 "prompt": "a fox runs",
-                "model": "krea_realtime_14b",
+                "model": "wan_2_2_i2v_14b",
                 "mode": "image_to_video",
                 "sourceAssetId": "img-1",
             }),
@@ -20340,11 +20645,7 @@ async fn the_no_lane_anywhere_gate_still_400s_and_is_distinct_from_the_platform_
             StatusCode::CREATED,
             "a pair some lane serves must never be refused by STATUS CODE on {os}: {body}"
         );
-        let expected_status = if os == "macos" { "queued" } else { "failed" };
-        assert_eq!(
-            body["status"], expected_status,
-            "on {os} the platform verdict belongs on the job, not the response code: {body}"
-        );
+        assert_eq!(body["status"], "queued", "on {os}: {body}");
     }
 }
 

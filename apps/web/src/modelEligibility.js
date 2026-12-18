@@ -199,13 +199,15 @@ export function upscaleEngineBlocked(caps, engine) {
   if (engine === "seedvr2") {
     return caps?.features?.imageUpscaleSeedvr2?.supported !== true;
   }
-  if (engine === "aura-sr") {
-    return caps?.features?.imageUpscaleAuraSr?.supported !== true;
-  }
   // Iris restoration (sc-25683): platform-intrinsic like SeedVR2 (native MLX on Mac, Candle on
   // Windows/Linux). Whether the task is INSTALLED is a separate gate (upscaleEngines.js).
   if (engine === "iris") {
     return caps?.features?.imageUpscaleIris?.supported !== true;
+  }
+  // Kandinsky ImageSR 2.0 (SW-7281): platform-intrinsic like SeedVR2/Iris (MLX on Mac, Candle on
+  // Windows/Linux); installation is gated separately via `kandinsky_imagesr_2.installState`.
+  if (engine === "kandinsky-imagesr") {
+    return caps?.features?.imageUpscaleKandinskyImagesr?.supported !== true;
   }
   return false;
 }
@@ -256,11 +258,7 @@ export const VIDEO_MODES = [
   "extend_clip",
   "video_bridge",
   "replace_person",
-  "video_to_video",
   "reference_to_video",
-  "reference_video_to_video",
-  "multi_video_to_video",
-  "ads2v",
   "animate_character",
 ];
 
@@ -472,6 +470,37 @@ export function audioModelUsable(model, caps) {
     !modelBlock(model, caps) &&
     AUDIO_MODES.some((mode) => audioModelServesMode(model, mode))
   );
+}
+
+// Document Studio's default interleave model (SW-F408). SenseNova-U1 8B Infographic V3 is the only
+// SenseNova-U1 base left in the catalog with the `interleave` capability; this mirrors the Rust
+// `sceneworks_options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID` the API applies when a
+// request names no model.
+export const DEFAULT_DOCUMENT_MODEL_ID = "sensenova_u1_8b_infographic_v3";
+
+// The interleave model Document Studio should use: the requested (saved/picked) id while it is still
+// offered, else the default V3, else the first offered model. A saved draft naming a retired or
+// uninstalled model therefore lands on V3 rather than an arbitrary list order. `""` when none is
+// offered.
+export function pickDocumentModelId(interleaveModels, requested) {
+  const ids = (interleaveModels ?? []).map((model) => model?.id).filter(Boolean);
+  if (requested && ids.includes(requested)) {
+    return requested;
+  }
+  if (ids.includes(DEFAULT_DOCUMENT_MODEL_ID)) {
+    return DEFAULT_DOCUMENT_MODEL_ID;
+  }
+  return ids[0] ?? "";
+}
+
+// Document Studio download offers with the default model first, so an empty install is offered V3
+// before anything else.
+export function documentDownloadOffers(models, caps) {
+  const offers = downloadOffersFor(models, documentModelUsable, caps);
+  return [
+    ...offers.filter((model) => model?.id === DEFAULT_DOCUMENT_MODEL_ID),
+    ...offers.filter((model) => model?.id !== DEFAULT_DOCUMENT_MODEL_ID),
+  ];
 }
 
 // Document Studio — mirrors DocumentStudio.jsx `modelSupportsInterleave` (SenseNova-U1).

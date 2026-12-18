@@ -42,13 +42,6 @@ fn vace() -> Vec<Conditioning> {
         },
     ]
 }
-fn krea() -> Vec<Conditioning> {
-    vec![Conditioning::VideoClip {
-        frames: vec![image(2, 3, 2), image(3, 2, 3)],
-        frame_idx: 0,
-        strength: 0.75,
-    }]
-}
 fn axis(receipt: &str) -> &str {
     receipt.split_once('+').expect("request-only byte seal").0
 }
@@ -189,62 +182,6 @@ fn wan_vace_receipt_binds_order_and_masks_without_borrowing_another_request_seal
             }
             _ => changed.push(Conditioning::Mask {
                 image: image(2, 2, 0),
-            }),
-        }
-        assert!(
-            receipt(VideoLane::Mlx, &changed).is_err(),
-            "mutation{mutation}"
-        );
-    }
-}
-#[test]
-fn krea_v2v_receipt_binds_strength_geometry_backend_and_exact_frame_zero_carrier() {
-    let receipt =
-        |lane, conditioning: &[Conditioning]| krea_v2v_clip_receipt(lane, 16, 24, conditioning);
-    let baseline = receipt(VideoLane::Mlx, &krea()).unwrap();
-    assert!(baseline.starts_with("krea-realtime-v2v-clip-v1:"));
-    let mut changed = krea();
-    if let Conditioning::VideoClip { frames, .. } = &mut changed[0] {
-        frames[0].pixels[0] ^= 1;
-    }
-    let bytes = receipt(VideoLane::Mlx, &changed).unwrap();
-    assert_eq!(axis(&baseline), axis(&bytes));
-    assert_ne!(baseline, bytes);
-    if let Conditioning::VideoClip { strength, .. } = &mut changed[0] {
-        *strength = 0.5;
-    }
-    assert_ne!(
-        axis(&baseline),
-        axis(&receipt(VideoLane::Mlx, &changed).unwrap())
-    );
-    assert_ne!(
-        axis(&baseline),
-        axis(&receipt(VideoLane::Candle, &krea()).unwrap())
-    );
-    let mut changed = krea();
-    if let Conditioning::VideoClip { frames, .. } = &mut changed[0] {
-        frames.swap(0, 1);
-    }
-    assert_ne!(
-        axis(&baseline),
-        axis(&receipt(VideoLane::Mlx, &changed).unwrap())
-    );
-    for mutation in 0..3 {
-        let mut changed = krea();
-        match mutation {
-            0 => {
-                if let Conditioning::VideoClip { frames, .. } = &mut changed[0] {
-                    frames.clear();
-                }
-            }
-            1 => {
-                if let Conditioning::VideoClip { frame_idx, .. } = &mut changed[0] {
-                    *frame_idx = 1;
-                }
-            }
-            _ => changed.push(Conditioning::Reference {
-                image: image(2, 2, 0),
-                strength: None,
             }),
         }
         assert!(

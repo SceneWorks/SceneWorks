@@ -27,7 +27,7 @@
 //! **Scope (sc-12409 point 4 — "does the class generalize?").** `maxPixels` is tied for every
 //! video model. `requiresDimensionsMultipleOf` is tied for the wan 14B grid-16 family only —
 //! that is the axis reachable through the `wan::config` import this test already holds. The
-//! ltx / mochi / svd strides live in other engine crates (each a new, candle-uncompilable-here
+//! ltx / mochi strides live in other engine crates (each a new, candle-uncompilable-here
 //! import), and the 5B / scail2 `None`-stride needs a different `None == core_default` assertion;
 //! extending the pinned tie to them is tracked in **sc-12587**. Until then those strides stay
 //! guarded only by `ENGINE_GEOMETRY`'s literals in `sceneworks-core`.
@@ -36,7 +36,7 @@
 use crate::inference_runtime as platform_runtime;
 
 // `wan::config` re-exported off the platform bundle's `providers` (present under the default
-// `media` feature). candle-gen-bernini / mlx-gen-bernini and the scail2 engines import this same
+// `media` feature). The scail2 engines import this same
 // `MAX_AREA_14B` rather than declaring their own, so it is authoritative for the whole 14B family.
 // `SIZE_MULTIPLE_14B` is the same `pub const ... = 16` on both backends.
 use platform_runtime::memory_helpers::ltx::SIZE_MULTIPLE as LTX_SIZE_MULTIPLE;
@@ -83,19 +83,13 @@ enum PinnedAreaCap {
 /// engine source (`candle-gen-wan` / `mlx-gen-wan` `config.rs`), NOT read back from the manifest —
 /// that independence is the whole point.
 ///
-/// * The 14B family — `wan_2_2_t2v_14b`, `wan_2_2_i2v_14b`, `wan_2_2_vace_fun_14b`, `bernini`,
-///   `scail2_14b` — all validate against [`MAX_AREA_14B`]. bernini and scail2 import that exact
-///   const rather than declaring their own.
+/// * The 14B family — `wan_2_2_t2v_14b`, `wan_2_2_i2v_14b`, `wan_2_2_vace_fun_14b`,
+///   `scail2_14b` — all validate against [`MAX_AREA_14B`]. scail2 imports that exact const rather
+///   than declaring its own.
 /// * The TI2V-5B (`wan_2_2`) validates against [`MAX_AREA_5B`] (its z48 VAE's 32-px grid, a
 ///   genuinely lower budget than the 14B family's).
-/// * `ltx_2_3` / `ltx_2_3_eros` / `svd` have no `maxPixels`-expressible area cap in
+/// * `ltx_2_3` / `ltx_2_3_eros` / `ltx_2_5` have no `maxPixels`-expressible area cap in
 ///   either backend, so the manifest must NOT invent one — expected `None` (key absent).
-/// * `krea_realtime_14b` is a Wan-2.1-14B derivative but is deliberately NOT in the
-///   [`MAX_AREA_14B`] group: `mlx-gen-krea-realtime` imports no `MAX_AREA_*` and has no
-///   `reject_over_area`, and gen-core's `validate_request` carries no area term — only the
-///   descriptor's per-EDGE `max_size: 1280`. Sharing the backbone is not sharing the check, so it
-///   is `None` (key absent) like ltx/svd. This is the axis where "inherit the family's cap"
-///   would have been wrong.
 ///
 /// * `minimax_h3` / `minimax_h3_ref` both validate against the H3 pipeline's own
 ///   [`CANVAS_MAX_PIXELS`] (`768 × 1344 = 1_032_192`, wired by sc-17152). Tied since sc-19721 moved
@@ -107,15 +101,11 @@ enum PinnedAreaCap {
 /// from its engine, never inherit one by default.
 fn expected_max_pixels(id: &str) -> PinnedAreaCap {
     match id {
-        "wan_2_2_t2v_14b"
-        | "wan_2_2_i2v_14b"
-        | "wan_2_2_vace_fun_14b"
-        | "bernini"
-        | "scail2_14b" => PinnedAreaCap::Pinned(MAX_AREA_14B as u64),
-        "wan_2_2" => PinnedAreaCap::Pinned(MAX_AREA_5B as u64),
-        "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5" | "svd" | "krea_realtime_14b" => {
-            PinnedAreaCap::EngineHasNone
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "scail2_14b" => {
+            PinnedAreaCap::Pinned(MAX_AREA_14B as u64)
         }
+        "wan_2_2" => PinnedAreaCap::Pinned(MAX_AREA_5B as u64),
+        "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5" => PinnedAreaCap::EngineHasNone,
         "minimax_h3" | "minimax_h3_ref" => PinnedAreaCap::Pinned(u64::from(CANVAS_MAX_PIXELS)),
         other => panic!(
             "video model {other:?} is not mapped to a pinned engine area cap — derive its \
@@ -131,21 +121,10 @@ fn expected_max_pixels(id: &str) -> PinnedAreaCap {
 /// sc-12587) and remains covered only by `ENGINE_GEOMETRY`.
 ///
 /// The wan 14B grid-16 family renders on the `SIZE_MULTIPLE_14B = 16` lattice: the three A14B ids
-/// through their own engine, and `bernini` through a Wan2.2-T2V-A14B snapshot (patch 2 × vae 8).
-/// `scail2_14b` and the 5B declare no stride (their `None` means "engine stride == core's default
-/// floor"), and svd / mochi live in other engine crates — deferred to sc-12587. LTX-2.5 is tied
+/// through their own engine. `scail2_14b` and the 5B declare no stride (their `None` means "engine
+/// stride == core's default floor"), and mochi lives in another engine crate — deferred to sc-12587. LTX-2.5 is tied
 /// here because SC-18782 requires its new manifest row to land against the provider's exported
 /// `SIZE_MULTIPLE`, rather than another hand-copied 64.
-///
-/// **`krea_realtime_14b` (epic 8431 / sc-8444) is deliberately NOT tied here**, even though it
-/// renders on the same ÷16 lattice and its manifest declares 16. The tie would be a FICTION: the
-/// value coincides with `SIZE_MULTIPLE_14B`, but it is not sourced from it. `mlx-gen-krea-realtime`
-/// imports no `SIZE_MULTIPLE_*` — it hardcodes its own `const SPATIAL_STRIDE: usize = 8` (`t2v.rs`)
-/// and takes the patch from `cfg.wan.patch_size`. So a change to *krea's* stride would NOT go red
-/// here (the guard would still be reading wan's const), while a change to *wan's* const WOULD go red
-/// spuriously on a model that never consulted it — a guard wrong in both directions is worse than
-/// none. It therefore joins the ltx / svd / mochi "engine lives in another crate" group and stays
-/// covered by `ENGINE_GEOMETRY`'s literal until sc-12587 extends the pinned tie to those crates.
 ///
 /// **MiniMax-H3 (sc-17158) stays in the untied `_` arm** even now that sc-19721's pin bump makes
 /// its engine importable, because the reason that survives is the load-bearing one: its
@@ -158,7 +137,7 @@ fn expected_max_pixels(id: &str) -> PinnedAreaCap {
 fn pinned_stride(id: &str) -> Option<u64> {
     match id {
         "ltx_2_5" => Some(u64::from(LTX_SIZE_MULTIPLE)),
-        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "bernini" => {
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" => {
             Some(SIZE_MULTIPLE_14B as u64)
         }
         _ => None,

@@ -590,9 +590,6 @@ fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
             | "flux2_klein_9b_edit"
             | "flux2_klein_9b_kv_edit"
             | "flux2_dev_control"
-            | "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
             | "anima"
             | "anima_base"
             | "anima_aesthetic"
@@ -614,7 +611,7 @@ fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
 }
 
 /// Non-`ENG-2` routes (`ENG-4` multi-phase Krea, `ENG-5` SANA-Sprint, `ENG-6` FLUX.3 flow-map,
-/// `ENG-7` Ideogram / Bernini) that own specialized planning/pricing contracts outside the `ENG-2`
+/// `ENG-7` Ideogram) that own specialized planning/pricing contracts outside the `ENG-2`
 /// shared single/two-pass Hires.fix cohort even when they register their own
 /// [`gen_core::RenderPlanRegistration`].
 fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
@@ -631,7 +628,6 @@ fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
             | "ideogram_4"
             | "ideogram_4_turbo"
             | "ideogram_4_6_dev"
-            | "bernini"
     )
 }
 
@@ -880,6 +876,33 @@ pub(super) fn execute_planned_or_direct_single_image(
     ExecutionIdentity,
     Option<gen_core::PagExecutionReport>,
 )> {
+    execute_planned_or_direct_single_image_with_nag(
+        generator,
+        request,
+        plan,
+        context,
+        lane,
+        on_progress,
+    )
+    .map(|(image, execution, pag, _)| (image, execution, pag))
+}
+
+/// [`execute_planned_or_direct_single_image`] that also returns the provider's completed
+/// [`gen_core::NagExecutionReport`] (SW-7523), for bespoke lanes that forward `advanced.nag`.
+#[cfg(native_lane)]
+pub(super) fn execute_planned_or_direct_single_image_with_nag(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    plan: Option<&gen_core::RenderPlan>,
+    context: Option<&gen_core::MemoryRunContext>,
+    lane: &str,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<(
+    Image,
+    ExecutionIdentity,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+)> {
     if context.is_some() && generator.memory_strategy_contract().is_none() {
         return Err(WorkerError::Engine(format!(
             "{lane}: generator `{}` does not declare a memory_strategy_contract(); refusing to \
@@ -904,9 +927,10 @@ pub(super) fn execute_planned_or_direct_single_image(
     }
     .map_err(|error| generation_error(&format!("{lane} generation failed"), error))?;
     let pag = completed.generation.pag;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0), completed.execution, pag))
+            Ok((images.remove(0), completed.execution, pag, nag))
         }
         _ => Err(WorkerError::Engine(format!(
             "{lane} did not complete exactly one RGB image"
@@ -981,8 +1005,22 @@ pub(super) fn send_execution_and_pag_report(
     execution: ExecutionIdentity,
     pag: Option<&gen_core::PagExecutionReport>,
 ) -> WorkerResult<bool> {
+    send_execution_pag_and_nag_report(tx, index, execution, pag, None)
+}
+
+/// [`send_execution_and_pag_report`] that also records the provider's NAG execution report
+/// (`nagExecutionReport`, SW-7523); nothing NAG-shaped is written when NAG did not run.
+#[cfg(native_lane)]
+pub(super) fn send_execution_pag_and_nag_report(
+    tx: &tokio::sync::mpsc::Sender<super::stream::GenEvent>,
+    index: usize,
+    execution: ExecutionIdentity,
+    pag: Option<&gen_core::PagExecutionReport>,
+    nag: Option<&gen_core::NagExecutionReport>,
+) -> WorkerResult<bool> {
     let mut facts = crate::JsonObject::new();
     lane_controls::record_pag_execution_report(&mut facts, pag);
+    lane_controls::record_nag_execution_report(&mut facts, nag);
     WorkerExecutionReport::Provider(execution).insert_image_facts(&mut facts)?;
     Ok(tx
         .blocking_send(super::stream::GenEvent::ImageFacts { index, facts })
@@ -2752,9 +2790,6 @@ mod hires_report_tests {
             "flux2_klein_9b_edit",
             "flux2_klein_9b_kv_edit",
             "flux2_dev_control",
-            "chroma1_hd",
-            "chroma1_base",
-            "chroma1_flash",
             "anima",
             "anima_base",
             "anima_aesthetic",
@@ -2786,7 +2821,6 @@ mod hires_report_tests {
             "krea_2_turbo",
             "flux3_klein",
             "ideogram_4",
-            "bernini",
         ] {
             assert!(
                 !is_eng2_preload_planned_engine(excluded_route),
@@ -2863,9 +2897,6 @@ mod hires_report_tests {
             ("flux1_dev", None, None, Some(3.5), None),
             ("flux2_dev", None, None, Some(3.5), None),
             ("flux2_klein_9b", None, None, None, None),
-            ("chroma1_hd", None, None, None, Some(4.0)),
-            ("chroma1_base", None, None, None, Some(4.0)),
-            ("chroma1_flash", None, None, None, None),
             ("anima_base", None, None, Some(4.0), None),
             ("anima_aesthetic", None, None, Some(4.0), None),
             ("anima_turbo", None, None, None, None),
@@ -3121,7 +3152,7 @@ mod hires_report_tests {
             );
         }
 
-        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (chroma1_hd, lens, anima_base,
+        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (lens, anima_base,
         // qwen_image_2_1, qwen_image_2_1_turbo, base flux1_dev without IP-Adapter)
         // refuse two-pass Hires.fix with fractional denoising_strength before load with InvalidPayload.
         for qwen_model in ["qwen_image_2_1", "qwen_image_2_1_turbo"] {
@@ -3180,7 +3211,7 @@ mod hires_report_tests {
                 "{qwen_model}: compile_hires_multi_pass_plan must reject fractional denoising_strength pre-load"
             );
         }
-        for t2i_only_route in ["flux1_dev", "chroma1_hd", "anima_base"] {
+        for t2i_only_route in ["flux1_dev", "anima_base"] {
             let first = gen_core::GenerationRequest {
                 prompt: "a portrait".to_owned(),
                 width: 512,

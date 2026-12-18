@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIO_MODES,
   DEFAULT_CAPABILITIES,
+  DEFAULT_DOCUMENT_MODEL_ID,
   VIDEO_MODES,
   VECTOR_MODES,
   activeGatingBackend,
@@ -16,6 +17,7 @@ import {
   blockedModels,
   characterModelUsable,
   candleVideoTierPickerAvailable,
+  documentDownloadOffers,
   documentModelUsable,
   featureBlock,
   gatingActive,
@@ -32,6 +34,7 @@ import {
   missingRequiredModels,
   modelBlock,
   modelFeatureBlock,
+  pickDocumentModelId,
   poseModelUsable,
   reasonText,
   servedBackend,
@@ -264,6 +267,62 @@ describe("modelEligibility predicates", () => {
   it("documentModelUsable requires an interleave-capable image model", () => {
     expect(documentModelUsable({ type: "image", capabilities: ["interleave"] }, caps)).toBe(true);
     expect(documentModelUsable({ type: "image", capabilities: ["text_to_image"] }, caps)).toBe(false);
+  });
+
+  // SW-F408: Infographic V3 is the Document Studio default, in lockstep with the API's default.
+  describe("Document Studio default model (SW-F408)", () => {
+    const V3 = DEFAULT_DOCUMENT_MODEL_ID;
+    const interleave = (id) => ({ id, type: "image", capabilities: ["text_to_image", "interleave"] });
+
+    it("is SenseNova-U1 8B Infographic V3, the same id the Rust options crate defaults to", () => {
+      expect(V3).toBe("sensenova_u1_8b_infographic_v3");
+      const rust = readFileSync(
+        resolve(dirname(fileURLToPath(import.meta.url)), "../../../crates/sceneworks-options/src/sensenova_validation.rs"),
+        "utf8",
+      );
+      expect(rust).toContain(`pub const DEFAULT_SENSENOVA_MODEL_ID: &str = "${V3}";`);
+      const shipped = fallbackModels.find((model) => model.id === V3);
+      expect(shipped, "the default must ship in the builtin catalog").toBeTruthy();
+      expect(documentModelUsable(shipped, caps)).toBe(true);
+    });
+
+    it("keeps a still-offered pick, else falls back to V3, else the first interleave model", () => {
+      const models = [interleave("other_interleave"), interleave(V3)];
+      expect(pickDocumentModelId(models, "other_interleave")).toBe("other_interleave");
+      expect(pickDocumentModelId(models, "")).toBe(V3);
+      // A saved draft naming a retired model lands on V3, not on list order.
+      expect(pickDocumentModelId(models, "sensenova_u1_8b")).toBe(V3);
+      expect(pickDocumentModelId(models, "sensenova_u1_8b_infographic_v2")).toBe(V3);
+      expect(pickDocumentModelId([interleave("other_interleave")], "sensenova_u1_8b")).toBe("other_interleave");
+      expect(pickDocumentModelId([], "sensenova_u1_8b")).toBe("");
+    });
+
+    it("offers V3 first when no interleave model is installed", () => {
+      const models = [
+        { ...interleave("other_interleave"), installState: "missing" },
+        { ...interleave(`${V3}_fast`), installState: "missing" },
+        { ...interleave(V3), installState: "missing" },
+      ];
+      expect(documentDownloadOffers(models, caps).map((model) => model.id)).toEqual([
+        V3,
+        "other_interleave",
+        `${V3}_fast`,
+      ]);
+      // An installed V3 is not re-offered.
+      expect(documentDownloadOffers([{ ...interleave(V3), installState: "installed" }], caps)).toEqual([]);
+    });
+
+    it("the shipped catalog's interleave offers are the V3 pair, V3 first", () => {
+      const offers = documentDownloadOffers(
+        fallbackModels.map((model) => ({ ...model, installState: "missing" })),
+        caps,
+      ).map((model) => model.id);
+      expect(offers[0]).toBe(V3);
+      expect(offers).not.toContain("sensenova_u1_8b");
+      expect(offers).not.toContain("sensenova_u1_8b_fast");
+      expect(offers).not.toContain("sensenova_u1_8b_infographic_v2");
+      expect(offers).not.toContain("sensenova_u1_8b_infographic_v2_fast");
+    });
   });
 
   it("angle/pose predicates read the ui flags", () => {
@@ -699,7 +758,7 @@ describe("missingRequiredModels", () => {
 
 // THE CLASS GUARD, web half (sc-17159, GH #2074). `VIDEO_MODES` is a reachability gate, not a
 // display list: `videoModelUsable` requires a model to serve at least one mode IN THIS ARRAY, and
-// `VideoStudio.jsx` falls a recipe back to `text_to_video` for any mode it does not contain. So a
+// `VideoStudio.jsx` refuses to generate a replayed recipe whose mode it does not contain. So a
 // capability the shipped manifest advertises but this array omits makes the model unusable in the
 // Video Studio however completely the server is wired.
 //
@@ -718,7 +777,8 @@ describe("declared video capabilities are all offerable", () => {
   );
 
   it("reads a real video catalog, so the assertions below are not vacuous", () => {
-    expect(shipped.length).toBeGreaterThanOrEqual(12);
+    // Ten since Bernini, Krea Realtime and SVD were retired (SW-7541).
+    expect(shipped.length).toBeGreaterThanOrEqual(10);
     expect(shipped.flatMap((entry) => entry.capabilities ?? []).length).toBeGreaterThanOrEqual(30);
   });
 
@@ -940,10 +1000,6 @@ describe("unified served-availability helpers", () => {
         supported: false,
         reason: { feature: "image_upscale (Real-ESRGAN)", detail: "torch path.", suggestedEpic: "sc-3489" },
       },
-      imageUpscaleAuraSr: {
-        supported: false,
-        reason: { feature: "image_upscale (AuraSR)", detail: "dropped on Mac.", suggestedEpic: "sc-3668" },
-      },
       imageUpscaleSeedvr2: { supported: true },
     },
     training: {
@@ -959,7 +1015,6 @@ describe("unified served-availability helpers", () => {
     notAvailableLabel: "Not available on Mac (MLX only)",
     features: {
       imageUpscale: { supported: true },
-      imageUpscaleAuraSr: { supported: false },
       imageUpscaleSeedvr2: { supported: true },
       imageUpscaleIris: { supported: true },
     },
@@ -1065,10 +1120,7 @@ describe("unified served-availability helpers", () => {
   });
 
   it("gates upscale engines off platform-intrinsic capability flags independent of gating switches", () => {
-    expect(upscaleEngineBlocked(mlxGating, "aura-sr")).toBe(true);
     expect(upscaleEngineBlocked(mlxGating, "real-esrgan")).toBe(false);
-    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "aura-sr")).toBe(true);
-    expect(upscaleEngineBlocked(candleGating, "aura-sr")).toBe(true);
     expect(upscaleEngineBlocked(candleGating, "real-esrgan")).toBe(false);
 
     expect(upscaleEngineBlocked(mlxGating, "seedvr2")).toBe(false);
@@ -1078,6 +1130,10 @@ describe("unified served-availability helpers", () => {
     expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "iris")).toBe(true);
     expect(upscaleEngineBlocked(candleGating, "iris")).toBe(false);
     expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleIris: { supported: false } } }, "iris")).toBe(true);
+
+    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "kandinsky-imagesr")).toBe(true);
+    expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleKandinskyImagesr: { supported: true } } }, "kandinsky-imagesr")).toBe(false);
+    expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleKandinskyImagesr: { supported: false } } }, "kandinsky-imagesr")).toBe(true);
   });
 
   it("blocks unsupported training kernels per active backend and unblocks immediately when served", () => {

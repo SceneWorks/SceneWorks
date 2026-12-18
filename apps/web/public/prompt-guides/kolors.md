@@ -64,6 +64,21 @@ Keep negatives short and targeted. Common starting points:
 
 `blurry, lowres, deformed, extra fingers, watermark, text artifacts, oversaturated`
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry, distorted hands, watermark`.
+
+- NAG replaces CFG and the ordinary negative prompt: set **Guidance** to **1** (CFG off). While NAG
+  is on, the ordinary Negative prompt is hidden and not sent; your draft returns when you turn NAG
+  off.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## Chinese Prompting
 
 Kolors understands Chinese natively — you can write the whole prompt in Chinese, mix Chinese and English, or request Chinese text rendering directly. Chinese prompts often produce stronger results for culturally specific subjects.

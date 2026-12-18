@@ -95,6 +95,8 @@ export function ImageSamplingSettings({
   showNag,
   nag,
   setNag,
+  nagCapability = null,
+  nagSupported = true,
   // Krea 2 multi-phase denoise (epic 13879 S5, sc-13885).
   multiPhaseAvailable,
   multiPhaseEnabled,
@@ -217,7 +219,7 @@ export function ImageSamplingSettings({
       },
     },
     /* Krea 2 multi-phase denoise (epic 13879 S5, sc-13885). EXPERIMENTAL, shown only for
-       the model that advertises the acceleration LoRA compat (krea_2_raw) in text-to-image
+       a model whose `loraCompatibility.types` declares "acceleration" in text-to-image
        mode — matching the worker gate. The phase editor references the LoRAs picked in the
        LoRAs tab by index. */
     {
@@ -449,11 +451,14 @@ export function ImageSamplingSettings({
     {
       id: "advanced.nag",
       visible: Boolean(showNag),
-      // Keep visible when restored/active so the user can toggle NAG off.
+      // Shown from the model's declared capability (`model.nag`); kept visible when restored/active
+      // so the user can toggle NAG off. The control names why the current model or route cannot run it.
       skipPredicate: true,
       binding: {
         value: nag,
         onChange: setNag,
+        capability: nagCapability,
+        supported: nagSupported,
       },
     },
     {

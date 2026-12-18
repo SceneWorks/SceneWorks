@@ -3,7 +3,7 @@ id: video-studio
 title: Video Studio
 kind: page
 summary: Make video clips from a prompt, still images or existing clips, and swap or animate people.
-keywords: [video, text to video, image to video, first last frame, reference to video, extend, bridge, video to video, multi-clip, replace person, animate character, upscale video, clip, render clip, motion, refine, settings tabs, sampling, continue clip]
+keywords: [video, text to video, image to video, first last frame, reference to video, extend, bridge, replace person, animate character, upscale video, clip, render clip, motion, refine, settings tabs, sampling, continue clip]
 related: [video-model-settings, models, presets, characters, refmods-guide, prompt-guides, queue, assets, video-editor, image-studio, prompt-builder]
 appliesTo:
   - advanced:Video
@@ -25,10 +25,6 @@ appliesTo:
   - advanced:Video/mode=reference_to_video#reference--video
   - advanced:Video/mode=extend_clip#extend
   - advanced:Video/mode=video_bridge#bridge
-  - advanced:Video/mode=video_to_video#video--video
-  - advanced:Video/mode=reference_video_to_video#reference--video-mode
-  - advanced:Video/mode=multi_video_to_video#multi-clip--video
-  - advanced:Video/mode=ads2v#clip--ref-video
   - advanced:Video/mode=replace_person#replace-person
   - advanced:Video/mode=animate_character#animate-character
   - simple:video#simple-ui
@@ -101,8 +97,6 @@ Animates a still picture. Under **Inputs**, choose the **First frame** with **Se
   fills the frame and trims the edges; **Pad** keeps the whole picture and adds neutral bars.
 - Some models can work from a **Last frame** only. They show a **Last frame** picker too, and you
   can give either frame or both.
-- A few models animate the picture without any prompt. The prompt box then says "No prompt
-  needed" and **Refine** is hidden.
 
 ### First → Last
 
@@ -122,8 +116,8 @@ a location. Only some models offer this mode.
 
 ## From video
 
-The **From video** group starts from clips already in your workspace. Most of these modes run on
-a few models only; a tab stays disabled until a model that supports it is installed.
+The **From video** group starts from clips already in your workspace. These modes run on a few
+models only; a tab stays disabled until a model that supports it is installed.
 
 ### Extend
 
@@ -148,25 +142,6 @@ Continues a **Source clip** with new footage after its last frame.
 
 Joins a **Left clip** to a **Right clip** with new footage in between. **Left clip strength** and
 **Right clip strength** under [Sampling](#sampling) set how tightly each end holds to its clip.
-
-### Video → Video
-
-Edits a **Source clip** guided by the prompt, keeping its timing and movement.
-
-### Reference + Video mode
-
-The **Reference + Video** tab edits a **Source clip** guided by both the prompt and
-**Reference images**, for example to change a costume to match a picture.
-
-### Multi-Clip → Video
-
-Works from several **Source clips** at once. Pick two or more with **Select clips**, and use
-**Edit clips** to change the list.
-
-### Clip + Ref Video
-
-Takes a **Source clip** to edit, a **Reference video** whose motion or style guides it, and
-**Reference images**.
 
 ## People
 
@@ -364,11 +339,8 @@ Leave these empty to use the model's defaults ("Cleared values → model default
 - **Steps**, **Guidance**, **Sampler**, **Scheduler** and **Schedule shift** control the
   denoising. Some models run a fixed number of steps; the field then says so. LTX-2.3 and
   LTX-2.3 10Eros have guidance built in, so they hide **Guidance**.
-- **Clip strength** (Extend, and Video → Video on Krea Realtime), and **Left clip strength** and
-  **Right clip strength** (Bridge), set how closely the new footage follows its clips. MiniMax-H3
+- **Clip strength** (Extend), and **Left clip strength** and **Right clip strength** (Bridge), set how closely the new footage follows its clips. MiniMax-H3
   models do not show them.
-- **Quality** (**Draft**, **Balanced**, **Final**) is a step-count preset for Stable Video
-  Diffusion only. A **Steps** value overrides it.
 - **Negative prompt** lists what to avoid, on models that support one. LTX-2.3 and LTX-2.3
   10Eros do not, so they hide it.
 
@@ -444,7 +416,8 @@ weights. Choose ordinary Extend if the saved state or required model is unavaila
   anchor and can hold the original framing when the prompt asks for a turn.
 - Use **Scene reference** to inherit the scene, replace it with a compatible saved take, or
   reset appearance while retaining motion. MiniMax-H3’s **Advanced continuity** includes
-  anchor start steps, context noise and attention. In LTX-2.3, **Light** guides the first new
+  anchor start steps, context noise and attention. To use Normalized Attention Guidance (NAG),
+  turn off selective scene attention. In LTX-2.3, **Light** guides the first new
   part of the clip with the saved scene. Use **Scene strength** to set the amount, or choose
   **Reset scene and keep motion** to start a new appearance. LTX-2.3 preserves video in
   groups of eight frames plus the opening frame.
@@ -467,6 +440,7 @@ use **Download sequence** to save the assembled movie.
 Enable **Continuous video** under **Model & output** on a supported MiniMax-H3 or LTX-2.3
 generation model. Set the exact number of frames for the output. Studio shows its duration
 at the selected frame rate, the audio sample count and the number of native windows.
+Turn off NAG before rendering continuous video.
 Use **Window length** and **Window overlap** to plan how much each window renders and
 shares with the next one. LTX-2.3 offers 24, 25 or 30 fps and renders audio at 48 kHz.
 MiniMax-H3 uses 24 fps and 32 kHz audio. For continuous LTX-2.3, decoded guides must fit

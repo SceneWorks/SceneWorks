@@ -39,9 +39,10 @@ pub const KOLORS: &str = "kolors";
 pub const SVD: &str = "svd";
 pub const BERNINI: &str = "bernini";
 
-/// Exact catalog IDs of the retired built-ins. A family or adapter alias may instead be
-/// the ID of a persisted user checkpoint whose files still need a cleanup action.
-pub const RETIRED_BUILTIN_IMAGE_IDS: &[&str] = &[
+/// Exact catalog IDs of the retired built-ins (image, video and utility). A family, engine or
+/// adapter alias may instead be the ID of a persisted user checkpoint whose files still need a
+/// cleanup action, so only these exact IDs are dropped from the catalog outright.
+pub const RETIRED_BUILTIN_MODEL_IDS: &[&str] = &[
     "boogu_image",
     "boogu_image_turbo",
     "boogu_image_edit",
@@ -53,10 +54,54 @@ pub const RETIRED_BUILTIN_IMAGE_IDS: &[&str] = &[
     "mage_flow_edit_base",
     "mage_flow_edit",
     "mage_flow_edit_turbo",
+    "bernini",
+    "bernini_image",
+    "krea_realtime_14b",
+    "svd",
+    "aura_sr_v2",
+    "chroma1_hd",
+    "chroma1_base",
+    "chroma1_flash",
+    "sensenova_u1_8b",
+    "sensenova_u1_8b_fast",
+    "sensenova_u1_8b_infographic_v2",
+    "sensenova_u1_8b_infographic_v2_fast",
 ];
 
-/// Retired image identities are recognized only to refuse execution and new imports.
-pub fn retired_image_family(identity: &str) -> Option<&'static str> {
+/// Video Studio modes whose only serving models are retired. The list and its refusal text live
+/// with the portable video request shape so the shape gate and this guard cannot disagree.
+pub use sceneworks_options::video_request::{
+    retired_video_mode, retired_video_mode_detail, RETIRED_VIDEO_MODES,
+};
+
+/// Retired identities that name a REQUESTED model: a whole retired family (any alias, see
+/// [`retired_model_alias_family`]) or one of the exact retired catalog IDs of a family that stays
+/// supported ([`retired_catalog_model`]). Use this for the model a job, preset, import or LoRA
+/// asks for. Never map a retired identity onto a retained model.
+pub fn retired_model_family(identity: &str) -> Option<&'static str> {
+    retired_model_alias_family(identity).or_else(|| retired_catalog_model(identity))
+}
+
+/// Exact catalog IDs retired from a family whose remaining entries stay supported (SW-F408:
+/// SenseNova-U1 8B and Infographic V2, base and distilled). These IDs are ALSO the worker's engine
+/// IDs (`sensenova_u1_8b` / `sensenova_u1_8b_fast`), which the retained Infographic V3 entries ride,
+/// and the family (`sensenova-u1`) and adapter (`sensenova_u1`) are shared with V3. So they are
+/// matched only against a requested or catalog ID — never against an entry's family, adapter,
+/// engine or provider identity — and no prefix or alias of them is retired.
+pub fn retired_catalog_model(identity: &str) -> Option<&'static str> {
+    match identity.trim() {
+        "sensenova_u1_8b" | "sensenova_u1_8b_fast" => Some("SenseNova-U1 8B"),
+        "sensenova_u1_8b_infographic_v2" | "sensenova_u1_8b_infographic_v2_fast" => {
+            Some("SenseNova-U1 8B Infographic V2")
+        }
+        _ => None,
+    }
+}
+
+/// Retired whole families, recognized by any identity they carry (catalog ID, family, engine ID or
+/// adapter label). Safe to apply to every identity field of an entry, because none of these
+/// spellings is shared with a retained model.
+pub fn retired_model_alias_family(identity: &str) -> Option<&'static str> {
     match identity
         .trim()
         .to_ascii_lowercase()
@@ -83,30 +128,55 @@ pub fn retired_image_family(identity: &str) -> Option<&'static str> {
         | "mlx_mage_finetuned"
         | "candle_mage_finetuned"
         | "mage_finetuned" => Some("Mage-Flow"),
+        "bernini" | "bernini_image" | "bernini_renderer" | "mlx_bernini" | "candle_bernini" => {
+            Some("Bernini")
+        }
+        "krea_realtime" | "krea_realtime_14b" | "mlx_krea_realtime" | "candle_krea_realtime" => {
+            Some("Krea Realtime")
+        }
+        "svd"
+        | "svd_xt"
+        | "svd_video"
+        | "video_svd"
+        | "mlx_svd"
+        | "candle_svd"
+        | "stable_video_diffusion" => Some("Stable Video Diffusion"),
+        "aura_sr" | "aura_sr_v2" | "aurasr" | "aurasr_v2" => Some("AuraSR"),
+        "chroma" | "chroma1" | "chroma1_hd" | "chroma1_base" | "chroma1_flash"
+        | "chroma_diffusers" | "chroma_lora" | "mlx_chroma" | "candle_chroma" => Some("Chroma"),
         _ => None,
     }
 }
 
-pub fn retired_image_detail(identity: &str) -> Option<String> {
-    let family = retired_image_family(identity)?;
+pub fn retired_model_detail(identity: &str) -> Option<String> {
+    let family = retired_model_family(identity)?;
     Some(format!(
         "'{identity}' uses {family}, which is no longer supported. Choose a supported model from the catalog."
     ))
 }
 
-pub fn retired_image_entry(entry: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
-    [
-        "id",
-        "family",
-        "adapter",
-        "baseModel",
-        "engineModel",
-        "providerModel",
-        "sourceFamily",
-    ]
-    .into_iter()
-    .filter_map(|key| entry.get(key).and_then(serde_json::Value::as_str))
-    .find(|identity| retired_image_family(identity).is_some())
+/// The first retired identity an entry carries. Its own `id` and `baseModel` name catalog models, so
+/// they get the full requested-model check; `family`, `adapter`, `engineModel`, `providerModel` and
+/// `sourceFamily` are shared by retained siblings (Infographic V3 rides the `sensenova_u1_8b` engine
+/// with the `sensenova-u1` family), so they are checked against whole retired families only.
+pub fn retired_model_entry(entry: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    let identity = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
+    ["id", "baseModel"]
+        .into_iter()
+        .filter_map(identity)
+        .find(|identity| retired_model_family(identity).is_some())
+        .or_else(|| {
+            [
+                "family",
+                "adapter",
+                "engineModel",
+                "providerModel",
+                "sourceFamily",
+            ]
+            .into_iter()
+            .filter_map(identity)
+            .find(|identity| retired_model_alias_family(identity).is_some())
+        })
 }
 pub const SCAIL2: &str = "scail2";
 pub const SENSENOVA_U1: &str = "sensenova-u1";
@@ -300,5 +370,92 @@ mod tests {
             checkpoint_descriptor_family("unrecognized architecture"),
             None
         );
+    }
+
+    #[test]
+    fn chroma_is_retired_under_every_identity_it_carries() {
+        for identity in [
+            "chroma1_hd",
+            "chroma1_base",
+            "chroma1_flash",
+            "chroma1-hd",
+            "Chroma",
+            "chroma",
+            "chroma_diffusers",
+            "mlx_chroma",
+            "candle_chroma",
+        ] {
+            assert_eq!(retired_model_family(identity), Some("Chroma"), "{identity}");
+            assert_eq!(
+                retired_model_alias_family(identity),
+                Some("Chroma"),
+                "{identity}"
+            );
+        }
+        // Unrelated words that merely contain the letters stay untouched.
+        for identity in ["chromatic", "chroma_subsampling", "flux"] {
+            assert_eq!(retired_model_family(identity), None, "{identity}");
+        }
+    }
+
+    #[test]
+    fn sensenova_retirement_is_exact_catalog_id_only() {
+        for identity in [
+            "sensenova_u1_8b",
+            "sensenova_u1_8b_fast",
+            "sensenova_u1_8b_infographic_v2",
+            "sensenova_u1_8b_infographic_v2_fast",
+        ] {
+            assert!(RETIRED_BUILTIN_MODEL_IDS.contains(&identity));
+            assert!(retired_model_family(identity).is_some(), "{identity}");
+            assert!(retired_model_detail(identity).is_some(), "{identity}");
+            // The engine IDs V3 rides are never an alias-family retirement.
+            assert_eq!(retired_model_alias_family(identity), None, "{identity}");
+        }
+        // Infographic V3, its family/adapter and the unrelated Loop utility stay supported, and no
+        // prefix or spelling variant of a retired ID is matched.
+        for identity in [
+            "sensenova_u1_8b_infographic_v3",
+            "sensenova_u1_8b_infographic_v3_fast",
+            "sensenova-u1",
+            "sensenova_u1",
+            "mlx_sensenova",
+            "vision_sensenova_loop_9b",
+            "sensenova-u1-8b",
+            "SENSENOVA_U1_8B",
+        ] {
+            assert_eq!(retired_model_family(identity), None, "{identity}");
+            assert_eq!(retired_model_detail(identity), None, "{identity}");
+        }
+    }
+
+    #[test]
+    fn a_v3_entry_riding_the_retired_engine_ids_is_not_retired() {
+        let entry = |value: serde_json::Value| value.as_object().unwrap().clone();
+        for (id, engine) in [
+            ("sensenova_u1_8b_infographic_v3", "sensenova_u1_8b"),
+            (
+                "sensenova_u1_8b_infographic_v3_fast",
+                "sensenova_u1_8b_fast",
+            ),
+        ] {
+            let v3 = entry(serde_json::json!({
+                "id": id,
+                "family": "sensenova-u1",
+                "adapter": "sensenova_u1",
+                "engineModel": engine,
+                "providerModel": engine,
+            }));
+            assert_eq!(retired_model_entry(&v3), None, "{id}");
+        }
+        let v1 = entry(serde_json::json!({
+            "id": "sensenova_u1_8b",
+            "family": "sensenova-u1",
+            "adapter": "sensenova_u1",
+        }));
+        assert_eq!(retired_model_entry(&v1), Some("sensenova_u1_8b"));
+        // A user checkpoint whose family is Chroma is refused by family even under its own id.
+        let chroma = entry(serde_json::json!({"id": "my_chroma_finetune", "family": "chroma"}));
+        assert_eq!(retired_model_entry(&chroma), Some("chroma"));
     }
 }

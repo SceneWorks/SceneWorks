@@ -198,7 +198,7 @@ pub fn run(facts: &Value) {
         Some("advanced.steps"),
     );
 
-    let base = json!({"projectId":"frozen-policy","model":"sensenova_u1_8b","prompt":"tree"});
+    let base = json!({"projectId":"frozen-policy","model":"sensenova_u1_8b_infographic_v3","prompt":"tree"});
     for value in [
         json!("2.5"),
         json!("1e100"),
@@ -220,7 +220,7 @@ pub fn run(facts: &Value) {
         assert_eq!(effective["advanced"]["maxImages"], 6);
         assert_eq!(effective["advanced"]["numInferenceSteps"], 50);
         assert_eq!(effective["advanced"]["maxNewTokens"], 2048);
-        let vqa = json!({"projectId":"frozen-policy","model":"sensenova_u1_8b","question":"What?","sourceAssetId":"source","maxNewTokens":value,"maxImagePixels":value});
+        let vqa = json!({"projectId":"frozen-policy","model":"sensenova_u1_8b_infographic_v3","question":"What?","sourceAssetId":"source","maxNewTokens":value,"maxImagePixels":value});
         let effective = resolved("vqa", &vqa, facts);
         assert_eq!(effective["maxNewTokens"], 256);
         assert_eq!(effective["maxImagePixels"], 589824);

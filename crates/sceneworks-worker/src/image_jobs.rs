@@ -928,31 +928,31 @@ async fn run_image_generate_job_unexplained(
         }
     }
 
+    // macOS: the generic MLX stream plus the bespoke edit lanes (Qwen edit, FLUX.2 edit, SenseNova
+    // edit, SDXL img2img/inpaint), and the imported single-file SDXL lane
+    // resolve `advanced.nag` against the declared capability themselves, forward it to the provider
+    // and record its receipt, like their Candle twins.
     #[cfg(target_os = "macos")]
     let nag_lane = matches!(
         route.as_ref().map(|r| r.kind()),
         Some(
             routing::ImageRoute::Mlx
+                | routing::ImageRoute::QwenEdit
+                | routing::ImageRoute::Flux2Edit
+                | routing::ImageRoute::SensenovaEdit
+                | routing::ImageRoute::SdxlAdvanced
                 | routing::ImageRoute::CheckpointPlan
                 | routing::ImageRoute::KreaImported
                 | routing::ImageRoute::KreaEdit
                 | routing::ImageRoute::KreaMultiPhase
                 | routing::ImageRoute::KreaTurboOnRaw
+                | routing::ImageRoute::SdxlImported
         )
     );
+    // SW-7523: the lane decides whether it forwards NAG; the provider's declared capability then
+    // decides whether NAG runs (see `CandleImageRoute::forwards_nag`).
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let nag_lane = matches!(
-        route.as_ref().map(|r| r.kind()),
-        Some(
-            routing::CandleImageRoute::CandleTxt2Img
-                | routing::CandleImageRoute::ZimageEdit
-                | routing::CandleImageRoute::CheckpointPlan
-                | routing::CandleImageRoute::KreaImported
-                | routing::CandleImageRoute::KreaEdit
-                | routing::CandleImageRoute::KreaMultiPhase
-                | routing::CandleImageRoute::KreaTurboOnRaw
-        )
-    );
+    let nag_lane = route.as_ref().is_some_and(|r| r.kind().forwards_nag());
     #[cfg(not(native_lane))]
     let nag_lane = false;
     if !nag_lane {
@@ -2607,8 +2607,8 @@ fn attach_render_reports_to_share(
 /// The inline upscale is a sub-step of the generate job, not a job of its own, so there is no second
 /// payload to build from — but the base generation's envelope alone would describe an image that was
 /// never written. The overlay is what makes the difference honest, and it is the *applied* record
-/// rather than the requested one: `write_upscaled_asset`'s caller normalizes the engine id (anything
-/// unknown, including the dropped `aura-sr`, becomes `real-esrgan`) and validates the factor as 2 or 4,
+/// rather than the requested one: `write_upscaled_asset`'s caller normalizes the engine id (a
+/// retired engine is refused; anything else unknown becomes `real-esrgan`) and validates the factor as 2 or 4,
 /// and it is that pass the file came out of. It is the same `Value` the fact's
 /// `rawAdapterSettings.upscale` records, so a shared image and its sidecar cannot disagree.
 ///
@@ -2711,7 +2711,7 @@ pub(crate) fn detail_workflow_share(
 /// local id.
 ///
 /// The pass is the APPLIED one: `engine_id` has already been canonicalized and validated by the
-/// caller (`real-esrgan` / `seedvr2`; the dropped `aura-sr` is rejected outright) and `factor` has
+/// caller (`real-esrgan` / `seedvr2`; a retired engine is rejected outright) and `factor` has
 /// already been through `resolve_image_upscale_factor`, so what lands here cannot name an engine that
 /// does not exist or a factor nobody offers. `softness` is SeedVR2's knob and is `None` for
 /// Real-ESRGAN, which ignores it — recording `softness: 0.0` on an engine that has no such control
@@ -2811,6 +2811,34 @@ pub(crate) fn iris_upscale_overlay(
         overlay[sceneworks_core::image_restoration::IRIS_MODEL_KEY] = json!(model);
     }
     overlay
+}
+
+/// The workflow envelope for a standalone Kandinsky ImageSR 2.0 upscale (`image_upscale` with
+/// `engine: "kandinsky-imagesr"`, `SW-7281`). Geometry is the SOURCE image's so the recipe replays
+/// cleanly.
+#[cfg(any(native_lane, test))]
+pub(crate) fn standalone_kandinsky_workflow_share(
+    job_payload: &JsonObject,
+    plan: &gen_core_kandinsky_imagesr::ImageSrPlan,
+    params: &sceneworks_core::kandinsky_imagesr::KandinskyImageSrParams,
+) -> Option<sceneworks_core::workflow_share::WorkflowShare> {
+    let mut overlay = job_payload.clone();
+    overlay.insert(
+        "upscale".to_owned(),
+        crate::kandinsky_imagesr::kandinsky_upscale_overlay(plan, params),
+    );
+    embeddable_workflow_share(
+        &WorkflowAssetFacts {
+            mode: "image_upscale".to_owned(),
+            model: crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID.to_owned(),
+            prompt: String::new(),
+            negative_prompt: String::new(),
+            seed: 0,
+            width: Some(plan.source.width),
+            height: Some(plan.source.height),
+        },
+        &overlay,
+    )
 }
 
 impl ImagePlan {
@@ -3448,15 +3476,42 @@ pub(crate) fn write_image_asset_staged(
     Ok(fact)
 }
 
-/// Normalise the UI's upscale engine id to the canonical worker id. SeedVR2 stays itself;
-/// everything else (`real-esrgan` / `realesrgan` / the dropped `aura-sr` / unknown) maps to
-/// Real-ESRGAN, so a bad engine string never hard-fails a whole generation.
-#[cfg(native_lane)]
-fn normalize_upscale_engine(engine: &str) -> &'static str {
-    match engine.trim().to_ascii_lowercase().as_str() {
+/// Normalise the UI's upscale engine id to the canonical worker id. SeedVR2 and Kandinsky ImageSR
+/// stay themselves (never silently falling back to Real-ESRGAN); a retired engine (AuraSR, SW-7541)
+/// gets the shared retired-model refusal and is never substituted; everything else (`real-esrgan` /
+/// `realesrgan` / unknown) maps to Real-ESRGAN. The static job gate
+/// (`utility_dispatch::validate_static_job_options`) refuses a retired inline engine before the
+/// base images render, so the refusal here is defense in depth.
+#[cfg(any(native_lane, test))]
+fn normalize_upscale_engine(engine: &str) -> WorkerResult<&'static str> {
+    if sceneworks_core::kandinsky_imagesr::is_kandinsky_imagesr_engine(engine) {
+        return Ok(sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_ENGINE);
+    }
+    let engine = engine.trim().to_ascii_lowercase();
+    sceneworks_core::request_validation::reject_retired_model_identity("upscale.engine", &engine)
+        .map_err(WorkerError::Validation)?;
+    Ok(match engine.as_str() {
         "seedvr2" => "seedvr2",
         _ => "real-esrgan",
+    })
+}
+
+/// SW-7541: the inline upscale normalizer refuses a retired engine rather than swapping it for
+/// Real-ESRGAN, and still canonicalizes the retained ones.
+#[cfg(test)]
+#[test]
+fn normalize_upscale_engine_refuses_retired_engines_without_substitution() {
+    for engine in ["aura-sr", " AURA-SR ", "aura_sr_v2"] {
+        match normalize_upscale_engine(engine) {
+            Err(WorkerError::Validation(refusal)) => assert_eq!(refusal.code, "retired_model"),
+            other => panic!("{engine:?} must be refused as retired, got {other:?}"),
+        }
     }
+    assert_eq!(normalize_upscale_engine("seedvr2").unwrap(), "seedvr2");
+    assert_eq!(
+        normalize_upscale_engine("real-esrgan").unwrap(),
+        "real-esrgan"
+    );
 }
 
 /// Inline upscale post-pass (sc-8091): upscale every base image the generation produced and append a
@@ -3491,12 +3546,25 @@ async fn apply_inline_upscale(
         )
         .await;
     }
+    if request.upscale.is_kandinsky_imagesr() {
+        return apply_inline_kandinsky_upscale(
+            api,
+            settings,
+            job,
+            plan,
+            project_path,
+            backend,
+            asset_writes,
+            crate::iris_restore::registry_transform_loader,
+        )
+        .await;
+    }
     request
         .upscale
         .validate()
         .map_err(WorkerError::InvalidPayload)?;
     let factor = request.upscale.factor;
-    let engine_id = normalize_upscale_engine(&request.upscale.engine);
+    let engine_id = normalize_upscale_engine(&request.upscale.engine)?;
     let softness = request.upscale.softness();
     // The generate payload carries the *generation* model's manifest, not an upscaler one; pass Null
     // so the weight resolvers fall back to the default HF repos (download-on-first-use).
@@ -3586,6 +3654,7 @@ async fn apply_inline_upscale(
                 &engine_for_task,
                 factor,
                 softness,
+                None,
                 None,
                 &project_path_for_task,
                 stager_for_task.as_ref(),
@@ -3716,12 +3785,153 @@ pub(crate) async fn apply_inline_iris_restore(
                 0,
                 0.0,
                 Some((&outcome.plan, trained_model_for_task.as_deref())),
+                None,
                 &project_path_for_task,
                 stager_for_task.as_ref(),
             )
         })
         .await
         .map_err(|error| crate::task_join_error("restored asset write task", error))??;
+        fact.insert(
+            "workerChildExecutionReport".into(),
+            serde_json::to_value(execution_report).map_err(WorkerError::Json)?,
+        );
+        asset_writes.push(Value::Object(fact));
+        heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
+    }
+    Ok(())
+}
+
+/// The Image Studio inline post-processing pass with Kandinsky ImageSR 2.0 (`SW-7281`): upscale
+/// every base image the generation produced into a second, lineage-linked variant asset while
+/// preserving base-output indices, per-tile progress, cooperative cancellation, alpha channels,
+/// workflow metadata, and provider execution reports.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn apply_inline_kandinsky_upscale(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    plan: &ImagePlan,
+    project_path: &Path,
+    backend: &str,
+    asset_writes: &mut Vec<Value>,
+    loader: crate::iris_restore::TransformLoader,
+) -> WorkerResult<()> {
+    plan.request
+        .upscale
+        .validate()
+        .map_err(WorkerError::InvalidPayload)?;
+    let factor = plan.request.upscale.factor;
+    let params = plan
+        .request
+        .upscale
+        .kandinsky_params()
+        .map_err(|error| WorkerError::InvalidPayload(format!("upscale: {error}")))?;
+    let base_facts: Vec<JsonObject> = asset_writes
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|fact| fact.get("type").and_then(Value::as_str) == Some("image"))
+        .cloned()
+        .collect();
+    let total_images = base_facts.len();
+
+    for (i, base_fact) in base_facts.iter().enumerate() {
+        check_cancel(
+            api,
+            &job.id,
+            "Kandinsky ImageSR 2.0 upscale canceled by user.",
+        )
+        .await?;
+        let media_rel = base_fact
+            .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .or_else(|| base_fact.get("mediaPath"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("upscale source asset missing mediaPath".to_owned())
+            })?;
+        let source_path = project_path.join(media_rel);
+        let (source, source_alpha) = crate::load_progress::spawn_blocking(move || {
+            crate::image_decode::decode_image_any(source_path)
+                .map_err(|error| {
+                    WorkerError::InvalidPayload(format!(
+                        "Upscale source could not be loaded: {error}"
+                    ))
+                })
+                .map(|decoded| split_alpha(&decoded))
+        })
+        .await
+        .map_err(|error| crate::task_join_error("kandinsky upscale source decode task", error))??;
+
+        let streaming = slim_step_result(plan);
+        let backend_label = backend.to_owned();
+        let index = i + 1;
+        update_job(
+            api,
+            &job.id,
+            image_progress(
+                JobStatus::Running,
+                ProgressStage::Running,
+                0.9,
+                &format!(
+                    "Upscaling image {index}/{total_images} {factor}x with Kandinsky ImageSR 2.0."
+                ),
+                Some(streaming.clone()),
+                backend,
+            ),
+        )
+        .await?;
+        let outcome = crate::upscale_jobs::kandinsky_upscale_with_progress(
+            api,
+            settings,
+            &job.id,
+            loader,
+            source,
+            factor,
+            params,
+            move |current, total| {
+                image_progress(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    0.9,
+                    &format!(
+                        "Upscaling image {index}/{total_images} {factor}x with Kandinsky ImageSR 2.0: tile {current}/{total}."
+                    ),
+                    Some(streaming.clone()),
+                    &backend_label,
+                )
+            },
+        )
+        .await?;
+        let execution_report = outcome.execution;
+        check_cancel(
+            api,
+            &job.id,
+            "Kandinsky ImageSR 2.0 upscale canceled by user.",
+        )
+        .await?;
+
+        let plan_for_task = plan.clone();
+        let base_fact_for_task = base_fact.clone();
+        let project_path_for_task = project_path.to_owned();
+        let stager_for_task = crate::progress::current_attempt_stager();
+        let mut fact = crate::load_progress::spawn_blocking(move || {
+            write_upscaled_asset_staged(
+                &plan_for_task,
+                &base_fact_for_task,
+                &outcome.image,
+                source_alpha.as_ref(),
+                sceneworks_core::kandinsky_imagesr::KANDINSKY_IMAGESR_ENGINE,
+                factor,
+                0.0,
+                None,
+                Some((&outcome.plan, &params)),
+                &project_path_for_task,
+                stager_for_task.as_ref(),
+            )
+        })
+        .await
+        .map_err(|error| crate::task_join_error("kandinsky upscaled asset write task", error))??;
         fact.insert(
             "workerChildExecutionReport".into(),
             serde_json::to_value(execution_report).map_err(WorkerError::Json)?,
@@ -3758,6 +3968,7 @@ fn write_upscaled_asset(
         factor,
         softness,
         iris,
+        None,
         project_path,
         None,
     )
@@ -3779,6 +3990,12 @@ fn write_upscaled_asset_staged(
     // `scale`, so `factor`/`softness` are unused and the record/name/lineage carry the plan instead —
     // with the trained restoration model it ran, if any (sc-25688).
     iris: Option<(&gen_core_iris::restoration::RestorationPlan, Option<&str>)>,
+    // The applied Kandinsky ImageSR 2.0 plan + controls (`SW-7281`) when the pass was
+    // `kandinsky-imagesr`.
+    kandinsky: Option<(
+        &gen_core_kandinsky_imagesr::ImageSrPlan,
+        &sceneworks_core::kandinsky_imagesr::KandinskyImageSrParams,
+    )>,
     project_path: &Path,
     stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<JsonObject> {
@@ -3823,6 +4040,8 @@ fn write_upscaled_asset_staged(
     // shared image must not describe a different pass from the one the sidecar records.
     let upscale_record = if let Some(iris) = iris {
         crate::iris_restore::applied_settings_record(iris, iris_model)
+    } else if let Some((kandinsky_plan, kandinsky_params)) = kandinsky {
+        crate::kandinsky_imagesr::applied_settings_record(kandinsky_plan, kandinsky_params)
     } else if engine_id == "seedvr2" {
         json!({ "enabled": true, "engine": engine_id, "factor": factor, "softness": softness })
     } else {
@@ -3830,9 +4049,12 @@ fn write_upscaled_asset_staged(
     };
     // The envelope carries the reopenable controls only (the record's plan/dimension facts are
     // sidecar observability, not a recipe).
-    let envelope_record = match iris {
-        Some(iris) => iris_upscale_overlay(iris, iris_model),
-        None => upscale_record.clone(),
+    let envelope_record = if let Some(iris) = iris {
+        iris_upscale_overlay(iris, iris_model)
+    } else if let Some((kandinsky_plan, kandinsky_params)) = kandinsky {
+        crate::kandinsky_imagesr::kandinsky_upscale_overlay(kandinsky_plan, kandinsky_params)
+    } else {
+        upscale_record.clone()
     };
 
     let temp_path = media_path.with_extension("tmp.png");
@@ -3919,6 +4141,11 @@ fn write_upscaled_asset_staged(
         }
         None => {
             extra.insert("factor".to_owned(), json!(factor));
+            if let Some((kandinsky_plan, _)) = kandinsky {
+                if let Some(creativity) = kandinsky_plan.creativity {
+                    extra.insert("creativity".to_owned(), json!(creativity));
+                }
+            }
         }
     }
     extra.insert("engine".to_owned(), json!(engine_id));
@@ -4386,26 +4613,19 @@ mod krea_turbo_raw;
 #[cfg(native_lane)]
 mod checkpoint_plan;
 #[cfg(target_os = "macos")]
+mod kolors;
+#[cfg(target_os = "macos")]
 mod krea_control;
 #[cfg(native_lane)]
 mod krea_imported;
 #[cfg(native_lane)]
 mod krea_multiphase;
+#[cfg(target_os = "macos")]
+mod sdxl;
 #[cfg(native_lane)]
 mod sdxl_imported;
 #[cfg(target_os = "macos")]
 mod sensenova;
-// Bernini still-image (t2i/i2i) routing. Included on macOS (the MLX `generate_bernini_image_stream`)
-// AND the candle lane (sc-10996: `generate_candle_bernini_image_stream` + the shared task/raw-settings/
-// generate-one helpers); each item inside is cfg-gated to its backend, so the neither build pulls in
-// nothing. (Unlike the other macOS-only routing files above, whose candle siblings live in dedicated
-// `*_candle.rs` files, Bernini keeps both lanes in one file to share the neutral still-image helpers.)
-#[cfg(native_lane)]
-mod bernini;
-#[cfg(target_os = "macos")]
-mod kolors;
-#[cfg(target_os = "macos")]
-mod sdxl;
 // InstantID native routing — macOS (MLX) + the Windows/CUDA candle lane (sc-5491). The two engines'
 // `InstantId` APIs differ only at the load boundary (with_face dir-vs-Weights, quantize, largest_face
 // signature), cfg-split inside; the per-item generate/restore loop is backend-neutral over `gen_core`.
@@ -4478,8 +4698,8 @@ use conditioning_gate::{admit_conditioning_overlay, admit_conditioning_paths};
 mod base_admission;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use base_admission::{
-    admit_candle_base, admit_candle_base_floor_with_resident_overlay, has_candle_tier_peak_row,
-    prepare_cached_candle_base_floor, safetensors_tensor_bytes_with_prefixes, CandleBaseEvidence,
+    admit_candle_base, has_candle_tier_peak_row, prepare_cached_candle_base_floor,
+    safetensors_tensor_bytes_with_prefixes, CandleBaseEvidence,
 };
 // Shared candle strict-control driver (sc-8304, epic 8236): the `CandleStrictControl` trait + the one
 // `run_candle_strict_control` driver the candle trio (qwen/zimage/flux2 control below) route through —
@@ -4627,14 +4847,6 @@ pub(crate) use artifact_resolution::{
 pub(crate) use artifact_resolution::{
     resolved_mlx_artifact_provenance, resolved_mlx_artifact_tier,
     resolved_mlx_artifact_tier_for_model,
-};
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[allow(unused_imports)]
-// Retain the existing crate-visible interface on every original cfg lane.
-pub(crate) use bernini::{
-    bernini_adapter_resident_bytes, resolve_candle_bernini_model_dir,
-    resolve_candle_bernini_tier_dir_and_quant,
 };
 
 #[cfg(native_lane)]

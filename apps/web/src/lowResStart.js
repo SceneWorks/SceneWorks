@@ -1,10 +1,11 @@
 // Kept apart from `imageStudio/samplingControls.js` because `workflowShare.js`, which loads at
 // startup, needs it too.
 
-// Krea 2 starts low-res from noise only and must reach full size by the middle of its schedule.
+// Krea 2 starts low-res from noise only: its reference latent is encoded at the output size.
 export const isKrea2 = (model) => model?.family === "krea_2";
 
-export function lowResStartMaxK(model, executedSteps) {
+// At least one step runs small and one at full size; any switch step between is the user's to try.
+export function lowResStartMaxK(executedSteps) {
   const m = Number.isFinite(Number(executedSteps)) ? Math.trunc(Number(executedSteps)) : 0;
-  return Math.max(0, isKrea2(model) ? Math.floor(m / 2) : m - 1);
+  return Math.max(0, m - 1);
 }

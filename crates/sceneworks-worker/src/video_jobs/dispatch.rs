@@ -10,12 +10,6 @@ pub(super) struct VideoRouteOutcome {
     pub(super) raw_settings: Value,
     pub(super) replacement_status: Option<Value>,
 }
-#[cfg(native_lane)]
-use super::bernini_raw_settings;
-#[cfg(target_os = "macos")]
-use super::generate_bernini;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::generate_candle_bernini;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::generate_candle_minimax_h3;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -33,8 +27,6 @@ use super::generate_candle_wan_vace_extend_bridge;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::generate_candle_wan_vace_fun;
 #[cfg(target_os = "macos")]
-use super::generate_krea_realtime;
-#[cfg(target_os = "macos")]
 use super::generate_ltx;
 #[cfg(target_os = "macos")]
 use super::generate_minimax_h3;
@@ -46,8 +38,6 @@ use super::generate_scail2;
 use super::generate_scail2_replace;
 #[cfg(native_lane)]
 use super::generate_stub_video;
-#[cfg(target_os = "macos")]
-use super::generate_svd;
 #[cfg(target_os = "macos")]
 use super::generate_wan;
 #[cfg(target_os = "macos")]
@@ -65,8 +55,6 @@ use super::scail2_raw_settings;
 #[cfg(native_lane)]
 use super::stub_raw_settings;
 #[cfg(target_os = "macos")]
-use super::svd_raw_settings;
-#[cfg(target_os = "macos")]
 use super::wan_raw_settings;
 #[cfg(native_lane)]
 use super::wan_vace_extend_raw_settings;
@@ -78,10 +66,6 @@ use super::CandleVideoRoute;
 use super::VideoRequest;
 #[cfg(target_os = "macos")]
 use super::VideoRoute;
-#[cfg(target_os = "macos")]
-use super::BERNINI_ADAPTER;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::CANDLE_BERNINI_ADAPTER;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::CANDLE_MINIMAX_H3_ADAPTER;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -90,8 +74,6 @@ use super::CANDLE_SCAIL2_ADAPTER;
 use super::CANDLE_WAN_VACE_ADAPTER;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::CANDLE_WAN_VACE_FUN_ADAPTER;
-#[cfg(target_os = "macos")]
-use super::KREA_REALTIME_ADAPTER;
 #[cfg(target_os = "macos")]
 use super::LTX_ADAPTER;
 #[cfg(target_os = "macos")]
@@ -102,8 +84,6 @@ use super::MOCHI_ADAPTER;
 use super::SCAIL2_ADAPTER;
 #[cfg(native_lane)]
 use super::STUB_ADAPTER;
-#[cfg(target_os = "macos")]
-use super::SVD_ADAPTER;
 #[cfg(target_os = "macos")]
 use super::WAN_ADAPTER;
 #[cfg(target_os = "macos")]
@@ -250,43 +230,6 @@ pub(super) async fn execute_mlx_video_route(
             .await?;
             (decoded, LTX_ADAPTER, raw, status)
         }
-        VideoRoute::Svd(engine_id) => (
-            generate_svd(
-                api,
-                settings,
-                job,
-                request,
-                project_path,
-                engine_id,
-                backend,
-            )
-            .await?,
-            SVD_ADAPTER,
-            svd_raw_settings(request),
-            None,
-        ),
-        VideoRoute::Bernini(engine_id) => {
-            // Bernini (epic 4699 / sc-4707 + sc-4703): the full Qwen2.5-VL planner + Wan2.2-T2V-A14B
-            // renderer. Serves text_to_video + the editing/reference video modes (video_to_video /
-            // reference_to_video / reference_video_to_video); `generate_bernini` maps the SceneWorks mode
-            // to the engine guidance task and resolves the source media into the planner conditioning.
-            // (t2i/i2i image companion = a separate image-typed catalog id, tracked under epic 4699.)
-            (
-                generate_bernini(
-                    api,
-                    settings,
-                    job,
-                    request,
-                    project_path,
-                    engine_id,
-                    backend,
-                )
-                .await?,
-                BERNINI_ADAPTER,
-                bernini_raw_settings(request),
-                None,
-            )
-        }
         VideoRoute::Scail2(engine_id) => {
             // SCAIL-2 (epic 5439 / sc-5448): Wan2.1-14B I2V character animation. `generate_scail2`
             // segments the reference image + driving frames with native SAM3, paints the color-coded
@@ -310,27 +253,6 @@ pub(super) async fn execute_mlx_video_route(
                 scail2_raw_settings(request, lightning),
                 None,
             )
-        }
-        VideoRoute::KreaRealtime(engine_id) => {
-            // Krea Realtime 14B (epic 8431 / sc-8443 S10): autoregressive self-forcing video whose
-            // shipped checkpoint is Wan 2.1 T2V 14B weight-for-weight. `generate_krea_realtime` maps
-            // the supplied media to the engine conditioning (a reference still → i2v `Reference`,
-            // strength no-op; a source clip → v2v `VideoClip`, strength honored; else t2v) and drives
-            // the shared `generate_video` heartbeat funnel. CFG off; Wan-family LoRAs ride
-            // `LoadSpec::adapters` (sc-15017 S15). It returns its own `rawSettings` because the tier
-            // that actually LOADED (sc-15258) and any partial LoRA application are only knowable
-            // inside the arm — so the record names what actually ran, not what the request asked for.
-            let (decoded, raw_settings) = generate_krea_realtime(
-                api,
-                settings,
-                job,
-                request,
-                project_path,
-                engine_id,
-                backend,
-            )
-            .await?;
-            (decoded, KREA_REALTIME_ADAPTER, raw_settings, None)
         }
         VideoRoute::Mochi(engine_id) => {
             // Mochi 1 (epic 1788 / sc-11992): 10B AsymmDiT text-to-video, true CFG, pre-quantized
@@ -521,31 +443,6 @@ pub(super) async fn execute_candle_video_route(
                     decoded,
                     CANDLE_WAN_VACE_ADAPTER,
                     wan_vace_extend_raw_settings(request),
-                    None::<Value>,
-                )
-            }
-            CandleVideoRoute::Bernini(engine_id) => {
-                // sc-10997 (epic 6562): the candle Bernini VIDEO lane — the full Qwen planner +
-                // Wan2.2-T2V-A14B renderer. `generate_candle_bernini` maps the SceneWorks mode to the engine
-                // `video_mode` task (t2v / v2v / r2v / rv2v / mv2v / ads2v) and resolves the source media into
-                // the planner conditioning (`resolve_candle_bernini_conditioning`) — empty for t2v, one or
-                // more `VideoClip`s for the edit modes, `MultiReference` for the reference modes. The off-Mac
-                // sibling of the macOS `generate_bernini`; resolves-or-errors loudly (no torch fallback — a
-                // distinct candle engine, GPU-val gated on the `SceneWorks/bernini` weights, sc-11003).
-                let decoded = generate_candle_bernini(
-                    api,
-                    settings,
-                    job,
-                    request,
-                    project_path,
-                    engine_id,
-                    backend,
-                )
-                .await?;
-                (
-                    decoded,
-                    CANDLE_BERNINI_ADAPTER,
-                    bernini_raw_settings(request),
                     None::<Value>,
                 )
             }

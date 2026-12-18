@@ -556,7 +556,7 @@ impl SiblingRepoScopes {
     /// Subtracting the overlap from the co-requisite half ONLY is the whole point of the split
     /// (sc-19573 review). Subtracting it from the union instead collapses the retained set to `[]`
     /// for every group whose sibling names the SAME primary `files` — `flux_dev`/`pulid_flux_dev`,
-    /// `z_image_turbo`/`z_image_edit`, `bernini`/`bernini_image`, `realvisxl`/`instantid_realvisxl`,
+    /// `z_image_turbo`/`z_image_edit`, `realvisxl`/`instantid_realvisxl`,
     /// `qwen_image_edit_2511`/`_lightning`, `ideogram_4`/`ideogram_4_turbo` — and strips the shared
     /// text-encoder/VAE out of the `anima_*` trio. `remove_tier_artifacts`'s `selected && !retained`
     /// would then unlink the sibling's blobs with `permanent=true`: tens of GB, unrecoverable without

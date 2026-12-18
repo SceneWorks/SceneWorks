@@ -344,12 +344,11 @@ pub fn reconcile_detected_family(
             let canonical_supplied = canonical_lora_family(&supplied);
             let canonical_detected = canonical_lora_family(&detected);
             // A detected *base architecture* family also satisfies a declared, more specific
-            // model family built on that architecture. A Chroma checkpoint (`chroma`) with no
-            // metadata detects as `flux`; FLUX.2 [klein] / [dev] (`flux2-klein` / `flux2-dev`)
-            // carry no variant signature and detect as the base `flux2`. Without this, every
-            // legitimate Chroma / klein / dev download or import fails as a false mismatch.
+            // model family built on that architecture. FLUX.2 [klein] / [dev] (`flux2-klein` /
+            // `flux2-dev`) carry no variant signature and detect as the base `flux2`. Without
+            // this, every legitimate klein / dev download or import fails as a false mismatch.
             // Keep the *declared* family — it is the model's true identity (a klein model must
-            // stay `flux2-klein`, a Chroma LoRA `chroma`), and the base is only what the
+            // stay `flux2-klein`), and the base is only what the
             // detector falls back to when the variant shares the base's tensor layout.
             if canonical_supplied == canonical_detected
                 || detected_base_architecture_satisfies_declared(
@@ -558,15 +557,11 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // builtin id `qwen_image_2_1` (`is_qwen_image_2_1_edit`), so a custom model on this family
         // has no edit route and its default must not claim one.
         ("image", "qwen-image-2-1") => vec!["text_to_image"],
-        // Qwen Image, Lens, Chroma, imported SDXL, and imported Mage-Flow have no distinct
-        // style-variation execution mode. Their builtin entries and imported-family defaults must
-        // agree where both exist so an imported checkpoint cannot restore the hidden no-op removed
-        // by sc-18481. Imported SDXL also has no model-specific edit route: only the exact builtin
-        // ids are admitted by the native SDXL edit/IP-Adapter route tables.
-        //
-        // Lens and Chroma have no distinct style-variation execution mode. Their builtin entries
-        // and imported-family defaults must agree so an imported checkpoint cannot restore the
-        // hidden no-op removed by sc-18481.
+        // Qwen Image and imported SDXL have no distinct style-variation execution mode. Their
+        // builtin entries and imported-family defaults must agree where both exist so an imported
+        // checkpoint cannot restore the hidden no-op removed by sc-18481. Imported SDXL also has no
+        // model-specific edit route: only the exact builtin ids are admitted by the native SDXL
+        // edit/IP-Adapter route tables.
         ("image", "sensenova-u1") => vec!["text_to_image", "edit_image", "vqa", "interleave"],
         ("image", "flux") => vec!["text_to_image"],
         // FLUX.2 (sc-11043, epic 11037): imported single-file Klein checkpoints, which reach a
@@ -579,7 +574,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // own `capabilities`.
         ("image", "flux2") => vec!["text_to_image"],
         ("image", "flux3") => vec!["text_to_image"],
-        ("image", "chroma") => vec!["text_to_image"],
         ("image", "kolors") => vec!["text_to_image", "character_image"],
         ("image", "sdxl") => vec!["text_to_image"],
         // SD3 / SD3.5 (epic 7841, native MLX and Candle). Text-to-image flow-matching MMDiT;
@@ -603,18 +597,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // default only affects imported/user krea_2 models; the builtin krea_2 entries declare their
         // own `capabilities` explicitly, so `apply_model_manifest_defaults` never changes them.
         ("image", "krea-2") => vec!["text_to_image", "edit_image"],
-        // Mage-Flow (epic 14034). The non-edit variants — the only ones that are a training target,
-        // and therefore the only ones a full base fine-tune (sc-15036) can be derived from —
-        // advertise NO conditioning on their descriptor: no reference, no multi-reference, no edit.
-        // So text-to-image only: there is no separate style-variation route, `edit_image` needs a
-        // `mage_flow_edit*` checkpoint, and there is no `character_image` identity surface.
-        // Bernini still-image companion (epic 4699 / sc-5424): the same `Modality::Both`
-        // engine the video `bernini` family uses, but the image-typed catalog id
-        // (`bernini_image`) exposes only the still tasks — t2i (text→image) and i2i
-        // (`edit_image`, the source-image edit via `Conditioning::Reference`). No
-        // `character_image` or distinct style mode (no IP-Adapter/style surface). The MLX descriptor has
-        // no adapter slot; Candle supports LoRA/LoKr and is represented as Candle-only matrix cells.
-        ("image", "bernini") => vec!["text_to_image", "edit_image"],
         ("video", "ltx-video") => vec![
             "image_to_video",
             "text_to_video",
@@ -629,28 +611,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
             "extend_clip",
             "video_bridge",
             "replace_person",
-        ],
-        // Stable Video Diffusion is image-conditioned only (no text prompt) and
-        // does not support the timeline/replacement modes.
-        ("video", "svd") => vec!["image_to_video"],
-        // Bernini (epic 4699) is a Wan2.2-T2V-A14B renderer + Qwen2.5-VL semantic
-        // planner whose engine descriptor is `Modality::Both` with conditioning
-        // `[Reference, MultiReference, VideoClip]`. The video task surface maps onto
-        // SceneWorks modes (sc-4703 / sc-5425): `text_to_video` (t2v), `video_to_video`
-        // (v2v — a source clip edit), `reference_to_video` (r2v — subject reference
-        // images → video), `reference_video_to_video` (rv2v — source clip + reference
-        // images), `multi_video_to_video` (mv2v — multiple source clips), and `ads2v`
-        // (source video + reference video + reference images). Bernini has no classic
-        // still-image-to-video (its renderer is T2V, not I2V). The t2i/i2i image
-        // companion is a separate image-typed catalog id (tracked under epic 4699), not
-        // declared here.
-        ("video", "bernini") => vec![
-            "text_to_video",
-            "video_to_video",
-            "reference_to_video",
-            "reference_video_to_video",
-            "multi_video_to_video",
-            "ads2v",
         ],
         // SCAIL-2 (epic 5439) is a Wan2.1-14B I2V end-to-end character-animation
         // engine: a reference character image + a driving video → an animated clip.
@@ -682,8 +642,6 @@ pub fn canonical_lora_family(family: &str) -> String {
 /// These are exactly the families that also load the base architecture's LoRAs, so this
 /// consults the same [`extra_compatible_lora_families`] registry to stay in lockstep:
 ///
-/// * Chroma (`chroma`) is FLUX.1-schnell-derived; a metadata-less Chroma checkpoint has
-///   byte-for-byte the same tensor keys as FLUX.1, so key detection reports `flux`.
 /// * FLUX.2 [klein] / [dev] (`flux2-klein` / `flux2-dev`) carry no klein/dev-specific
 ///   tensor signature, so detection reports the base `flux2`.
 ///
@@ -1508,7 +1466,7 @@ const LORA_MODULE_PREFIXES: &[&str] = &[
 /// No other family we detect uses these names either: Hunyuan's MLP is `img_mlp.fc{1,2}` and its
 /// `txt_in` is an `individual_token_refiner`; FLUX's `in_layer`s live under `time_in` / `vector_in`
 /// / `guidance_in`. `modulation.1` is a **substring** of the `adaLN_modulation.1` Linear that
-/// Z-Image, FLUX.2 and Bernini carry, so the global names are anchored to the start of the module
+/// Z-Image and FLUX.2 carry, so the global names are anchored to the start of the module
 /// path (after [`LORA_MODULE_PREFIXES`]) rather than matched with `contains`; the block-level MLP
 /// names are bounded by `.` on both sides (dotted) or by the flattened `_…` + `.`/`_` (kohya).
 ///
@@ -2737,6 +2695,8 @@ fn metadata_value_to_family(value: &str) -> Option<String> {
     // LoRA's metadata may name both. Only metadata can distinguish the two — by
     // tensor keys a Chroma LoRA is identical to a Flux LoRA (same double/single
     // transformer blocks), so the key-based detector classifies it as `flux`.
+    // Chroma is retired (SW-F408): this detection exists so a Chroma checkpoint or LoRA is
+    // refused as retired rather than imported as FLUX.1.
     if normalized.contains("chroma") {
         return Some(crate::model_family::CHROMA.to_owned());
     }
@@ -3665,29 +3625,15 @@ fn collect_tensor_keys(header: &Value) -> Vec<String> {
 pub use sceneworks_options::MAX_JOB_LORAS;
 
 /// Architecture families a model can load LoRAs from *in addition to* its own
-/// (Python `EXTRA_COMPATIBLE_LORA_FAMILIES`). Chroma is FLUX.1-derived and shares
-/// Flux's block layout, so Flux LoRAs load on Chroma (one-directional). FLUX.2
+/// (Python `EXTRA_COMPATIBLE_LORA_FAMILIES`). FLUX.2
 /// [klein]'s model family is `flux2-klein` but klein LoRAs are detected/declared
 /// as `flux2`, so a klein model must accept `flux2` LoRAs. FLUX.2-dev's family is
 /// `flux2-dev` (a separate model — Mistral3 TE + 48/48 DiT) but it shares the FLUX.2
 /// transformer layout, so dev LoRAs are likewise detected/declared as `flux2` (epic 5914;
-/// dev LoRA application is validated in sc-5920). Krea Realtime 14B's model family is
-/// `krea-realtime`, but its checkpoint IS Wan 2.1 T2V 14B weight-for-weight — same 40 blocks, same
-/// `blocks.{i}.self_attn.{q,k,v,o}` / `ffn` target names — so Wan-family LoRAs install on it
-/// (sc-15015 wired the dense forward-time residual path in `mlx-gen-krea-realtime`, and it is
-/// tier-agnostic over the packed Q4/Q8 bases). Declaring it HERE rather than putting `wan-video` in
-/// the model's own `loraCompatibility.families` is deliberate: family membership is read by every
-/// other family-keyed gate too (training bases, repo/tier resolution), and Krea Realtime is not a
-/// Wan model for any of those. The relation is one-directional in the usual way — a Wan LoRA loads
-/// on Krea Realtime, and a Krea-Realtime checkpoint detected by tensor keys reports the base
-/// `wan-video` (there is no krea-specific signature), which is exactly what
-/// [`detected_base_architecture_satisfies_declared`] needs; a Krea-Realtime LoRA is not thereby
-/// declared loadable on a Wan model.
+/// dev LoRA application is validated in sc-5920).
 fn extra_compatible_lora_families(normalized_family: &str) -> &'static [&'static str] {
     match normalized_family {
-        "chroma" => &["flux"],
         "flux2-klein" | "flux2-dev" => &["flux2"],
-        "krea-realtime" => &["wan-video"],
         // SCAIL-2's DiT is Wan2.1-I2V-14B-derived and ships the raw I2V module names — the same
         // `blocks.{i}.self_attn.{q,k,v,o}` / `ffn` / qk-norm targets — so a Wan2.1-I2V LoRA's tensor
         // keys resolve against it. That is not incidental: the bundled `scail2_lightning` speed
@@ -3697,8 +3643,7 @@ fn extra_compatible_lora_families(normalized_family: &str) -> &'static [&'static
         // LoRA, `detect_lora_family` reports `wan-video` — correctly — so without this entry the
         // job-creation gate rejects the very transplant the engine exists to perform (sc-18200).
         // Declared HERE rather than as `wan-video` in the model's own `loraCompatibility.families`
-        // for the same reason as krea-realtime above: family membership is read by every other
-        // family-keyed gate too (tier/repo resolution, adapter routing, training bases), and SCAIL-2
+        // deliberately: family membership is read by every other family-keyed gate too (tier/repo resolution, adapter routing, training bases), and SCAIL-2
         // is not a Wan model for any of those. One-directional as usual — a Wan LoRA loads on
         // SCAIL-2; a SCAIL-2 LoRA is not thereby declared loadable on a Wan model.
         "scail2" => &["wan-video"],
@@ -3892,20 +3837,18 @@ fn is_wan_i2v_id(id: &str, supplied: Option<&Map<String, Value>>) -> bool {
 /// (TI2V-5B) and the `*_14b` entries both declare `wan-video`, and cross-applying a LoRA between
 /// them garbles the output, so a LoRA that records its base pins to that base.
 ///
-/// The second arm exists because of the extra-compatible relation (sc-15017). Krea Realtime 14B
-/// declares its OWN `krea-realtime` family and accepts `wan-video` LoRAs because its DiT is Wan 2.1
-/// T2V 14B weight-for-weight — but a Wan LoRA's recorded base is a Wan id, so it can NEVER equal
-/// `krea_realtime_14b`. Under exact equality alone, every base-model-stamped Wan LoRA would be
-/// refused on Krea and the relation would be dead on arrival for exactly the LoRAs the app itself
-/// stamps at import. So for a model that accepts `wan-video` through the registry, the gate is
-/// preserved rather than dropped, on TWO axes:
+/// The second arm exists because of the extra-compatible relation (sc-15017, sc-18200). A family
+/// such as `scail2` declares its OWN family and accepts `wan-video` LoRAs because its DiT is
+/// Wan-14B-derived — but a Wan LoRA's recorded base is a Wan id, so it can NEVER equal the model's
+/// own id. Under exact equality alone, every base-model-stamped Wan LoRA would be refused and the
+/// relation would be dead on arrival for exactly the LoRAs the app itself stamps at import. So for
+/// a model that accepts `wan-video` through the registry, the gate is preserved rather than
+/// dropped, on TWO axes:
 ///
 /// * the **size class** (`is_wan_14b_class_id`) — the 5B-vs-14B split the gate was written for;
-/// * the **conditioning class** (`is_wan_i2v_id`) — an I2V base is refused, because Krea Realtime is
-///   a text-to-video backbone and `wan_2_2_i2v_14b` is already refused on the sibling
-///   `wan_2_2_t2v_14b` by exact equality. Without this the arm would be the one place in the product
-///   where an I2V stamp is admitted onto a T2V model, and the mismatch would surface as a hard
-///   engine error after a multi-GB tier fetch rather than a 400 at submit.
+/// * the **conditioning class** (`is_wan_i2v_id`) — an I2V base is refused on a text-to-video
+///   backbone (one without `k_img`/`v_img`), because `wan_2_2_i2v_14b` is already refused on the
+///   sibling `wan_2_2_t2v_14b` by exact equality.
 ///
 /// A LoRA that records NO base model is not this function's concern — the callers fall back to
 /// family gating for those, exactly as before.
@@ -3969,8 +3912,6 @@ fn extra_compatible_backbone_is_image_conditioned(
     match normalized_family {
         // Wan2.1-I2V-14B-derived: 40 blocks × dim 5120 with the I2V cross-attention stack intact.
         "scail2" => true,
-        // Wan 2.1 T2V 14B weight-for-weight — no image cross-attention at any width.
-        "krea-realtime" => false,
         _ => false,
     }
 }
@@ -3986,19 +3927,25 @@ fn lora_display_id(lora: &Value, index: usize) -> String {
         .unwrap_or_else(|| format!("lora_{}", index + 1))
 }
 
-/// Validate every LoRA in `loras` against `model_family` before a job runs
-/// (Python `validate_lora_compatibility`). Errors on a declared family the model
-/// cannot load, or — for a base-model-gated family (Wan or LTX) — a recorded base model
-/// that differs from `model_id`. A LoRA that declares no family is skipped (the
-/// user vouches for it). Returns the user-facing message as `Err`.
+/// The first retired identity a LoRA declares.
+///
+/// Only whole retired families count here (SW-7546): a SenseNova LoRA recorded against the retired
+/// U1 8B / Infographic V2 catalog ids is still a `sensenova-u1` LoRA, compatible by family with the
+/// retained Infographic V3 it rides beside, so an existing install keeps working on V3 jobs. New
+/// imports naming a retired base are refused by the request guard's `baseModel` check instead.
 pub(crate) fn retired_lora_identity(lora: &Value) -> Option<String> {
     lora_declared_families(lora)
         .into_iter()
         .chain(lora_base_model(lora))
         .chain(lora_declared_model_ids(lora).into_iter().map(str::to_owned))
-        .find(|identity| crate::model_family::retired_image_family(identity).is_some())
+        .find(|identity| crate::model_family::retired_model_alias_family(identity).is_some())
 }
 
+/// Validate every LoRA in `loras` against `model_family` before a job runs
+/// (Python `validate_lora_compatibility`). Errors on a declared family the model
+/// cannot load, or — for a base-model-gated family (Wan or LTX) — a recorded base model
+/// that differs from `model_id`. A LoRA that declares no family is skipped (the
+/// user vouches for it). Returns the user-facing message as `Err`.
 pub fn validate_lora_compatibility(
     loras: &[Value],
     model_family: Option<&str>,
@@ -4029,7 +3976,7 @@ pub fn validate_lora_compatibility_with_manifest(
         let lora_id = lora_display_id(lora, index);
         if let Some(detail) = retired_lora_identity(lora)
             .as_deref()
-            .and_then(crate::model_family::retired_image_detail)
+            .and_then(crate::model_family::retired_model_detail)
         {
             return Err(format!("LoRA {lora_id}: {detail}"));
         }
@@ -4937,12 +4884,12 @@ mod tests {
     }
 
     #[test]
-    fn chroma_family_maps_to_chroma_diffusers_adapter_and_image_capabilities() {
-        assert_eq!(model_adapter_for_family("chroma"), Some("chroma_diffusers"));
-        assert_eq!(
-            model_capabilities_for_type_and_family("image", "chroma"),
-            vec!["text_to_image"],
-        );
+    fn retired_chroma_family_has_no_import_adapter_or_capabilities() {
+        // SW-F408: Chroma is retired, so an imported Chroma checkpoint gets no adapter or
+        // capability defaults — it is refused as retired instead of being treated as FLUX.1.
+        assert_eq!(model_adapter_for_family("chroma"), None);
+        assert!(model_capabilities_for_type_and_family("image", "chroma").is_empty());
+        assert!(crate::model_family::retired_model_family("chroma").is_some());
     }
 
     #[test]
@@ -4960,42 +4907,6 @@ mod tests {
         assert_eq!(
             model_capabilities_for_type_and_family("image", "sdxl"),
             vec!["text_to_image"],
-        );
-    }
-
-    #[test]
-    fn svd_family_maps_to_svd_video_adapter_and_image_to_video_only() {
-        assert_eq!(model_adapter_for_family("svd"), Some("svd_video"));
-        // SVD is image-conditioned only — no text-to-video or timeline modes.
-        assert_eq!(
-            model_capabilities_for_type_and_family("video", "svd"),
-            vec!["image_to_video"],
-        );
-    }
-
-    #[test]
-    fn bernini_family_maps_to_bernini_adapter_and_full_video_task_surface() {
-        assert_eq!(model_adapter_for_family("bernini"), Some("bernini"));
-        // sc-4703 / sc-5425: the full Bernini video task surface — t2v + the editing
-        // (`video_to_video`), reference-driven (`reference_to_video` /
-        // `reference_video_to_video`), and multi-source (`multi_video_to_video` /
-        // `ads2v`) modes. No still-image-to-video (renderer is T2V).
-        assert_eq!(
-            model_capabilities_for_type_and_family("video", "bernini"),
-            vec![
-                "text_to_video",
-                "video_to_video",
-                "reference_to_video",
-                "reference_video_to_video",
-                "multi_video_to_video",
-                "ads2v",
-            ],
-        );
-        // sc-5424: the image-typed companion (`bernini_image`) shares the `bernini`
-        // family/adapter but exposes only the still tasks — t2i + i2i (`edit_image`).
-        assert_eq!(
-            model_capabilities_for_type_and_family("image", "bernini"),
-            vec!["text_to_image", "edit_image"],
         );
     }
 
@@ -5547,7 +5458,7 @@ mod tests {
 
     #[test]
     fn minimax_h3_accepts_only_its_own_lora_family() {
-        // No cross-architecture arm: unlike scail2/krea-realtime (Wan-derived), MiniMax-H3's DiT is
+        // No cross-architecture arm: unlike scail2 (Wan-derived), MiniMax-H3's DiT is
         // its own architecture and borrows no other family's adapters. Pins the ABSENCE so a future
         // registry edit that hands H3 someone else's LoRAs has to change this test on purpose.
         assert_eq!(accepted_lora_families("minimax-h3"), vec!["minimax-h3"]);
@@ -7607,10 +7518,8 @@ mod tests {
         // A declared model family whose weights legitimately detect only as a compatible
         // *base* architecture must reconcile (it previously failed every such download /
         // import as a false mismatch), keeping the declared family as the model's identity:
-        //   - Chroma (`chroma`) is FLUX.1-derived; metadata-less weights detect as `flux`.
         //   - FLUX.2 [klein] / [dev] carry no variant signature; weights detect as `flux2`.
         let cases = [
-            ("chroma", "flux"),
             ("flux2-klein", "flux2"),
             ("flux2_klein", "flux2"),
             ("flux2-dev", "flux2"),
@@ -7625,10 +7534,7 @@ mod tests {
             );
         }
         // Directional: the reverse is NOT a variant relationship, so it stays a mismatch —
-        // a plain `flux` weight is not a Chroma, and `flux2` is not FLUX.1 (`flux`).
-        assert!(
-            reconcile_detected_family(Some("flux".to_owned()), Some("chroma".to_owned())).is_err()
-        );
+        // `flux2` is not FLUX.1 (`flux`).
         assert!(
             reconcile_detected_family(Some("flux".to_owned()), Some("flux2".to_owned())).is_err()
         );
@@ -7859,11 +7765,7 @@ mod tests {
 
     #[test]
     fn imported_family_defaults_do_not_restore_unrouted_image_modes() {
-        for (family, adapter) in [
-            ("chroma", "chroma_diffusers"),
-            ("qwen-image", "qwen_image"),
-            ("sdxl", "sdxl_diffusers"),
-        ] {
+        for (family, adapter) in [("qwen-image", "qwen_image"), ("sdxl", "sdxl_diffusers")] {
             let mut entry = serde_json::Map::new();
             apply_model_manifest_defaults(&mut entry, "image", Some(family));
 
@@ -8179,11 +8081,8 @@ mod tests {
     #[test]
     fn accepted_lora_families_includes_extra_compatible() {
         assert_eq!(accepted_lora_families("flux"), vec!["flux".to_owned()]);
-        // chroma additionally accepts flux; flux2-klein accepts flux2.
-        assert_eq!(
-            accepted_lora_families("chroma"),
-            vec!["chroma".to_owned(), "flux".to_owned()]
-        );
+        // flux2-klein additionally accepts flux2; the retired chroma family no longer accepts flux.
+        assert_eq!(accepted_lora_families("chroma"), vec!["chroma".to_owned()]);
         assert_eq!(
             accepted_lora_families("flux2_klein"),
             vec!["flux2-klein".to_owned(), "flux2".to_owned()]
@@ -8191,55 +8090,10 @@ mod tests {
         assert!(accepted_lora_families("").is_empty());
     }
 
-    /// sc-8444 (epic 8431): Krea Realtime 14B declares its OWN `krea-realtime` family in the
-    /// catalog, and picks up Wan-family LoRAs through the extra-compatible registry rather than by
-    /// joining the Wan family. Both halves are asserted, and both DISCRIMINATE:
-    /// * the accepted set must be exactly `[krea-realtime, wan-video]` — dropping the registry
-    ///   entry leaves `[krea-realtime]` (a real Wan LoRA then gets pre-flight rejected), and
-    ///   declaring `wan-video` as the model's own family instead would make the FIRST element
-    ///   `wan-video`, which this pins against;
-    /// * the relation stays one-directional — a Wan model must NOT thereby accept a
-    ///   `krea-realtime` LoRA, which is what a symmetric edit to the registry would produce.
+    /// sc-15017: exact equality is the ONLY base-model answer for a genuine Wan model, and models
+    /// without an extra-compatible entry get no relaxation even between two 14B ids.
     #[test]
-    fn krea_realtime_accepts_wan_loras_one_directionally() {
-        assert_eq!(
-            accepted_lora_families("krea-realtime"),
-            vec!["krea-realtime".to_owned(), "wan-video".to_owned()]
-        );
-        // The manifest spells the family with a hyphen; the underscore spelling normalizes to the
-        // same token, so the registry hit does not depend on which spelling reaches it.
-        assert_eq!(
-            accepted_lora_families("krea_realtime"),
-            accepted_lora_families("krea-realtime")
-        );
-        // Not symmetric: a Wan model accepts only Wan LoRAs.
-        assert_eq!(
-            accepted_lora_families("wan-video"),
-            vec!["wan-video".to_owned()]
-        );
-        // Distinct from the Krea 2 IMAGE family — same vendor, unrelated architecture.
-        assert_eq!(accepted_lora_families("krea_2"), vec!["krea-2".to_owned()]);
-        // And a real Wan LoRA passes the pre-flight on a Krea Realtime job.
-        assert!(validate_lora_compatibility(
-            &[json!({ "id": "a", "family": "wan-video" })],
-            Some("krea-realtime"),
-            "krea_realtime",
-            Some("krea_realtime_14b"),
-        )
-        .is_ok());
-    }
-
-    /// 🔴 sc-15017: the family half of the gate was never the whole gate. `wan-video` is
-    /// base-model GATED, and that gate keys on the LORA's declared family — so it fires on a Krea
-    /// Realtime job too, where exact id equality can never hold (the LoRA records a Wan base,
-    /// the model is `krea_realtime_14b`). Left alone, every base-model-STAMPED Wan LoRA — which is
-    /// what SceneWorks' own importer writes — was refused on Krea while an unstamped one passed.
-    ///
-    /// The relaxation must not dissolve the gate: 5B and 14B stay non-interchangeable.
-    #[test]
-    fn base_model_gate_admits_wan_14b_on_krea_but_still_splits_5b_from_14b() {
-        // Exact equality is unchanged, and it is the ONLY answer for a genuine Wan model: the
-        // second arm cannot fire there, because `wan-video` has no extra-compatible entry.
+    fn base_model_gate_pins_genuine_wan_models_to_their_own_base() {
         assert!(base_model_satisfies_gate(
             "wan-video",
             "wan_2_2_t2v_14b",
@@ -8255,107 +8109,34 @@ mod tests {
             "wan_2_2_t2v_14b",
             "wan_2_2"
         ));
-
-        // Krea Realtime accepts a Wan 14B base…
-        assert!(base_model_satisfies_gate(
-            "krea-realtime",
-            "krea_realtime_14b",
-            "wan_2_2_t2v_14b"
-        ));
-        assert!(base_model_satisfies_gate(
-            "krea-realtime",
-            "krea_realtime_14b",
-            "wan_2_1_t2v_14b"
-        ));
-        // …and REFUSES the 5B TI2V base, which is the whole reason the gate exists.
-        assert!(
-            !base_model_satisfies_gate("krea-realtime", "krea_realtime_14b", "wan_2_2"),
-            "the 5B TI2V base has 48 latent channels — admitting it would garble the render"
-        );
-        // A model with no extra-compatible entry gets no relaxation, even between two 14B ids.
-        // (This used to name `scail2`, which gained a `wan-video` entry in sc-18200 — so it now
-        // legitimately DOES relax, and is asserted separately below. `ltx-video` has no entry.)
         assert!(!base_model_satisfies_gate(
             "ltx-video",
             "ltx_2_3_14b",
             "wan_2_2_t2v_14b"
         ));
-        // 🔴 …and REFUSES an I2V base, even though it is the same 14B size class. Krea Realtime is a
-        // TEXT-to-video backbone: an I2V LoRA targets `cross_attn.k_img`/`v_img`, which it does not
-        // have. The product already refuses this stamp on the sibling T2V model by exact equality
-        // (asserted right below), so admitting it here would be the one place that inconsistency
-        // existed — and it would surface as a hard engine error AFTER a multi-GB tier fetch instead
-        // of a 400 at submit.
-        assert!(!base_model_satisfies_gate(
-            "krea-realtime",
-            "krea_realtime_14b",
-            "wan_2_2_i2v_14b"
-        ));
-        assert!(
-            !base_model_satisfies_gate("wan-video", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b"),
-            "the sibling T2V model this mirrors must genuinely refuse the same stamp"
-        );
-        // The exclusion is a path SEGMENT, not a substring: an id that merely CONTAINS the letters
-        // must still pass, or a future entry could be refused for its spelling.
-        assert!(base_model_satisfies_gate(
-            "krea-realtime",
-            "krea_realtime_14b",
-            "wan_2_2_si2vx_14b"
-        ));
-        // And an I2V base still loads on its OWN model — the exclusion is scoped to the
-        // extra-compatible arm; it does not tighten exact equality.
+        // An I2V base still loads on its OWN model.
         assert!(base_model_satisfies_gate(
             "wan-video",
             "wan_2_2_i2v_14b",
             "wan_2_2_i2v_14b"
         ));
-
-        // End to end through the pre-flight the worker runs.
-        let stamped_14b = json!({
-            "id": "origami", "family": "wan-video", "baseModel": "wan_2_2_t2v_14b"
-        });
-        assert!(
-            validate_lora_compatibility(
-                std::slice::from_ref(&stamped_14b),
-                Some("krea-realtime"),
-                "krea_realtime",
-                Some("krea_realtime_14b"),
-            )
-            .is_ok(),
-            "a base-model-stamped Wan 14B LoRA must run on Krea Realtime"
+        // Not symmetric: a Wan model accepts only Wan LoRAs.
+        assert_eq!(
+            accepted_lora_families("wan-video"),
+            vec!["wan-video".to_owned()]
         );
-        let stamped_5b = json!({
-            "id": "ti2v_style", "family": "wan-video", "baseModel": "wan_2_2"
-        });
-        assert!(validate_lora_compatibility(
-            std::slice::from_ref(&stamped_5b),
-            Some("krea-realtime"),
-            "krea_realtime",
-            Some("krea_realtime_14b"),
-        )
-        .is_err());
-        // The same 5B LoRA is still fine on its own model — so the rejection above is the SIZE
-        // class, not the stamp merely being present.
-        assert!(validate_lora_compatibility(
-            std::slice::from_ref(&stamped_5b),
-            Some("wan-video"),
-            "wan_video",
-            Some("wan_2_2"),
-        )
-        .is_ok());
     }
 
     /// sc-18200: SCAIL-2's DiT is Wan2.1-I2V-derived and ships the raw I2V module names, and the
     /// bundled `scail2_lightning` toggle IS a lightx2v Wan2.1-I2V LoRA — so a Wan LoRA must load on
-    /// a SCAIL-2 model. Same shape as the krea-realtime entry above, and asserted the same way so
-    /// it DISCRIMINATES: dropping the registry entry leaves `[scail2]` (and the job-creation gate
+    /// a SCAIL-2 model. Asserted so it DISCRIMINATES: dropping the registry entry leaves `[scail2]` (and the job-creation gate
     /// then rejects the lightning LoRA outright), while declaring `wan-video` as SCAIL-2's own
     /// family would make the FIRST element `wan-video`, which this pins against.
     /// The base-model half, which only exists on this line (sc-15017). The `wan-video` registry entry
     /// is read by `base_model_satisfies_gate` too, so sc-18200 gained a SECOND meaning when forward-
-    /// ported here — and the I2V axis sc-15017 wrote for Krea Realtime is INVERTED for SCAIL-2.
-    /// Krea Realtime is a T2V backbone with no `cross_attn.k_img`/`v_img`, so an I2V stamp must be
-    /// refused there. SCAIL-2 is Wan2.1-**I2V**-derived and carries those projections — the bundled
+    /// ported here — and the I2V axis sc-15017 wrote for a T2V backbone is INVERTED for SCAIL-2.
+    /// A T2V backbone has no `cross_attn.k_img`/`v_img`, so an I2V stamp must be refused there.
+    /// SCAIL-2 is Wan2.1-**I2V**-derived and carries those projections — the bundled
     /// lightning adapter patches them — so an I2V base is its EXACT match. Ported naively, SCAIL-2
     /// would have refused the right LoRAs and admitted the weaker ones, silently.
     #[test]
@@ -8364,11 +8145,6 @@ mod tests {
         assert!(
             base_model_satisfies_gate("scail2", "scail2_14b", "wan_2_2_i2v_14b"),
             "SCAIL-2 is I2V-derived and has k_img/v_img — an I2V base is its exact match"
-        );
-        // The same stamp stays refused on the T2V backbone, unchanged by this split.
-        assert!(
-            !base_model_satisfies_gate("krea-realtime", "krea_realtime_14b", "wan_2_2_i2v_14b"),
-            "Krea Realtime has no image cross-attention; sc-15017's exclusion still holds there"
         );
         // A T2V base is still admitted on SCAIL-2 (same 40×5120 block layout, minus the img stack).
         assert!(base_model_satisfies_gate(

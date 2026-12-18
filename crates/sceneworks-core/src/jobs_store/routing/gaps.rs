@@ -6,9 +6,9 @@ use serde_json::{Map, Value};
 
 use crate::contracts::{JobSnapshot, JobType};
 use crate::jobs_store::routing::candle::{
-    candle_family_serves_quant, candle_image_refusals, candle_requested_quant_bits,
-    image_job_is_candle_eligible, model_has_candle_pose_lane, training_job_is_candle_eligible,
-    upscale_job_is_candle_eligible, video_job_is_candle_eligible, video_request_is_candle_eligible,
+    candle_image_refusals, candle_requested_quant_bits, image_job_is_candle_eligible,
+    model_has_candle_pose_lane, training_job_is_candle_eligible, upscale_job_is_candle_eligible,
+    video_job_is_candle_eligible, video_request_is_candle_eligible,
     video_upscale_job_is_candle_eligible, CandleImageRefusal, CANDLE_POSE_MODELS,
 };
 use crate::jobs_store::routing::catalog::{
@@ -399,8 +399,8 @@ impl UnsupportedReason {
     }
 }
 
-fn retired_image_reason(model: &str) -> Option<UnsupportedReason> {
-    crate::model_family::retired_image_detail(model)
+fn retired_model_reason(model: &str) -> Option<UnsupportedReason> {
+    crate::model_family::retired_model_detail(model)
         .map(|detail| UnsupportedReason::new(Some(model), "retired model", &detail, None))
 }
 
@@ -441,7 +441,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
     let model = job.payload.get("model").and_then(Value::as_str);
     if let Some(reason) = model
         .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
-        .and_then(retired_image_reason)
+        .and_then(retired_model_reason)
     {
         return Err(reason);
     }
@@ -520,7 +520,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         JobType::ImageVqa | JobType::ImageInterleave => Err(UnsupportedReason::new(
             model,
             "image understanding / interleave on this model",
-            "image VQA / interleaved generation runs on MLX for the SenseNova-U1 model (sensenova_u1_8b[_fast]); other models have no in-process understanding path and are not available in the native flow on Mac.",
+            "image VQA / interleaved generation runs on MLX for the SenseNova-U1 models (sensenova_u1_8b_infographic_v3[_fast]); other models have no in-process understanding path and are not available in the native flow on Mac.",
             Some("epic 3180"),
         )),
 
@@ -598,20 +598,17 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
 
         // Real-ESRGAN image upscaling is ported to the Rust worker (sc-3489) and SeedVR2 (the
         // native-MLX one-step diffusion upscaler, epic 4811 / sc-4815) runs in-process via
-        // `mlx-gen-seedvr2`, so the upscale tool runs Python-free. The AuraSR engine (`aura-sr`,
-        // a 617M-param legacy GigaGAN) was DROPPED on Mac after the sc-3668 port-or-drop
-        // spike (no viable Rust path; only a marginal, ~35-50x-slower quality difference vs
-        // Real-ESRGAN x4) and is now dropped as an offered engine off-Mac too (sc-5499 — the
-        // historical Python backend that served it has been retired). The UI hides the AuraSR
-        // engine option on every platform, so this Err is a defensive submit-time guard.
+        // `mlx-gen-seedvr2`, so the upscale tool runs Python-free. Any other engine is unknown
+        // (a retired one is refused before enqueue by the shared retirement guard), so this Err is
+        // a defensive submit-time guard.
         JobType::ImageUpscale => {
             if upscale_job_is_mlx_eligible(job) {
                 Ok(())
             } else {
                 Err(UnsupportedReason::new(
                     model,
-                    "image_upscale (AuraSR)",
-                    "the upscaler runs Real-ESRGAN (+ SeedVR2); the AuraSR engine is dropped as an offered engine (sc-3668 / sc-5499).",
+                    "image_upscale (unsupported engine)",
+                    "the upscaler runs Real-ESRGAN (+ SeedVR2 and Iris); this engine has no native path.",
                     Some("sc-5499"),
                 ))
             }
@@ -688,8 +685,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         JobType::ImageVqa | JobType::ImageInterleave => Err(UnsupportedReason::new(
             model,
             "image understanding / interleave on this model",
-            "image VQA / interleaved generation runs on candle for the SenseNova-U1 model \
-             (sensenova_u1_8b[_fast]); other models have no candle understanding path off-Mac.",
+            "image VQA / interleaved generation runs on candle for the SenseNova-U1 models \
+             (sensenova_u1_8b_infographic_v3[_fast]); other models have no candle understanding path off-Mac.",
             Some("epic 3180"),
         )),
 
@@ -713,13 +710,13 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
             Some("epic 5481"),
         )),
 
-        // image_upscale eligible engines (Real-ESRGAN + SeedVR2) early-return `Ok`; this arm is the
-        // dropped AuraSR engine (sc-3668 / sc-5499 — a defensive submit-time guard, the UI hides it).
+        // image_upscale eligible engines (Real-ESRGAN + SeedVR2 + Iris) early-return `Ok`; this arm
+        // is a defensive submit-time guard for any other engine.
         JobType::ImageUpscale => Err(UnsupportedReason::new(
             model,
-            "image_upscale (AuraSR)",
-            "the candle upscaler runs Real-ESRGAN (+ SeedVR2); the AuraSR engine is dropped as an \
-             offered engine (sc-3668 / sc-5499).",
+            "image_upscale (unsupported engine)",
+            "the candle upscaler runs Real-ESRGAN (+ SeedVR2 and Iris); this engine has no candle \
+             path.",
             Some("sc-5499"),
         )),
 
@@ -829,7 +826,7 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
-    if let Some(reason) = retired_image_reason(model) {
+    if let Some(reason) = retired_model_reason(model) {
         return reason;
     }
     let refusals = candle_image_refusals(model, payload);
@@ -1158,26 +1155,6 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
         ),
         CandleImageRefusal::QuantTier => {
             let bits = candle_requested_quant_bits(payload).unwrap_or_default();
-            if matches!(model, "chroma1_base" | "chroma1_flash" | "chroma1_hd")
-                && candle_family_serves_quant(model)
-            {
-                return UnsupportedReason::new(
-                    Some(model),
-                    &format!("unsupported q{bits} packed Candle tier"),
-                    &format!(
-                        "the request asks for q{bits} (advanced.mlxQuantize = {bits}), but this \
-                         model's hosted Candle snapshot publishes only q4 and q8 packed directories. \
-                         Candle refuses rather than silently remapping the requested tier.{remediation}{also}",
-                        remediation = if also.is_empty() {
-                            " This is NOT a conditioning gap: re-submit with advanced.mlxQuantize \
-                             set to 4 or 8 and the same request routes to Candle."
-                        } else {
-                            ""
-                        }
-                    ),
-                    Some("sc-20741"),
-                );
-            }
             UnsupportedReason::new(
                 Some(model),
                 &format!("q{bits} quant tier request on a dense-only candle family"),
@@ -1218,7 +1195,7 @@ pub(crate) fn classify_candle_video_gap(payload: &Map<String, Value>) -> Unsuppo
         Some(model),
         "advanced / conditioned video mode",
         "this video_generate mode is not candle-eligible on this model (candle serves base \
-         text-to-video, LTX + Wan-14B user LoRAs, the 14B I2V + SVD image-to-video, and Wan-VACE \
+         text-to-video, LTX + Wan-14B user LoRAs, the 14B I2V image-to-video, and Wan-VACE \
          extend/bridge/replace); other conditioned modes and provider-incompatible LoRAs have no \
          candle path off-Mac.",
         Some("epic 5481"),
@@ -1232,15 +1209,14 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
-    if let Some(reason) = retired_image_reason(model) {
+    if let Some(reason) = retired_model_reason(model) {
         return reason;
     }
     if !MLX_ROUTED_MODELS.contains(&model) {
         // No whole-model legacy-only image family remains: every one was ported to MLX and moved
         // into `MLX_ROUTED_MODELS`, so anything reaching here is an unported model with no port
         // epic yet. Kolors (epic 3090 / sc-3875), InstantID (epic 3109 / sc-3345), PuLID-FLUX
-        // (epic 3069 / sc-3344), z_image_edit (epic 3529 / sc-3923), Chroma (epic 3531 /
-        // sc-3843), SenseNova-U1 (epic 3180 / sc-3900), and finally Lens / Lens-Turbo (epic 3164
+        // (epic 3069 / sc-3344), z_image_edit (epic 3529 / sc-3923), SenseNova-U1 (epic 3180 / sc-3900), and finally Lens / Lens-Turbo (epic 3164
         // / sc-5105 — the LAST one) all routed. Models with a partial surface (e.g. InstantID
         // pose-library, PuLID reference-less) are named per-feature below, not here. The old
         // `torch_only_image_model_epic` seam was retired once it became permanently `None`
@@ -1358,7 +1334,7 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     }
 }
 
-/// Name the precise gap for an ineligible `video_generate` job: an unsupported model (incl. SVD) or
+/// Name the precise gap for an ineligible `video_generate` job: an unsupported model or
 /// an advanced mode. Mirrors `video_job_is_mlx_eligible`. (Third-party LyCORIS and LoKr-on-Wan now
 /// apply on the MLX Wan/LTX paths — epic 3641 sc-3671 — so neither is a video gap anymore.)
 pub(crate) fn classify_video_gap(payload: &Map<String, Value>) -> UnsupportedReason {

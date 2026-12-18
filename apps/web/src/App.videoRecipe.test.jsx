@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
 import { VideoStudio } from "./screens/VideoStudio.jsx";
-import { withAppContext, FakeEventSource, response, settle, field } from "./main.testSupport.jsx";
+import { withAppContext, FakeEventSource, response, settle, field, changeField } from "./main.testSupport.jsx";
 
 // sc-12324: "Use this recipe" on a video asset. A generated clip records a full recipe, and the
 // user must be able to re-run it — with or without the original seed — exactly as they can an
@@ -27,10 +27,10 @@ const VIDEO_MODELS = [
     limits: { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["768x512", "1280x720"] },
   },
   {
-    id: "bernini_2",
-    name: "Bernini 2",
+    id: "reference_video",
+    name: "Reference Video",
     type: "video",
-    capabilities: ["ads2v", "multi_video_to_video", "reference_to_video", "text_to_video"],
+    capabilities: ["reference_to_video", "text_to_video"],
     limits: { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["768x512", "1280x720"] },
   },
 ];
@@ -233,12 +233,10 @@ describe("video recipe replay (sc-12324)", () => {
     expect(activeMode()).toBe("Image → Video");
   });
 
-  // sc-12345's fields. These were dropped at the worker's fact boundary, so ads2v — the densest
-  // mode — could not be replayed at all: its reference video and subject images were unrecoverable.
-  it("restores the multi-source ids that ads2v needs", async () => {
+  // sc-12345's fields. These were dropped at the worker's fact boundary, so a multi-source mode
+  // could not be replayed at all: its subject images were unrecoverable.
+  it("restores the reference ids that reference_to_video needs", async () => {
     const assets = [
-      { id: "clip-main", type: "video", displayName: "Main", file: { path: "a.mp4", width: 1280, height: 720 } },
-      { id: "clip-ref", type: "video", displayName: "Ref clip", file: { path: "b.mp4", width: 1280, height: 720 } },
       { id: "ref-1", type: "image", displayName: "Ref 1", file: { path: "c.png", width: 1024, height: 1024 } },
     ];
     await launch({
@@ -249,23 +247,19 @@ describe("video recipe replay (sc-12324)", () => {
         view: "Video",
         assetId: "asset-1",
         recipe: videoRecipe({
-          mode: "ads2v",
-          model: "bernini_2",
-          normalizedSettings: {
-            sourceClipAssetId: "clip-main",
-            referenceClipAssetId: "clip-ref",
-            referenceAssetIds: ["ref-1"],
-          },
+          mode: "reference_to_video",
+          model: "reference_video",
+          normalizedSettings: { referenceAssetIds: ["ref-1"] },
         }),
         replaySeed: null,
       },
     });
 
-    expect(activeMode()).toBe("Clip + Ref Video");
-    expect(field(container, "Model").value).toBe("bernini_2");
+    expect(activeMode()).toBe("Reference → Video");
+    expect(field(container, "Model").value).toBe("reference_video");
     // The reference ids reach the form: the CTA is not blocked on missing inputs, which is the
-    // observable proof that ads2v's sources were actually restored — `hasInputs` demands the
-    // source clip AND the reference clip AND at least one reference image.
+    // observable proof that the sources were actually restored — `hasInputs` demands at least one
+    // reference image.
     expect(container.querySelector(".studio-generate").disabled).toBe(false);
   });
 
@@ -314,10 +308,13 @@ describe("video recipe replay (sc-12324)", () => {
     expect(field(container, "Resolution").value).toBe("1280x720");
   });
 
-  // Product decision: a recipe whose model is gone still restores its settings, and says so rather
-  // than letting the swap read as the recipe's own choice.
-  it("names an uninstalled model instead of silently switching, and still restores the settings", async () => {
+  // Product decision: a recipe whose model is gone still restores its settings, and keeps its
+  // recorded identity until the user explicitly picks a replacement (SW-7541) — never a silent
+  // switch to another model that would read as the recipe's own choice.
+  it("keeps an unavailable model's identity, blocks Generate, and still restores the settings", async () => {
+    const createVideoJob = vi.fn();
     await launch({
+      createVideoJob,
       studioLaunch: {
         id: "launch-1",
         view: "Video",
@@ -328,12 +325,99 @@ describe("video recipe replay (sc-12324)", () => {
     });
 
     expect(container.textContent).toContain("mochi_1_uninstalled");
-    expect(container.textContent).toContain("isn’t installed");
-    // The picker landed on a real, mode-serving model rather than a phantom id.
-    expect(VIDEO_MODELS.some((m) => m.id === field(container, "Model").value)).toBe(true);
-    // …and the rest of the recipe still came through.
+    expect(container.textContent).toContain("isn’t available");
+    // The picker keeps the recorded id (a disabled "Unavailable model" entry), not a phantom swap.
+    const picker = field(container, "Model");
+    expect(picker.value).toBe("mochi_1_uninstalled");
+    const unavailable = [...picker.options].find((option) => option.value === "mochi_1_uninstalled");
+    expect(unavailable.disabled).toBe(true);
+    expect(unavailable.textContent).toBe("Unavailable model: mochi_1_uninstalled");
+    // …the rest of the recipe still came through…
     expect(field(container, "Duration").value).toBe("8");
     expect(field(container, "Frames").value).toBe("30");
+    // …and Generate refuses until the user chooses.
+    const generate = container.querySelector(".studio-generate");
+    expect(generate.disabled).toBe(true);
+    expect(container.textContent).toContain("mochi_1_uninstalled is no longer available");
+
+    await changeField(field(container, "Model"), "wan_i2v");
+    await settle();
+    expect(field(container, "Model").value).toBe("wan_i2v");
+    expect(container.querySelector(".studio-generate").disabled).toBe(false);
+    await act(async () => container.querySelector(".studio-generate").click());
+    expect(createVideoJob).toHaveBeenCalledWith(expect.objectContaining({ model: "wan_i2v", mode: "text_to_video" }));
+  });
+
+  // SW-7541: Bernini (and its video-edit modes) is retired. A saved Bernini clip's recipe is never
+  // remapped to another family — the server would refuse it with `retired_model`, and the studio
+  // names it instead of quietly running the prompt on Wan or LTX.
+  it("keeps a retired model's recorded identity until the user picks a supported one", async () => {
+    const createVideoJob = vi.fn();
+    await launch({
+      createVideoJob,
+      studioLaunch: {
+        id: "launch-1",
+        view: "Video",
+        assetId: "asset-1",
+        recipe: videoRecipe({ model: "bernini", adapter: "bernini" }),
+        replaySeed: null,
+      },
+    });
+
+    expect(field(container, "Model").value).toBe("bernini");
+    expect(container.querySelector(".studio-generate").disabled).toBe(true);
+    expect(createVideoJob).not.toHaveBeenCalled();
+
+    await changeField(field(container, "Model"), "ltx_2_3");
+    await settle();
+    await act(async () => container.querySelector(".studio-generate").click());
+    expect(createVideoJob).toHaveBeenCalledWith(expect.objectContaining({ model: "ltx_2_3", mode: "text_to_video" }));
+  });
+
+  it("keeps a retired mode's recorded identity and offers none of the retired modes", async () => {
+    const createVideoJob = vi.fn();
+    const assets = [
+      { id: "clip-main", type: "video", displayName: "Main", file: { path: "a.mp4", width: 1280, height: 720 } },
+    ];
+    await launch({
+      assets,
+      latestVideoAssets: assets,
+      createVideoJob,
+      studioLaunch: {
+        id: "launch-1",
+        view: "Video",
+        assetId: "asset-1",
+        recipe: videoRecipe({
+          mode: "ads2v",
+          model: "bernini",
+          adapter: "bernini",
+          normalizedSettings: { sourceClipAssetId: "clip-main", referenceClipAssetId: "clip-ref" },
+        }),
+        replaySeed: null,
+      },
+    });
+
+    // No tab claims the recorded mode, and the studio did not fold it into Text → Video.
+    expect(activeMode()).toBeUndefined();
+    const tabs = () => [...document.body.querySelectorAll(".studio-mode-tab")].map((tab) => tab.textContent.trim());
+    for (const retired of ["Video → Video", "Reference + Video", "Multi-Clip → Video", "Clip + Ref Video"]) {
+      expect(tabs()).not.toContain(retired);
+    }
+    expect(container.textContent).toContain("a mode SceneWorks no longer supports (ads2v)");
+    expect(container.querySelector(".studio-generate").disabled).toBe(true);
+
+    // An explicit pick of a supported mode and model is what releases it.
+    await act(async () => {
+      [...document.body.querySelectorAll(".studio-mode-tab")].find((tab) => tab.textContent.trim() === "Text → Video").click();
+    });
+    await settle();
+    await changeField(field(container, "Model"), "wan_i2v");
+    await settle();
+    expect(activeMode()).toBe("Text → Video");
+    await act(async () => container.querySelector(".studio-generate").click());
+    const payload = createVideoJob.mock.calls.at(-1)[0];
+    expect(payload).toMatchObject({ model: "wan_i2v", mode: "text_to_video" });
+    expect(payload).not.toHaveProperty("referenceClipAssetId");
   });
 
   // The whole capability, end to end through the real App: a generated clip in the Library →

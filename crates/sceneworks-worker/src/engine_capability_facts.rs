@@ -2205,7 +2205,7 @@ mod tests {
             imported
                 .iter()
                 .all(
-                    |route| sceneworks_core::model_family::retired_image_family(&route.family)
+                    |route| sceneworks_core::model_family::retired_model_family(&route.family)
                         .is_none()
                 ),
             "the linked registry must omit retired import families"

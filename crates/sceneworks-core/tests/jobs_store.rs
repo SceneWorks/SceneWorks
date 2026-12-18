@@ -3195,7 +3195,7 @@ fn auto_claim_prefers_job_matching_loaded_model() {
         })
         .expect("worker registers");
     let other_model_job = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("other model job creates");
     let warm_model_job = store
         .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
@@ -3396,7 +3396,7 @@ fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
     assert_eq!(claimed.id, active.id);
 
     let selected = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("selected job creates");
     let affinity_favorite = store
         .create_job(CreateJob {
@@ -3455,7 +3455,7 @@ fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "chroma1_base" })))
+            ..image_job(object(json!({ "model": "flux_schnell" })))
         })
         .expect("explicit job creates");
     store
@@ -3489,12 +3489,12 @@ fn explicit_gpu_job_beats_younger_warm_auto_match() {
         })
         .expect("worker registers");
     let auto_other = store
-        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
+        .create_job(image_job(object(json!({ "model": "flux_schnell" }))))
         .expect("auto other job creates");
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "chroma1_base" })))
+            ..image_job(object(json!({ "model": "flux_schnell" })))
         })
         .expect("explicit job creates");
     let warm_auto = store
@@ -4872,12 +4872,12 @@ fn sensenova_understanding_jobs_defer_to_mlx_worker() {
         (
             "vqa",
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b", "sourceAssetId": "asset_1", "question": "what is this?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "sourceAssetId": "asset_1", "question": "what is this?" }),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            json!({ "model": "sensenova_u1_8b_fast", "prompt": "a short illustrated guide" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3_fast", "prompt": "a short illustrated guide" }),
         ),
     ];
     for (label, job_type, payload) in cases {
@@ -5265,7 +5265,7 @@ fn candle_supported_accepts_eligible_and_in_process_jobs() {
 
 #[test]
 fn candle_supported_rejects_unsupported_strict_pose() {
-    // The sc-5968 case generalized: Chroma + poses has no candle strict-pose lane, so the
+    // The sc-5968 case generalized: FLUX.1 Schnell + poses has no candle strict-pose lane, so the
     // candle/CUDA flow can't serve it — it must fail loudly off-Mac, not silently render an
     // unconditioned T2I. SDXL is no longer a valid unsupported sentinel: sc-20747 added its native
     // OpenPose lane on both MLX and Candle.
@@ -5273,10 +5273,10 @@ fn candle_supported_rejects_unsupported_strict_pose() {
     let job = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     let reason = candle_supported(&job).unwrap_err();
-    assert_eq!(reason.model.as_deref(), Some("chroma1_base"));
+    assert_eq!(reason.model.as_deref(), Some("flux_schnell"));
     assert!(reason.feature.contains("strict-pose"));
     assert!(reason
         .candle_error_message()
@@ -5301,11 +5301,7 @@ fn candle_supported_rejects_unsupported_strict_pose() {
 #[test]
 fn mac_rust_supported_classifies_every_sensenova_id_as_the_same_strict_pose_gap() {
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
     ] {
         let store = store(&format!("sensenova-strict-pose-{model}"));
@@ -5368,8 +5364,7 @@ fn candle_supported_flags_a_torch_only_image_model() {
     // character-reference path (`pulid_flux_candle_eligible`, which needs character_image + a
     // referenceAssetId), so a PLAIN txt2img prompt has no candle route and it is not in
     // CANDLE_ROUTED_MODELS — the candle/CUDA oracle must flag it as an unsupported image model off-Mac.
-    // (`bernini_image` used to be the example here but is now candle-routed — sc-10996, epic 6562; the
-    // base `sana_1600m` was the example next but is now candle-routed too — sc-11780, epic 8485; then
+    // (The base `sana_1600m` was the example next but is now candle-routed too — sc-11780, epic 8485; then
     // `sana_sprint_1600m`, but the CFG-free SANA-Sprint distill is candle-routed too now — sc-11781,
     // epic 8485. PuLID-FLUX's reference-less txt2img shape is the remaining unsupported representative.)
     let store = store("candle-oracle-torch-model");
@@ -5444,7 +5439,7 @@ fn candle_required_enforce_fails_unsupported_job() {
     let job = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     // Warn mode (enforce = false): no-op; the unsupported job stays queued.
     let warn = store
@@ -5627,12 +5622,12 @@ fn an_unhealthy_candle_worker_keeps_stranded_jobs_queued() {
 #[test]
 fn candle_stranded_sweep_partitions_and_is_noop_when_off() {
     let store = store("candle-strand-partition");
-    // No candle worker. An UNSUPPORTED job (Chroma + poses) is not candle-eligible, so the stranded
+    // No candle worker. An UNSUPPORTED job (FLUX.1 Schnell + poses) is not candle-eligible, so the stranded
     // sweep leaves it for the enforce sweep — the two partition the queue.
     let unsupported = job_of(
         &store,
         JobType::ImageGenerate,
-        json!({ "model": "chroma1_base", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
+        json!({ "model": "flux_schnell", "prompt": "p", "advanced": { "poses": [{ "id": "p" }] } }),
     );
     backdate_job_created_at(&store, &unsupported.id);
     let failed = store.fail_stranded_candle_jobs(true, 90).expect("sweep ok");
@@ -5676,17 +5671,16 @@ fn candle_stranded_sweep_partitions_and_is_noop_when_off() {
 #[test]
 fn platform_sweep_fails_an_mlx_only_video_job_off_mac_immediately() {
     let store = store("platform-unreachable-offmac");
-    // `krea_realtime_14b`, not `ltx_2_3`. This test needs a pair that is MLX-claimable and
+    // `ltx_2_3_eros`, not `ltx_2_3`. This test needs a pair that is MLX-claimable and
     // candle-unclaimable, and sc-19570 originally used LTX because that held on the epic branch.
     // Syncing `main` gave the LTX pair a real candle lane (`candle_video_engine_id` resolves it to
     // `ltx_2_3_distilled`), so the old pair is now candle-SERVED and the sweep is correctly inert on
-    // it — the assertion below would fail for the right reason. Krea Realtime has no
-    // `candle-gen-krea-realtime` at all, so it is still MLX-only; it is one of the seven pairs left
-    // in `MLX_ONLY_ADVERTISED_PAIRS` after that same sync.
+    // it. SC-18902 withdrew 10Eros' candle route, so its pairs are MLX-only and listed in
+    // `MLX_ONLY_ADVERTISED_PAIRS`. (Krea Realtime was the example until its retirement, SW-7541.)
     let job = job_of(
         &store,
         JobType::VideoGenerate,
-        json!({ "model": "krea_realtime_14b", "mode": "image_to_video", "sourceAssetId": "img-1", "prompt": "p" }),
+        json!({ "model": "ltx_2_3_eros", "mode": "text_to_video", "prompt": "p" }),
     );
 
     // macOS FIRST, on the very same job: the MLX engine renders this pair, so the sweep must be
@@ -5732,8 +5726,8 @@ fn platform_sweep_fails_an_mlx_only_video_job_off_mac_immediately() {
         );
     }
     assert!(
-        error.contains("krea_realtime_14b")
-            && error.contains("image_to_video")
+        error.contains("ltx_2_3_eros")
+            && error.contains("text_to_video")
             && error.contains("windows"),
         "the reason names the model, the mode and the host: {error}"
     );
@@ -5818,14 +5812,14 @@ fn platform_sweep_never_touches_a_non_video_or_candle_served_job() {
 
     // …and the sweep is not simply inert: an unreachable job in the SAME store, on the same pass,
     // is still failed. Without this arm every assertion above would pass on a no-op.
-    // Krea Realtime rather than LTX, for the reason spelled out in
+    // 10Eros rather than LTX, for the reason spelled out in
     // `platform_sweep_fails_an_mlx_only_video_job_off_mac_immediately`: syncing `main` gave the LTX
     // pair a candle lane, so an LTX job is no longer stranded off-Mac and this arm would assert a
     // no-op — the precise failure it exists to prevent.
     let stranded = job_of(
         &store,
         JobType::VideoGenerate,
-        json!({ "model": "krea_realtime_14b", "mode": "image_to_video", "sourceAssetId": "img-1", "prompt": "p" }),
+        json!({ "model": "ltx_2_3_eros", "mode": "text_to_video", "prompt": "p" }),
     );
     let failed = store
         .fail_platform_unreachable_jobs("windows")
@@ -5857,7 +5851,7 @@ fn platform_sweep_hydrates_only_platform_unreachable_video_candidates() {
     let unreachable = job_of(
         &store,
         JobType::VideoGenerate,
-        json!({ "model": "krea_realtime_14b", "mode": "image_to_video", "sourceAssetId": "img-1", "prompt": "p" }),
+        json!({ "model": "ltx_2_3_eros", "mode": "text_to_video", "prompt": "p" }),
     );
 
     let failed = store
@@ -5896,11 +5890,10 @@ fn platform_sweep_fires_even_with_a_live_candle_worker_that_will_never_claim() {
     let job = job_of(
         &store,
         JobType::VideoGenerate,
-        // Krea Realtime remains macOS-only, so a live generic Candle worker cannot rescue it.
+        // 10Eros remains macOS-only (SC-18902), so a live generic Candle worker cannot rescue it.
         json!({
-            "model": "krea_realtime_14b",
-            "mode": "image_to_video",
-            "sourceAssetId": "img-1",
+            "model": "ltx_2_3_eros",
+            "mode": "text_to_video",
             "prompt": "p"
         }),
     );
@@ -5958,18 +5951,6 @@ fn mac_rust_supported_accepts_eligible_and_mlx_agnostic_jobs() {
         json!({ "model": "z_image_turbo", "prompt": "p" }),
     );
     assert!(mac_rust_supported(&eligible).is_ok());
-    // Chroma text-to-image (epic 3531 / sc-3843) is now MLX-eligible on every variant.
-    for id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let chroma = job_of(
-            &store,
-            JobType::ImageGenerate,
-            json!({ "model": id, "prompt": "p" }),
-        );
-        assert!(
-            mac_rust_supported(&chroma).is_ok(),
-            "{id} should be MLX-eligible"
-        );
-    }
     // MLX-agnostic job types run in-process with no Python torch dependency.
     let download = job_of(&store, JobType::ModelDownload, json!({ "repo": "x/y" }));
     assert!(mac_rust_supported(&download).is_ok());
@@ -6056,49 +6037,6 @@ fn mac_rust_supported_instantid_full_surface_ok() {
 }
 
 #[test]
-fn mac_rust_supported_bernini_image_t2i_and_i2i() {
-    // Bernini still-image companion (epic 4699 / sc-5424): the `bernini_image` id routes its t2i +
-    // i2i jobs to the in-process Rust worker (same `engine_id:"bernini"`, `frames:1`).
-    let store = store("oracle-bernini-image");
-    // Plain text-to-image → supported.
-    let t2i = job_of(
-        &store,
-        JobType::ImageGenerate,
-        json!({ "model": "bernini_image", "prompt": "p" }),
-    );
-    assert!(
-        mac_rust_supported(&t2i).is_ok(),
-        "bernini_image t2i should be MLX-supported"
-    );
-    // i2i (`edit_image`) WITH a source → supported (the source becomes the engine's Reference).
-    let i2i = job_of(
-        &store,
-        JobType::ImageGenerate,
-        json!({
-            "model": "bernini_image",
-            "mode": "edit_image",
-            "sourceAssetId": "asset_1",
-            "prompt": "p",
-        }),
-    );
-    assert!(
-        mac_rust_supported(&i2i).is_ok(),
-        "bernini_image i2i with a source should be MLX-supported"
-    );
-    // `edit_image` WITHOUT a source has nothing to edit → not routed (mirrors z_image_edit). The
-    // oracle flags it rather than silently degrading to t2i against a dropped source.
-    let i2i_no_source = job_of(
-        &store,
-        JobType::ImageGenerate,
-        json!({ "model": "bernini_image", "mode": "edit_image", "prompt": "p" }),
-    );
-    assert!(
-        mac_rust_supported(&i2i_no_source).is_err(),
-        "bernini_image edit_image without a source must not be MLX-eligible"
-    );
-}
-
-#[test]
 fn mac_rust_supported_names_qwen_strict_pose_and_lycoris() {
     let store = store("oracle-features");
     // Strict-pose ControlNet on Qwen is now Rust/MLX (epic 3401 / sc-3575).
@@ -6149,9 +6087,8 @@ fn mac_rust_supported_names_infra_job_types() {
     let kps = job_of(&store, JobType::KpsExtract, json!({}));
     assert!(mac_rust_supported(&kps).is_ok());
     // Real-ESRGAN upscaling is ported to the Rust worker (sc-3489): the default engine
-    // (real-esrgan) is supported; the AuraSR engine is dropped on Mac (sc-3668) and off-Mac as an
-    // offered engine (sc-5499). SeedVR2 is the one-step diffusion upscaler (epic 4811 / sc-4815) and
-    // is also supported.
+    // (real-esrgan) is supported; an engine with no native path is refused. SeedVR2 is the one-step
+    // diffusion upscaler (epic 4811 / sc-4815) and is also supported.
     let upscale = job_of(&store, JobType::ImageUpscale, json!({}));
     assert!(mac_rust_supported(&upscale).is_ok());
     let seedvr2 = job_of(
@@ -6160,14 +6097,13 @@ fn mac_rust_supported_names_infra_job_types() {
         json!({ "engine": "seedvr2" }),
     );
     assert!(mac_rust_supported(&seedvr2).is_ok());
-    let aura = job_of(
+    let unknown_engine = job_of(
         &store,
         JobType::ImageUpscale,
-        json!({ "engine": "aura-sr" }),
+        json!({ "engine": "not-a-native-upscaler" }),
     );
-    let aura_reason = mac_rust_supported(&aura).unwrap_err();
-    assert!(aura_reason.feature.contains("AuraSR"));
-    assert_eq!(aura_reason.suggested_epic.as_deref(), Some("sc-5499"));
+    let unknown_engine_reason = mac_rust_supported(&unknown_engine).unwrap_err();
+    assert!(unknown_engine_reason.feature.contains("unsupported engine"));
     // JoyCaption dataset captioning is ported to the Rust/MLX worker (sc-3556).
     let caption = job_of(
         &store,
@@ -6181,7 +6117,7 @@ fn mac_rust_supported_names_infra_job_types() {
 }
 
 #[test]
-fn mac_rust_supported_names_advanced_video_and_svd() {
+fn mac_rust_supported_names_advanced_video_and_image_conditioned_wan() {
     let store = store("oracle-video");
     // Extend / bridge on a 14B Wan MoE engine has no `Keyframe` path, so it is a native gap
     // (sc-3522 / sc-3357).
@@ -6220,25 +6156,24 @@ fn mac_rust_supported_names_advanced_video_and_svd() {
         }),
     );
     assert!(mac_rust_supported(&ltx_bridge).is_ok());
-    // SVD image→video is now MLX-supported (sc-3523: `svd`→`svd_xt`, image-conditioned only).
-    let svd = job_of(
+    // The Wan2.2 I2V A14B engine is image-conditioned only.
+    let i2v = job_of(
         &store,
         JobType::VideoGenerate,
-        json!({ "model": "svd", "mode": "image_to_video" }),
+        json!({ "model": "wan_2_2_i2v_14b", "mode": "image_to_video", "sourceAssetId": "img-1" }),
     );
     assert!(
-        mac_rust_supported(&svd).is_ok(),
-        "svd image_to_video should be MLX-supported (sc-3523)"
+        mac_rust_supported(&i2v).is_ok(),
+        "wan_2_2_i2v_14b image_to_video should be MLX-supported"
     );
-    // SVD is image-conditioned only — text→video on it is not in the Rust/MLX flow.
-    let svd_text = job_of(
+    let i2v_text = job_of(
         &store,
         JobType::VideoGenerate,
-        json!({ "model": "svd", "mode": "text_to_video" }),
+        json!({ "model": "wan_2_2_i2v_14b", "mode": "text_to_video" }),
     );
     assert!(
-        mac_rust_supported(&svd_text).is_err(),
-        "svd text_to_video is not MLX-eligible (image-conditioned only)"
+        mac_rust_supported(&i2v_text).is_err(),
+        "wan_2_2_i2v_14b text_to_video is not MLX-eligible (image-conditioned only)"
     );
 }
 
@@ -6569,15 +6504,15 @@ fn mac_rust_supported_feature_gaps_point_at_their_spikes() {
     for (job_type, payload) in [
         (
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b", "sourceAssetId": "asset_1", "question": "what is this?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "sourceAssetId": "asset_1", "question": "what is this?" }),
         ),
         (
             JobType::ImageVqa,
-            json!({ "model": "sensenova_u1_8b_fast", "sourceAssetId": "asset_1", "question": "?" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3_fast", "sourceAssetId": "asset_1", "question": "?" }),
         ),
         (
             JobType::ImageInterleave,
-            json!({ "model": "sensenova_u1_8b", "prompt": "a tutorial" }),
+            json!({ "model": "sensenova_u1_8b_infographic_v3", "prompt": "a tutorial" }),
         ),
     ] {
         let job = job_of(&store, job_type, payload);
@@ -6645,16 +6580,8 @@ fn model_mac_support_hides_torch_only_models_keeps_mlx_models() {
     let z_image_base = model_mac_support("z_image", "image", None);
     assert!(z_image_base.supported);
     assert!(z_image_base.reason.is_none());
-    // Chroma (epic 3531 / sc-3843) is now MLX-routed — all three variants stay in the picker
-    // and no longer report an `mlx_unsupported` port-epic gap.
-    for id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        let chroma = model_mac_support(id, "image", None);
-        assert!(chroma.supported, "{id} should be MLX-supported");
-        assert!(chroma.reason.is_none(), "{id} should carry no gap reason");
-    }
-    // SVD is now MLX-routed (sc-3523, image→video only) so it stays in the picker, like Wan/LTX;
-    // a genuinely engine-less video model id is still hidden.
-    assert!(model_mac_support("svd", "video", None).supported);
+    // MLX-routed video models stay in the picker; a genuinely engine-less video model id is still
+    // hidden.
     assert!(model_mac_support("wan_2_2", "video", None).supported);
     assert!(!model_mac_support("some_torch_only_video", "video", None).supported);
     // Utility/infra models are never hidden by model-level gating (their actions are
@@ -6709,20 +6636,8 @@ fn model_mac_support_feature_flags_mirror_routing_without_over_gating() {
     assert!(qwen_edit.features.reference);
     assert!(qwen_edit.features.edit);
     // Lens / Lens-Turbo (epic 3164 / sc-5105) are pure T2I — no edit path on any platform, so
-    // `edit_image` is gated off (mirrors Chroma / FLUX.1); a lens edit job never silently degrades to
+    // `edit_image` is gated off (mirrors FLUX.1); a lens edit job never silently degrades to
     // T2I against a dropped source image.
-    // Bernini still-image companion (epic 4699 / sc-5424): the image-typed `bernini_image` id
-    // serves t2i + i2i (`edit_image`) on MLX → supported with edit enabled. (Like lens/chroma it
-    // gates only `edit_image`, so the "available in some MLX config" `reference`/`pose` probes come
-    // out permissively true — harmless: the manifest `capabilities` are the real UI gate and the
-    // engine ignores a stray reference on a t2i job. The meaningful flag here is `edit`.)
-    let bernini_image = model_mac_support("bernini_image", "image", None);
-    assert!(
-        bernini_image.supported,
-        "bernini_image should be MLX-supported"
-    );
-    assert!(bernini_image.reason.is_none());
-    assert!(bernini_image.features.edit, "bernini_image i2i is MLX");
     // Third-party LyCORIS now applies on every MLX provider (epic 3641) → supported.
     assert!(model_mac_support("sdxl", "image", None).features.lycoris);
     // Video models expose per-mode eligibility.
@@ -6748,27 +6663,6 @@ fn model_mac_support_feature_flags_mirror_routing_without_over_gating() {
             .features
             .video_modes
             .get("first_last_frame"),
-        Some(&false)
-    );
-    // Bernini (epic 4699) has native MLX and Candle lanes for text generation plus its shipped
-    // reference/edit modes. The assertions below keep genuinely unsupported video shapes off.
-    let bernini = model_mac_support("bernini", "video", None);
-    assert!(bernini.supported, "bernini should be MLX-supported");
-    assert!(bernini.reason.is_none());
-    assert_eq!(
-        bernini.features.video_modes.get("text_to_video"),
-        Some(&true)
-    );
-    assert_eq!(
-        bernini.features.video_modes.get("image_to_video"),
-        Some(&false)
-    );
-    assert_eq!(
-        bernini.features.video_modes.get("first_last_frame"),
-        Some(&false)
-    );
-    assert_eq!(
-        bernini.features.video_modes.get("replace_person"),
         Some(&false)
     );
     // SCAIL-2 (epic 5439) is MLX-routed for the standalone character-animation mode (sc-5448) AND
@@ -6816,11 +6710,8 @@ fn mac_capabilities_master_switch_and_infra_features() {
     // Real-ESRGAN upscaling is ported (sc-3489) → the tool is supported, no reason/epic.
     assert_eq!(epic("imageUpscale"), None);
     assert!(mac.features["imageUpscale"].supported);
-    // The AuraSR engine is dropped on Mac (sc-3668) AND off-Mac as an offered engine (sc-5499) → its
-    // per-engine feature is unsupported on every platform and names the drop; this must agree with the
-    // AuraSR arm of `mac_rust_supported`.
-    assert!(!mac.features["imageUpscaleAuraSr"].supported);
-    assert_eq!(epic("imageUpscaleAuraSr"), Some("sc-5499".to_owned()));
+    // AuraSR is retired (SW-7541): no per-engine capability feature is advertised for it.
+    assert!(!mac.features.contains_key("imageUpscaleAuraSr"));
     // SeedVR2 is the native-MLX upscaler (epic 4811 / sc-4815) → supported on Mac, no reason/epic.
     assert!(mac.features["imageUpscaleSeedvr2"].supported);
     assert_eq!(epic("imageUpscaleSeedvr2"), None);
@@ -6863,6 +6754,7 @@ fn mac_capabilities_master_switch_and_infra_features() {
                     | "imageUpscale"
                     | "imageUpscaleSeedvr2"
                     | "imageUpscaleIris"
+                    | "imageUpscaleKandinskyImagesr"
                     | "personDetect"
                     | "poseFromPhoto"
                     | "videoUpscale"
@@ -6884,6 +6776,11 @@ fn mac_capabilities_master_switch_and_infra_features() {
     assert!(windows.features["imageUpscaleIris"].supported);
     assert!(inert.features["imageUpscaleIris"].supported);
     assert!(!mac_capabilities("freebsd", false).features["imageUpscaleIris"].supported);
+    // Kandinsky ImageSR 2.0 (SW-7281) has a backend on the same three platforms (MLX + Candle).
+    assert!(mac.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(windows.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(inert.features["imageUpscaleKandinskyImagesr"].supported);
+    assert!(!mac_capabilities("freebsd", false).features["imageUpscaleKandinskyImagesr"].supported);
     assert!(windows.features["imageSegment"].supported);
     assert!(windows.features["imageSegment"].reason.is_none());
     assert!(inert.features["imageSegment"].supported);
@@ -6899,10 +6796,9 @@ fn mac_capabilities_master_switch_and_infra_features() {
             .and_then(|r| r.suggested_epic.clone()),
         Some("sc-25682".to_owned())
     );
-    // AuraSR is dropped as an offered engine off-Mac too (sc-5499): unsupported on Windows (and Linux),
-    // not just under active Mac gating — so the web picker hides it on every platform.
-    assert!(!windows.features["imageUpscaleAuraSr"].supported);
-    assert!(!inert.features["imageUpscaleAuraSr"].supported);
+    // AuraSR is retired (SW-7541): no platform advertises a capability feature for it.
+    assert!(!windows.features.contains_key("imageUpscaleAuraSr"));
+    assert!(!inert.features.contains_key("imageUpscaleAuraSr"));
     // Training kernels with a native Rust trainer stay enabled; LoKr-on-Wan does not.
     assert!(mac
         .training

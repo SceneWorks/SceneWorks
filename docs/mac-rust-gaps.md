@@ -102,7 +102,7 @@ for traceability (all ✅ Ported; see also §6):
 
 | Surface | Status | Shipped by |
 |---|---|---|
-| `svd` model → `svd_xt` (Stable Video Diffusion, image-to-video) | ✅ Ported (MLX) | sc-3523 ([#493](https://github.com/michaeltrefry/SceneWorks/pull/493)) |
+| `svd` model → `svd_xt` (Stable Video Diffusion, image-to-video) | ✅ Ported (MLX); retired from the catalog in SW-7541 | sc-3523 ([#493](https://github.com/michaeltrefry/SceneWorks/pull/493)) |
 | Advanced `video_generate` modes (`first_last_frame`, `replace_person`) | ✅ Ported (MLX) | sc-3520 ([#466](https://github.com/michaeltrefry/SceneWorks/pull/466)), sc-3521 ([#494](https://github.com/michaeltrefry/SceneWorks/pull/494)) |
 | Advanced job types `video_extend`, `video_bridge` | ✅ Ported (MLX) | sc-3522 ([#492](https://github.com/michaeltrefry/SceneWorks/pull/492)) |
 | `person_replace` job type (replace_person → native Wan-VACE) + user LoRA/LoKr | ✅ Ported (MLX) | sc-3521, sc-3893 ([#511](https://github.com/michaeltrefry/SceneWorks/pull/511)); real-Mac parity sc-3902 |
@@ -142,9 +142,9 @@ Listed so a reviewer doesn't re-file these. All run in the Rust/MLX flow on Mac.
 - Image base families: `z_image_turbo`, `flux_schnell`, `flux_dev`, `qwen_image` (txt2img),
   `qwen_image_edit{,_2509,_2511,_2511_lightning}`, `flux2_klein_9b{,_kv,_true_v2}`, `sdxl`,
   `realvisxl` (epic 3018).
-- Chroma text-to-image: `chroma1_hd`, `chroma1_base`, `chroma1_flash` (FLUX.1-schnell-derived
-  DiT, T5-only true-CFG; `mlx-gen-chroma`) — epic 3531 / sc-3843.
-- SenseNova-U1 image modes: `sensenova_u1_8b`, `sensenova_u1_8b_fast` — T2I, instruction edit
+- SenseNova-U1 image modes: `sensenova_u1_8b_infographic_v3`, `sensenova_u1_8b_infographic_v3_fast`
+  (on the `sensenova_u1_8b` / `sensenova_u1_8b_fast` engines; the U1 8B base and Infographic V2
+  catalog entries and Chroma1 were retired in SW-F408) — T2I, instruction edit
   (`edit_image` → Reference), and Character Studio (`character_image` → MultiReference, incl. the
   angle set), base + 8-step distill, Q4/Q8 (`mlx-gen-sensenova`, NEO-Unify; dual CFG: text via
   `guidance`, image via `true_cfg`). No ControlNet (strict pose stays torch), no user LoRA. epic
@@ -168,7 +168,7 @@ Listed so a reviewer doesn't re-file these. All run in the Rust/MLX flow on Mac.
 - FLUX.2-klein single-file conversion in-process Rust (`flux2_klein_diffusers`, sc-3136).
 - Video `text_to_video`/`image_to_video` on Wan2.2 + LTX-2.3 (+ synchronized audio), epic 3018.
 - Advanced video — `first_last_frame`, `extend_clip`, `video_bridge`, `replace_person` (→ native
-  Wan-VACE, + user LoRA/LoKr), and `svd`→`svd_xt` image-to-video — all on the macOS MLX worker
+  Wan-VACE, + user LoRA/LoKr), and `svd`→`svd_xt` image-to-video (SVD since retired, SW-7541) — all on the macOS MLX worker
   (epic 3040 / cutover sc-3055; real-Mac parity sc-3902).
 - Training: `z_image_lora`, `sdxl_lora`, `kolors_lora`, `wan_lora`, `wan_moe_lora`, `ltx_mlx_lora` (epic 3039; kolors sc-4732).
 

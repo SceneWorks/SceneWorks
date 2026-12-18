@@ -27,9 +27,8 @@ fn steps_menu_message(entry: &JsonObject, steps: u32) -> String {
 ///
 /// * **Every** engine shares gen-core's `steps == 0` rejection (`generator.rs`, "steps must be
 ///   >= 1"), so 1 is the universal floor and declaring `hardMinSteps: 1` would be a no-op.
-/// * Wan / Bernini / SCAIL-2 / Krea-Realtime / SVD all build a structurally valid grid at a
-///   single step — SVD's Karras ramp even branches on `n == 1` deliberately — so a floor there
-///   would invent a constraint their engines do not have.
+/// * Wan / SCAIL-2 build a structurally valid grid at a single step, so a floor there would
+///   invent a constraint their engines do not have.
 /// * MiniMax-H3 is the one family whose scheduler REFUSES below 2.
 ///
 /// ✅ **LTX's floor-shaped hole is now filled — by the third column, not this one.** sc-19426
@@ -62,14 +61,11 @@ const STEP_FLOORS: &[StepConstraints] = &[
     ("ltx_2_3_eros", None, Some(&[8])),
     // LTX-2.5 ships both the 8-step CFG-free distilled recipe and the guided 30-step dev recipe.
     ("ltx_2_5", None, Some(&[8, 30])),
-    ("svd", None, None),
     ("wan_2_2", None, None),
     ("wan_2_2_t2v_14b", None, None),
     ("wan_2_2_i2v_14b", None, None),
     ("wan_2_2_vace_fun_14b", None, None),
-    ("bernini", None, None),
     ("scail2_14b", None, None),
-    ("krea_realtime_14b", None, None),
     // `steps` counts MODEL EVALUATIONS (NFE): the engine appends the terminal sigma itself
     // (`linspace(1, 0, steps + 1)`), so 1 renders — as noise, a single Euler jump from pure
     // randomness. The floor of 2 is the corrected sc-18726 product judgement (see
@@ -239,7 +235,7 @@ fn steps_limit_error_names_the_model_the_request_and_the_floor() {
 fn absent_or_unhonorable_hard_min_steps_means_no_floor() {
     let bare = payload(json!({}));
     assert_eq!(hard_min_steps(&bare), None);
-    assert_eq!(steps_limit_error("bernini", 1, &bare), None);
+    assert_eq!(steps_limit_error("wan_2_2", 1, &bare), None);
 
     for bad in [
         json!(0),
@@ -374,7 +370,7 @@ fn a_multi_value_step_menu_refuses_the_gap_between_its_entries() {
 fn absent_or_unsatisfiable_step_menu_means_no_menu() {
     let bare = payload(json!({}));
     assert_eq!(allowed_steps(&bare), None);
-    assert_eq!(steps_limit_error("bernini", 1, &bare), None);
+    assert_eq!(steps_limit_error("wan_2_2", 1, &bare), None);
 
     for bad in [
         json!([]),

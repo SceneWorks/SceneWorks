@@ -470,8 +470,8 @@ async fn raw_http_carriers_cannot_freeze_another_import_and_replays_keep_executi
     let manifests = settings.config_dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
     std::fs::write(manifests.join("builtin.models.jsonc"), json!({"schemaVersion":1,"models":[
-        {"id":"sensenova_u1_8b","name":"SenseNova","family":"sensenova-u1","type":"image","downloads":[
-            {"provider":"huggingface","repo":"SceneWorks/sensenova-u1-8b-mlx","revision":"b6206ea2e888198418b92f3bed31f5506c6183f9","variant":"q4","default":true,"files":["q4/*"]}]},
+        {"id":"sensenova_u1_8b_infographic_v3","name":"SenseNova","family":"sensenova-u1","type":"image","downloads":[
+            {"provider":"huggingface","repo":"SceneWorks/sensenova-u1-8b-infographic-v3-mlx","revision":"b6206ea2e888198418b92f3bed31f5506c6183f9","variant":"q4","default":true,"files":["q4/*"]}]},
         {"id":"iris_3b_depth","name":"Iris depth","family":"iris","type":"utility","downloads":[
             {"provider":"huggingface","repo":"speridlabs/iris-3b","revision":"7445443349bc9abe3c96f01ff793e2098ca012b3","files":["depth/config.yaml","depth/model.safetensors","depth/empty_prompt.safetensors"]}]},
         {"id":"real_esrgan","name":"Real ESRGAN","family":"real-esrgan","type":"utility","downloads":[
@@ -485,14 +485,14 @@ async fn raw_http_carriers_cannot_freeze_another_import_and_replays_keep_executi
     let cases = [
         (
             "image_interleave",
-            Some("sensenova_u1_8b"),
-            "sensenova_u1_8b",
+            Some("sensenova_u1_8b_infographic_v3"),
+            "sensenova_u1_8b_infographic_v3",
             "image",
         ),
         (
             "image_vqa",
-            Some("sensenova_u1_8b"),
-            "sensenova_u1_8b",
+            Some("sensenova_u1_8b_infographic_v3"),
+            "sensenova_u1_8b_infographic_v3",
             "document",
         ),
         ("image_depth", None, "iris_3b_depth", "depth"),
@@ -613,7 +613,7 @@ async fn unfrozen_legacy_carriers_remain_unknown_without_terminal_persistence_re
             job_type: crate::JobType::ImageInterleave,
             project_id: Some(project.id.clone()),
             project_name: None,
-            payload: json!({"model":"sensenova_u1_8b","modelManifestEntry":{
+            payload: json!({"model":"sensenova_u1_8b_infographic_v3","modelManifestEntry":{
             "id":"forged-owner","importPlan":{"checkpointId":"missing-plan","planId":"missing"}}})
             .as_object()
             .unwrap()

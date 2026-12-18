@@ -50,11 +50,6 @@ fn verified_only_families_never_fall_back_to_an_unverified_optimized_strategy() 
         "flux2_klein_9b",
         false
     ));
-    for engine in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        assert!(rejects_unverified_shared_memory_fallback(engine, false));
-        assert!(!rejects_unverified_shared_memory_fallback(engine, true));
-        assert_eq!(verified_only_memory_family_label(engine), Some("Chroma1"));
-    }
     for engine in ["sd3_5_large", "sd3_5_large_turbo", "sd3_5_medium"] {
         assert_eq!(
             candle_base_memory_request_mode(engine, "image_generation"),
@@ -132,21 +127,6 @@ fn flux2_base_mode_is_canonicalized_without_changing_other_families() {
         assert_eq!(
             candle_base_memory_request_mode(engine, "style_variations"),
             "style_variations"
-        );
-    }
-    for engine in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
-        assert_eq!(
-            candle_base_memory_request_mode(engine, "image_generation"),
-            "text_to_image"
-        );
-        assert_eq!(
-            candle_base_memory_request_mode(engine, "text_to_image"),
-            "text_to_image"
-        );
-        assert_eq!(
-            candle_base_memory_request_mode(engine, "style_variations"),
-            "style_variations",
-            "retired Chroma style alias must reach the exhaustive declaration and be refused"
         );
     }
 }

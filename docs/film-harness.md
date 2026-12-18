@@ -1417,7 +1417,7 @@ No new model, no new job type, no new inference dependency. Two routes the app a
 1. `POST /api/v1/projects/:p/timelines/:t/items/:i/frames` — the **`frame_extract`** CPU/FFmpeg job,
    the only video→still seam this API has, samples the take at the review plan's declared positions
    and persists each frame as a project asset;
-2. `POST /api/v1/image/vqa/jobs` — the **`image_vqa`** job (SenseNova-U1-8B on the MLX/candle
+2. `POST /api/v1/image/vqa/jobs` — the **`image_vqa`** job (SenseNova-U1 8B Infographic V3 on the MLX/candle
    understanding path) is asked ONE declared question per frame and answers in text
    (`result.answer`).
 
@@ -1439,7 +1439,7 @@ flags: `mustObserve` and `acrossCut`. Its `limits` (`maxSeconds`, `maxFramesPerS
 `maxQuestionsPerShot`, `maxStartupSeconds`, `maxAnswerSeconds`, `maxNewTokens`, `maxMemoryGb`) are declared **before**
 anything is dispatched. `maxNewTokens` bounds one backend answer; `maxMemoryGb` is checked in the
 preflight against the **API host's** reported memory (`GET /api/v1/host-capabilities`) — the shipped
-plan declares 16 GB, SenseNova-U1-8B's own `minMemoryGb`, so a host that cannot run the model is
+plan declares 16 GB, the SenseNova-U1 8B family's `minMemoryGb`, so a host that cannot run the model is
 refused before a project, a timeline or a single frame exists. A host that reports no memory at all
 is refused too: an unchecked ceiling is not a checked one.
 
@@ -1604,7 +1604,8 @@ repository and a missing frame is a refusal, never a silent zero.
 
 The one command that puts real weights behind the reviewer. It needs a SceneWorks API with the
 native GPU worker registered (`image_vqa`), which `scripts/film-harness-smoke.sh` already knows how
-to stand up; it renders nothing and loads only SenseNova-U1-8B.
+to stand up; it renders nothing and loads only SenseNova-U1 8B Infographic V3 (`sensenova_u1_8b_infographic_v3`,
+the default since SW-F408 retired the U1 8B base catalog entry).
 
 ```sh
 target/release/film-harness review-eval \
@@ -1652,7 +1653,7 @@ in opposite directions:
 
 - a dir seeded whole from an earlier run carries that run's worker row, and a row still advertising
   `image_vqa` with `status: "offline"` is not a worker that will answer anything;
-- an entirely empty dir has no download receipt for `sensenova_u1_8b`, whose weights ship as
+- an entirely empty dir has no download receipt for `sensenova_u1_8b_infographic_v3`, whose weights ship as
   per-tier subdirectories with no config at the snapshot root — so the loader dies on the first
   question with *"cannot bind numeric tier"*, after the review has already created a project.
 

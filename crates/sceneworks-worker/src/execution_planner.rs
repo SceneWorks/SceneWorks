@@ -1100,8 +1100,18 @@ pub(crate) fn hires_pag_workspace_bytes(
     }
 }
 
-/// Price NAG from the provider-owned portable geometry contract. Both models and
-/// backends share the estimator; missing geometry fails closed rather than pricing zero.
+/// The NAG bytes an image request adds above its route's NAG-off peak, priced BEFORE the provider
+/// is loaded (SW-7523).
+///
+/// Every image lane admits and reserves its memory before the generator exists, so the loaded
+/// provider's own [`gen_core::Generator::request_nag_workspace_bytes`] is unavailable here. This is
+/// the one image path that falls back to the engine's shared default,
+/// [`gen_core::nag_request_workspace_bytes`], evaluated against the route's DECLARED
+/// [`gen_core::NagCapability`] (the registry entry's `nag`, projected from the provider's own
+/// capability export; see [`declared_nag_workspace_bytes`]). The result is added exactly once to
+/// the NAG-off request workspace the lane admits (`pag_workspace_bytes` and its siblings). Missing
+/// or invalid geometry, or a capability the shared policy refuses, fails closed (`u64::MAX`) rather
+/// than pricing zero.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn request_nag_workspace_bytes(
     request: &sceneworks_core::image_request::ImageRequest,
@@ -1122,65 +1132,121 @@ pub(crate) fn request_nag_workspace_bytes(
     if !config.is_active() {
         return 0;
     }
-    let capability =
-        sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
-            .ok()
-            .flatten()
-            .or_else(|| {
-                sceneworks_core::registry::builtin_model_spec(&request.model)
-                    .and_then(|spec| spec.nag)
-            });
-    let Some(workspace) = capability.and_then(|cap| cap.workspace) else {
+    let Some(capability) = declared_request_nag_capability(request) else {
         return u64::MAX;
     };
-    let edit = request.mode == "edit_image";
-    let ceiling = u64::from(if edit {
-        workspace.max_edit_text_tokens
-    } else {
-        workspace.max_text_tokens
-    });
-    let negative = if edit {
-        ceiling
-    } else {
-        (config.negative_prompt.len() as u64)
-            .saturating_add(64)
-            .min(ceiling)
+    let references = request_reference_image_count(request);
+    match declared_nag_workspace_bytes(capability, config, width, height, batch, references) {
+        Ok(bytes) => bytes.unwrap_or(0),
+        Err(_) => u64::MAX,
+    }
+}
+
+/// The reference images `request` carries, which a conditioned image lane forwards to the engine
+/// beside the target (SW-7523 review): the ordered `referenceAssetIds` as authored (a lane sends
+/// every entry it is given), plus the singular `referenceAssetId` and the `sourceAssetId` when they
+/// name an image not already in that list.
+///
+/// The count reads the request, never its mode: a no-pose `character_image` carrying identity
+/// references packs the same reference rows as the equivalent `edit_image`, and pricing it as zero
+/// under-reserved every NAG request outside Image Edit. Each lane forwards a subset of this set (the
+/// Qwen-Edit lane forwards exactly one of the three carriers), so it bounds the forwarded rows from
+/// above. The mask is not a reference image and is not counted.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_reference_image_count(
+    request: &sceneworks_core::image_request::ImageRequest,
+) -> u64 {
+    fn nonblank(id: &str) -> Option<&str> {
+        Some(id.trim()).filter(|id| !id.is_empty())
+    }
+    let mut ids: Vec<&str> = request
+        .reference_asset_ids
+        .iter()
+        .filter_map(|id| nonblank(id))
+        .collect();
+    let singular = [
+        request.reference_asset_id.as_deref(),
+        request.source_asset_id.as_deref(),
+    ];
+    for id in singular.into_iter().flatten().filter_map(nonblank) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids.len() as u64
+}
+
+/// The selected model's DECLARED NAG capability (SW-7523): the registry entry's `nag`, projected
+/// from the provider's capability export, falling back to the builtin spec. `None` when the model
+/// declares none.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn declared_request_nag_capability(
+    request: &sceneworks_core::image_request::ImageRequest,
+) -> Option<gen_core::NagCapability> {
+    sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            sceneworks_core::registry::builtin_model_spec(&request.model).and_then(|spec| spec.nag)
+        })
+}
+
+/// [`gen_core::nag_request_workspace_bytes`] for a request the caller has not built yet, priced
+/// against a route's declared `capability`: the generator-unavailable fallback (SW-7523).
+///
+/// The caller has already validated the request's guidance against the capability (the options
+/// validation and `ImageRequest::resolved_nag_with_capability`), so the synthetic pricing request
+/// states CFG off through the capability's default rather than re-deriving the request's guidance.
+/// Caption rows take the engine's declared caps; `reference_images` canvas-sized references are
+/// packed beside the target and, because several providers carry their references inside the
+/// negative prefix and only the loaded provider knows exactly how many, the negative is bounded by
+/// the text cap plus those reference rows. An invalid or undeclared workspace is refused.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn declared_nag_workspace_bytes(
+    capability: gen_core::NagCapability,
+    config: gen_core::NagConfig,
+    width: u32,
+    height: u32,
+    count: u32,
+    reference_images: u64,
+) -> gen_core::Result<Option<u64>> {
+    let Some(workspace) = capability
+        .workspace
+        .filter(|workspace| workspace.is_valid())
+    else {
+        return Err(gen_core::Error::Unsupported(
+            "NAG route memory dimensions are unavailable".to_owned(),
+        ));
     };
-    let positive = if edit {
-        ceiling
-    } else {
-        (request
-            .prompts
-            .iter()
-            .map(String::len)
-            .chain(std::iter::once(request.prompt.len()))
-            .max()
-            .unwrap_or(0) as u64)
-            .saturating_add(64)
-            .min(ceiling)
+    let mut pricing = capability;
+    pricing.default_guidance = pricing.cfg_off_guidance;
+    let capabilities = gen_core::Capabilities {
+        nag: Some(pricing),
+        ..Default::default()
     };
-    let edge = workspace.image_patch_edge.max(1);
-    let target = u64::from(width.max(1).div_ceil(edge))
-        .saturating_mul(u64::from(height.max(1).div_ceil(edge)));
-    let references = if edit {
-        request
-            .reference_asset_ids
-            .len()
-            .max(usize::from(
-                request.source_asset_id.is_some() || request.reference_asset_id.is_some(),
-            ))
-            .max(1) as u64
-    } else {
-        0
-    };
-    workspace.incremental_workspace_bytes(
+    // Every caller is an image lane, which renders a single still. A route whose capability also
+    // declares video rows (an image product riding a video engine route, whose lane sends the engine
+    // `frames: Some(1)`) is priced at that one frame; the shared pricing refuses an
+    // unset clip length on a video-declaring route rather than guessing it.
+    let frames = capability.video.is_some().then_some(1);
+    let mut request = gen_core::GenerationRequest {
         width,
         height,
-        batch,
-        positive,
-        negative,
-        target.saturating_mul(references),
-    )
+        count: count.max(1),
+        frames,
+        ..Default::default()
+    };
+    request.features.nag = Some(config);
+    let reference_tokens = workspace
+        .frame_target_rows(width, height)
+        .saturating_mul(reference_images);
+    let mut shape = gen_core::NagRequestShape::of(&request).with_reference_tokens(reference_tokens);
+    if reference_tokens > 0 {
+        shape = shape.with_negative_tokens(
+            u64::from(workspace.max_text_tokens).saturating_add(reference_tokens),
+        );
+    }
+    gen_core::nag_request_workspace_bytes(&capabilities, &request, shape)
 }
 
 /// The two passes run serially, so reserve the larger guided working set.
@@ -1313,17 +1379,18 @@ pub(crate) fn eng2_low_res_architecture_params(
             max_text_tokens: 512,
             head_dim: 128,
         }),
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" | "anima" | "anima_base"
-        | "anima_aesthetic" | "anima_turbo" | "krea_2_turbo" | "qwen_image" | "z_image"
-        | "z_image_turbo" | "z_image_edit" => Some(Eng2LowResArchitectureParams {
-            latent_channels: 16,
-            vae_spatial_scale: 8,
-            patch_size: 2,
-            requires_multiple: 16,
-            min_dim: 256,
-            max_text_tokens: 512,
-            head_dim: 128,
-        }),
+        "anima" | "anima_base" | "anima_aesthetic" | "anima_turbo" | "krea_2_turbo"
+        | "qwen_image" | "z_image" | "z_image_turbo" | "z_image_edit" => {
+            Some(Eng2LowResArchitectureParams {
+                latent_channels: 16,
+                vae_spatial_scale: 8,
+                patch_size: 2,
+                requires_multiple: 16,
+                min_dim: 256,
+                max_text_tokens: 512,
+                head_dim: 128,
+            })
+        }
         "qwen_image_2_1" | "qwen_image_2_1_turbo" => Some(Eng2LowResArchitectureParams {
             latent_channels: 64,
             vae_spatial_scale: 16,
@@ -1368,7 +1435,7 @@ pub(crate) fn eng2_low_res_architecture_params(
     }
 }
 
-/// Qualify the conservative byte bound for an `ENG-2` (`flux1_*`, `flux2_*`, `chroma1_*`, `lens*`,
+/// Qualify the conservative byte bound for an `ENG-2` (`flux1_*`, `flux2_*`, `lens*`,
 /// `anima*`, `sd3_5_*`, `sana_1600m`, `boogu_image`, `qwen_image`, `qwen_image_2_1*`, `z_image*`,
 /// curated `kolors`, curated `sdxl`) `low_res_start` transition (`§6.12`, `B4`, `SW-6942`, `SW-6948`).
 ///
@@ -3421,6 +3488,7 @@ mod corpus_replay_tests {
             high
         );
         request.mode = "edit_image".into();
+        request.source_asset_id = Some("source".into());
         let edit = request_nag_workspace_bytes(&request, 256, 256, 1);
         assert!(edit > base);
         request.reference_asset_ids = vec!["one".into(), "two".into()];
@@ -3432,6 +3500,139 @@ mod corpus_replay_tests {
         let obj = bypass.as_object().unwrap();
         let bypass = sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap();
         assert_eq!(request_nag_workspace_bytes(&bypass, 512, 512, 4), 0);
+    }
+
+    /// SW-7523 review: the NAG reservation prices the reference images a request CARRIES, whatever
+    /// its mode. A no-pose `character_image` with identity references packs the same reference rows
+    /// (and the same reference-bearing negative prefix) as the equivalent `edit_image`, so the two
+    /// reserve the same bytes; it used to price zero references outside `edit_image`.
+    #[test]
+    fn nag_reservation_counts_carried_references_in_every_mode() {
+        let request = |body: serde_json::Value| {
+            let mut payload = serde_json::json!({"model":"fixture","prompt":"p",
+                "advanced":{"nag":{"negativePrompt":"negative"}},
+                "modelManifestEntry":{"id":"fixture","nag":{"defaultGuidance":1,"cfgOffGuidance":1,"workspace":{
+                    "hiddenSize":16,"intermediateSize":32,"textEmbeddingWidth":8,"maxTextTokens":100,
+                    "maxEditTextTokens":200,"activationElementBytes":4,"imagePatchEdge":16}}}});
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            let obj = payload.as_object().unwrap();
+            sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap()
+        };
+        let reserve = |body| request_nag_workspace_bytes(&request(body), 512, 512, 1);
+        let text = reserve(serde_json::json!({"mode":"text_to_image"}));
+        assert!(text > 0 && text < u64::MAX);
+
+        // One reference: an edit's source, a character's singular identity, a one-entry list.
+        let edit = reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"face"}));
+        assert!(edit > text, "a carried reference adds its rows");
+        for body in [
+            serde_json::json!({"mode":"character_image","referenceAssetId":"face"}),
+            serde_json::json!({"mode":"character_image","referenceAssetIds":["face"]}),
+            serde_json::json!({"mode":"edit_image","referenceAssetIds":["face"]}),
+        ] {
+            assert_eq!(reserve(body.clone()), edit, "{body}");
+        }
+
+        // Several identity references reserve exactly what the same edit reference set does.
+        let edit_many =
+            reserve(serde_json::json!({"mode":"edit_image","referenceAssetIds":["a","b","c"]}));
+        assert!(edit_many > edit);
+        assert_eq!(
+            reserve(
+                serde_json::json!({"mode":"character_image","referenceAssetIds":["a","b","c"]})
+            ),
+            edit_many
+        );
+        // The Image Editor names its working image twice (leading the list and as the source):
+        // one image, one set of rows. A distinct source adds its own.
+        assert_eq!(
+            reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"a",
+                "referenceAssetIds":["a","b","c"]})),
+            edit_many
+        );
+        assert!(
+            reserve(serde_json::json!({"mode":"edit_image","sourceAssetId":"d",
+                "referenceAssetIds":["a","b","c"]}))
+                > edit_many
+        );
+        // The count is the request's, never its mode's: a reference-free request prices none.
+        assert_eq!(reserve(serde_json::json!({"mode":"character_image"})), text);
+        assert_eq!(
+            request_reference_image_count(&request(serde_json::json!({"mode":"character_image",
+                "referenceAssetIds":["a","b"],"referenceAssetId":"c","maskAssetId":"m"}))),
+            3
+        );
+    }
+
+    /// SW-7523: the pre-load image reservation (`request_hires_pag_workspace_bytes`, the figure the
+    /// Candle admission adds above the NAG-off peak) charges the declared NAG workspace exactly once
+    /// while NAG is active, priced by the engine's shared default, and nothing when it is inactive.
+    #[test]
+    fn image_reservation_charges_active_nag_once_and_inactive_nag_never() {
+        let payload = |nag: serde_json::Value| {
+            serde_json::json!({"model":"fixture","prompt":"p","advanced":{"nag":nag},
+                "modelManifestEntry":{"id":"fixture","nag":{"defaultGuidance":3.5,"cfgOffGuidance":0,"workspace":{
+                    "hiddenSize":64,"intermediateSize":128,"textEmbeddingWidth":32,"maxTextTokens":512,
+                    "maxEditTextTokens":1024,"activationElementBytes":2,"imagePatchEdge":16}}}})
+        };
+        let request = |nag| {
+            let value = payload(nag);
+            let obj = value.as_object().unwrap();
+            sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap()
+        };
+        let active = request(serde_json::json!({"negativePrompt":"blur","phi":4}));
+        let inactive = request(serde_json::json!({"negativePrompt":"blur","phi":0}));
+        let reserved_active =
+            request_hires_pag_workspace_bytes(&active, 512, 512, 8, None, 1, None);
+        let reserved_inactive =
+            request_hires_pag_workspace_bytes(&inactive, 512, 512, 8, None, 1, None);
+        assert_eq!(
+            reserved_inactive, 0,
+            "no PAG and no active NAG reserve nothing"
+        );
+
+        let workspace = gen_core::NagWorkspace {
+            hidden_size: 64,
+            intermediate_size: 128,
+            text_embedding_width: 32,
+            max_text_tokens: 512,
+            max_edit_text_tokens: 1024,
+            activation_element_bytes: 2,
+            image_patch_edge: 16,
+        };
+        let capability = gen_core::NagCapability::new(0.0, 0.0).with_workspace(workspace);
+        let expected = capability
+            .incremental_workspace_bytes(512, 512, None, 1, 512, 512, 0)
+            .expect("declared workspace prices a request");
+        assert!(expected > 0);
+        assert_eq!(reserved_active, expected);
+        // The engine's shared default agrees with the worker's pre-load figure.
+        let config = active
+            .resolved_nag_with_capability(Some(&capability), Some(0.0))
+            .expect("CFG-off NAG resolves")
+            .expect("an active config");
+        assert_eq!(
+            declared_nag_workspace_bytes(capability, config.clone(), 512, 512, 1, 0).unwrap(),
+            Some(expected)
+        );
+        // SW-7523 review: an image product riding a video engine route declares
+        // video rows; its still lane renders one frame, so it prices one frame instead of being
+        // refused for an unset clip length (which would fail every NAG still closed).
+        let video = capability.with_video_rows(gen_core::NagVideoRows {
+            frame_stride: 4,
+            temporal_patch: 1,
+            max_guided_frames: 0,
+        });
+        let one_frame = video
+            .incremental_workspace_bytes(512, 512, Some(1), 1, 512, 512, 0)
+            .expect("declared workspace prices a one-frame still");
+        assert_eq!(
+            declared_nag_workspace_bytes(video, config, 512, 512, 1, 0).unwrap(),
+            Some(one_frame)
+        );
     }
 
     #[test]
@@ -3986,9 +4187,6 @@ mod corpus_replay_tests {
             "flux2_klein_9b",
             "flux2_klein_9b_kv",
             "flux2_klein_9b_true_v2",
-            "chroma1_hd",
-            "chroma1_base",
-            "chroma1_flash",
             "anima",
             "anima_base",
             "anima_aesthetic",

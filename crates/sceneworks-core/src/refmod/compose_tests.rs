@@ -409,6 +409,7 @@ fn the_ref_mod_token_ceiling_is_the_engines_and_its_refusal_is_actionable() {
             refmods: None,
             checkpoint: None,
             trailing_scene: false,
+            nag_negative_prompt: None,
         })
         .expect("the engine prices its largest legal render");
     assert_eq!(

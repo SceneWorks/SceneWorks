@@ -34,6 +34,21 @@ on other models is expected.
 
 Default sampler is ER-SDE-3 (`er_sde`) with a flow-match schedule (shift 3.0).
 
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`worst quality, low quality, extra fingers, watermark`.
+
+- NAG replaces CFG and the ordinary negative prompt: on Anima Base and Aesthetic set **Guidance** to
+  **1** (CFG off); Anima Turbo already runs at Guidance 1. While NAG is on, the ordinary Negative
+  prompt is hidden and not sent; your draft returns when you turn NAG off.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
+
 ## License
 
 Distributed under the CircleStone Labs Non-Commercial License v1.2 — generations are

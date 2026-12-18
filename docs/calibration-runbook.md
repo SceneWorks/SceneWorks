@@ -715,20 +715,6 @@ SCENEWORKS_SANA_SPRINT_DENSE_REPOSITORY=Efficient-Large-Model/Sana_Sprint_1.6B_1
 SCENEWORKS_SANA_SPRINT_DENSE_REVISION=<exact artifact revision>
 SCENEWORKS_SANA_SPRINT_DENSE_ROOT=/abs/path/.../snapshots/<rev>
 
-# BOTH adapters — chroma1_hd / chroma1_base / chroma1_flash (sc-22731). Three separate receipt and
-# evidence domains (SC-20788) over three separate rehosts, so THREE env families — never one shared
-# `CHROMA1`, which would let a Flash plan be satisfied by HD weights. `candle-gen-chroma` pins each
-# route's repository and revision by name and cross-checks the path tier against the transformer's
-# own packed marker, refusing the crossing.
-SCENEWORKS_CHROMA1_HD_REPOSITORY=SceneWorks/chroma1-hd-mlx     # validated against CHROMA1_HD_REPOSITORY
-SCENEWORKS_CHROMA1_HD_REVISION=<exact artifact revision>
-SCENEWORKS_CHROMA1_HD_ROOT=/abs/path/.../snapshots/<rev>/<tier>   # bf16 | q4 | q8
-SCENEWORKS_CHROMA1_BASE_REPOSITORY=SceneWorks/chroma1-base-mlx
-SCENEWORKS_CHROMA1_BASE_REVISION=<exact artifact revision>
-SCENEWORKS_CHROMA1_BASE_ROOT=/abs/path/.../snapshots/<rev>/<tier>
-SCENEWORKS_CHROMA1_FLASH_REPOSITORY=SceneWorks/chroma1-flash-mlx
-SCENEWORKS_CHROMA1_FLASH_REVISION=<exact artifact revision>
-SCENEWORKS_CHROMA1_FLASH_ROOT=/abs/path/.../snapshots/<rev>/<tier>
 # BOTH adapters — kolors (sc-22732). The ChatGLM3-6B text encoder, the SDXL-style U-Net, the dense
 # SDXL VAE and the derived fast tokenizer are ALL packed inside each tier subdir, so this one root
 # is the whole load. Kolors' IP-Adapter and strict-pose ControlNet stacks live in their own upstream
@@ -839,16 +825,13 @@ SCENEWORKS_SUPRA2_IMG_BUNDLE_ROOT=/abs/path/outside/the/repo     # optional; def
 # runner_label rw-krea (nax-macos-2) or backend candle (the Windows CUDA box); download_missing
 # fetches the three pinned snapshots if the box lacks them.
 
-# BOTH adapters — the SenseNova-U1 family (sc-22734). SIX catalog ids on TWO engine ids, and SIX
-# env families: each id ships its OWN independently pinned tiered rehost, so the arm resolves the
-# family from `(provider, modelId)` and NOT from the provider alone. Binding an infographic id to
-# SENSENOVA_U1_8B would load base weights and re-label base SenseNova's peaks as the finetune's.
-# Each is validated against the matching `*_REPOSITORY` const in the adapter's lib.rs.
-#   sensenova_u1_8b                      → SENSENOVA_U1_8B                      SceneWorks/sensenova-u1-8b-mlx
-#   sensenova_u1_8b_infographic_v2       → SENSENOVA_U1_8B_INFOGRAPHIC_V2       SceneWorks/sensenova-u1-8b-infographic-v2-mlx
+# BOTH adapters — the SenseNova-U1 family (sc-22734). Catalog ids ride TWO engine ids
+# (`sensenova_u1_8b`, `sensenova_u1_8b_fast`), each with its own env family: each id ships its OWN
+# independently pinned tiered rehost, so the arm resolves the family from `(provider, modelId)` and
+# NOT from the provider alone — binding by provider would load another checkpoint's weights and
+# re-label its peaks. Each is validated against the matching `*_REPOSITORY` const in the adapter's
+# lib.rs. SW-F408 retired the U1 8B base and Infographic V2 catalog ids; Infographic V3 remains.
 #   sensenova_u1_8b_infographic_v3       → SENSENOVA_U1_8B_INFOGRAPHIC_V3       SceneWorks/sensenova-u1-8b-infographic-v3-mlx
-#   sensenova_u1_8b_fast                 → SENSENOVA_U1_8B_FAST                 SceneWorks/sensenova-u1-8b-fast-mlx
-#   sensenova_u1_8b_infographic_v2_fast  → SENSENOVA_U1_8B_INFOGRAPHIC_V2_FAST  SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx
 #   sensenova_u1_8b_infographic_v3_fast  → SENSENOVA_U1_8B_INFOGRAPHIC_V3_FAST  SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx
 SCENEWORKS_<FAMILY>_REPOSITORY=<the row's repository above>
 SCENEWORKS_<FAMILY>_REVISION=<exact artifact revision>
@@ -866,16 +849,6 @@ SCENEWORKS_KREA_ROOT=/abs/path/.../snapshots/<rev>/<tier>    # bf16 | q4 | q8, d
 SCENEWORKS_KREA_RAW_REPOSITORY=SceneWorks/krea-2-raw-mlx     # fixed; validated against KREA_RAW_REPOSITORY
 SCENEWORKS_KREA_RAW_REVISION=<exact base artifact revision>
 SCENEWORKS_KREA_RAW_ROOT=/abs/path/.../snapshots/<rev>/<tier>  # bf16 | q4 | q8, derived from the plan target
-
-# memory-mlx-adapter — krea_realtime_14b (text-to-video, sc-22735; MLX-ONLY)
-# The autoregressive VIDEO member of the family. There is no candle-gen-krea-realtime at all, the
-# worker refuses the job off macOS by name (video_jobs/mod.rs), and every shipped download is
-# platforms:["macos"] — so this family is never exported for a candle capture. Each <tier>/ subdir
-# is a COMPLETE self-contained tree (the Krea DiT at that tier plus the stock Wan 2.1 z16 VAE, UMT5
-# encoder and tokenizer), so this is three vars, not four: there is no separate co-requisite root.
-SCENEWORKS_KREA_REALTIME_REPOSITORY=SceneWorks/krea-realtime-14b-mlx  # validated against KREA_REALTIME_REPOSITORY
-SCENEWORKS_KREA_REALTIME_REVISION=<exact artifact revision>
-SCENEWORKS_KREA_REALTIME_ROOT=/abs/path/.../snapshots/<rev>/<tier>    # bf16 | q4 | q8, derived from the plan target
 
 # memory-mlx-adapter — sdxl (plain text-to-image)
 SCENEWORKS_SDXL_REPOSITORY=SceneWorks/sdxl-base-mlx          # fixed; validated against SDXL_REPOSITORY
@@ -1398,9 +1371,8 @@ determinism envelope (`quality`), the clean-warm allocator bounds (`lifecycleCle
 packed tier dequantizes per step and is slower than dense). The lane is a property of the plan row
 (`sceneworks_memory_adapter::capture_policy`: `geometry.frames > 1` is video, the same derivation
 the runner budgets by), never a per-model choice: every MLX video arm — LTX-2.3 (ordinary capture;
-the SC-20318 campaign entries keep their lifecycle proofs), LTX-2.5, MiniMax-H3, Bernini's video
-member, Krea Realtime, Wan 2.2 / SCAIL-2 — reads it before it renders, and the still `bernini_image`
-member served by the same arm keeps its three renders. The candle video arms already captured one
+the SC-20318 campaign entries keep their lifecycle proofs), LTX-2.5, MiniMax-H3, Wan 2.2 / SCAIL-2 —
+reads it before it renders. The candle video arms already captured one
 render. The receipt states what was NOT measured instead of writing zeros: `warm_repeat` is
 `not_run` with the reason, `quality` carries `warmPasses: 0` with `result: not_run` and the
 thresholds only (no comparison figure, no `identicalInputs`, no typed `audio` block — an LTX-2.5
@@ -1528,11 +1500,11 @@ same `--stamp-anchors` walk): the claim is narrower — the closure diff cannot 
 stop was reached at — and, as for an anchor, it moves what the campaign schedules and nothing in the
 runtime.
 
-To record a stop by hand from a retained event log (what seeded the Bernini row):
+To record a stop by hand from a retained event log (how the first exceeded-bound rows were seeded):
 
 ```bash
 node scripts/memory-calibration-harness.mjs record-exceeded \
-  --plan config/memory-calibration-plan.json --anchor bernini:bf16:mlx \
+  --plan config/memory-calibration-plan.json --anchor <model>:<tier>:mlx \
   --provider-command '["/abs/path/to/target/release/memory-mlx-adapter"]' \
   --sceneworks-repo /abs/path/to/SceneWorks --inference-repo /abs/path/to/inference \
   --watchdog-events /abs/path/to/<anchor>-watchdog.jsonl \
@@ -1925,7 +1897,7 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   the member's side artifact), and each repository's revision and file globs come from the manifest
   download rows for that model, tier and platform. `--revision` is **always** the pinned revision —
   never `main`, which pinning a manifest download removes from the mirror anyway — so a repository
-  the manifest ships unpinned (the upstream Wan 2.2 / SVD Diffusers checkpoints) is reported as not
+  the manifest ships unpinned (the upstream Wan 2.2 Diffusers checkpoints) is reported as not
   fetchable instead of being resolved off a branch. So are the hand-staged roots (PuLID's identity
   bundle, the InstantID stack): they are operator env vars, not hub repositories.
 - **Destination: the FIRST `--hf-cache` root**, i.e. the first line of `hf_cache_roots` above —

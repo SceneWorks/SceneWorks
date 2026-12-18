@@ -1072,8 +1072,8 @@ describe("SceneWorks app shell", () => {
           gpuOptions: ["auto", "1"],
           imageModels: [
             {
-              id: "sensenova_u1_8b",
-              name: "SenseNova-U1 8B",
+              id: "sensenova_u1_8b_infographic_v3",
+              name: "SenseNova-U1 8B Infographic V3",
               type: "image",
               family: "sensenova-u1",
               defaults: { resolution: "2048x2048" },
@@ -1256,12 +1256,66 @@ describe("SceneWorks app shell", () => {
       }),
     );
 
-    // AuraSR is dropped as an offered engine (sc-3668 / sc-5499) and SeedVR2 needs its platform
-    // capability flag, so under the default capabilities the picker offers only Real-ESRGAN — there
-    // is no `aura-sr` option to select.
+    // AuraSR is retired (SW-7541) and SeedVR2 needs its platform capability flag, so under the
+    // default capabilities the picker offers only Real-ESRGAN — there is no `aura-sr` option.
     expect([...field(container, "Engine").querySelectorAll("option")].map((option) => option.value)).toEqual([
       "real-esrgan",
     ]);
+  });
+
+  // SW-7541: a saved AuraSR upscale selection is not swapped for Real-ESRGAN behind the user's back.
+  // The picker names the retired engine, Generate refuses, and an explicit pick releases it.
+  it("keeps a saved retired AuraSR upscale engine until the user picks a supported one", async () => {
+    window.localStorage.setItem(
+      "sceneworks-studio-image-project-1",
+      JSON.stringify({ upscaleEnabled: true, upscaleEngine: "aura-sr", upscaleFactor: 4 }),
+    );
+    const createImageJob = vi.fn();
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withImageStudioContext({
+          activeProject: { id: "project-1", name: "Noir" },
+          assets: [],
+          characters: [],
+          createImageJob,
+          deleteAsset: () => {},
+          gpuOptions: ["auto"],
+          imageModels: [{ id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" }],
+          latestAssets: [],
+          loras: [],
+          onPreview: () => {},
+          purgeAsset: () => {},
+          presets: [],
+          requestedGpu: "auto",
+          selectedAsset: null,
+          setRequestedGpu: () => {},
+          updateAssetStatus: () => {},
+        }),
+      );
+    });
+    await settle();
+
+    await openSettingsTab("Upscale & finish");
+    const engine = field(container, "Engine");
+    expect(engine.value).toBe("aura-sr");
+    const retired = [...engine.querySelectorAll("option")].find((option) => option.value === "aura-sr");
+    expect(retired.disabled).toBe(true);
+    expect(retired.textContent).toBe("Unavailable engine: aura-sr");
+    // The retired engine is never offered as a choice — only shown as the recorded selection.
+    expect([...engine.querySelectorAll("option")].filter((option) => !option.disabled).map((option) => option.value)).toEqual([
+      "real-esrgan",
+    ]);
+    expect(container.textContent).toContain("This saved upscale engine is no longer supported");
+    const generate = () => [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
+    expect(generate().disabled).toBe(true);
+
+    await changeField(field(container, "Engine"), "real-esrgan");
+    expect(generate().disabled).toBe(false);
+    await act(async () => generate().click());
+    expect(createImageJob).toHaveBeenCalledWith(
+      expect.objectContaining({ upscale: { enabled: true, factor: 4, engine: "real-esrgan" } }),
+    );
   });
 
   it("submits a Kolors character job with the approved reference and IP-Adapter scale", async () => {
@@ -2439,16 +2493,16 @@ describe("SceneWorks app shell", () => {
           imageModels: [
             { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image", capabilities: ["text_to_image"] },
             {
-              id: "sensenova_u1_8b",
-              name: "SenseNova-U1 8B",
+              id: "sensenova_u1_8b_infographic_v3",
+              name: "SenseNova-U1 8B Infographic V3",
               type: "image",
               family: "sensenova-u1",
               capabilities: ["text_to_image", "edit_image"],
               limits: { resolutions: ["2048x2048"] },
             },
             {
-              id: "sensenova_u1_8b_fast",
-              name: "SenseNova-U1 8B Fast",
+              id: "sensenova_u1_8b_infographic_v3_fast",
+              name: "SenseNova-U1 8B Infographic V3 Fast",
               type: "image",
               family: "sensenova-u1",
               capabilities: ["text_to_image", "edit_image"],
@@ -2475,14 +2529,14 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     const modelValues = [...field(container, "Model").querySelectorAll("option")].map((option) => option.value);
-    expect(modelValues).toContain("sensenova_u1_8b");
+    expect(modelValues).toContain("sensenova_u1_8b_infographic_v3");
     // The distilled fast variant also edits, so it appears in the edit picker.
-    expect(modelValues).toContain("sensenova_u1_8b_fast");
+    expect(modelValues).toContain("sensenova_u1_8b_infographic_v3_fast");
     // The text-to-image-only model is filtered out of the edit-mode picker.
     expect(modelValues).not.toContain("z_image_turbo");
     // The selected model resets to an edit-capable one, so Generate doesn't submit
     // the (filtered-out) text default and get rejected by the worker.
-    expect(field(container, "Model").value).toBe("sensenova_u1_8b");
+    expect(field(container, "Model").value).toBe("sensenova_u1_8b_infographic_v3");
   });
 
   it("uses preset modes as the Image Studio picker surface", async () => {

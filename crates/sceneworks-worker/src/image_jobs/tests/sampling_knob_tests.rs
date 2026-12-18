@@ -73,7 +73,7 @@ fn guidance_method_unadvertised_falls_back_to_default() {
             Some("cfg_pp".to_owned()),
             &advertised,
             "guidanceMethod",
-            "chroma",
+            "flux_dev",
             "job-1",
             "mlx",
         ),

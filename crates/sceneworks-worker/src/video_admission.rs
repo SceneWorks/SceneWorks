@@ -31,10 +31,6 @@
 //! they evaluate. The eventual provider run context still receives the actual request geometry,
 //! and the image lane remains untouched at one frame.
 
-#[path = "video_admission/bernini.rs"]
-mod bernini;
-pub(crate) use bernini::*;
-
 #[path = "video_admission/wan_vace.rs"]
 mod wan_vace;
 pub(crate) use wan_vace::*;
@@ -45,10 +41,6 @@ pub(crate) use wan_vace::*;
 mod scail2;
 #[cfg(any(native_lane, test))]
 pub(crate) use scail2::*;
-
-#[path = "video_admission/krea.rs"]
-mod krea;
-pub(crate) use krea::*;
 
 use gen_core::tiling::VideoDecodeMemoryProfile;
 // Request/component pricing on `NativeAllocationFacts` moved into gen-core-h3 (inference sc-27316)
@@ -104,13 +96,9 @@ fn video_curve_overlay(overlay: Option<&str>) -> Option<String> {
     let axes = overlay?
         .split('+')
         .filter(|axis| {
-            !axis.starts_with(BERNINI_R2V_SEAL_DOMAIN)
-                && !axis.starts_with(BERNINI_MV2V_SEAL_DOMAIN)
-                && !axis.starts_with(BERNINI_ADS2V_SEAL_DOMAIN)
-                && !axis.starts_with(WAN_VACE_REPLACE_SEAL_DOMAIN)
+            !axis.starts_with(WAN_VACE_REPLACE_SEAL_DOMAIN)
                 && !axis.starts_with("scail2-carrier-request-seal-v1-")
                 && !axis.starts_with("scail2-carrier-request-seal-v2-")
-                && !axis.starts_with(KREA_V2V_SEAL_DOMAIN)
         })
         .collect::<Vec<_>>();
     (!axes.is_empty()).then(|| axes.join("+"))
@@ -218,7 +206,7 @@ enum EncodePass {
 /// engines at the pinned inference rev (41c560b73). Every engine encodes its conditioning one
 /// carrier per `encode` call, so the working set is the largest pass, not the sum (the MLX
 /// calibration prices it the same way: `mlx-gen-wan/src/lib.rs:468`). Clip carriers are extracted
-/// at the output length (`video_jobs/bernini.rs` `wan_frame_count`), so a clip pass is `frames`.
+/// at the output length (`wan_frame_count`), so a clip pass is `frames`.
 ///
 /// | provider | mode | pass | engine source |
 /// | --- | --- | --- | --- |
@@ -227,10 +215,7 @@ enum EncodePass {
 /// | `wan2_2_ti2v_5b` | `image_to_video`, `first_last_frame`, `extend_clip`, `video_bridge` | 1 | candle-gen-wan/src/lib.rs:463-488 (`prepare_ti2v`: each Reference/Keyframe still alone); mlx-gen-wan/src/lib.rs:513 |
 /// | `wan2_2_i2v_14b` | `image_to_video` | F | candle-gen-wan/src/wan14b.rs:437-457 (`build_i2v_y`: `[image, zeros…]` F-frame clip); mlx-gen-wan/src/lib.rs:514 |
 /// | `wan_vace`, `wan2_2_vace_fun_14b` | `extend_clip`, `video_bridge`, `replace_person` | F | candle-gen-wan/src/vace.rs:506-519 (`prepare_video_latents`: F-frame ControlClip inactive/reactive halves, then reference stills); mlx-gen-wan/src/lib.rs:514 |
-/// | `bernini`, `bernini_renderer` | `reference_to_video` | 1 | candle-gen-bernini/src/bernini.rs:855, :867, pipeline.rs:230, :240 (`encode_image` per still); mlx-gen-wan/src/lib.rs:471 |
-/// | `bernini`, `bernini_renderer` | `video_to_video`, `reference_video_to_video`, `multi_video_to_video`, `ads2v` | F | candle-gen-bernini/src/preprocess.rs:33-57 (`encode_videoclip`, one call per clip from bernini.rs:843 / pipeline.rs:221; ads2v's source and reference clips are two F passes); mlx-gen-wan/src/lib.rs:474 via mlx-gen-bernini/src/lib.rs:117 |
 /// | `scail2_14b` | `animate_character`, `replace_person` | F | candle-gen-scail2/src/generate.rs:460 (driving clip, per segment of at most F) |
-/// | `svd_xt` | `image_to_video` | 1 | candle-gen-svd/src/lib.rs:445 (the one conditioning image) |
 ///
 /// A `(provider, mode)` this table does not name is priced as the full clip: an unknown encode is
 /// never assumed to be a still.
@@ -254,13 +239,7 @@ fn uncalibrated_encode_pass(provider_id: &str, mode: &str) -> EncodePass {
         ("wan_vace" | "wan2_2_vace_fun_14b", "extend_clip" | "video_bridge" | "replace_person") => {
             Clip
         }
-        ("bernini" | "bernini_renderer", "reference_to_video") => Still,
-        (
-            "bernini" | "bernini_renderer",
-            "video_to_video" | "reference_video_to_video" | "multi_video_to_video" | "ads2v",
-        ) => Clip,
         ("scail2_14b", "animate_character" | "replace_person") => Clip,
-        ("svd_xt", "image_to_video") => Still,
         // Not in the table: price the full clip, never a still.
         _ => Clip,
     }
@@ -2129,9 +2108,11 @@ pub(crate) fn resolve_video_request_minimum(
         request.manifest_entry,
     )?;
     Some(ResolvedVideoMinimum {
+        // Packaged anchors measure NAG-off jobs without the native continuity state.
         minimum_bytes: resolved
             .minimum_bytes
-            .checked_add(request.continuity_bytes)?,
+            .checked_add(request.continuity_bytes)?
+            .saturating_add(request.nag_workspace_bytes),
         basis: if request.continuity_bytes > 0 {
             sceneworks_core::admission::EvidenceBasis::AnchorDerived
         } else {
@@ -2397,10 +2378,8 @@ pub(crate) fn admit_video_generation(
 /// [`crate::memory_strategy::generate_with_scope`] turns any
 /// [`gen_core::MemorySafetyDecision::Reject`] into a hard `Error::Unsupported` before the engine
 /// generates anything, so attaching a context a provider refuses converts a shipped, working render
-/// into a job failure. Several pinned MLX video providers refuse whole request shapes by name —
-/// Krea Realtime admits only `image_to_video`/`video_to_video` at one reference under its sealed
-/// `provider-resident-video-request-v3` receipt, Bernini only its five provider video routes,
-/// SCAIL-2 only `animation`/`replacement` at one reference — and until this epic packaged no video
+/// into a job failure. Pinned MLX video providers may refuse whole request shapes by name —
+/// SCAIL-2 admits only `animation`/`replacement` at one reference — and until this epic packaged no video
 /// evidence for them, so admission never built a context and the refusal was unreachable. Landing
 /// anchors and bounds makes it reachable on `text_to_video`.
 ///
@@ -2474,11 +2453,10 @@ pub(crate) fn packaged_video_evidence_covers_request(
     )
     // A MEASURED LOWER BOUND is sealed packaged evidence too (sc-22738). It prices nothing, so it
     // adds no candidate to the ladder — but it is the reason the worker must pay for the live
-    // budget probe, and the reason this gate must not abstain. Bernini bf16 MLX is the case that
-    // forced it: `bernini:bf16:mlx` carries no anchor and no curve, so this predicate answered
-    // false, the caller never probed the budget, admission returned `default()` — abstain — and an
-    // 848x480x49 request the host had already been unable to finish was admitted again. With the
-    // bound packaged, the request reaches [`exceeded_bound_refusal`] with a real budget in hand.
+    // budget probe, and the reason this gate must not abstain. A cell with no anchor and no curve
+    // answered false here, the caller never probed the budget, admission returned `default()` —
+    // abstain — and a request the host had already been unable to finish was admitted again. With
+    // the bound packaged, the request reaches [`exceeded_bound_refusal`] with a real budget in hand.
     //
     // THE SIDE EFFECT, NAMED: on a host the bound does NOT refuse, the request now also reaches the
     // ladder instead of abstaining, so the weights-plus-headroom floor gets a say where it
@@ -2486,8 +2464,8 @@ pub(crate) fn packaged_video_evidence_covers_request(
     // bounded in practice, because a host big enough to carry the bound clears that floor with room
     // to spare, and `refusal_is_a_margin_artifact` still suppresses a floor refusal inside the
     // estimate band. It applies ONLY to a coordinate at or above a stopped geometry on the stopped
-    // identity: every other request on the same model is untouched, including the reference-carrying
-    // Bernini surfaces, whose reference count no reference-free bound matches.
+    // identity: every other request on the same model is untouched, including reference-carrying
+    // surfaces, whose reference count no reference-free bound matches.
     || binding_exceeded_bound(contract, request).is_some()
 }
 
@@ -2528,7 +2506,7 @@ pub(crate) fn with_injected_exceeded_bound_store<T>(
 ///
 /// GENERIC BY CONSTRUCTION. Nothing here names a model: the identity is the same conjunction every
 /// anchor lookup uses, so any cell a footprint hard stop has ever bounded refuses through this one
-/// path. Bernini is the first occupant, not a special case.
+/// path.
 fn binding_exceeded_bound<'a>(
     contract: &MemoryProviderContract,
     request: &VideoAdmissionInputs<'a>,
@@ -2721,33 +2699,9 @@ fn admit_video_generation_with_curves_and_profiles(
             .and_then(|facts| facts.native_quant.as_ref())
             .is_some();
     if require_request_evidence && !packaged_video_evidence_covers_request(generator, &request) {
-        // sc-22512 (epic 22505, E8): Bernini was the ONE lane that turned missing evidence into a
-        // refusal. Every other provider reaching this branch abstains — the gate declines to decide
-        // and the request proceeds — but a Bernini request on an uncalibrated coordinate was denied
-        // outright, so the absence of a measurement blocked the job rather than widening its
-        // estimate. That is precisely the surface this story removes.
-        //
-        // The two reasons the old refusal conflated are now separated, and only one survives:
-        //
-        //   * The request SURFACE is outside the supported domain (wrong mode, FPS, frame count,
-        //     geometry, tier, or a missing source/adapter receipt). That is a property of the
-        //     request itself, decidable without any measurement, and it still refuses — no amount
-        //     of calibration would make such a request runnable.
-        //
-        //   * The surface is fine and simply nobody has measured this coordinate. That now abstains
-        //     like every other lane: absence never blocks, it only withholds a sharper estimate, and
-        //     runtime catching (E6) is the failure posture if the request turns out too large.
-        //
-        // `contract.is_some()` is part of the predicate because `bernini_surface_is_exact` answers
-        // `false` for a MISSING contract — it has no declared surface to compare against — and a
-        // missing contract is absence, not an unsupported request. The very next branches below
-        // fail open for exactly that case; refusing here would have made this path contradict them.
-        if bernini_memory_attempt(&request)
-            && contract.is_some()
-            && !bernini_surface_is_exact(&request, contract)
-        {
-            return VideoAdmissionOutcome::refused(bernini_surface_refusal());
-        }
+        // sc-22512 (epic 22505, E8): missing evidence abstains — absence never blocks, it only
+        // withholds a sharper estimate, and runtime catching (E6) is the failure posture if the
+        // request turns out too large.
         // SW-7420 (MMA-4 / E5 / AC2): when a minimum exists on this fail-open branch, record the
         // active job memory context unconditionally; for non-fail-closed, non-replay-pinned
         // requests whose live budget cannot hold either the minimum or resident weights + headroom,
@@ -3533,6 +3487,11 @@ pub(crate) struct VideoAdmissionInputs<'a> {
     /// Whether the request carries an exact-replay memory strategy pin (`E5`). Replay-pinned
     /// requests keep today's refusal and composition behavior.
     pub(crate) exact_replay_pinned: bool,
+    /// What the request's active NAG adds above the NAG-off evidence, as the loaded provider prices
+    /// it (`Generator::request_nag_workspace_bytes`, SW-7523); `0` without active NAG. Every anchor,
+    /// curve and contract figure is NAG-off: the resolved minimum adds this once here, and the
+    /// caller folds it into `headroom_bytes` once for the ladder.
+    pub(crate) nag_workspace_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug)]

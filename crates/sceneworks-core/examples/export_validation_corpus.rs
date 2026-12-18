@@ -11,9 +11,8 @@ fn main() {
         ("wan_2_2_i2v_14b", "first_last_frame"),
         ("kokoro_82m", "text_to_speech"),
         ("starvector_1b", "image_to_svg"),
-        ("sensenova_u1_8b", "text_to_image"),
+        ("sensenova_u1_8b_infographic_v3", "text_to_image"),
         ("scail2_14b", "animate_character"),
-        ("svd", "image_to_video"),
         ("moss_image_base", "text_to_image"),
         ("moss_image_sft", "text_to_image"),
         ("supra2_img", "text_to_image"),
@@ -113,19 +112,9 @@ fn main() {
     );
     add("video model defaults", "video", video.clone());
     add(
-        "SVD promptless image animation",
-        "video",
-        json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image"}),
-    );
-    add(
         "ordinary video blank prompt",
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":""}),
-    );
-    add(
-        "SVD promptless unsupported mode",
-        "video",
-        json!({"projectId":"p","model":"svd","mode":"text_to_video","prompt":""}),
     );
 
     add(
@@ -210,6 +199,61 @@ fn main() {
     }
     // SW-6060: the MiniMax-H3 composition rule (continuation guide, keyframes beside references,
     // RefMods on either entry, text-only on the reference entry) is shared by every layer.
+    // SW-7523: video NAG is admitted from the mode's declared capability and refused elsewhere.
+    add(
+        "video NAG on a declared mode",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"nag":{"negativePrompt":"flicker","phi":4,"tau":2.5,"alpha":0.25}}}),
+    );
+    add(
+        "video NAG beside the ordinary negative prompt",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","negativePrompt":"blurry","advanced":{"nag":{"negativePrompt":"flicker"}}}),
+    );
+
+    // SW-7523: a model whose engines declare NAG per checkpoint variant (`nagVariants`) is
+    // validated against the variant the request selects.
+    add(
+        "video NAG on the declared NAG checkpoint variant",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"transformerVariant":"distilled","nag":{"negativePrompt":"flicker"}}}),
+    );
+    add(
+        "video NAG on a checkpoint variant without the capability",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","advanced":{"transformerVariant":"dev","useDistillLora":true,"nag":{"negativePrompt":"flicker"}}}),
+    );
+    // SW-7523: image NAG follows the declared capability on every reference/identity shape and is
+    // refused beside strict control (named) and on the Detail lane (by kind).
+    for (name, kind, payload) in [
+        (
+            "image NAG on a declared route",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG on a character reference",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","mode":"character_image","prompt":"tree","referenceAssetId":"face","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG beside a strict pose set",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","advanced":{"poses":[{"keypoints":[[0.5,0.2,1.0]]}],"nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "image NAG beside a derived control mode",
+            "image",
+            json!({"projectId":"p","model":"flux_dev","prompt":"tree","sourceAssetId":"photo","advanced":{"controlMode":"canny","nag":{"negativePrompt":"watermark"}}}),
+        ),
+        (
+            "ImageDetail NAG",
+            "imageDetail",
+            json!({"projectId":"p","model":"flux_dev","sourceAssetId":"source","advanced":{"nag":{"negativePrompt":"watermark"}}}),
+        ),
+    ] {
+        add(name, kind, payload);
+    }
     add(
         "video H3 continuation with a RefMod",
         "video",
@@ -392,53 +436,53 @@ fn main() {
     add(
         "VQA source question",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What is shown?"}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What is shown?"}),
     );
     add(
         "VQA clamped tokens",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What is shown?","maxNewTokens":9999}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What is shown?","maxNewTokens":9999}),
     );
     add(
         "VQA blank question refusal",
         "vqa",
-        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":" "}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":" "}),
     );
     add(
         "interleave prompt",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree"}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"a tree"}),
     );
     add(
         "interleave clamped top-level budget",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree","maxImages":99}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"a tree","maxImages":99}),
     );
     add(
         "interleave blank prompt refusal",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":" "}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":" "}),
     );
     for (name, kind, payload) in [
         (
             "VQA legacy numeric controls",
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
         ),
         (
             "VQA historical invalid integer fallback",
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"bad"}),
         ),
         (
             "interleave legacy numeric controls",
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9,"maxNewTokens":"9000","numInferenceSteps":0}}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9,"maxNewTokens":"9000","numInferenceSteps":0}}),
         ),
         (
             "interleave historical invalid geometry fallback",
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"bad"}),
         ),
     ] {
         add(name, kind, payload);
@@ -447,13 +491,13 @@ fn main() {
         add(
             &format!("interleave historical integer string fallback {spelling}"),
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","maxImages":spelling}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","maxImages":spelling}),
         );
     }
     add(
         "interleave historical geometry strings",
         "interleave",
-        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"2.5","height":"1e100","maxImages":null}),
+        json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"2.5","height":"1e100","maxImages":null}),
     );
     add(
         "video upscale",

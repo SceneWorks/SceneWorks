@@ -1719,7 +1719,7 @@ fn sw7062_lane2_video_route_resolver_resolves_new_registered_provider_without_sw
     assert_eq!(upscale_plan.route.route_name, "VideoUpscale(seedvr2_3b)");
 
     let mut refused = VideoRouteResolutionInput::for_class(
-        "krea_realtime_14b",
+        "minimax_h3",
         "candle",
         "text_to_video",
         VideoRouteClass::Refusal,
@@ -1728,7 +1728,7 @@ fn sw7062_lane2_video_route_resolver_resolves_new_registered_provider_without_sw
     let refusal_err = GenerationLane::plan(
         "job-sw7062-vid-refused",
         JobType::VideoGenerate,
-        "krea_realtime_14b",
+        "minimax_h3",
         &refused,
         &resolver,
         fast_watchdog(),
@@ -1751,9 +1751,9 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
     let vqa_plan = GenerationLane::plan(
         "job-sw7062-vqa",
         JobType::ImageVqa,
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &SenseNovaRouteResolutionInput {
-            model_id: "sensenova_u1_8b".into(),
+            model_id: "sensenova_u1_8b_infographic_v3".into(),
             backend: "mlx".into(),
             kind: SenseNovaRouteKind::Vqa,
             max_images: 0,
@@ -1770,9 +1770,9 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
     let interleave_plan = GenerationLane::plan(
         "job-sw7062-interleave",
         JobType::ImageInterleave,
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &SenseNovaRouteResolutionInput {
-            model_id: "sensenova_u1_8b".into(),
+            model_id: "sensenova_u1_8b_infographic_v3".into(),
             backend: "mlx".into(),
             kind: SenseNovaRouteKind::Interleave,
             max_images: 4,
@@ -1794,6 +1794,7 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
         (UpscaleEngineClass::RealEsrgan, "real-esrgan"),
         (UpscaleEngineClass::SeedVr2Image, "seedvr2"),
         (UpscaleEngineClass::IrisRestore, "iris_face_restore"),
+        (UpscaleEngineClass::KandinskyImageSr, "kandinsky_imagesr_2"),
     ] {
         let up_plan = GenerationLane::plan(
             "job-sw7062-upscale",

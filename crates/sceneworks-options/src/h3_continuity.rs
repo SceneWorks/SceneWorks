@@ -73,6 +73,23 @@ pub struct H3ContinuityOptions {
 }
 
 impl H3ContinuityOptions {
+    /// Selective scene and motion attention use a separate score layout from NAG.
+    pub fn validate_nag(&self, nag_active: bool) -> Result<(), String> {
+        if let Some(protection) = self.protection.as_ref().filter(|_| nag_active) {
+            if protection
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.balance != 1.0)
+            {
+                return Err(
+                    "Turn off NAG or disable selective scene attention to render this take."
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// A fresh capture without a motion parent or selected scene can preserve a clean scene
     /// tail without changing sampling controls. Native Reset captures the last unheld plane
     /// when the render ends on a held anchor.
@@ -272,7 +289,7 @@ pub fn h3_continuity_options(
         .unwrap_or(50);
     let veda =
         crate::h3_veda::requested_h3_veda(model, advanced, steps)?.is_some_and(|veda| veda.enabled);
-    resolve_h3_continuity(
+    let options = resolve_h3_continuity(
         value,
         H3ContinuityContext {
             model,
@@ -284,8 +301,13 @@ pub fn h3_continuity_options(
             steps,
             veda,
         },
-    )
-    .map(Some)
+    )?;
+    options.validate_nag(
+        crate::nag::authored_active_nag(advanced)
+            .map_err(|error| error.detail)?
+            .is_some(),
+    )?;
+    Ok(Some(options))
 }
 
 pub fn resolve_h3_continuity(
@@ -477,6 +499,39 @@ mod tests {
         assert_eq!(front_step(&payload), 2);
         payload["advanced"]["steps"] = 8.into();
         assert_eq!(front_step(&payload), 4);
+    }
+
+    #[test]
+    fn linked_h3_nag_uses_effective_scene_protection() {
+        let mut payload = serde_json::json!({
+            "sourceClipAssetId": "take",
+            "advanced": {
+                "nag": {"negativePrompt":"flicker","phi":3},
+                "h3Continuity": {"protection":{"preset":"strong"}}
+            }
+        });
+        let plan = |value: &Value| {
+            h3_continuity_options(
+                value.as_object().unwrap(),
+                "minimax_h3",
+                "extend_clip",
+                Some(192),
+            )
+        };
+        let strong = plan(&payload).unwrap().unwrap().protection.unwrap();
+        assert!(strong.trailing.is_some());
+        let protection = &mut payload["advanced"]["h3Continuity"]["protection"];
+        protection["attention"] = serde_json::json!({"balance":0.5});
+        assert!(plan(&payload)
+            .unwrap_err()
+            .contains("selective scene attention"));
+        payload["advanced"]["nag"] = serde_json::json!({"alpha":0});
+        assert!(plan(&payload).unwrap().is_some());
+        payload["advanced"]["nag"] = serde_json::json!({"negativePrompt":"flicker","phi":3});
+        payload["advanced"]["h3Continuity"]["protection"]["attention"]["balance"] = 1.into();
+        payload["advanced"]["h3Continuity"]["protection"]["contextNoise"] = 0.25.into();
+        payload["advanced"]["h3Continuity"]["protection"]["trailing"] = Value::Null;
+        assert!(plan(&payload).unwrap().is_some());
     }
 
     #[test]

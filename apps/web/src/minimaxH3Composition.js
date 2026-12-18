@@ -266,7 +266,14 @@ export function resolveMinimaxH3Continuity(payload, frames, advanced = payload?.
     veda: advanced.veda?.enabled === true,
   });
   if (protection.error) return fail(protection.error);
-  if (protection.protection) options.protection = protection.protection;
+  if (protection.protection) {
+    const { attention } = protection.protection;
+    if (attention && Math.fround(attention.balance) !== 1 &&
+        Math.fround(advanced.nag?.phi) > 0 && Math.fround(advanced.nag?.alpha) > 0) {
+      return fail("Turn off NAG or disable selective scene attention to render this take.");
+    }
+    options.protection = protection.protection;
+  }
   return { settings: options };
 }
 

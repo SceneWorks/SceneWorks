@@ -507,8 +507,7 @@ pub fn preflight_carry_staging(
             };
             if !media_is_staged
                 || target.try_exists()?
-                || attachment.ltx_attachment.is_some()
-                    && !staged_media_size_matches(root, job_id, Some(attempt_id), fact)?
+                || !staged_media_size_matches(root, job_id, Some(attempt_id), fact)?
             {
                 return Err(invalid_carry(
                     attachment.family,
@@ -677,7 +676,7 @@ pub fn staged_media_size_matches(
     let carry = continuity_companion(fact, job_id, Some(&attempt), &companions)?;
     if companions.len() > 1 + usize::from(carry.is_some()) {
         return Err(AttemptStagingError::InvalidPath(
-            "Continuous video can attach one poster beside its movie".to_owned(),
+            "A staged movie can attach one poster and its requested carry state".to_owned(),
         ));
     }
     for companion in companions {
@@ -689,7 +688,7 @@ pub fn staged_media_size_matches(
                 != staged_relative_path(job_id, &attempt, &companion.target_path)?
         {
             return Err(AttemptStagingError::InvalidPath(
-                "Continuous video can attach one poster beside its movie".to_owned(),
+                "A staged movie can attach one poster and its requested carry state".to_owned(),
             ));
         }
         strict_path(&companion.staged_path)?;
@@ -708,6 +707,7 @@ pub fn staged_media_size_matches(
     };
     match metadata {
         Ok(metadata) => Ok(metadata.is_file()
+            && metadata.len() > 0
             && fact.get("byteSize").and_then(Value::as_u64) == Some(metadata.len())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),

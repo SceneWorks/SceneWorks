@@ -213,22 +213,12 @@ fn imported_entry(payload: &JsonObject) -> Option<&JsonObject> {
 
 pub fn mlx_mode_eligible(model: &str, mode: &str) -> bool {
     match model {
-        "svd" | "wan_2_2_i2v_14b" => mode == "image_to_video",
+        "wan_2_2_i2v_14b" => mode == "image_to_video",
         "wan_2_2_t2v_14b" | "mochi_1" => mode == "text_to_video",
         "wan_2_2_vace_fun_14b" => mode == "replace_person",
-        "bernini" => matches!(
-            mode,
-            "text_to_video"
-                | "video_to_video"
-                | "reference_to_video"
-                | "reference_video_to_video"
-                | "multi_video_to_video"
-                | "ads2v"
-        ),
         "scail2_14b" => matches!(mode, "animate_character" | "replace_person"),
-        "krea_realtime_14b" => {
-            matches!(mode, "text_to_video" | "image_to_video" | "video_to_video")
-        }
+        // Retired in SW-7541: no mode routes, so the generic fallback below never claims them.
+        "bernini" | "krea_realtime_14b" | "svd" => false,
         // SW-6060: each catalog entry's modes, continuation included, come from the shared
         // composition rule.
         "minimax_h3" | "minimax_h3_ref" => {
@@ -720,21 +710,6 @@ pub fn scail2_replace_eligible(model: &str, payload: &JsonObject) -> bool {
         && nonempty(payload, "characterId")
         && scail2_source_tier(payload)
 }
-pub fn bernini_eligible(model: &str, payload: &JsonObject) -> bool {
-    model == "bernini"
-        && matches!(
-            payload.get("mode").and_then(Value::as_str),
-            Some(
-                "text_to_video"
-                    | "video_to_video"
-                    | "reference_to_video"
-                    | "reference_video_to_video"
-                    | "multi_video_to_video"
-                    | "ads2v"
-            )
-        )
-}
-
 pub fn plan_backed_wan_eligible(payload: &JsonObject) -> bool {
     let Some(entry) = imported_entry(payload) else {
         return false;
@@ -824,9 +799,7 @@ pub fn candle_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRou
     }
     match kind {
         VideoJobKind::Generate => {
-            candle_base_eligible(model, payload, facts)
-                || scail2_animate_eligible(model, payload)
-                || bernini_eligible(model, payload)
+            candle_base_eligible(model, payload, facts) || scail2_animate_eligible(model, payload)
         }
         VideoJobKind::Replace => {
             candle_vace_eligible(model, payload, kind, facts)
@@ -955,15 +928,18 @@ mod tests {
     #[test]
     fn specialized_mode_sets_and_candle_tiers_stay_distinct() {
         for (model, allowed, refused) in [
-            ("svd", "image_to_video", "text_to_video"),
             ("wan_2_2_t2v_14b", "text_to_video", "image_to_video"),
             ("mochi_1", "text_to_video", "first_last_frame"),
             ("minimax_h3_ref", "reference_to_video", "text_to_video"),
-            ("krea_realtime_14b", "video_to_video", "first_last_frame"),
-            ("bernini", "ads2v", "image_to_video"),
         ] {
             assert!(mlx_mode_eligible(model, allowed), "{model} {allowed}");
             assert!(!mlx_mode_eligible(model, refused), "{model} {refused}");
+        }
+        // Retired families (SW-7541) route no mode, including the ones the generic fallback admits.
+        for model in ["bernini", "krea_realtime_14b", "svd"] {
+            for mode in ["text_to_video", "image_to_video", "video_to_video", "ads2v"] {
+                assert!(!mlx_mode_eligible(model, mode), "{model} {mode}");
+            }
         }
         let ltx = VideoRouteFacts::new(true, true, false, false, true);
         for tier in [json!(4), json!(8), json!("4")] {

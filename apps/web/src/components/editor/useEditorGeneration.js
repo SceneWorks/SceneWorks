@@ -1,6 +1,5 @@
 import { useSamplerControls } from "../../hooks/useSamplerControls.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { qualityChoices } from "../../jobTypes.js";
 
 import {
   allPossibleTiers,
@@ -83,9 +82,6 @@ export function useEditorGeneration({ context }) {
   // flags and keep both controls unless they explicitly declare an axis absent.
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
   const supportsNegativePrompt = selectedModel?.video?.supportsNegativePrompt !== false;
-  // Only the SVD adapter reads `quality` (Video Studio's `showQualitySegment`); every other engine
-  // ignores it, so the rail shows the segment for SVD alone (SW-7506).
-  const showQualitySegment = selectedModel?.adapter === "svd_video";
 
   const studio = useGenerationStudio({
     mode: PRESET_FILTER_MODE,
@@ -338,8 +334,6 @@ export function useEditorGeneration({ context }) {
     setModel,
     quality,
     setQuality,
-    qualityChoices,
-    showQualitySegment,
     resolution,
     setResolution,
     resolutionOptions,

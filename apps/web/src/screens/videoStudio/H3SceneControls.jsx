@@ -126,7 +126,7 @@ export function H3SceneControls({ assets, settings, setSettings, frames, linked,
           {linked ? (
             <label>
               Context noise
-              <input type="number" min={0} max={1} step="0.05" value={protection?.contextNoise ?? 0}
+              <input type="number" min={0} max={1} step="any" value={protection?.contextNoise ?? 0}
                 onChange={(event) => editProtection({ contextNoise: Number(event.target.value) })} />
             </label>
           ) : null}
@@ -142,7 +142,7 @@ export function H3SceneControls({ assets, settings, setSettings, frames, linked,
                 <>
                   <label>
                     Attention balance
-                    <input type="number" min={0} step="0.1" value={attention.balance} onChange={(event) => editProtection({
+                    <input type="number" min={0} step="any" value={attention.balance} onChange={(event) => editProtection({
                       attention: { ...attention, balance: Number(event.target.value) },
                     })} />
                   </label>

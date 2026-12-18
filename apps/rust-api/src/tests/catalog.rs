@@ -587,9 +587,9 @@ async fn real_builtin_catalog_serves_engine_keyed_live_preview_support() {
     );
     // A wired candle route that does NOT preview — `false`, which is a different claim from absent.
     assert_eq!(
-        entry("bernini_image")["preview"]["byBackend"]["candle"],
+        entry("instantid_realvisxl")["preview"]["byBackend"]["candle"],
         Value::Bool(false),
-        "bernini_image is wired on candle without preview — served as false, not omitted"
+        "instantid_realvisxl is wired on candle without preview — served as false, not omitted"
     );
     // A backend with no facts file is UNKNOWN. It must be ABSENT rather than false: inventing
     // `false` would make the UI claim a route cannot preview when the catalog has no measurement
@@ -597,7 +597,7 @@ async fn real_builtin_catalog_serves_engine_keyed_live_preview_support() {
     // backend the macOS lane is expected to add, and pinning its absence here would make that
     // follow-up land on a red test asserting the opposite of the intended end state.
     assert!(
-        entry("bernini_image")["preview"]["byBackend"]
+        entry("instantid_realvisxl")["preview"]["byBackend"]
             .get("no_such_backend")
             .is_none(),
         "an un-dumped backend must be absent (unknown), never served as false"
@@ -1387,8 +1387,8 @@ async fn models_catalog_carries_mac_support_and_capabilities_endpoint() {
             { "id": "unported_image_model", "name": "Unported", "family": "unported", "type": "image",
               "adapter": "procedural_preview", "capabilities": ["text_to_image"], "downloads": [],
               "paths": {}, "defaults": {}, "limits": {}, "loraCompatibility": { "families": [], "types": [] }, "ui": {} },
-            { "id": "svd", "name": "SVD", "family": "svd", "type": "video",
-              "adapter": "svd_video", "capabilities": ["image_to_video"], "downloads": [],
+            { "id": "wan_2_2", "name": "Wan 2.2", "family": "wan-video", "type": "video",
+              "adapter": "wan_video", "capabilities": ["text_to_video", "image_to_video"], "downloads": [],
               "paths": {}, "defaults": {}, "limits": {}, "loraCompatibility": { "families": [], "types": [] }, "ui": {} }
           ]
         }
@@ -1423,8 +1423,8 @@ async fn models_catalog_carries_mac_support_and_capabilities_endpoint() {
     assert!(torch_only["macSupport"]["reason"]["suggestedEpic"].is_null());
     // MLX-routed family → supported, stays in the picker.
     assert_eq!(by_id("z_image_turbo")["macSupport"]["supported"], true);
-    // SVD is now MLX-routed (sc-3523: `svd`→`svd_xt`, image→video only) → supported.
-    assert_eq!(by_id("svd")["macSupport"]["supported"], true);
+    // MLX-routed video family → supported.
+    assert_eq!(by_id("wan_2_2")["macSupport"]["supported"], true);
 
     // Capabilities endpoint: gating active (mlx_required=true) + infra epics present.
     let (status, caps) = request(app, "GET", "/api/v1/capabilities/mac", Value::Null).await;
@@ -1434,13 +1434,8 @@ async fn models_catalog_carries_mac_support_and_capabilities_endpoint() {
     // Real-ESRGAN upscaling is ported to the Rust worker (sc-3489) → tool supported, no reason.
     assert_eq!(caps["features"]["imageUpscale"]["supported"], true);
     assert_eq!(caps["features"]["imageUpscale"]["reason"], Value::Null);
-    // The AuraSR engine is dropped on Mac (sc-3668) AND off-Mac as an offered engine (sc-5499) → its
-    // per-engine feature is unsupported on every platform and names the drop.
-    assert_eq!(caps["features"]["imageUpscaleAuraSr"]["supported"], false);
-    assert_eq!(
-        caps["features"]["imageUpscaleAuraSr"]["reason"]["suggestedEpic"],
-        "sc-5499"
-    );
+    // AuraSR is retired (SW-7541): no per-engine capability feature is advertised for it.
+    assert!(caps["features"].get("imageUpscaleAuraSr").is_none());
     // DWPose pose detection is ported to the Rust worker (sc-3487) → supported (sc-4206).
     assert_eq!(caps["features"]["poseFromPhoto"]["supported"], true);
     assert_eq!(caps["features"]["poseFromPhoto"]["reason"], Value::Null);
@@ -3146,9 +3141,10 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     // The subject is the catalog's diffusers-snapshot completeness heuristic over a manifest row's
     // unpinned HF repo. A registered id's row comes from the compiled registry (its own pinned
     // downloads), so the fixture row is authored under an unregistered id.
-    // Chroma's model_index.json declares `feature_extractor` and `image_encoder`
+    // A diffusers model_index.json can declare `feature_extractor` and `image_encoder`
     // as `[null, null]` — diffusers' sentinel for optional components the pipeline
-    // doesn't use, which have no files on disk by design. The health check must
+    // doesn't use, which have no files on disk by design (FluxPipeline does; the
+    // fixture was Chroma's until SW-F408 retired that family). The health check must
     // not report them as missing, otherwise a fully-installed model is flagged
     // incomplete on every platform.
     let _env = isolate_hf_cache(); // resolve the HF cache under the tempdir, never a dev's real cache (sc-13835)
@@ -3162,11 +3158,11 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
             {
               "schemaVersion": 1,
               "models": [{
-                "id": "chroma_snapshot_fixture",
-                "name": "Chroma1-Base",
+                "id": "null_optional_snapshot_fixture",
+                "name": "Null Optional Components",
                 "type": "image",
-                "family": "chroma",
-                "downloads": [{ "provider": "huggingface", "repo": "lodestones/Chroma1-Base" }]
+                "family": "flux",
+                "downloads": [{ "provider": "huggingface", "repo": "owner/null-optional-pipeline" }]
               }]
             }
             "#,
@@ -3194,18 +3190,18 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     }
     let cache_dir = temp_dir
         .path()
-        .join("data/cache/huggingface/hub/models--lodestones--Chroma1-Base/snapshots/abc123");
+        .join("data/cache/huggingface/hub/models--owner--null-optional-pipeline/snapshots/abc123");
     std::fs::create_dir_all(&cache_dir).expect("hf cache creates");
     std::fs::write(
         cache_dir.join("model_index.json"),
         r#"{
-          "_class_name": "ChromaPipeline",
+          "_class_name": "FluxPipeline",
           "feature_extractor": [null, null],
           "image_encoder": [null, null],
           "scheduler": ["diffusers", "FlowMatchEulerDiscreteScheduler"],
           "text_encoder": ["transformers", "T5EncoderModel"],
           "tokenizer": ["transformers", "T5Tokenizer"],
-          "transformer": ["diffusers", "ChromaTransformer2DModel"],
+          "transformer": ["diffusers", "FluxTransformer2DModel"],
           "vae": ["diffusers", "AutoencoderKL"]
         }"#,
     )
@@ -3235,7 +3231,7 @@ async fn downloadable_model_catalog_ignores_absent_optional_diffusers_components
     let (status, models) = request(app, "GET", "/api/v1/models", Value::Null).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(models[0]["id"], "chroma_snapshot_fixture");
+    assert_eq!(models[0]["id"], "null_optional_snapshot_fixture");
     assert_eq!(models[0]["installState"], "installed");
     assert_eq!(models[0]["cacheState"], "complete");
     assert_eq!(models[0]["repairAvailable"], false);
@@ -4527,8 +4523,8 @@ async fn deleting_a_model_keeps_a_sibling_that_names_the_identical_primary_files
     // sc-19573 review — the flux_dev ↔ pulid_flux_dev shape, and the regression guard on the
     // co-requisite subtraction added for MiniMax-H3.
     //
-    // Six catalog groups pair TWO entries on ONE repo with the IDENTICAL primary `files`:
-    // flux_dev/pulid_flux_dev, z_image_turbo/z_image_edit, bernini/bernini_image,
+    // Five catalog groups pair TWO entries on ONE repo with the IDENTICAL primary `files`:
+    // flux_dev/pulid_flux_dev, z_image_turbo/z_image_edit,
     // realvisxl/instantid_realvisxl, qwen_image_edit_2511/_lightning, ideogram_4/ideogram_4_turbo
     // (plus the anima_* trio, which shares a text encoder and VAE the same way). Both entries in a
     // pair are `coRequisite: false` PRIMARIES — they really do load the same checkpoint.
@@ -6753,13 +6749,6 @@ fn shipped_hugging_face_downloads_have_immutable_selected_revisions() {
     }
 
     for (id, platform, tier, repo, revision) in [
-        (
-            "svd",
-            "macos",
-            None,
-            "stabilityai/stable-video-diffusion-img2vid-xt",
-            "9e43909513c6714f1bc78bcb44d96e733cd242aa",
-        ),
         (
             "wan_2_2",
             "windows",

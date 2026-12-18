@@ -19,11 +19,11 @@
 //! when `model.safetensors` is a symlink into `blobs/`, which is exactly what the cache produces and
 //! what a fixture with real regular files cannot reproduce.
 //!
-//! Setup — with a packed tier of `SceneWorks/sensenova-u1-8b-fast-mlx` already in the HF cache no env
+//! Setup — with a packed tier of `SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx` already in the HF cache no env
 //! is needed; the smoke auto-resolves the cached snapshot's tier subdir (preferring `q4/`, falling
 //! back to `q8/`, matching `image_jobs::base::standard_tier_subdir`'s clamp to what is installed).
 //! ```text
-//! # optional: SENSENOVA_FAST_DIR=/path/to/sensenova-u1-8b-fast-mlx  (root containing q4//q8/, or the tier dir itself)
+//! # optional: SENSENOVA_FAST_DIR=/path/to/sensenova-u1-8b-infographic-v3-fast-mlx  (root containing q4//q8/, or the tier dir itself)
 //! # optional: SENSENOVA_FAST_STEPS=8 SENSENOVA_FAST_W=512 SENSENOVA_FAST_H=512 SENSENOVA_FAST_PROMPT="..." SENSENOVA_FAST_OUT_DIR=/tmp/sensenova_fast_q8_smoke
 //! cargo test -p sceneworks-worker --release sensenova_fast_q8_mlx_gpu_smoke -- --ignored --nocapture
 //! ```
@@ -54,28 +54,31 @@ fn resolve_packed_tier_dir(root: &Path) -> PathBuf {
     root.to_path_buf()
 }
 
-/// Auto-discover the cached `SceneWorks/sensenova-u1-8b-fast-mlx` turnkey snapshot in the HF hub
+/// Auto-discover the cached `SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx` turnkey snapshot in the HF hub
 /// cache. `None` if no packed tier has been pulled (the smoke then panics with a download hint).
 ///
 /// Returning the cache path is the POINT (see the module doc): the snapshot's `model.safetensors` is
 /// a symlink into `blobs/`, and that shape is what sc-17396 regressed on.
 fn cached_turnkey_root() -> Option<PathBuf> {
-    super::smoke_support::cached_snapshot("SceneWorks/sensenova-u1-8b-fast-mlx", |root| {
-        ["q4", "q8"]
-            .iter()
-            .any(|tier| root.join(tier).join("model.safetensors").is_file())
-    })
+    super::smoke_support::cached_snapshot(
+        "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx",
+        |root| {
+            ["q4", "q8"]
+                .iter()
+                .any(|tier| root.join(tier).join("model.safetensors").is_file())
+        },
+    )
 }
 
 #[test]
-#[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-fast-mlx packed tier cached + an Apple-Silicon Mac"]
+#[ignore = "real-weight MLX smoke; needs a SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx packed tier cached + an Apple-Silicon Mac"]
 fn sensenova_fast_q8_mlx_gpu_smoke() {
     let root = match std::env::var("SENSENOVA_FAST_DIR") {
         Ok(path) if !path.trim().is_empty() => PathBuf::from(path.trim()),
         _ => cached_turnkey_root().unwrap_or_else(|| {
             panic!(
-                "no cached SceneWorks/sensenova-u1-8b-fast-mlx packed tier found; download one \
-                 (`hf download SceneWorks/sensenova-u1-8b-fast-mlx --include 'q8/*'`) or set \
+                "no cached SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx packed tier found; download one \
+                 (`hf download SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx --include 'q8/*'`) or set \
                  SENSENOVA_FAST_DIR to the turnkey root (containing q4/ or q8/)"
             )
         }),

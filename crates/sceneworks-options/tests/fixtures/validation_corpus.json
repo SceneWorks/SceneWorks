@@ -1581,6 +1581,20 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 3072,
+          "intermediateSize": 12288,
+          "textEmbeddingWidth": 4096,
+          "maxTextTokens": 512,
+          "maxEditTextTokens": 512,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        },
+        "guidance": "embedded"
+      },
       "pag": {
         "numBlocks": 57,
         "blockDomain": "flux_blocks",
@@ -1609,6 +1623,7 @@
         "head_chunked_attention": true,
         "inert_phase_split": true,
         "low_res_start": true,
+        "nag": true,
         "pag": true,
         "trajectory_observer": true
       },
@@ -3191,6 +3206,276 @@
           },
           "version": 1
         },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "flux1_dev_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "flux1_dev_ip_adapter": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "flux1_dev_pulid": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "pag": {
           "applicable": true,
           "class": "recipe",
@@ -4392,6 +4677,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 4096,
+          "intermediateSize": 12288,
+          "textEmbeddingWidth": 266240,
+          "maxTextTokens": 1024,
+          "maxEditTextTokens": 50224,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        }
+      },
       "pag": {
         "numBlocks": 32,
         "blockDomain": "blocks",
@@ -4422,6 +4720,7 @@
         "hires_fix": true,
         "inert_phase_split": true,
         "low_res_start": true,
+        "nag": true,
         "pag": true,
         "trajectory_observer": true
       },
@@ -4865,6 +5164,73 @@
           },
           "version": 1
         },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "pag": {
           "applicable": true,
           "class": "recipe",
@@ -5239,6 +5605,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 3072,
+          "intermediateSize": 9216,
+          "textEmbeddingWidth": 20480,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 4096,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        }
+      },
       "pag": {
         "numBlocks": 33,
         "blockDomain": "flux3_blocks",
@@ -5262,6 +5641,7 @@
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
+        "nag": true,
         "pag": true
       },
       "feature_details": {
@@ -5390,6 +5770,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -5803,6 +6250,257 @@
         "candleVideoVace": false,
         "candleVideoLora": true
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 4096,
+          "intermediateSize": 16384,
+          "textEmbeddingWidth": 4096,
+          "maxTextTokens": 1024,
+          "maxEditTextTokens": 1024,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 32
+        },
+        "video": {
+          "frameStride": 8,
+          "temporalPatch": 1
+        }
+      },
+      "nagModes": {
+        "extend_clip": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        },
+        "first_last_frame": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        },
+        "image_to_video": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        },
+        "replace_person": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        },
+        "text_to_video": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        },
+        "video_bridge": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 4096,
+            "intermediateSize": 16384,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 1024,
+            "maxEditTextTokens": 1024,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          },
+          "video": {
+            "frameStride": 8,
+            "temporalPatch": 1
+          }
+        }
+      },
+      "nagVariants": {
+        "field": "transformerVariant",
+        "default": "distilled",
+        "variants": {
+          "dev": {},
+          "distilled": {
+            "nag": {
+              "defaultGuidance": 1.0,
+              "cfgOffGuidance": 1.0,
+              "workspace": {
+                "hiddenSize": 4096,
+                "intermediateSize": 16384,
+                "textEmbeddingWidth": 4096,
+                "maxTextTokens": 1024,
+                "maxEditTextTokens": 1024,
+                "activationElementBytes": 4,
+                "imagePatchEdge": 32
+              },
+              "video": {
+                "frameStride": 8,
+                "temporalPatch": 1
+              }
+            },
+            "nagModes": {
+              "extend_clip": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "first_last_frame": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "image_to_video": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "replace_person": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "text_to_video": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              },
+              "video_bridge": {
+                "defaultGuidance": 1.0,
+                "cfgOffGuidance": 1.0,
+                "workspace": {
+                  "hiddenSize": 4096,
+                  "intermediateSize": 16384,
+                  "textEmbeddingWidth": 4096,
+                  "maxTextTokens": 1024,
+                  "maxEditTextTokens": 1024,
+                  "activationElementBytes": 4,
+                  "imagePatchEdge": 32
+                },
+                "video": {
+                  "frameStride": 8,
+                  "temporalPatch": 1
+                }
+              }
+            }
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -5815,7 +6513,8 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "block_residency": {
@@ -5984,6 +6683,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -6267,6 +7033,93 @@
         "candleVideoVace": true,
         "candleVideoLora": true
       },
+      "nag": {
+        "defaultGuidance": 3.5,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 5120,
+          "intermediateSize": 13824,
+          "textEmbeddingWidth": 418816,
+          "maxTextTokens": 512,
+          "maxEditTextTokens": 512,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        },
+        "video": {
+          "frameStride": 4,
+          "temporalPatch": 1
+        }
+      },
+      "nagModes": {
+        "extend_clip": {
+          "defaultGuidance": 5.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        },
+        "image_to_video": {
+          "defaultGuidance": 3.5,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        },
+        "replace_person": {
+          "defaultGuidance": 5.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        },
+        "video_bridge": {
+          "defaultGuidance": 5.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -6279,7 +7132,8 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "block_residency": {
@@ -6448,6 +7302,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -6822,9 +7743,9 @@
         "candleVideoLora": false
       }
     },
-    "sensenova_u1_8b": {
-      "id": "sensenova_u1_8b",
-      "name": "SenseNova-U1 8B",
+    "sensenova_u1_8b_infographic_v3": {
+      "id": "sensenova_u1_8b_infographic_v3",
+      "name": "SenseNova-U1 8B Infographic V3",
       "family": "sensenova-u1",
       "type": "image",
       "adapter": "sensenova_u1",
@@ -6883,12 +7804,12 @@
       "downloads": [
         {
           "default": true,
-          "estimatedSizeBytes": 11824472971,
+          "estimatedSizeBytes": 11824378614,
           "files": [
             "q4/*"
           ],
           "footprint": {
-            "diskSizeBytes": 11824472971,
+            "diskSizeBytes": 11824378614,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -6896,35 +7817,35 @@
             "macos"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "q4"
         },
         {
           "default": true,
-          "estimatedSizeBytes": 12837241278,
+          "estimatedSizeBytes": 12837147007,
           "files": [
             "q4/*"
           ],
           "footprint": {
-            "diskSizeBytes": 12837241278
+            "diskSizeBytes": 12837147007
           },
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-candle",
-          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
           "variant": "q4"
         },
         {
-          "estimatedSizeBytes": 19927870461,
+          "estimatedSizeBytes": 19927776248,
           "files": [
             "q8/*"
           ],
           "footprint": {
-            "diskSizeBytes": 19927870461,
+            "diskSizeBytes": 19927776248,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -6932,47 +7853,46 @@
             "macos"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 19927712542,
+          "estimatedSizeBytes": 19927618271,
           "files": [
             "q8/*"
           ],
           "footprint": {
-            "diskSizeBytes": 19927712542
+            "diskSizeBytes": 19927618271
           },
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-candle",
-          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 35121691427,
+          "estimatedSizeBytes": 35121597119,
           "files": [
             "bf16/*"
           ],
           "footprint": {
-            "diskSizeBytes": 35121691427,
+            "diskSizeBytes": 35121597119,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
           "provider": "huggingface",
-          "repo": "SceneWorks/sensenova-u1-8b-mlx",
-          "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+          "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "bf16"
         }
       ],
       "gated": false,
       "image": {
-        "supportsNegativePrompt": false,
-        "supportsSchedulerShift": true
+        "supportsNegativePrompt": false
       },
       "limits": {
         "count": [
@@ -7028,29 +7948,25 @@
         }
       },
       "paths": {
-        "model": "${HF_CACHE}/SceneWorks/sensenova-u1-8b-mlx"
+        "model": "${HF_CACHE}/SceneWorks/sensenova-u1-8b-infographic-v3-mlx"
       },
       "ui": {
-        "description": "Unified multimodal model (NEO-unify, ~16B). Native text-to-image and instruction-based editing with strong prompt following, dense text, and infographics. In Character Studio, drives a *wardrobe-preserving* reference flow: SenseNova carries the tank, jacket, props, tattoos, and hair color from the reference into new scenes very faithfully, but face geometry can drift — best when outfit consistency matters more than face identity (for face-locked identity, pick InstantID or PuLID-FLUX). Heavy: ~42GB bf16, ~50 steps; runs on large-VRAM GPUs and 96GB+ Apple Silicon (MPS).",
+        "description": "Infographic-specialized variant of SenseNova-U1 (NEO-unify, ~16B), the third-generation checkpoint. Tuned for information-dense visual content — posters, presentations, comics, resumes, knowledge illustrations — with dense small-text and stable-layout strengths, plus notably stronger image editing (localized text/content edits and global style/layout changes). Same unified surface: text-to-image, instruction editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image). Heavy: ~35GB bf16, ~50 steps; runs on large-VRAM GPUs and 96GB+ Apple Silicon (MPS).",
         "hideReferenceStrength": true,
-        "label": "SenseNova-U1 8B",
+        "label": "SenseNova-U1 8B Infographic V3",
         "promptGuide": {
-          "path": "/prompt-guides/sensenova-u1-8b.md",
+          "path": "/prompt-guides/sensenova-u1-8b-infographic-v3.md",
           "sources": [
             {
-              "label": "SenseNova-U1 model card",
-              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT"
+              "label": "SenseNova-U1 Infographic V3 model card",
+              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT-Infographic-V3"
             },
             {
               "label": "SenseNova-U1 prompt enhancement doc",
               "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT/blob/main/docs/prompt_enhancement.md"
-            },
-            {
-              "label": "SenseNova-U1 Infographic model card",
-              "url": "https://huggingface.co/sensenova/SenseNova-U1-8B-MoT-Infographic"
             }
           ],
-          "title": "SenseNova-U1 8B Prompt Guide"
+          "title": "SenseNova-U1 8B Infographic V3 Prompt Guide"
         },
         "recommendedFor": [
           "text_to_image",
@@ -7072,6 +7988,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 4.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 4096,
+          "intermediateSize": 12288,
+          "textEmbeddingWidth": 90112,
+          "maxTextTokens": 1024,
+          "maxEditTextTokens": 21584,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 32
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": false,
@@ -7084,7 +8013,8 @@
       },
       "features": {
         "bounded_attention": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "bounded_attention": {
@@ -7164,6 +8094,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -7377,6 +8374,59 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 5.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 5120,
+          "intermediateSize": 13824,
+          "textEmbeddingWidth": 418816,
+          "maxTextTokens": 512,
+          "maxEditTextTokens": 512,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        },
+        "video": {
+          "frameStride": 4,
+          "temporalPatch": 1
+        }
+      },
+      "nagModes": {
+        "animate_character": {
+          "defaultGuidance": 5.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        },
+        "replace_person": {
+          "defaultGuidance": 5.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 5120,
+            "intermediateSize": 13824,
+            "textEmbeddingWidth": 418816,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "video": {
+            "frameStride": 4,
+            "temporalPatch": 1
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -7389,7 +8439,8 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "block_residency": {
@@ -7562,130 +8613,11 @@
             "requires_features": []
           },
           "version": 1
-        }
-      }
-    },
-    "svd": {
-      "id": "svd",
-      "name": "Stable Video Diffusion",
-      "family": "svd",
-      "type": "video",
-      "adapter": "svd_video",
-      "capabilities": [
-        "image_to_video"
-      ],
-      "defaults": {
-        "duration": 4,
-        "fps": 7,
-        "quality": "balanced",
-        "resolution": "1024x576"
-      },
-      "downloads": [
-        {
-          "estimatedSizeBytes": 9560000000,
-          "files": [],
-          "provider": "huggingface",
-          "repo": "stabilityai/stable-video-diffusion-img2vid-xt",
-          "revision": "9e43909513c6714f1bc78bcb44d96e733cd242aa"
-        }
-      ],
-      "limits": {
-        "durations": [
-          4
-        ],
-        "fps": [
-          6,
-          7,
-          8,
-          10,
-          12,
-          25
-        ],
-        "hardMaxDuration": 4,
-        "recommendedMaxDuration": 4,
-        "requiresDimensionsMultipleOf": 64,
-        "resolutions": [
-          "1024x576",
-          "576x1024"
-        ],
-        "samplers": [
-          "default",
-          "euler",
-          "euler_ancestral",
-          "heun",
-          "dpmpp_2m",
-          "dpmpp_sde",
-          "uni_pc",
-          "lcm",
-          "ddim"
-        ]
-      },
-      "loraCompatibility": {
-        "families": [
-          "svd"
-        ],
-        "types": []
-      },
-      "paths": {
-        "model": "${HF_CACHE}/stabilityai/stable-video-diffusion-img2vid-xt"
-      },
-      "promptless": true,
-      "ui": {
-        "description": "Stability AI Stable Video Diffusion (img2vid-XT) — animates a single source image into a short ~25-frame clip; image-conditioned only, no text prompt. Stability AI Community License: commercial use free under $1M annual revenue (paid Enterprise above), ungated. ~9.5GB fp16; motion strength + conditioning fps tunable in advanced settings.",
-        "durationHint": "Produces a fixed ~25-frame clip from one image; adjust playback fps for pacing.",
-        "label": "Stable Video Diffusion",
-        "promptGuide": {
-          "path": "/prompt-guides/svd.md",
-          "sources": [
-            {
-              "label": "SVD img2vid-XT model card",
-              "url": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt"
-            },
-            {
-              "label": "Stability AI Community License",
-              "url": "https://stability.ai/community-license-agreement"
-            },
-            {
-              "label": "Diffusers SVD pipeline docs",
-              "url": "https://huggingface.co/docs/diffusers/main/en/api/pipelines/svd"
-            }
-          ],
-          "title": "Stable Video Diffusion Guide"
         },
-        "recommendedFor": [
-          "image_to_video"
-        ]
-      },
-      "video": {
-        "supportsGuidance": false,
-        "supportsNegativePrompt": false,
-        "supportsSchedulerShift": false
-      },
-      "optionRouteFacts": {
-        "videoMlxRouted": true,
-        "candleVideoRouted": true,
-        "candleVideoI2v": true,
-        "candleVideoVace": false,
-        "candleVideoLora": false
-      },
-      "lossyAttention": {
-        "int8": {
-          "served": true
-        },
-        "sol": {
-          "served": true
-        }
-      },
-      "features": {
-        "bounded_attention": true,
-        "bounded_decode": true,
-        "head_chunked_attention": true
-      },
-      "feature_details": {
-        "bounded_attention": {
+        "nag": {
           "applicable": true,
-          "class": "equivalent",
-          "feature_id": "bounded_attention",
+          "class": "recipe",
+          "feature_id": "nag",
           "hook_points": [
             "attention_block"
           ],
@@ -7697,116 +8629,53 @@
             "transition_residency": "none"
           },
           "parameter_schema": {
-            "max_score_elements": {
-              "default": 67108864,
-              "max": 4294967295,
-              "min": 1,
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
               "required": true,
-              "type": "integer_range"
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
             },
             "version": 1
           },
           "reasons": [],
           "relations": {
             "after": [
-              "hires_fix"
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
             ],
             "before": [
               "trajectory_observer"
             ],
             "conflicts_with_axes": [],
-            "conflicts_with_features": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
             "requires_capabilities": [
-              "attention_op"
-            ],
-            "requires_features": []
-          },
-          "version": 1
-        },
-        "bounded_decode": {
-          "applicable": true,
-          "class": "equivalent",
-          "feature_id": "bounded_decode",
-          "hook_points": [
-            "phase_transition"
-          ],
-          "memory_effect": {
-            "extra_resident_weight_bytes": 0,
-            "introduces_denoise_phase_boundary": false,
-            "introduces_pass_boundary": false,
-            "retains_single_pass_schedule": true,
-            "transition_residency": "none"
-          },
-          "parameter_schema": {
-            "overlap": {
-              "default": 128,
-              "max": 4095,
-              "min": 128,
-              "required": true,
-              "type": "integer_range"
-            },
-            "tile_edge": {
-              "default": 512,
-              "max": 4096,
-              "min": 256,
-              "required": true,
-              "type": "integer_range"
-            },
-            "version": 1
-          },
-          "reasons": [],
-          "relations": {
-            "after": [
-              "hires_fix"
-            ],
-            "before": [
-              "trajectory_observer"
-            ],
-            "conflicts_with_axes": [],
-            "conflicts_with_features": [],
-            "requires_capabilities": [
-              "tiling_law"
-            ],
-            "requires_features": []
-          },
-          "version": 1
-        },
-        "head_chunked_attention": {
-          "applicable": true,
-          "class": "equivalent",
-          "feature_id": "head_chunked_attention",
-          "hook_points": [
-            "attention_block"
-          ],
-          "memory_effect": {
-            "extra_resident_weight_bytes": 0,
-            "introduces_denoise_phase_boundary": false,
-            "introduces_pass_boundary": false,
-            "retains_single_pass_schedule": true,
-            "transition_residency": "none"
-          },
-          "parameter_schema": {
-            "head_chunk_size": {
-              "default": 8,
-              "max": 256,
-              "min": 1,
-              "required": true,
-              "type": "integer_range"
-            },
-            "version": 1
-          },
-          "reasons": [],
-          "relations": {
-            "after": [
-              "hires_fix"
-            ],
-            "before": [
-              "trajectory_observer"
-            ],
-            "conflicts_with_axes": [],
-            "conflicts_with_features": [],
-            "requires_capabilities": [
-              "attention_op"
+              "nag"
             ],
             "requires_features": []
           },
@@ -7969,6 +8838,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 3.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 3072,
+          "intermediateSize": 8192,
+          "textEmbeddingWidth": 4096,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 4096,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        }
+      },
       "pag": {
         "numBlocks": 42,
         "blockDomain": "layers",
@@ -7993,6 +8875,7 @@
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
+        "nag": true,
         "pag": true
       },
       "feature_details": {
@@ -8121,6 +9004,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -8441,6 +9391,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 3.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 3072,
+          "intermediateSize": 8192,
+          "textEmbeddingWidth": 4096,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 4096,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        }
+      },
       "pag": {
         "numBlocks": 42,
         "blockDomain": "layers",
@@ -8465,6 +9428,7 @@
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
+        "nag": true,
         "pag": true
       },
       "feature_details": {
@@ -8593,6 +9557,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -8772,10 +9803,24 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 3.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 576,
+          "intermediateSize": 2304,
+          "textEmbeddingWidth": 768,
+          "maxTextTokens": 128,
+          "maxEditTextTokens": 128,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 16
+        }
+      },
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "bounded_attention": {
@@ -8903,6 +9948,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -9500,6 +10612,73 @@
         "candleVideoVace": false,
         "candleVideoLora": true
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 7168,
+          "intermediateSize": 14336,
+          "textEmbeddingWidth": 5120,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 4096,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 32
+        }
+      },
+      "nagModes": {
+        "extend_clip": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        },
+        "first_last_frame": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        },
+        "image_to_video": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        },
+        "text_to_video": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -9512,7 +10691,8 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "block_residency": {
@@ -9681,6 +10861,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -10260,6 +11507,47 @@
         "candleVideoVace": false,
         "candleVideoLora": true
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 7168,
+          "intermediateSize": 14336,
+          "textEmbeddingWidth": 5120,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 4096,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 32
+        }
+      },
+      "nagModes": {
+        "extend_clip": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        },
+        "reference_to_video": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 7168,
+            "intermediateSize": 14336,
+            "textEmbeddingWidth": 5120,
+            "maxTextTokens": 4096,
+            "maxEditTextTokens": 4096,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 32
+          }
+        }
+      },
       "lossyAttention": {
         "int8": {
           "served": true
@@ -10272,7 +11560,8 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
-        "head_chunked_attention": true
+        "head_chunked_attention": true,
+        "nag": true
       },
       "feature_details": {
         "block_residency": {
@@ -10441,6 +11730,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -10803,6 +12159,19 @@
         "candleVideoVace": false,
         "candleVideoLora": false
       },
+      "nag": {
+        "defaultGuidance": 1.0,
+        "cfgOffGuidance": 1.0,
+        "workspace": {
+          "hiddenSize": 7168,
+          "intermediateSize": 14336,
+          "textEmbeddingWidth": 5120,
+          "maxTextTokens": 4096,
+          "maxEditTextTokens": 20736,
+          "activationElementBytes": 4,
+          "imagePatchEdge": 32
+        }
+      },
       "pag": {
         "numBlocks": 50,
         "blockDomain": "dit_blocks",
@@ -10827,6 +12196,7 @@
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
+        "nag": true,
         "pag": true
       },
       "feature_details": {
@@ -10996,6 +12366,73 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "nag": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },
@@ -12819,6 +14256,20 @@
           "candleVideoVace": false,
           "candleVideoLora": false
         },
+        "nag": {
+          "defaultGuidance": 1.0,
+          "cfgOffGuidance": 1.0,
+          "workspace": {
+            "hiddenSize": 3072,
+            "intermediateSize": 12288,
+            "textEmbeddingWidth": 4096,
+            "maxTextTokens": 512,
+            "maxEditTextTokens": 512,
+            "activationElementBytes": 4,
+            "imagePatchEdge": 16
+          },
+          "guidance": "embedded"
+        },
         "pag": {
           "numBlocks": 57,
           "blockDomain": "flux_blocks",
@@ -12847,6 +14298,7 @@
           "head_chunked_attention": true,
           "inert_phase_split": true,
           "low_res_start": true,
+          "nag": true,
           "pag": true,
           "trajectory_observer": true
         },
@@ -14429,6 +15881,276 @@
             },
             "version": 1
           },
+          "nag": {
+            "applicable": true,
+            "class": "recipe",
+            "conditioned_routes": {
+              "flux1_dev_control": {
+                "applicable": true,
+                "class": "recipe",
+                "feature_id": "nag",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "alpha": {
+                    "default": 0.25,
+                    "inclusive": true,
+                    "max": 1.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "negative_prompt": {
+                    "required": true,
+                    "type": "nonblank_text"
+                  },
+                  "phi": {
+                    "default": 4.0,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "tau": {
+                    "default": 2.5,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.01,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "version": 1
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "chained_denoise_passes",
+                    "hires_fix",
+                    "low_res_start"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [
+                    "pag",
+                    "cfg_zero_star"
+                  ],
+                  "requires_capabilities": [
+                    "nag"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              },
+              "flux1_dev_ip_adapter": {
+                "applicable": true,
+                "class": "recipe",
+                "feature_id": "nag",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "alpha": {
+                    "default": 0.25,
+                    "inclusive": true,
+                    "max": 1.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "negative_prompt": {
+                    "required": true,
+                    "type": "nonblank_text"
+                  },
+                  "phi": {
+                    "default": 4.0,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "tau": {
+                    "default": 2.5,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.01,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "version": 1
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "chained_denoise_passes",
+                    "hires_fix",
+                    "low_res_start"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [
+                    "pag",
+                    "cfg_zero_star"
+                  ],
+                  "requires_capabilities": [
+                    "nag"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              },
+              "flux1_dev_pulid": {
+                "applicable": true,
+                "class": "recipe",
+                "feature_id": "nag",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "alpha": {
+                    "default": 0.25,
+                    "inclusive": true,
+                    "max": 1.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "negative_prompt": {
+                    "required": true,
+                    "type": "nonblank_text"
+                  },
+                  "phi": {
+                    "default": 4.0,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.0,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "tau": {
+                    "default": 2.5,
+                    "inclusive": true,
+                    "max": 20.0,
+                    "min": 0.01,
+                    "required": false,
+                    "type": "float_range"
+                  },
+                  "version": 1
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "chained_denoise_passes",
+                    "hires_fix",
+                    "low_res_start"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [
+                    "pag",
+                    "cfg_zero_star"
+                  ],
+                  "requires_capabilities": [
+                    "nag"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
+            "feature_id": "nag",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "alpha": {
+                "default": 0.25,
+                "inclusive": true,
+                "max": 1.0,
+                "min": 0.0,
+                "required": false,
+                "type": "float_range"
+              },
+              "negative_prompt": {
+                "required": true,
+                "type": "nonblank_text"
+              },
+              "phi": {
+                "default": 4.0,
+                "inclusive": true,
+                "max": 20.0,
+                "min": 0.0,
+                "required": false,
+                "type": "float_range"
+              },
+              "tau": {
+                "default": 2.5,
+                "inclusive": true,
+                "max": 20.0,
+                "min": 0.01,
+                "required": false,
+                "type": "float_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "chained_denoise_passes",
+                "hires_fix",
+                "low_res_start"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [
+                "pag",
+                "cfg_zero_star"
+              ],
+              "requires_capabilities": [
+                "nag"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "pag": {
             "applicable": true,
             "class": "recipe",
@@ -14901,6 +16623,7 @@
             "resolution": "1024x1024",
             "steps": 28,
             "guidanceScale": 3.5,
+            "cfgZeroStar": false,
             "usePid": false,
             "pidTarget": "4k",
             "trueCfgScale": 4.0,
@@ -14908,8 +16631,7 @@
             "controlScale": 0.7,
             "openPoseScale": 0.7,
             "mlxQuantizeExplicit": false,
-            "convRot": false,
-            "cfgZeroStar": false
+            "convRot": false
           }
         }
       }
@@ -14936,6 +16658,7 @@
             "resolution": "1024x1024",
             "steps": 28,
             "guidanceScale": 3.5,
+            "cfgZeroStar": false,
             "usePid": false,
             "pidTarget": "4k",
             "trueCfgScale": 4.0,
@@ -14943,8 +16666,7 @@
             "controlScale": 0.7,
             "openPoseScale": 0.7,
             "mlxQuantizeExplicit": false,
-            "convRot": false,
-            "cfgZeroStar": false
+            "convRot": false
           },
           "width": 1024,
           "height": 1024,
@@ -15051,6 +16773,7 @@
             "steps": 20,
             "resolution": "1024x1024",
             "guidanceScale": 3.5,
+            "cfgZeroStar": false,
             "usePid": false,
             "pidTarget": "4k",
             "trueCfgScale": 4.0,
@@ -15058,8 +16781,7 @@
             "controlScale": 0.7,
             "openPoseScale": 0.7,
             "mlxQuantizeExplicit": false,
-            "convRot": false,
-            "cfgZeroStar": false
+            "convRot": false
           },
           "width": 1024,
           "height": 1024,
@@ -15098,6 +16820,7 @@
             "resolution": "1024x1024",
             "steps": 28,
             "guidanceScale": 3.5,
+            "cfgZeroStar": false,
             "usePid": false,
             "pidTarget": "4k",
             "trueCfgScale": 4.0,
@@ -15105,8 +16828,7 @@
             "controlScale": 0.7,
             "openPoseScale": 0.7,
             "mlxQuantizeExplicit": false,
-            "convRot": false,
-            "cfgZeroStar": false
+            "convRot": false
           },
           "width": 1024,
           "height": 1024,
@@ -15276,39 +16998,6 @@
       }
     },
     {
-      "name": "SVD promptless image animation",
-      "kind": "video",
-      "model": "svd",
-      "payload": {
-        "projectId": "p",
-        "model": "svd",
-        "mode": "image_to_video",
-        "prompt": "",
-        "sourceAssetId": "image"
-      },
-      "expected": {
-        "ok": true,
-        "resolved": {
-          "projectId": "p",
-          "model": "svd",
-          "mode": "image_to_video",
-          "prompt": "",
-          "sourceAssetId": "image",
-          "width": 1024,
-          "height": 576,
-          "duration": 4.0,
-          "fps": 7,
-          "advanced": {
-            "resolution": "1024x576",
-            "mlxQuantizeExplicit": false,
-            "motion": "slow push-in",
-            "quantization": "auto",
-            "conditioningScale": 1
-          }
-        }
-      }
-    },
-    {
       "name": "ordinary video blank prompt",
       "kind": "video",
       "model": "ltx_2_5",
@@ -15327,31 +17016,6 @@
           "context": {
             "kind": "video",
             "model": "ltx_2_5",
-            "mode": "text_to_video",
-            "field": "prompt"
-          }
-        }
-      }
-    },
-    {
-      "name": "SVD promptless unsupported mode",
-      "kind": "video",
-      "model": "svd",
-      "payload": {
-        "projectId": "p",
-        "model": "svd",
-        "mode": "text_to_video",
-        "prompt": ""
-      },
-      "expected": {
-        "ok": false,
-        "refusal": {
-          "code": "invalid_generation_option",
-          "field": "prompt",
-          "detail": "prompt must be between 1 and 4000 characters",
-          "context": {
-            "kind": "video",
-            "model": "svd",
             "mode": "text_to_video",
             "field": "prompt"
           }
@@ -15836,6 +17500,384 @@
             "model": "minimax_h3_image",
             "mode": "text_to_image",
             "field": "refModIds"
+          }
+        }
+      }
+    },
+    {
+      "name": "video NAG on a declared mode",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "flicker",
+            "phi": 4,
+            "tau": 2.5,
+            "alpha": 0.25
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "ltx_2_5",
+          "mode": "text_to_video",
+          "prompt": "tree",
+          "advanced": {
+            "nag": {
+              "negativePrompt": "flicker",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "768x512",
+            "steps": 8,
+            "mlxQuantizeExplicit": false,
+            "motion": "slow push-in",
+            "quantization": "auto",
+            "useDistillLora": true,
+            "distillStage1Strength": 0.0,
+            "distillStage2Strength": 1.0,
+            "useUncensoredEnhancer": false,
+            "noAudio": false,
+            "videoConditioningStrength": 1,
+            "bridgeRightVideoConditioningStrength": 1,
+            "imageConditioningStrength": 1,
+            "lastFrameConditioningStrength": 1,
+            "imageFrameIndex": 0,
+            "maskingStrength": 1,
+            "conditioningScale": 1
+          },
+          "width": 768,
+          "height": 512,
+          "duration": 6.0,
+          "fps": 25
+        }
+      }
+    },
+    {
+      "name": "video NAG beside the ordinary negative prompt",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "negativePrompt": "blurry",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "flicker"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "negativePrompt",
+          "detail": "NAG uses advanced.nag.negativePrompt at CFG off; clear the ordinary CFG negative prompt",
+          "context": {
+            "kind": "video",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "field": "negativePrompt"
+          }
+        }
+      }
+    },
+    {
+      "name": "video NAG on the declared NAG checkpoint variant",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "advanced": {
+          "transformerVariant": "distilled",
+          "nag": {
+            "negativePrompt": "flicker"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "ltx_2_5",
+          "mode": "text_to_video",
+          "prompt": "tree",
+          "advanced": {
+            "transformerVariant": "distilled",
+            "nag": {
+              "negativePrompt": "flicker",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "768x512",
+            "steps": 8,
+            "mlxQuantizeExplicit": false,
+            "motion": "slow push-in",
+            "quantization": "auto",
+            "useDistillLora": true,
+            "distillStage1Strength": 0.0,
+            "distillStage2Strength": 1.0,
+            "useUncensoredEnhancer": false,
+            "noAudio": false,
+            "videoConditioningStrength": 1,
+            "bridgeRightVideoConditioningStrength": 1,
+            "imageConditioningStrength": 1,
+            "lastFrameConditioningStrength": 1,
+            "imageFrameIndex": 0,
+            "maskingStrength": 1,
+            "conditioningScale": 1
+          },
+          "width": 768,
+          "height": 512,
+          "duration": 6.0,
+          "fps": 25
+        }
+      }
+    },
+    {
+      "name": "video NAG on a checkpoint variant without the capability",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "advanced": {
+          "transformerVariant": "dev",
+          "useDistillLora": true,
+          "nag": {
+            "negativePrompt": "flicker"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "ltx_2_5: Normalized Attention Guidance (NAG) is unsupported on this route with advanced.transformerVariant \"dev\"; turn NAG off or select a checkpoint variant that declares it",
+          "context": {
+            "checkpointVariant": {
+              "field": "advanced.transformerVariant",
+              "value": "dev"
+            },
+            "kind": "video",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "image NAG on a declared route",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "flux_dev",
+          "prompt": "tree",
+          "advanced": {
+            "nag": {
+              "negativePrompt": "watermark",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "1024x1024",
+            "steps": 28,
+            "guidanceScale": 3.5,
+            "cfgZeroStar": false,
+            "usePid": false,
+            "pidTarget": "4k",
+            "trueCfgScale": 4.0,
+            "faceRestore": false,
+            "controlScale": 0.7,
+            "openPoseScale": 0.7,
+            "mlxQuantizeExplicit": false,
+            "convRot": false
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "image NAG on a character reference",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "mode": "character_image",
+        "prompt": "tree",
+        "referenceAssetId": "face",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "flux_dev",
+          "mode": "character_image",
+          "prompt": "tree",
+          "referenceAssetId": "face",
+          "advanced": {
+            "nag": {
+              "negativePrompt": "watermark",
+              "phi": 4,
+              "tau": 2.5,
+              "alpha": 0.25
+            },
+            "resolution": "1024x1024",
+            "steps": 28,
+            "guidanceScale": 3.5,
+            "cfgZeroStar": false,
+            "usePid": false,
+            "pidTarget": "4k",
+            "trueCfgScale": 4.0,
+            "faceRestore": false,
+            "controlScale": 0.7,
+            "openPoseScale": 0.7,
+            "mlxQuantizeExplicit": false,
+            "convRot": false
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "image NAG beside a strict pose set",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "advanced": {
+          "poses": [
+            {
+              "keypoints": [
+                [
+                  0.5,
+                  0.2,
+                  1.0
+                ]
+              ]
+            }
+          ],
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route with strict control conditioning (advanced.poses); turn NAG off or remove the control input",
+          "context": {
+            "blockingConditioning": "advanced.poses",
+            "kind": "image",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "image NAG beside a derived control mode",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "sourceAssetId": "photo",
+        "advanced": {
+          "controlMode": "canny",
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route with strict control conditioning (advanced.controlMode); turn NAG off or remove the control input",
+          "context": {
+            "blockingConditioning": "advanced.controlMode",
+            "kind": "image",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "field": "advanced.nag"
+          }
+        }
+      }
+    },
+    {
+      "name": "ImageDetail NAG",
+      "kind": "imageDetail",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "sourceAssetId": "source",
+        "advanced": {
+          "nag": {
+            "negativePrompt": "watermark"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "advanced.nag",
+          "detail": "flux_dev: Normalized Attention Guidance (NAG) is unsupported on this route for imageDetail requests",
+          "context": {
+            "kind": "imageDetail",
+            "model": "flux_dev",
+            "mode": null,
+            "field": "advanced.nag"
           }
         }
       }
@@ -16916,6 +18958,7 @@
             "resolution": "1024x1024",
             "steps": 28,
             "guidanceScale": 3.5,
+            "cfgZeroStar": false,
             "usePid": false,
             "pidTarget": "4k",
             "trueCfgScale": 4.0,
@@ -16923,8 +18966,7 @@
             "controlScale": 0.7,
             "openPoseScale": 0.7,
             "mlxQuantizeExplicit": false,
-            "convRot": false,
-            "cfgZeroStar": false
+            "convRot": false
           },
           "width": 1024,
           "height": 1024,
@@ -17348,10 +19390,10 @@
     {
       "name": "VQA source question",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What is shown?"
       },
@@ -17359,7 +19401,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What is shown?",
           "projectName": null,
@@ -17387,10 +19429,10 @@
     {
       "name": "VQA clamped tokens",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What is shown?",
         "maxNewTokens": 9999
@@ -17399,7 +19441,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What is shown?",
           "maxNewTokens": 2048,
@@ -17427,10 +19469,10 @@
     {
       "name": "VQA blank question refusal",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": " "
       },
@@ -17442,7 +19484,7 @@
           "detail": "question must be between 1 and 4000 characters",
           "context": {
             "kind": "vqa",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "mode": null,
             "field": "question"
           }
@@ -17452,17 +19494,17 @@
     {
       "name": "interleave prompt",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "a tree"
       },
       "expected": {
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "a tree",
           "projectName": null,
           "sourceAssetIds": [],
@@ -17494,10 +19536,10 @@
     {
       "name": "interleave clamped top-level budget",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "a tree",
         "maxImages": 99
       },
@@ -17505,7 +19547,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "a tree",
           "maxImages": 10,
           "projectName": null,
@@ -17537,10 +19579,10 @@
     {
       "name": "interleave blank prompt refusal",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": " "
       },
       "expected": {
@@ -17551,7 +19593,7 @@
           "detail": "prompt must be between 1 and 4000 characters",
           "context": {
             "kind": "interleave",
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "mode": null,
             "field": "prompt"
           }
@@ -17561,10 +19603,10 @@
     {
       "name": "VQA legacy numeric controls",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What?",
         "maxNewTokens": "4096",
@@ -17574,7 +19616,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What?",
           "maxNewTokens": 2048,
@@ -17602,10 +19644,10 @@
     {
       "name": "VQA historical invalid integer fallback",
       "kind": "vqa",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "sourceAssetId": "source",
         "question": "What?",
         "maxNewTokens": "bad"
@@ -17614,7 +19656,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "sourceAssetId": "source",
           "question": "What?",
           "maxNewTokens": 256,
@@ -17642,10 +19684,10 @@
     {
       "name": "interleave legacy numeric controls",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "9999",
         "height": 12.9,
@@ -17660,7 +19702,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 4096,
           "height": 256,
@@ -17692,10 +19734,10 @@
     {
       "name": "interleave historical invalid geometry fallback",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "bad"
       },
@@ -17703,7 +19745,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 2048,
           "projectName": null,
@@ -17735,10 +19777,10 @@
     {
       "name": "interleave historical integer string fallback 2.5",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "2.5"
       },
@@ -17746,7 +19788,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17778,10 +19820,10 @@
     {
       "name": "interleave historical integer string fallback 1e100",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "1e100"
       },
@@ -17789,7 +19831,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17821,10 +19863,10 @@
     {
       "name": "interleave historical integer string fallback bad",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "maxImages": "bad"
       },
@@ -17832,7 +19874,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "maxImages": 6,
           "projectName": null,
@@ -17864,10 +19906,10 @@
     {
       "name": "interleave historical geometry strings",
       "kind": "interleave",
-      "model": "sensenova_u1_8b",
+      "model": "sensenova_u1_8b_infographic_v3",
       "payload": {
         "projectId": "p",
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "width": "2.5",
         "height": "1e100",
@@ -17877,7 +19919,7 @@
         "ok": true,
         "resolved": {
           "projectId": "p",
-          "model": "sensenova_u1_8b",
+          "model": "sensenova_u1_8b_infographic_v3",
           "prompt": "tree",
           "width": 2048,
           "height": 1152,

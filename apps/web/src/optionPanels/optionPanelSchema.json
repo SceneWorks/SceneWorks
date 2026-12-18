@@ -262,6 +262,62 @@
       }
     },
     {
+      "id": "advanced.nag.negativePrompt",
+      "shape": "text",
+      "default": {
+        "literal": "\"\""
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "negativePrompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.nag.phi",
+      "shape": "number",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "phi",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.nag.tau",
+      "shape": "number",
+      "default": {
+        "literal": "2.5"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "tau",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.nag.alpha",
+      "shape": "number",
+      "default": {
+        "literal": "0.25"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "alpha",
+        "renderer": "number"
+      }
+    },
+    {
       "id": "advanced.resolution",
       "shape": "text",
       "default": {
@@ -353,6 +409,20 @@
         "min": "0",
         "step": "any",
         "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "advanced.nag",
+      "shape": {
+        "object": "Normalized Attention Guidance controls"
+      },
+      "appliesWhen": {
+        "modelField": "nag"
+      },
+      "ui": {
+        "label": "Normalized Attention Guidance",
+        "renderer": "nag",
+        "group": "sampling"
       }
     },
     {
@@ -1759,62 +1829,6 @@
       }
     },
     {
-      "id": "advanced.nag.negativePrompt",
-      "shape": "text",
-      "default": {
-        "literal": "\"\""
-      },
-      "appliesWhen": {
-        "modelField": "nag"
-      },
-      "ui": {
-        "label": "negativePrompt",
-        "renderer": "text"
-      }
-    },
-    {
-      "id": "advanced.nag.phi",
-      "shape": "number",
-      "default": {
-        "literal": "4"
-      },
-      "appliesWhen": {
-        "modelField": "nag"
-      },
-      "ui": {
-        "label": "phi",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.nag.tau",
-      "shape": "number",
-      "default": {
-        "literal": "2.5"
-      },
-      "appliesWhen": {
-        "modelField": "nag"
-      },
-      "ui": {
-        "label": "tau",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.nag.alpha",
-      "shape": "number",
-      "default": {
-        "literal": "0.25"
-      },
-      "appliesWhen": {
-        "modelField": "nag"
-      },
-      "ui": {
-        "label": "alpha",
-        "renderer": "number"
-      }
-    },
-    {
       "id": "advanced.pag.scale",
       "shape": "number",
       "default": "required",
@@ -2573,20 +2587,6 @@
       "ui": {
         "label": "Sampler",
         "renderer": "h3ImageSampler",
-        "group": "sampling"
-      }
-    },
-    {
-      "id": "advanced.nag",
-      "shape": {
-        "object": "Normalized Attention Guidance controls"
-      },
-      "appliesWhen": {
-        "modelField": "nag"
-      },
-      "ui": {
-        "label": "Normalized Attention Guidance",
-        "renderer": "nag",
         "group": "sampling"
       }
     },
@@ -4174,6 +4174,25 @@
       }
     },
     {
+      "id": "image.upscale.creativity",
+      "shape": "integer",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "family": "kandinsky-imagesr"
+      },
+      "ui": {
+        "label": "Creativity",
+        "renderer": "range",
+        "group": "finish",
+        "tooltip": "0 stays faithful; 4 is balanced; 8 adds the most detail.",
+        "min": "0",
+        "max": "8",
+        "step": "1"
+      }
+    },
+    {
       "id": "image.appearance.camera",
       "shape": "text",
       "appliesWhen": {
@@ -5490,9 +5509,6 @@
           },
           {
             "capability": "video_bridge"
-          },
-          {
-            "capability": "video_to_video"
           }
         ]
       },
@@ -5608,9 +5624,6 @@
           },
           {
             "capability": "video_bridge"
-          },
-          {
-            "capability": "video_to_video"
           }
         ]
       },
@@ -5784,77 +5797,6 @@
       "ui": {
         "label": "referenceImageResizeMode",
         "renderer": "select"
-      }
-    },
-    {
-      "id": "advanced.conditioningFps",
-      "shape": "integer",
-      "default": {
-        "model": "condFps"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "conditioningFps",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.numFrames",
-      "shape": "integer",
-      "default": {
-        "model": "numFrames"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "numFrames",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.motionBucketId",
-      "shape": "integer",
-      "default": {
-        "model": "motionBucketId"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "motionBucketId",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.noiseAugStrength",
-      "shape": "number",
-      "default": {
-        "model": "noiseAugStrength"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "ui": {
-        "label": "noiseAugStrength",
-        "renderer": "number"
-      }
-    },
-    {
-      "id": "advanced.decodeChunkSize",
-      "shape": "integer",
-      "default": {
-        "model": "decodeChunkSize"
-      },
-      "appliesWhen": {
-        "family": "svd"
-      },
-      "intent": "machineBudget",
-      "ui": {
-        "label": "decodeChunkSize",
-        "renderer": "number"
       }
     },
     {
@@ -6100,20 +6042,6 @@
       "ui": {
         "label": "Height",
         "renderer": "number"
-      }
-    },
-    {
-      "id": "video.quality",
-      "shape": "text",
-      "default": {
-        "literal": "\"balanced\""
-      },
-      "appliesWhen": {
-        "modality": "video"
-      },
-      "ui": {
-        "label": "Quality",
-        "renderer": "text"
       }
     },
     {
@@ -15439,7 +15367,7 @@
       "id": "vqa.model",
       "shape": "text",
       "default": {
-        "literal": "\"sensenova_u1_8b\""
+        "literal": "\"sensenova_u1_8b_infographic_v3\""
       },
       "appliesWhen": {
         "capability": "vqa"
@@ -15570,7 +15498,7 @@
       "id": "interleave.model",
       "shape": "text",
       "default": {
-        "literal": "\"sensenova_u1_8b\""
+        "literal": "\"sensenova_u1_8b_infographic_v3\""
       },
       "appliesWhen": {
         "capability": "interleave"

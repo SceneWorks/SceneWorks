@@ -4,9 +4,8 @@ use super::*;
 use sceneworks_core::{h3_sequence::H3SequencePlan, project_store::LinkedVideoFamily};
 
 pub(crate) use sceneworks_core::h3_sequence::{
-    H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY,
+    H3_SEQUENCE_KEY, H3_SEQUENCE_TIP_KEY, LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY,
 };
-pub(crate) const H3_SEQUENCE_TIP_KEY: &str = "h3SequenceTipAssetId";
 
 pub(crate) fn has_private_sequence_fields(payload: &JsonObject) -> bool {
     [
@@ -156,16 +155,14 @@ pub(crate) async fn revalidate_linked_export(
             "Export linked takes from their project sequence.",
         ));
     }
-    if original.job_type != JobType::TimelineExport {
-        return Ok(());
-    }
-    let (wire, tip_key, family) = if let Some(wire) = original.payload.get(H3_SEQUENCE_KEY) {
-        (wire, H3_SEQUENCE_TIP_KEY, LinkedVideoFamily::H3)
-    } else if let Some(wire) = original.payload.get(LTX_SEQUENCE_KEY) {
-        (wire, LTX_SEQUENCE_TIP_KEY, LinkedVideoFamily::Ltx23)
-    } else {
+    let Some(family) = sceneworks_core::h3_sequence::linked_sequence_family(original) else {
         return Ok(());
     };
+    let (plan_key, tip_key) = match family {
+        LinkedVideoFamily::H3 => (H3_SEQUENCE_KEY, H3_SEQUENCE_TIP_KEY),
+        LinkedVideoFamily::Ltx23 => (LTX_SEQUENCE_KEY, LTX_SEQUENCE_TIP_KEY),
+    };
+    let wire = &original.payload[plan_key];
     if !changes.is_empty() {
         return Err(ApiError::bad_request(
             "Start a new linked sequence export to change the branch or its audio settings.",

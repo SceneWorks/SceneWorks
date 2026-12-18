@@ -185,14 +185,14 @@ fn candle_image_adapter_labels_are_per_family() {
         "candle_flux2"
     );
     assert_eq!(candle_adapter_label("qwen_image"), "candle_qwen");
-    assert_eq!(candle_adapter_label("chroma1_hd"), "candle_chroma");
-    assert_eq!(candle_adapter_label("chroma1_base"), "candle_chroma");
-    assert_eq!(candle_adapter_label("chroma1_flash"), "candle_chroma");
 
     assert_eq!(candle_adapter_label("kolors"), "candle_kolors");
-    assert_eq!(candle_adapter_label("sensenova_u1_8b"), "candle_sensenova");
     assert_eq!(
-        candle_adapter_label("sensenova_u1_8b_fast"),
+        candle_adapter_label("sensenova_u1_8b_infographic_v3"),
+        "candle_sensenova"
+    );
+    assert_eq!(
+        candle_adapter_label("sensenova_u1_8b_infographic_v3_fast"),
         "candle_sensenova"
     );
     assert_eq!(candle_adapter_label("ideogram_4"), "candle_ideogram");
@@ -204,7 +204,6 @@ fn candle_image_adapter_labels_are_per_family() {
     assert_eq!(candle_adapter_label("sdxl"), "candle_sdxl");
     assert_eq!(candle_adapter_label("realvisxl"), "candle_sdxl");
     assert_eq!(candle_adapter_label("iris_3b"), "candle_iris");
-    assert_eq!(candle_adapter_label("bernini_image"), "candle_bernini");
     // Only the SDXL-engine ids may fall through to `candle_sdxl`; any other candle-routed model
     // landing there is missing from the map and would stamp the wrong provenance.
     const SDXL_ENGINE_IDS: &[&str] = &[
@@ -227,12 +226,9 @@ fn candle_image_adapter_labels_are_per_family() {
         "flux2_klein_9b",
         "flux2_dev",
         "qwen_image",
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
         "kolors",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
         "ideogram_4",
         "ideogram_4_turbo",
         // SD3.5 (sc-7880): Large / Large Turbo / Medium carry the `candle_sd3` stamp.

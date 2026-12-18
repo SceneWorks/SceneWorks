@@ -73,11 +73,11 @@ fn seed_review_models(harness: &Harness) {
         std::fs::create_dir_all(path.parent().unwrap()).expect("fixture model directory");
         std::fs::write(path, bytes).expect("fixture model file");
     };
-    // SenseNova's q4 tier is the MLX re-host on macOS and its Candle twin on Windows/Linux
-    // (SW-7285); seed both, as for MiniMax below.
+    // The review model (SenseNova-U1 Infographic V3)'s q4 tier is the MLX re-host on macOS and its
+    // Candle twin on Windows/Linux (SW-7285); seed both, as for MiniMax below.
     for repo in [
-        "SceneWorks/sensenova-u1-8b-mlx",
-        "SceneWorks/sensenova-u1-8b-candle",
+        "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+        "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
     ] {
         let review_root = huggingface_repo_cache_path(&harness.temp_dir.path().join("data"), repo)
             .expect("fixture repo path")
@@ -1269,7 +1269,7 @@ async fn review_routes_expose_decisions_preflight_and_one_bounded_repair_without
     seed_review_models(&harness);
     let (status, models) = request(harness.app.clone(), "GET", "/api/v1/models", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{models}");
-    for model_id in ["minimax_h3", "sensenova_u1_8b"] {
+    for model_id in ["minimax_h3", review::VQA_MODEL_ID] {
         let model = models
             .as_array()
             .expect("model catalog")

@@ -186,8 +186,9 @@ pub const INPUT_KIND_CONTROL: &str = "control";
 /// "this recipe needs a still to start from" and "this recipe needs a clip to continue" are
 /// different missing-input panels and different asks of the person replaying it.
 pub const INPUT_KIND_SOURCE_CLIP: &str = "sourceClip";
-/// A reference CLIP a video run conditions on (`referenceClipAssetId`, Bernini's ads2v) —
-/// sc-15956. The moving counterpart of [`INPUT_KIND_REFERENCE`].
+/// A reference CLIP a video run conditions on (`referenceClipAssetId`, the ads2v mode retired with
+/// Bernini in SW-7541) — sc-15956. The moving counterpart of [`INPUT_KIND_REFERENCE`]; kept so a
+/// historical recipe still names every input it was made from.
 pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// A reference AUDIO clip a video run conditions on (`referenceAudioAssetIds`, MiniMax-H3's
 /// Ref2VA) — sc-17160. The audible counterpart of [`INPUT_KIND_REFERENCE`], and a separate kind
@@ -274,6 +275,22 @@ pub struct WorkflowUpscale {
     /// Iris restoration: whether the wavelet colour correction ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_fix: Option<bool>,
+    /// Kandinsky ImageSR 2.0 (SW-7281): calibrated creativity preset (`0..=8`, default `4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creativity: Option<u8>,
+    /// Kandinsky ImageSR 2.0: explicit baked flow timestep in `(0, 1)` (mutually exclusive with
+    /// `creativity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_step_t: Option<f64>,
+    /// Kandinsky ImageSR 2.0: LQ tile overlap fraction in `[0, 0.5]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<f64>,
+    /// Kandinsky ImageSR 2.0: number of tiles evaluated per model batch (`>= 1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_batch_size: Option<u32>,
+    /// Kandinsky ImageSR 2.0: fixed baked tile size (`1024`) when explicitly declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<u32>,
 }
 
 /// The portable, sanitized workflow of one generated image.
@@ -1409,7 +1426,7 @@ fn looks_like_a_location(value: &str) -> bool {
 /// How many PATH segments `value` has, counting only slashes that could be path separators.
 ///
 /// A filesystem separator is never written with a space beside it; a human list separator almost
-/// always is. `"PiD 1.5 Decoder (FLUX.1 / Boogu / Chroma / Z-Image)"` — a real
+/// always is. `"PiD 1.5 Decoder (FLUX.1 / Z-Image)"` — a real
 /// `config/manifests/builtin.models.jsonc` display name — is one label, not a four-deep tree, and
 /// the same free-label class travels for real in `loras[].name`: without this a LoRA the user
 /// named `"Ghibli watercolor / soft light / pastel"` would be dropped from their own share with
@@ -2089,6 +2106,40 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
     if !enabled {
         return None;
     }
+    let creativity = upscale
+        .get("creativity")
+        .and_then(Value::as_u64)
+        .filter(|value| *value <= u64::from(crate::kandinsky_imagesr::MAX_CREATIVITY))
+        .map(|value| value as u8);
+    let one_step_t = if creativity.is_some() {
+        None
+    } else {
+        upscale
+            .get("oneStepT")
+            .and_then(Value::as_f64)
+            .filter(|value| {
+                value.is_finite()
+                    && *value > 0.0
+                    && *value < 1.0
+                    && crate::kandinsky_imagesr::is_baked_timestep(*value as f32)
+            })
+    };
+    let overlap = upscale
+        .get("overlap")
+        .and_then(Value::as_f64)
+        .filter(|value| {
+            value.is_finite() && (0.0..=crate::kandinsky_imagesr::MAX_OVERLAP).contains(value)
+        });
+    let tile_batch_size = upscale
+        .get("tileBatchSize")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value >= 1);
+    let tile_size = upscale
+        .get("tileSize")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value == crate::kandinsky_imagesr::REQUIRED_TILE_SIZE);
     Some(WorkflowUpscale {
         enabled: true,
         factor: upscale
@@ -2110,6 +2161,11 @@ fn sanitize_upscale(value: Option<&Value>) -> Option<WorkflowUpscale> {
             .filter(|value| matches!(*value, "budgeted" | "original"))
             .map(str::to_owned),
         color_fix: upscale.get("colorFix").and_then(Value::as_bool),
+        creativity,
+        one_step_t,
+        overlap,
+        tile_batch_size,
+        tile_size,
     })
 }
 
@@ -2460,18 +2516,43 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         style_preset: style_preset.as_deref().and_then(shareable_label),
         style_id: style_id.as_deref().and_then(shareable_label),
         fit_mode: fit_mode.as_deref().and_then(shareable_label),
-        upscale: upscale.map(|upscale| WorkflowUpscale {
-            enabled: upscale.enabled,
-            factor: upscale.factor,
-            engine: upscale.engine.as_deref().and_then(shareable_label),
-            softness: upscale.softness.filter(|value| value.is_finite()),
-            scale: upscale
-                .scale
-                .filter(|value| value.is_finite() && *value > 0.0),
-            input_sizing: upscale
-                .input_sizing
-                .filter(|value| matches!(value.as_str(), "budgeted" | "original")),
-            color_fix: upscale.color_fix,
+        upscale: upscale.map(|upscale| {
+            let creativity = upscale
+                .creativity
+                .filter(|value| *value <= crate::kandinsky_imagesr::MAX_CREATIVITY);
+            let one_step_t = if creativity.is_some() {
+                None
+            } else {
+                upscale.one_step_t.filter(|value| {
+                    value.is_finite()
+                        && *value > 0.0
+                        && *value < 1.0
+                        && crate::kandinsky_imagesr::is_baked_timestep(*value as f32)
+                })
+            };
+            WorkflowUpscale {
+                enabled: upscale.enabled,
+                factor: upscale.factor,
+                engine: upscale.engine.as_deref().and_then(shareable_label),
+                softness: upscale.softness.filter(|value| value.is_finite()),
+                scale: upscale
+                    .scale
+                    .filter(|value| value.is_finite() && *value > 0.0),
+                input_sizing: upscale
+                    .input_sizing
+                    .filter(|value| matches!(value.as_str(), "budgeted" | "original")),
+                color_fix: upscale.color_fix,
+                creativity,
+                one_step_t,
+                overlap: upscale.overlap.filter(|value| {
+                    value.is_finite()
+                        && (0.0..=crate::kandinsky_imagesr::MAX_OVERLAP).contains(value)
+                }),
+                tile_batch_size: upscale.tile_batch_size.filter(|value| *value >= 1),
+                tile_size: upscale
+                    .tile_size
+                    .filter(|value| *value == crate::kandinsky_imagesr::REQUIRED_TILE_SIZE),
+            }
         }),
         loras,
         inputs,
@@ -4077,7 +4158,7 @@ mod tests {
     fn a_slash_written_with_a_space_beside_it_is_a_list_separator() {
         for label in [
             // Shipped display names, verbatim from the builtin model manifest.
-            "PiD 1.5 Decoder (FLUX.1 / Boogu / Chroma / Z-Image)",
+            "PiD 1.5 Decoder (FLUX.1 / Z-Image)",
             "PiD 1.5 Decoder (FLUX.2 / Lens / Ideogram 4)",
             "PiD Decoder (SDXL / RealVisXL / Kolors)",
             // The class that actually travels: a LoRA the user named themselves.
@@ -5457,6 +5538,38 @@ mod tests {
                 "parse: {label}"
             );
         }
+    }
+
+    /// SW-7523: a video recipe's NAG settings travel through a share and back like an image's.
+    #[test]
+    fn video_nag_settings_round_trip_through_a_workflow_share() {
+        let mut asset = serde_json::to_value(asset_fixture()).expect("asset serializes");
+        asset["type"] = json!("video");
+        asset["file"]["path"] = json!("assets/videos/2026-07-29_wan_2_2_mist_0001.mp4");
+        asset["file"]["mimeType"] = json!("video/mp4");
+        asset["file"]["duration"] = json!(5.0);
+        asset["file"]["fps"] = json!(24);
+        asset["recipe"]["mode"] = json!("text_to_video");
+        asset["recipe"]["model"] = json!("wan_2_2");
+        let asset: Asset = serde_json::from_value(asset).expect("video asset parses");
+        let mut payload = payload_fixture();
+        for key in ["count", "seeds"] {
+            payload.remove(key);
+        }
+        payload.insert("mode".to_owned(), json!("text_to_video"));
+        payload.insert("model".to_owned(), json!("wan_2_2"));
+        payload.remove("negativePrompt");
+        let nag = json!({ "negativePrompt": "flicker", "phi": 3.0, "tau": 2.0, "alpha": 0.5 });
+        payload.insert(
+            "advanced".to_owned(),
+            json!({ "guidanceScale": 1.0, "nag": nag }),
+        );
+        let built = build_workflow_share(&asset, &payload);
+        assert_eq!(built.advanced.get("nag"), Some(&nag));
+        assert_eq!(built.advanced.get("guidanceScale"), Some(&json!(1.0)));
+        let parsed = parse_workflow_share(&serde_json::to_value(&built).expect("serializes"))
+            .expect("parses");
+        assert_eq!(parsed.advanced.get("nag"), Some(&nag));
     }
 
     #[test]

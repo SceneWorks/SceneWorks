@@ -694,6 +694,78 @@
           "version": 1
         },
         {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_nag_capability",
+              "message": "route 'z_image_turbo_control' does not advertise Normalized Attention Guidance (NAG)"
+            }
+          ],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": true,
           "class": "recipe",
           "feature_id": "pag",
@@ -1029,6 +1101,19 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 512,
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2048,
+            "imagePatchEdge": 16,
+            "intermediateSize": 8192,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 1024
+          }
+        },
         "pag": null,
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
@@ -1156,6 +1241,19 @@
       },
       "denoiser": {
         "kind": "family_model",
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2048,
+            "imagePatchEdge": 16,
+            "intermediateSize": 8192,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 1024
+          }
+        },
         "name": "cosmos_dit",
         "pag": null,
         "supports_expert_switching": false,
@@ -1665,6 +1763,73 @@
           "version": 1
         },
         {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "recipe",
           "feature_id": "pag",
@@ -1807,6 +1972,19 @@
       ],
       "guidance": {
         "methods": [],
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2048,
+            "imagePatchEdge": 16,
+            "intermediateSize": 8192,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 1024
+          }
+        },
         "pag": null,
         "requires_sigma_shift": true,
         "supports_cfg_interval": false,
@@ -1973,6 +2151,19 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 16,
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 3.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2560,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": null,
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
@@ -2064,6 +2255,19 @@
       },
       "denoiser": {
         "kind": "family_driver",
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 3.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2560,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "name": "iris_flow_dpm",
         "pag": null,
         "supports_expert_switching": false,
@@ -2622,6 +2826,73 @@
           "version": 1
         },
         {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "recipe",
           "feature_id": "pag",
@@ -2769,6 +3040,19 @@
       ],
       "guidance": {
         "methods": [],
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 3.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2560,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": null,
         "requires_sigma_shift": false,
         "supports_cfg_interval": true,
@@ -2911,6 +3195,19 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 256,
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 4.5,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "pag": null,
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
@@ -3042,6 +3339,19 @@
       },
       "denoiser": {
         "kind": "family_model",
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 4.5,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "name": "sana_linear_dit",
         "pag": null,
         "supports_expert_switching": false,
@@ -3546,6 +3856,73 @@
           "version": 1
         },
         {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "recipe",
           "feature_id": "pag",
@@ -3688,6 +4065,19 @@
       ],
       "guidance": {
         "methods": [],
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 4.5,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "pag": null,
         "requires_sigma_shift": false,
         "supports_cfg_interval": false,
@@ -3854,6 +4244,20 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 256,
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "guidance": "embedded",
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "pag": null,
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
@@ -3967,6 +4371,20 @@
       },
       "denoiser": {
         "kind": "family_model",
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "guidance": "embedded",
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "name": "sana_sprint_linear_dit",
         "pag": null,
         "supports_expert_switching": false,
@@ -4520,6 +4938,73 @@
           "version": 1
         },
         {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "recipe",
           "feature_id": "pag",
@@ -4667,6 +5152,20 @@
       ],
       "guidance": {
         "methods": [],
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 1.0,
+          "guidance": "embedded",
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 2240,
+            "imagePatchEdge": 32,
+            "intermediateSize": 5600,
+            "maxEditTextTokens": 300,
+            "maxTextTokens": 300,
+            "textEmbeddingWidth": 2304
+          }
+        },
         "pag": null,
         "requires_sigma_shift": false,
         "supports_cfg_interval": false,
@@ -4821,6 +5320,19 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 512,
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 7.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 1280,
+            "imagePatchEdge": 16,
+            "intermediateSize": 5120,
+            "maxEditTextTokens": 77,
+            "maxTextTokens": 77,
+            "textEmbeddingWidth": 2048
+          }
+        },
         "pag": null,
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
@@ -4959,6 +5471,19 @@
       },
       "denoiser": {
         "kind": "family_model",
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 7.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 1280,
+            "imagePatchEdge": 16,
+            "intermediateSize": 5120,
+            "maxEditTextTokens": 77,
+            "maxTextTokens": 77,
+            "textEmbeddingWidth": 2048
+          }
+        },
         "name": "sdxl_unet",
         "pag": null,
         "supports_expert_switching": false,
@@ -5468,6 +5993,73 @@
           "version": 1
         },
         {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "recipe",
           "feature_id": "pag",
@@ -5613,6 +6205,19 @@
           "cfg",
           "cfg_pp"
         ],
+        "nag": {
+          "cfgOffGuidance": 1.0,
+          "defaultGuidance": 7.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 1280,
+            "imagePatchEdge": 16,
+            "intermediateSize": 5120,
+            "maxEditTextTokens": 77,
+            "maxTextTokens": 77,
+            "textEmbeddingWidth": 2048
+          }
+        },
         "pag": null,
         "requires_sigma_shift": false,
         "supports_cfg_interval": false,
@@ -6992,6 +7597,147 @@
           "class": "recipe",
           "conditioned_routes": {
             "z_image_turbo_control": {
+              "applicable": false,
+              "class": "recipe",
+              "feature_id": "nag",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "alpha": {
+                  "default": 0.25,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "negative_prompt": {
+                  "required": true,
+                  "type": "nonblank_text"
+                },
+                "phi": {
+                  "default": 4.0,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "tau": {
+                  "default": 2.5,
+                  "inclusive": true,
+                  "max": 20.0,
+                  "min": 0.01,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [
+                {
+                  "code": "missing_nag_capability",
+                  "message": "route 'z_image_turbo_control' does not advertise Normalized Attention Guidance (NAG)"
+                }
+              ],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "pag",
+                  "cfg_zero_star"
+                ],
+                "requires_capabilities": [
+                  "nag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
               "applicable": true,
               "class": "recipe",
               "feature_id": "pag",
@@ -8122,6 +8868,78 @@
               "spatial_unpack_repack",
               "clean_estimate_renoise_transition",
               "noise_start_pass0"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "nag",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "alpha": {
+              "default": 0.25,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "negative_prompt": {
+              "required": true,
+              "type": "nonblank_text"
+            },
+            "phi": {
+              "default": 4.0,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "tau": {
+              "default": 2.5,
+              "inclusive": true,
+              "max": 20.0,
+              "min": 0.01,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_nag_capability",
+              "message": "route 'z_image_turbo_control' does not advertise Normalized Attention Guidance (NAG)"
+            }
+          ],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "pag",
+              "cfg_zero_star"
+            ],
+            "requires_capabilities": [
+              "nag"
             ],
             "requires_features": []
           },

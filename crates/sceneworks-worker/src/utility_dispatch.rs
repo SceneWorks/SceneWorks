@@ -1840,7 +1840,7 @@ pub(crate) fn validate_static_job_options(
     job_type: &JobType,
     payload: &JsonObject,
 ) -> WorkerResult<()> {
-    sceneworks_core::request_validation::reject_retired_image_job(job_type, payload)
+    sceneworks_core::request_validation::reject_retired_model_job(job_type, payload)
         .map_err(WorkerError::Validation)?;
     if let Some(kind) = sceneworks_core::request_validation::kind_for_job(job_type) {
         let entry = sceneworks_core::request_validation::facts_for_job(job_type, payload);
@@ -1921,28 +1921,99 @@ fn shared_person_and_prompt_refusals_precede_worker_parsing() {
 
 #[cfg(test)]
 #[test]
-fn shared_promptless_svd_passes_worker_admission_without_inventing_text() {
-    let model = sceneworks_core::registry::builtin_model_spec("svd")
-        .unwrap()
-        .project(None);
-    let payload = serde_json::json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image","modelManifestEntry":model});
-    validate_static_job_options(&JobType::VideoGenerate, payload.as_object().unwrap()).unwrap();
-    assert_eq!(payload["prompt"], "");
-}
-
-#[cfg(test)]
-#[test]
 fn shared_flash_attention_toggle_passes_worker_admission_for_image_and_video() {
     // SW-7276: `advanced.flashAttn` is the one shared candle attention toggle, accepted on video
     // requests as well as every non-MOSS image family (it was an SDXL-only image option).
-    let svd = sceneworks_core::registry::builtin_model_spec("svd")
+    let wan = sceneworks_core::registry::builtin_model_spec("wan_2_2")
         .unwrap()
         .project(None);
     for flash in [true, false] {
-        let payload = serde_json::json!({"projectId":"p","model":"svd","mode":"image_to_video","prompt":"","sourceAssetId":"image","modelManifestEntry":svd,"advanced":{"flashAttn":flash}});
+        let payload = serde_json::json!({"projectId":"p","model":"wan_2_2","mode":"text_to_video","prompt":"a lighthouse at dusk","modelManifestEntry":wan,"advanced":{"flashAttn":flash}});
         validate_static_job_options(&JobType::VideoGenerate, payload.as_object().unwrap())
             .unwrap_or_else(|error| panic!("video flashAttn={flash}: {error}"));
     }
+}
+
+/// SW-7541: a claimed (recovered, retried or replayed) job that names a retired model, engine or
+/// video mode is refused by the worker's static gate with the shared retired-model refusal before
+/// any source guard, download or engine load — and is never remapped onto a supported model.
+#[cfg(test)]
+#[test]
+fn sw7541_retired_models_engines_and_modes_are_refused_before_worker_execution() {
+    let assert_retired = |job_type: JobType, payload: serde_json::Value, identity: &str| {
+        match validate_static_job_options(&job_type, payload.as_object().unwrap()) {
+            Err(WorkerError::Validation(refusal)) => {
+                assert_eq!(refusal.code, "retired_model", "{identity}: {refusal}");
+                assert_eq!(
+                    refusal.context["identity"], identity,
+                    "{identity}: {refusal}"
+                );
+            }
+            other => panic!("{identity} must get the retired-model refusal, got {other:?}"),
+        }
+    };
+    for model in ["bernini", "krea_realtime_14b", "svd"] {
+        assert_retired(
+            JobType::VideoGenerate,
+            serde_json::json!({"projectId":"p","model":model,"mode":"text_to_video","prompt":"x"}),
+            model,
+        );
+    }
+    assert_retired(
+        JobType::ImageGenerate,
+        serde_json::json!({"projectId":"p","model":"bernini_image","mode":"text_to_image","prompt":"x"}),
+        "bernini_image",
+    );
+    for mode in [
+        "video_to_video",
+        "reference_video_to_video",
+        "multi_video_to_video",
+        "ads2v",
+    ] {
+        assert_retired(
+            JobType::VideoGenerate,
+            serde_json::json!({"projectId":"p","model":"wan_2_2","mode":mode,"prompt":"x"}),
+            mode,
+        );
+    }
+    for engine in ["aura-sr", "aura_sr_v2"] {
+        assert_retired(
+            JobType::ImageUpscale,
+            serde_json::json!({"projectId":"p","sourceAssetId":"a","engine":engine}),
+            engine,
+        );
+    }
+    // The inline upscale pass of an otherwise supported generation is refused BEFORE the base
+    // images render, rather than silently swapped for Real-ESRGAN afterwards.
+    let qwen = sceneworks_core::registry::builtin_model_spec("qwen_image")
+        .unwrap()
+        .project(None);
+    assert_retired(
+        JobType::ImageGenerate,
+        serde_json::json!({"projectId":"p","model":"qwen_image","mode":"text_to_image","prompt":"x","modelManifestEntry":qwen,"upscale":{"enabled":true,"engine":"aura-sr","factor":2}}),
+        "aura-sr",
+    );
+}
+
+/// SW-7541: retirement narrows nothing it should not — a retained video model and a retained
+/// image model (with a retained inline upscaler) still pass the worker's static gate.
+#[cfg(test)]
+#[test]
+fn sw7541_retained_video_and_image_models_still_pass_worker_admission() {
+    for model in ["wan_2_2", "ltx_2_3"] {
+        let entry = sceneworks_core::registry::builtin_model_spec(model)
+            .unwrap()
+            .project(None);
+        let payload = serde_json::json!({"projectId":"p","model":model,"mode":"text_to_video","prompt":"a lighthouse at dusk","modelManifestEntry":entry});
+        validate_static_job_options(&JobType::VideoGenerate, payload.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{model} must stay admitted: {error}"));
+    }
+    let qwen = sceneworks_core::registry::builtin_model_spec("qwen_image")
+        .unwrap()
+        .project(None);
+    let payload = serde_json::json!({"projectId":"p","model":"qwen_image","mode":"text_to_image","prompt":"a lighthouse at dusk","modelManifestEntry":qwen,"upscale":{"enabled":true,"engine":"real-esrgan","factor":2}});
+    validate_static_job_options(&JobType::ImageGenerate, payload.as_object().unwrap())
+        .unwrap_or_else(|error| panic!("qwen_image must stay admitted: {error}"));
 }
 
 #[cfg(test)]
@@ -1970,29 +2041,29 @@ fn promoted_vector_workflow_keeps_raster_carrier_through_worker_admission() {
 #[cfg(test)]
 #[test]
 fn shared_sensenova_legacy_numbers_survive_worker_gate() {
-    let model = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b")
+    let model = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b_infographic_v3")
         .unwrap()
         .project(None);
     for (kind, job_type, mut payload) in [
         (
             "vqa",
             JobType::ImageVqa,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":4096,"advanced":{"timestepShift":1.5},"maxImages":99}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":4096,"advanced":{"timestepShift":1.5},"maxImages":99}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":4096,"maxImages":2,"advanced":{"timestepShift":1.5,"maxImages":4}}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":4096,"maxImages":2,"advanced":{"timestepShift":1.5,"maxImages":4}}),
         ),
     ] {
         payload["modelManifestEntry"] = serde_json::json!(model);
@@ -3932,7 +4003,7 @@ mod minimum_admission_pre_guard_tests {
         // SenseNova-U1 VQA & Interleave: Candle refuses below minimum (legacy rule refuses), MLX
         // warns below minimum (legacy MLX SenseNova admits unpriced -> zero new refusals!).
         for job_type in [JobType::ImageVqa, JobType::ImageInterleave] {
-            let sn_payload = json!({ "model": "sensenova_u1_8b", "variant": "q4" })
+            let sn_payload = json!({ "model": "sensenova_u1_8b_infographic_v3", "variant": "q4" })
                 .as_object()
                 .cloned()
                 .unwrap();
@@ -4025,14 +4096,15 @@ mod minimum_admission_pre_guard_tests {
             let mut paired_sn_mlx_store = store.expect("packaged store").clone();
             let mut sn_mlx_opt = paired_sn_mlx_store
                 .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
-                    "sensenova_u1_8b",
+                    "sensenova_u1_8b_infographic_v3",
                     sceneworks_core::memory_anchor::AnchorBackend::Mlx,
                     "q4",
                 ))
                 .resident
-                .expect("packaged sensenova_u1_8b:mlx:q4 resident anchor")
+                .expect("packaged sensenova_u1_8b_infographic_v3:mlx:q4 resident anchor")
                 .clone();
-            sn_mlx_opt.id = "regime:sensenova_u1_8b:mlx:q4:base:base:optimized:test".to_owned();
+            sn_mlx_opt.id =
+                "regime:sensenova_u1_8b_infographic_v3:mlx:q4:base:base:optimized:test".to_owned();
             sn_mlx_opt.regime = Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized);
             sn_mlx_opt.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
             sn_mlx_opt.measured_regime.attention_chunked = true;
@@ -4316,17 +4388,6 @@ mod minimum_admission_pre_guard_tests {
             28 * GIB,
         ));
         store.anchors.push(make_anchor(
-            "svd",
-            "svd",
-            AnchorBackend::Mlx,
-            "fp16",
-            "image_to_video",
-            1024,
-            576,
-            25,
-            16 * GIB,
-        ));
-        store.anchors.push(make_anchor(
             "seedvr2_upscaler",
             "seedvr2",
             AnchorBackend::Mlx,
@@ -4367,168 +4428,6 @@ mod minimum_admission_pre_guard_tests {
             0,
             MarginPolicy::ZERO,
         )
-    }
-
-    #[test]
-    fn mma4_ac1_svd_below_minimum_refuses_before_source_guard_and_admits_above_or_when_legacy_allows(
-    ) {
-        let mut svd_job = stub_job(
-            JobType::VideoGenerate,
-            json!({
-                "model": "svd",
-                "mode": "image_to_video",
-                "width": 1024,
-                "height": 576,
-                "advanced": { "numFrames": 25, "decodeChunkSize": 8, "steps": 25 }
-            }),
-        );
-
-        // 16 GiB GPU: below SVD's 18 GiB minimum AND refused by today's SVD rule -> refused BEFORE
-        // source guard, downloader, evictor, or handler ever runs (AC1).
-        let gpu_16gb =
-            single_domain_budget("candle", BudgetDomain::DeviceVram, 16 * GIB, 0, 2 * GIB);
-        let refusal = execute_pre_guard_sequence_with_stubs(
-            &mut svd_job,
-            "candle",
-            1,
-            &gpu_16gb,
-            |_job| panic!("AC1 violation: source guard must NEVER run on SVD early refusal"),
-            |_job| panic!("AC1 violation: downloader must NEVER run on SVD early refusal"),
-            |_job| panic!("AC1 violation: evictor must NEVER run on SVD early refusal"),
-            |_job| panic!("AC1 violation: handler must NEVER run on SVD early refusal"),
-        )
-        .expect_err("16 GiB Candle SVD job must be refused before source guard");
-
-        assert_eq!(refusal.model.as_deref(), Some("svd"));
-        assert_eq!(refusal.tier.as_deref(), Some("fp16"));
-        assert_eq!(refusal.backend.as_deref(), Some("candle"));
-        assert_eq!(refusal.minimum_bytes, Some(18 * GIB));
-        assert_eq!(refusal.budget_bytes, Some(16 * GIB));
-        assert_eq!(refusal.basis, Some(EvidenceBasis::Floor));
-        assert!(refusal.message.contains("model=svd"), "{}", refusal.message);
-        assert!(refusal.message.contains("tier=fp16"), "{}", refusal.message);
-        assert!(
-            refusal.message.contains("backend=candle"),
-            "{}",
-            refusal.message
-        );
-        assert!(
-            refusal.message.contains("basis=floor"),
-            "{}",
-            refusal.message
-        );
-
-        // 24 GiB GPU busy (12 GiB free -> below 18 GiB minimum, but 24 GiB physical card is
-        // ADMITTED by today's SVD rule): D8 mandates Warn, NOT refusal!
-        let busy_24gb = single_domain_budget(
-            "candle",
-            BudgetDomain::DeviceVram,
-            24 * GIB,
-            12 * GIB,
-            2 * GIB,
-        );
-        let decision = evaluate_worker_pre_guard_minimum_with_budget(
-            &svd_job.job_type,
-            &svd_job.payload,
-            "candle",
-            1,
-            sceneworks_core::memory_anchor::packaged_memory_anchors(),
-            &busy_24gb,
-        );
-        assert!(
-            matches!(decision, PreGuardDecision::Warn { .. }),
-            "busy 24 GiB card admitted by today's SVD rule must warn, not refuse (D8): {decision:?}"
-        );
-
-        // Non-64-aligned SVD payload (1040x580) normalizes to 1024x576 identically to
-        // `svd_vram_preflight` (VideoRequest::from_payload): on a busy 24 GiB card, pre-guard
-        // MUST emit Warn, never a new refusal (D8/E3).
-        let unaligned_svd_payload = json!({
-            "model": "svd",
-            "mode": "image_to_video",
-            "width": 1040,
-            "height": 580,
-            "numFrames": 25,
-            "decodeChunkSize": 8
-        })
-        .as_object()
-        .cloned()
-        .unwrap();
-        let unaligned_decision = evaluate_worker_pre_guard_minimum_with_budget(
-            &JobType::VideoGenerate,
-            &unaligned_svd_payload,
-            "candle",
-            1,
-            sceneworks_core::memory_anchor::packaged_memory_anchors(),
-            &busy_24gb,
-        );
-        assert!(
-            matches!(unaligned_decision, PreGuardDecision::Warn { .. }),
-            "1040x580 SVD on busy 24 GiB card must normalize to 1024x576 and Warn, not Refuse: {unaligned_decision:?}"
-        );
-        let mut unaligned_with_manifest = unaligned_svd_payload.clone();
-        unaligned_with_manifest.insert(
-            "modelManifestEntry".to_owned(),
-            serde_json::Value::Object(
-                sceneworks_core::builtin_manifests::builtin_model_entry("svd")
-                    .expect("svd builtin manifest")
-                    .clone(),
-            ),
-        );
-        let unaligned_manifest_decision = evaluate_worker_pre_guard_minimum_with_budget(
-            &JobType::VideoGenerate,
-            &unaligned_with_manifest,
-            "candle",
-            1,
-            sceneworks_core::memory_anchor::packaged_memory_anchors(),
-            &busy_24gb,
-        );
-        assert!(
-            matches!(unaligned_manifest_decision, PreGuardDecision::Warn { .. }),
-            "1040x580 SVD with builtin manifest on busy 24 GiB card must Warn, not Refuse: {unaligned_manifest_decision:?}"
-        );
-
-        // 1 byte above SVD minimum -> Fits (no warning, no refusal).
-        let above_min =
-            single_domain_budget("candle", BudgetDomain::DeviceVram, 18 * GIB + 1, 0, 0);
-        let fits = evaluate_worker_pre_guard_minimum_with_budget(
-            &svd_job.job_type,
-            &svd_job.payload,
-            "candle",
-            1,
-            sceneworks_core::memory_anchor::packaged_memory_anchors(),
-            &above_min,
-        );
-        assert!(matches!(fits, PreGuardDecision::Fits { .. }), "{fits:?}");
-
-        // MLX SVD (no legacy SVD refusal rule) at minimum - 1 -> Warn, at minimum + 1 -> Fits.
-        let fixture = mma4_video_fixture_store();
-        let mlx_below =
-            single_domain_budget("mlx", BudgetDomain::UnifiedMemory, 16 * GIB - 1, 0, 0);
-        let mlx_above =
-            single_domain_budget("mlx", BudgetDomain::UnifiedMemory, 16 * GIB + 1, 0, 0);
-        assert!(matches!(
-            evaluate_worker_pre_guard_minimum_with_budget(
-                &svd_job.job_type,
-                &svd_job.payload,
-                "mlx",
-                1,
-                Some(&fixture),
-                &mlx_below,
-            ),
-            PreGuardDecision::Warn { .. }
-        ));
-        assert!(matches!(
-            evaluate_worker_pre_guard_minimum_with_budget(
-                &svd_job.job_type,
-                &svd_job.payload,
-                "mlx",
-                1,
-                Some(&fixture),
-                &mlx_above,
-            ),
-            PreGuardDecision::Fits { .. }
-        ));
     }
 
     #[test]

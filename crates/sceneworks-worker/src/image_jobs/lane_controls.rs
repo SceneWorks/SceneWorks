@@ -88,6 +88,50 @@ pub(crate) fn record_step_cache_execution_report(
     );
 }
 
+/// `advanced.nag` for a bespoke typed lane (a provider request struct with its own `nag` field),
+/// resolved against the selected model's DECLARED capability at the guidance the lane actually
+/// sends (SW-7523). `Ok(None)` when NAG is absent or inactive; a model that declares no NAG, CFG
+/// left on, or active PAG is the shared policy's typed refusal, before any load. The typed
+/// provider re-validates against its own route capability.
+pub(crate) fn resolve_declared_lane_nag(
+    request: &ImageRequest,
+    guidance: Option<f32>,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    let capability = crate::execution_planner::declared_request_nag_capability(request);
+    request
+        .resolved_nag_with_capability(capability.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)
+}
+
+/// The NAG capability the registered (weights-free) descriptor of provider `engine_id` declares;
+/// `None` when it declares none or no provider with that id is registered (SW-7523).
+pub(crate) fn registered_provider_nag_capability(
+    engine_id: &str,
+) -> Option<gen_core::NagCapability> {
+    crate::inference_runtime::media()
+        .generators()
+        .map(|registration| (registration.descriptor)())
+        .find(|descriptor| descriptor.id == engine_id)
+        .and_then(|descriptor| descriptor.capabilities.nag)
+}
+
+/// `advanced.nag` for a lane that runs one specific registered provider (the Qwen edit lanes on
+/// both backends), resolved against that provider's DECLARED capability at the guidance the lane
+/// sends (SW-7523). `Ok(None)` when NAG is absent or inactive; a provider that declares no NAG,
+/// or CFG left on, is the shared policy's typed refusal, before any download or load.
+pub(crate) fn resolve_registered_provider_nag(
+    request: &ImageRequest,
+    engine_id: &str,
+    guidance: f32,
+) -> WorkerResult<Option<gen_core::NagConfig>> {
+    request
+        .resolved_nag_with_capability(
+            registered_provider_nag_capability(engine_id).as_ref(),
+            Some(guidance),
+        )
+        .map_err(WorkerError::InvalidPayload)
+}
+
 pub(crate) fn record_nag_execution_report(
     facts: &mut JsonObject,
     nag: Option<&gen_core::NagExecutionReport>,
@@ -1356,6 +1400,70 @@ mod tests {
             }
             other => panic!("expected a typed refusal, got {other:?}"),
         }
+    }
+
+    /// SW-7523 review: the bespoke edit/reference lanes (SDXL edit, FLUX.2 edit, the IP-Adapter
+    /// lanes, PuLID) and the imported single-file SDXL lane forward NAG resolved from the model's DECLARED capability instead of refusing
+    /// it after enqueue: CFG off resolves and prices a non-zero workspace, CFG on and a model that
+    /// declares no NAG are typed refusals, and an inactive config is NAG off.
+    #[test]
+    fn bespoke_lanes_resolve_nag_from_the_declared_capability() {
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        for route in [
+            super::super::routing::CandleImageRoute::SdxlEdit,
+            super::super::routing::CandleImageRoute::Flux2Edit,
+            super::super::routing::CandleImageRoute::SdxlIpAdapter,
+            super::super::routing::CandleImageRoute::KolorsIpAdapter,
+            super::super::routing::CandleImageRoute::FluxIpAdapter,
+            super::super::routing::CandleImageRoute::Pulid,
+            super::super::routing::CandleImageRoute::SdxlImported,
+        ] {
+            assert!(route.forwards_nag(), "{route:?} forwards NAG");
+        }
+        let nag = json!({"negativePrompt":"watermark","phi":4,"tau":2.5,"alpha":0.25});
+        let request = |model: &str, advanced: Value| {
+            let payload = json!({"projectId":"p","model":model,"mode":"edit_image",
+                "sourceAssetId":"src","prompt":"x","advanced":advanced});
+            let payload = payload.as_object().unwrap();
+            ImageRequest::from_resolved(payload, payload).unwrap()
+        };
+        for model in ["sdxl", "realvisxl", "kolors", "flux2_klein_9b", "flux_dev"] {
+            let capability = crate::execution_planner::declared_request_nag_capability(&request(
+                model,
+                json!({}),
+            ))
+            .unwrap_or_else(|| panic!("{model} declares NAG"));
+            let active = request(model, json!({"nag": nag}));
+            let resolved = resolve_declared_lane_nag(&active, Some(capability.cfg_off_guidance))
+                .unwrap()
+                .unwrap_or_else(|| panic!("{model}: NAG runs at CFG off"));
+            assert_eq!(resolved.negative_prompt, "watermark");
+            let bytes =
+                crate::execution_planner::request_nag_workspace_bytes(&active, 1024, 1024, 1);
+            assert!(
+                bytes > 0 && bytes < u64::MAX,
+                "{model}: NAG workspace priced"
+            );
+            let inactive = request(
+                model,
+                json!({"nag": {"negativePrompt":"watermark","phi":0}}),
+            );
+            assert_eq!(
+                resolve_declared_lane_nag(&inactive, Some(7.0)).unwrap(),
+                None
+            );
+            assert_eq!(
+                crate::execution_planner::request_nag_workspace_bytes(&inactive, 1024, 1024, 1),
+                0
+            );
+        }
+        // A CFG-on true-CFG lane refuses rather than silently dropping NAG.
+        let sdxl = request("sdxl", json!({"nag": nag}));
+        assert!(resolve_declared_lane_nag(&sdxl, Some(7.0)).is_err());
+        // A model whose provider declares no NAG is a typed refusal before load.
+        let undeclared = request("instantid_realvisxl", json!({"nag": nag}));
+        assert!(crate::execution_planner::declared_request_nag_capability(&undeclared).is_none());
+        assert!(resolve_declared_lane_nag(&undeclared, Some(1.0)).is_err());
     }
 
     #[test]

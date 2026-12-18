@@ -667,15 +667,12 @@
     },
     {
       "id": "bernini",
-      "models": [
-        "bernini_image",
-        "bernini"
-      ],
+      "models": [],
       "name": "Bernini",
       "publisher": "ByteDance",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/SceneWorks/bernini-mlx",
-      "usage": "Image + video generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights (ByteDance/Bernini-Diffusers, with Wan-AI/Wan2.2-T2V-A14B components), re-hosted at SceneWorks/bernini-mlx and SceneWorks/bernini. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired image + video generation model (Bernini, from ByteDance/Bernini-Diffusers with Wan-AI/Wan2.2-T2V-A14B components). The license text remains bundled for existing installations of the converted SceneWorks/bernini-mlx and SceneWorks/bernini weights and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Bernini.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -685,16 +682,12 @@
     },
     {
       "id": "chroma1",
-      "models": [
-        "chroma1_base",
-        "chroma1_hd",
-        "chroma1_flash"
-      ],
+      "models": [],
       "name": "Chroma1",
       "publisher": "Lodestone Rock",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/lodestones/Chroma1-Base",
-      "usage": "Image generation model (Base / HD / Flash). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/chroma1-{base,hd,flash}-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/chroma1-{base,hd,flash}-candle. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired image generation model (Chroma1 Base / HD / Flash, from lodestones/Chroma1). The license text remains bundled for existing installations of the converted SceneWorks/chroma1-{base,hd,flash}-mlx and SceneWorks/chroma1-{base,hd,flash}-candle weights and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Chroma1.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1034,18 +1027,14 @@
     {
       "id": "sensenova-u1",
       "models": [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast"
       ],
       "name": "SenseNova-U1 8B",
       "publisher": "SenseTime",
       "license": "Apache-2.0",
-      "homepage": "https://huggingface.co/SceneWorks/sensenova-u1-8b-mlx",
-      "usage": "Unified multimodal image generation model (base, 8-step distilled Fast, and the Infographic V2/V3 checkpoint refreshes). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/sensenova-u1-8b*-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/sensenova-u1-8b*-candle); each snapshot ships the Apache-2.0 LICENSE reproduced here. Redistributed with attribution as permitted by Apache-2.0.",
+      "homepage": "https://huggingface.co/SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+      "usage": "Unified multimodal image generation model (the Infographic V3 checkpoint and its 8-step distilled Fast variant). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/sensenova-u1-8b-infographic-v3*-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/sensenova-u1-8b-infographic-v3*-candle); each snapshot ships the Apache-2.0 LICENSE reproduced here. The license also remains bundled for existing installations of the retired SenseNova-U1 8B base / Fast and Infographic V2 re-hosts (SceneWorks/sensenova-u1-8b*-mlx and -candle), which current SceneWorks releases neither offer nor download. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1103,14 +1092,12 @@
     },
     {
       "id": "krea-realtime",
-      "models": [
-        "krea_realtime_14b"
-      ],
+      "models": [],
       "name": "Krea Realtime 14B",
       "publisher": "Krea AI",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/SceneWorks/krea-realtime-14b-mlx",
-      "usage": "Video generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights (krea/krea-realtime-video, a Self-Forcing distillation of Wan-AI/Wan2.1-T2V-14B, bundled with that model's Apache-2.0 VAE / UMT5 text encoder / tokenizer), re-hosted at SceneWorks/krea-realtime-14b-mlx. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Retired video generation model (krea/krea-realtime-video, a Self-Forcing distillation of Wan-AI/Wan2.1-T2V-14B). The license text remains bundled for existing installations of the converted SceneWorks/krea-realtime-14b-mlx weights and for the pinned inference engine crate, but current SceneWorks releases neither offer nor download Krea Realtime 14B. Retained models that fetch only the standalone Wan 2.1 VAE donor file from that repository carry their own `wan2.1-vae-alternate` notice.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1284,14 +1271,12 @@
     },
     {
       "id": "svd",
-      "models": [
-        "svd"
-      ],
+      "models": [],
       "name": "Stable Video Diffusion img2vid XT",
       "publisher": "Stability AI Ltd.",
       "license": "Stable Video Diffusion Non-Commercial Community License",
       "homepage": "https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt",
-      "usage": "Image-to-video model. Downloaded on first use from the upstream Stability AI repository; NOT re-hosted by SceneWorks. The Community License restricts the weights and derivatives.",
+      "usage": "Retired image-to-video model. The license text remains bundled for existing installations of the upstream Stability AI weights (never re-hosted by SceneWorks) and for the pinned inference engine crates, but current SceneWorks releases neither offer nor download Stable Video Diffusion. The Community License restricts the weights and derivatives.",
       "documents": [
         {
           "label": "Stable Video Diffusion Community License",
@@ -1666,6 +1651,33 @@
         {
           "label": "MIT License declaration (SD VAE ft-MSE)",
           "key": "supra2-img-sd-vae-mit"
+        }
+      ]
+    },
+    {
+      "id": "kandinsky-imagesr-2",
+      "models": [
+        "kandinsky_imagesr_2"
+      ],
+      "name": "Kandinsky ImageSR 2.0 (kandinskylab/Kandinsky-ImageSR-2.0) + FLUX.1-schnell VAE",
+      "version": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
+      "publisher": "kandinskylab / gen-ai-team; Black Forest Labs",
+      "license": "MIT AND Apache-2.0",
+      "homepage": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Native MLX (Apple Silicon) and Candle (Windows/Linux, NVIDIA CUDA) one-step tiled image super-resolution (1x, 2x, 4x). Six pinned files are downloaded on install directly from the public upstream Hugging Face repository kandinskylab/Kandinsky-ImageSR-2.0 @ 124c46dec91d (NOT re-hosted by SceneWorks): the baked zero-text transformer weights and configs (MIT, Copyright (c) 2026 kandinskylab / gen-ai-team) and the bundled compatible FLUX.1-schnell AutoencoderKL VAE weights and config (black-forest-labs/FLUX.1-schnell, Apache-2.0, recorded in SOURCE.json).",
+      "documents": [
+        {
+          "label": "MIT License (Kandinsky ImageSR 2.0)",
+          "key": "kandinsky-imagesr-2-mit"
+        },
+        {
+          "label": "Apache License 2.0 (Bundled FLUX.1-schnell VAE)",
+          "key": "kandinsky-imagesr-2-vae-apache"
         }
       ]
     },

@@ -81,6 +81,8 @@ pub(super) struct MinimaxH3StallRequest<'a> {
     /// RefMod rows the engine packs. `None` = the identity composition.
     pub(super) refmods: Option<&'a gen_core::refmod::RefModComposition>,
     pub(super) trailing_scene: bool,
+    /// Active NAG adds a negative caption and a second attention branch to the packed work.
+    pub(super) nag_negative_prompt: Option<&'a str>,
 }
 
 #[cfg(test)]
@@ -93,6 +95,7 @@ impl MinimaxH3StallRequest<'_> {
         reference_image_resize_mode: None,
         refmods: None,
         trailing_scene: false,
+        nag_negative_prompt: None,
     };
 }
 
@@ -127,6 +130,7 @@ pub(super) fn minimax_h3_packed_rows(
         // The packed layout is the same on both checkpoints (they share one geometry), so the row
         // bound does not depend on which one SceneWorks states (SW-6060).
         checkpoint: None,
+        nag_negative_prompt: request.nag_negative_prompt,
     })
     .ok()
     .map(|(packed, _)| packed)
@@ -153,6 +157,7 @@ pub(super) fn minimax_h3_stall_timeout(
     let text_only = MinimaxH3StallRequest {
         conditioning: &[],
         trailing_scene: false,
+        nag_negative_prompt: None,
         ..request
     };
     let baseline = minimax_h3_packed_rows(BASELINE_SHORT_EDGE, BASELINE_LONG_EDGE, 0, text_only);
@@ -367,6 +372,19 @@ mod tests {
             minimax_h3_stall_timeout(1344, 768, 124, prompted).timeout,
             VIDEO_STALL_TIMEOUT
         );
+    }
+
+    #[test]
+    fn active_nag_increases_the_h3_stall_budget() {
+        let plain = MinimaxH3StallRequest::EMPTY;
+        let guided = MinimaxH3StallRequest {
+            nag_negative_prompt: Some("flicker, blur"),
+            ..plain
+        };
+        let plain = minimax_h3_stall_timeout(1344, 768, 124, plain);
+        let guided = minimax_h3_stall_timeout(1344, 768, 124, guided);
+        assert!(guided.timeout > plain.timeout);
+        assert!(guided.pre_step > plain.pre_step);
     }
 
     #[test]

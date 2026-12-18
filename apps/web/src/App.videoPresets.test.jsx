@@ -397,7 +397,7 @@ describe("SceneWorks app shell", () => {
     );
   });
 
-  it("lets a promptless video model (SVD) submit without a text prompt", async () => {
+  it("lets a promptless video model submit without a text prompt", async () => {
     const createVideoJob = vi.fn();
     root = createRoot(container);
     await act(async () => {
@@ -425,13 +425,13 @@ describe("SceneWorks app shell", () => {
             updateAssetStatus: () => {},
             videoModels: [
               {
-                id: "svd",
-                name: "Stable Video Diffusion",
+                id: "image_conditioned_video",
+                name: "Image-conditioned video",
                 type: "video",
-                family: "svd",
+                family: "test-video",
                 capabilities: ["image_to_video"],
                 promptless: true,
-                defaults: { duration: 4, fps: 7, resolution: "1024x576", quality: "balanced" },
+                defaults: { duration: 4, fps: 8, resolution: "1024x576" },
                 limits: { durations: [4], fps: [6, 7, 8], resolutions: ["1024x576", "576x1024"] },
               },
             ],
@@ -442,7 +442,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
-    // Video Studio opens on Text→Video (sc-5716); SVD is image_to_video-only, so switch tabs.
+    // Video Studio opens on Text→Video (sc-5716); the model is image_to_video-only, so switch tabs.
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Image → Video").click();
     });
@@ -745,13 +745,31 @@ describe("SceneWorks app shell", () => {
   const readVideoSnapshot = () =>
     JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project-1") ?? "{}");
 
-  const berniniModel = {
-    id: "bernini",
-    name: "Bernini",
+  // A model with a source-clip mode (Extend) and a reference-image mode (Reference → Video). The
+  // selections are studio state, not mode state, so one snapshot carries both kinds.
+  const clipAndReferenceModel = {
+    id: "clip_reference_video",
+    name: "Clip + reference video",
     type: "video",
-    capabilities: ["text_to_video", "reference_video_to_video"],
-    defaults: { duration: 6, fps: 25, resolution: "768x512", quality: "balanced" },
+    capabilities: ["text_to_video", "extend_clip", "reference_to_video"],
+    defaults: { duration: 6, fps: 25, resolution: "768x512" },
     limits: { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["768x512", "1280x720"] },
+  };
+  // Mode tabs sit in groups (Create / From video / People); only the picked group's tabs render.
+  const selectVideoMode = async (group, label) => {
+    const groupButton = [...document.body.querySelectorAll(".video-mode-group")].find(
+      (button) => button.textContent.trim() === group,
+    );
+    if (groupButton && groupButton.getAttribute("aria-pressed") !== "true") {
+      await act(async () => groupButton.click());
+    }
+    const tab = [...document.body.querySelectorAll('.studio-mode-tabs [role="tab"]')].find(
+      (node) => node.textContent.trim() === label,
+    );
+    if (tab && tab.getAttribute("aria-selected") !== "true") {
+      await act(async () => tab.click());
+    }
+    await settle();
   };
 
   const renderVideoStudio = async (context) => {
@@ -794,8 +812,8 @@ describe("SceneWorks app shell", () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
       JSON.stringify({
-        mode: "reference_video_to_video",
-        model: "bernini",
+        mode: "extend_clip",
+        model: "clip_reference_video",
         sourceClipAssetId: "clip-1",
         referenceAssetIds: ["ref-1", "ref-2"],
         characterId: "char-1",
@@ -811,7 +829,7 @@ describe("SceneWorks app shell", () => {
     await renderVideoStudio({});
     // The catalogs land after mount.
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       assets: [
         { id: "clip-1", type: "video", displayName: "Source Clip One" },
         { id: "ref-1", type: "image", displayName: "Ref One" },
@@ -823,6 +841,7 @@ describe("SceneWorks app shell", () => {
 
     // The restored source clip + reference images surface in their pickers (UI-level restore).
     expect(container.textContent).toContain("Source Clip One");
+    await selectVideoMode("Create", "Reference → Video");
     expect(container.textContent).toContain("Ref One");
     expect(container.textContent).toContain("Ref Two");
 
@@ -852,8 +871,8 @@ describe("SceneWorks app shell", () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
       JSON.stringify({
-        mode: "reference_video_to_video",
-        model: "bernini",
+        mode: "extend_clip",
+        model: "clip_reference_video",
         sourceClipAssetId: "clip-old",
       }),
     );
@@ -868,7 +887,7 @@ describe("SceneWorks app shell", () => {
     // With the pre-fix gate this auto-default clobbers the restored source to "clip-new"; the
     // one-shot auto-default skip must keep "clip-old".
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       selectedAssetId: "clip-new",
       assets: [
         { id: "clip-new", type: "video", displayName: "Newest Clip" },
@@ -894,8 +913,8 @@ describe("SceneWorks app shell", () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
       JSON.stringify({
-        mode: "reference_video_to_video",
-        model: "bernini",
+        mode: "extend_clip",
+        model: "clip_reference_video",
         sourceClipAssetId: "clip-old",
       }),
     );
@@ -904,7 +923,7 @@ describe("SceneWorks app shell", () => {
     // Single render: no selectedAssetId=null window. The catalog is already loaded and App has
     // already auto-selected the newest clip ("clip-new") before the studio ever mounts.
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       selectedAssetId: "clip-new",
       assets: [
         { id: "clip-new", type: "video", displayName: "Newest Clip" },
@@ -923,12 +942,12 @@ describe("SceneWorks app shell", () => {
   it("defaults the source to the selected asset when there is no restored source", async () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
-      JSON.stringify({ mode: "reference_video_to_video", model: "bernini" }),
+      JSON.stringify({ mode: "extend_clip", model: "clip_reference_video" }),
     );
 
     root = createRoot(container);
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       selectedAssetId: "clip-new",
       assets: [
         { id: "clip-new", type: "video", displayName: "Newest Clip" },
@@ -948,8 +967,8 @@ describe("SceneWorks app shell", () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
       JSON.stringify({
-        mode: "reference_video_to_video",
-        model: "bernini",
+        mode: "extend_clip",
+        model: "clip_reference_video",
         characterId: "char-1",
         characterLookId: "look-1",
       }),
@@ -961,7 +980,7 @@ describe("SceneWorks app shell", () => {
     // The character catalog lands with the restored character present — the loaded-once latch trips
     // and the restored characterId is kept (it still resolves).
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       characters: [{ id: "char-1", name: "Hero Char", looks: [{ id: "look-1", name: "Look A" }] }],
     });
     expect(readVideoSnapshot().characterId).toBe("char-1");
@@ -969,7 +988,7 @@ describe("SceneWorks app shell", () => {
     // The user deletes their last-and-only character: the catalog is now legitimately empty. The
     // now-dangling characterId must drop (a pre-fix `.length` guard would leave it stale).
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       characters: [],
     });
 
@@ -982,8 +1001,8 @@ describe("SceneWorks app shell", () => {
     window.localStorage.setItem(
       "sceneworks-studio-video-project-1",
       JSON.stringify({
-        mode: "reference_video_to_video",
-        model: "bernini",
+        mode: "extend_clip",
+        model: "clip_reference_video",
         sourceClipAssetId: "clip-gone",
         referenceAssetIds: ["ref-1", "ref-gone"],
         characterId: "char-gone",
@@ -996,7 +1015,7 @@ describe("SceneWorks app shell", () => {
     await renderVideoStudio({});
     // Only ref-1 survives; the source clip, one reference, the character and the track are gone.
     await renderVideoStudio({
-      videoModels: [berniniModel],
+      videoModels: [clipAndReferenceModel],
       assets: [{ id: "ref-1", type: "image", displayName: "Ref One" }],
       characters: [{ id: "char-1", name: "Hero Char", looks: [] }],
       personTracks: [{ id: "track-1", sourceAssetId: "clip-1", name: "Hero" }],
@@ -1004,6 +1023,7 @@ describe("SceneWorks app shell", () => {
 
     // The dangling source clip cleanly drops to the empty state; the surviving reference stays.
     expect(container.textContent).toContain("No source clip selected");
+    await selectVideoMode("Create", "Reference → Video");
     expect(container.textContent).toContain("Ref One");
     expect(container.textContent).not.toContain("Ref Two");
 

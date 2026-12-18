@@ -1,6 +1,6 @@
 // Built-in one-tap edit instructions. These are model-agnostic: every image-edit engine
 // we ship is instruction-tuned on plain imperative English, so the same five recipes read
-// the same way to Qwen-Image-Edit, Z-Image-Edit, Bernini, and anything added later. They
+// the same way to Qwen-Image-Edit, Z-Image-Edit, and anything added later. They
 // are deliberately terse — the edit models respond better to a single clear instruction
 // than to a loaded scene paragraph, which is why the generation-side scene suggestions
 // (PROMPT_SUGGESTION_POOL) are the wrong pills for the Edit surface.

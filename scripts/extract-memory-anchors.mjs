@@ -1436,10 +1436,6 @@ export const CONTRACT_LADDER_BACKENDS = Object.freeze(["candle"]);
  */
 export const RECEIPT_PRICED_ROUTES = Object.freeze(
   [
-    // is_chroma
-    "chroma1_hd",
-    "chroma1_base",
-    "chroma1_flash",
     // is_ideogram
     "ideogram_4",
     "ideogram_4_turbo",

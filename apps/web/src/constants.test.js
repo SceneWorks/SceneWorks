@@ -21,6 +21,29 @@ describe("retired image families (SW-F384)", () => {
   });
 });
 
+// SW-7541: the retired video and utility families are gone from both projections. A stale saved
+// selection is refused by the server's retirement guard, not kept alive by a stub entry (AuraSR's
+// old stale-selection stub included).
+describe("retired video and utility families (SW-F407)", () => {
+  it.each(["bernini", "bernini_image", "krea_realtime_14b", "svd", "aura_sr_v2"])(
+    "does not offer %s in either catalog projection",
+    (id) => {
+      expect(manifestModels.some((model) => model.id === id)).toBe(false);
+      expect(fallbackModels.some((model) => model.id === id)).toBe(false);
+    },
+  );
+
+  it("declares none of the retired video-edit modes on any retained model", () => {
+    const retired = ["video_to_video", "reference_video_to_video", "multi_video_to_video", "ads2v"];
+    for (const model of [...manifestModels, ...fallbackModels]) {
+      for (const mode of retired) {
+        expect(model.capabilities ?? [], `${model.id} declares ${mode}`).not.toContain(mode);
+        expect(model.ui?.recommendedFor ?? [], `${model.id} recommends ${mode}`).not.toContain(mode);
+      }
+    }
+  });
+});
+
 describe("model catalog truthful no-op removal surface (sc-18481)", () => {
   const containsRetiredStyleMode = (value) => {
     if (value === "style_variations") return true;
@@ -35,7 +58,7 @@ describe("model catalog truthful no-op removal surface (sc-18481)", () => {
     }
   });
 
-  it.each(["chroma1_hd", "chroma1_base", "chroma1_flash", "qwen_image"])(
+  it.each(["qwen_image"])(
     "%s does not restore the removed hidden style-variation no-op",
     (id) => {
       const model = fallbackModels.find((entry) => entry.id === id);
@@ -45,9 +68,6 @@ describe("model catalog truthful no-op removal surface (sc-18481)", () => {
   );
 
   it.each([
-    "chroma1_hd",
-    "chroma1_base",
-    "chroma1_flash",
     "qwen_image",
     "realvisxl_lightning",
   ])("builtin %s exposes no style-variation chip or recommendation", (id) => {
@@ -67,14 +87,6 @@ describe("model catalog truthful no-op removal surface (sc-18481)", () => {
       expect(model.capabilities).not.toContain("first_last_frame");
       expect(model.ui?.recommendedFor ?? []).not.toContain("first_last_frame");
     }
-  });
-
-  it("retains AuraSR only as a non-downloadable stale-selection identity", () => {
-    const aura = manifestModels.find((entry) => entry.id === "aura_sr_v2");
-    expect(aura).toBeTruthy();
-    expect(aura.capabilities).toEqual([]);
-    expect(aura.ui?.recommendedFor).toEqual([]);
-    expect(aura.downloads).toEqual([]);
   });
 
   it.each([

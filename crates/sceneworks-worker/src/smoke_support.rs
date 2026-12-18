@@ -69,8 +69,8 @@ pub(crate) const DEGENERATE_STD_FLOOR_DEFAULT: f64 = 5.0;
 /// Some lanes render at a materially higher per-pixel std-dev than the common case, so a half-collapsed
 /// decode can still clear the general [`DEGENERATE_STD_FLOOR_DEFAULT`] while stalling below the level a
 /// live render on that lane actually reaches. Those lanes hold to this stricter per-model bar instead:
-/// the Lens pair (transformer DiT alongside the heavy gpt-oss-20b MoE text encoder), chroma1_base, and
-/// sdxl_base all sit here. This is a per-model tighter floor by design — it is NOT Lens-specific, and it
+/// the Lens pair (transformer DiT alongside the heavy gpt-oss-20b MoE text encoder) and sdxl_base
+/// sit here. This is a per-model tighter floor by design — it is NOT Lens-specific, and it
 /// should NOT be collapsed back into the default.
 ///
 // Lane-conditional consumer set (see DEGENERATE_STD_FLOOR_DEFAULT above): its callers are MLX/macOS-gated
@@ -417,7 +417,7 @@ fn downsample_luma(img: &Image, max_dim: usize) -> (Vec<f64>, usize, usize) {
 }
 
 /// Whether EVERY pixel byte is exactly 0 — the precise degenerate signature of a broken decode.
-// Only the macOS MLX packed-tier smokes (chroma1_base/lens*/sdxl) assert the all-zero floor; the
+// Only the macOS MLX packed-tier smokes (lens*/sdxl) assert the all-zero floor; the
 // off-Mac candle smokes don't, so this is legitimately unused on the candle-only lane. `allow` rather
 // than a cfg gate keeps this shared helper available to any future smoke on either lane.
 #[allow(dead_code)]

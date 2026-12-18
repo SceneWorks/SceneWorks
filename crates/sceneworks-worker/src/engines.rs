@@ -442,49 +442,6 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_guidance: 5.0,
         adapter_label: "mlx_kolors",
     },
-    // Chroma (epic 3531, sc-3843) — FLUX.1-schnell-derived DiT, T5-only conditioning. The engine
-    // is a TRUE-CFG family: its descriptor advertises `supports_guidance=false` +
-    // `supports_negative_prompt=true`, so the CFG scale is forwarded as `true_cfg` (NOT the
-    // distilled `guidance` scalar, which the engine rejects) — see [`uses_true_cfg`] /
-    // [`resolve_true_cfg`]. HD/Base are full true-CFG (the manifest pre-fills 40 steps + guidance
-    // 3.0; the engine's own defaults are 28 steps + 4.0 — the request carries the manifest values).
-    // Each SceneWorks id maps 1:1 to the engine registry id of the same name.
-    ModelRow {
-        sceneworks_id: "chroma1_hd",
-        engine_id: "chroma1_hd",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-HD.
-        default_repo: "SceneWorks/chroma1-hd-mlx",
-        default_steps: 40,
-        default_guidance: 3.0,
-        adapter_label: "mlx_chroma",
-    },
-    ModelRow {
-        sceneworks_id: "chroma1_base",
-        engine_id: "chroma1_base",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-Base.
-        default_repo: "SceneWorks/chroma1-base-mlx",
-        default_steps: 40,
-        default_guidance: 3.0,
-        adapter_label: "mlx_chroma",
-    },
-    // Flash is the few-step distilled checkpoint: ~12 Heun steps, CFG baked toward 1.0 (single forward —
-    // the negative prompt is effectively inert at true_cfg≈1). It shares the true-CFG descriptor,
-    // so `true_cfg` still carries the scale (default 1.0).
-    ModelRow {
-        sceneworks_id: "chroma1_flash",
-        engine_id: "chroma1_flash",
-        // SceneWorks pre-built quant-matrix turnkey (sc-8777, epic 8506, Group-B): standard
-        // q4/q8/bf16 subdirs (standard_tier_subdir) — transformer packed, T5-XXL + VAE dense.
-        // Public/ungated re-host of lodestones/Chroma1-Flash.
-        default_repo: "SceneWorks/chroma1-flash-mlx",
-        default_steps: 12,
-        default_guidance: 1.0,
-        adapter_label: "mlx_chroma",
-    },
     // SenseNova-U1 (epic 3180, sc-3900) — NEO-Unify: a dense dual-path Qwen3-MoT AR LLM + a
     // flow-matching image generator (no separate VAE / text encoder). Unlike every other family
     // here it uses BOTH CFG knobs: the descriptor's `supports_guidance=true` carries the text CFG
@@ -496,34 +453,14 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
     // [`generate_sensenova_edit_stream`] where the dual CFG + reference conditioning are built.
     // `_fast` is the same base weights with the 8-step distill LoRA merged internally at load
     // (`load_fast`); the worker only selects the engine id, the engine resolves + merges the
-    // curated distill LoRA itself (no user LoRA slot — `supports_lora=false`). Both ids map 1:1 to
-    // the engine registry id of the same name.
-    ModelRow {
-        sceneworks_id: "sensenova_u1_8b",
-        engine_id: "sensenova_u1_8b",
-        // sc-8771: SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed tiers, mlx-gen #623).
-        default_repo: "SceneWorks/sensenova-u1-8b-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V2 (epic 9959): coexisting checkpoint refresh of the base NEO-unify model.
-        // Its config + tensor layout are byte-identical to the base, so it rides the SAME engine
-        // (`engine_id: "sensenova_u1_8b"`) with no engine change — only a distinct SceneWorks
-        // quant-matrix re-host (q4/q8/bf16 packed tiers, epic 9959 S1). Same defaults as the base.
-        sceneworks_id: "sensenova_u1_8b_infographic_v2",
-        engine_id: "sensenova_u1_8b",
-        default_repo: "SceneWorks/sensenova-u1-8b-infographic-v2-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_sensenova",
-    },
+    // curated distill LoRA itself (no user LoRA slot — `supports_lora=false`). SW-F408 retired the
+    // U1 8B and Infographic V2 catalog ids; the two remaining catalog ids (Infographic V3 and its
+    // distilled twin) ride the `sensenova_u1_8b` / `sensenova_u1_8b_fast` ENGINE ids, which stay.
     ModelRow {
         // Infographic-V3 (epic 13095): tensor-identical checkpoint refresh of the base NEO-unify model
-        // (config.json + 1,116 tensor keys byte-identical to V2, verified), so it rides the SAME engine
-        // (`engine_id: "sensenova_u1_8b"`) with no engine change — only a distinct SceneWorks quant-matrix
-        // re-host. Same defaults as the base. Coexists with V2 (new id; V2 stays loadable).
+        // (config.json + 1,116 tensor keys byte-identical to the U1 8B base, verified), so it rides the
+        // `sensenova_u1_8b` engine with no engine change — only a distinct SceneWorks quant-matrix
+        // re-host (q4/q8/bf16 packed tiers).
         sceneworks_id: "sensenova_u1_8b_infographic_v3",
         engine_id: "sensenova_u1_8b",
         default_repo: "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
@@ -532,60 +469,16 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         adapter_label: "mlx_sensenova",
     },
     ModelRow {
-        sceneworks_id: "sensenova_u1_8b_fast",
-        engine_id: "sensenova_u1_8b_fast",
-        // sc-8775: SceneWorks MLX quant-matrix re-host of the *distilled* variant — q4/q8/bf16 packed
-        // tiers with the 8-step distill LoRA PRE-MERGED into the generation path at convert time (a
-        // distinct checkpoint from the base re-host). Each tier carries a `distill_merged.json` marker
-        // so the engine's `load_fast` loads it directly without re-merging (a packed base can't
-        // re-merge). Replaces the old dense-base + distill-LoRA-at-load path.
-        default_repo: "SceneWorks/sensenova-u1-8b-fast-mlx",
-        default_steps: 8,
-        default_guidance: 1.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V2 8-step distilled variant (epic 9959, sc-9963): the V1 distill LoRA merges
-        // cleanly onto V2 (296/296 gen-path targets) and renders coherent 8-step infographics. Same
-        // pre-merged + packed layout as the base fast (distill_merged.json marker → load_fast skip),
-        // so it rides the SAME `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
-        sceneworks_id: "sensenova_u1_8b_infographic_v2_fast",
-        engine_id: "sensenova_u1_8b_fast",
-        default_repo: "SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx",
-        default_steps: 8,
-        default_guidance: 1.0,
-        adapter_label: "mlx_sensenova",
-    },
-    ModelRow {
-        // Infographic-V3 8-step distilled variant (epic 13095): the V1 distill LoRA is expected to merge
-        // onto V3 as cleanly as onto V2 (tensor-identical gen-path targets — verified in the re-host, S3).
-        // Same pre-merged + packed layout as the base fast (distill_merged.json marker → load_fast skip),
-        // so it rides the SAME `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
+        // Infographic-V3 8-step distilled variant (epic 13095): the U1 distill LoRA merges onto V3
+        // (tensor-identical gen-path targets — verified in the re-host, S3), pre-merged + packed per
+        // tier with a `distill_merged.json` marker so the engine's `load_fast` loads it directly. It
+        // rides the `sensenova_u1_8b_fast` engine id — only the re-host repo differs.
         sceneworks_id: "sensenova_u1_8b_infographic_v3_fast",
         engine_id: "sensenova_u1_8b_fast",
         default_repo: "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx",
         default_steps: 8,
         default_guidance: 1.0,
         adapter_label: "mlx_sensenova",
-    },
-    // Bernini still-image companion (epic 4699 / sc-5424) — the image-typed catalog id maps to the
-    // SAME engine registry id (`bernini`) the video `bernini` id uses (`Modality::Both`), mirroring
-    // the `z_image_edit → z_image_turbo` two-id/one-engine row above. The dedicated
-    // `generate_bernini_image_stream` path (image_jobs/bernini.rs) builds the engine request itself
-    // — forcing `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns a single still — so it
-    // does NOT ride the generic `generate_stream`; this row supplies the `mlx_model` join the worker
-    // uses for `adapter_id` / `mlx_weights_gap` / the descriptor-capability lookup. Engine defaults:
-    // 40 steps, guidance (omega_txt) 4.0 (mlx-gen-bernini `FullDefaults`). The MLX descriptor has
-    // no adapter surface; the separate native Candle descriptor supports LoRA/LoKr. `default_repo`
-    // is the turnkey snapshot, but the dedicated path
-    // resolves the dir via `resolve_bernini_model_dir` (env / app-managed / download), not this repo.
-    ModelRow {
-        sceneworks_id: "bernini_image",
-        engine_id: "bernini",
-        default_repo: "SceneWorks/bernini-mlx",
-        default_steps: 40,
-        default_guidance: 4.0,
-        adapter_label: "mlx_bernini",
     },
     // Krea 2 Turbo (epic 7565) — native MLX, CFG-free rectified-flow few-step T2I (Qwen3-VL-4B TE +
     // 28-block single-stream DiT + Qwen-Image VAE). 8 steps; guidance is INERT (the `krea_2_turbo`
@@ -734,7 +627,7 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
 ];
 
 /// The mlx-gen registry ids of the video generators this worker serves (the engine ids
-/// `wan_engine_id` / `ltx_engine_id` / `svd_engine_id` map TO). All-targets so the
+/// `wan_engine_id` / `ltx_engine_id` map TO). All-targets so the
 /// registry-derived advertisement ([`registry_capabilities`]) can classify a `Video`
 /// descriptor without the macOS-only video dispatch in scope.
 pub(crate) const VIDEO_ENGINE_IDS: &[&str] = &[
@@ -750,7 +643,6 @@ pub(crate) const VIDEO_ENGINE_IDS: &[&str] = &[
     "ltx_2_5_distilled",
     // Both native MiniMax-H3 video providers register this exact engine id.
     "minimax_h3",
-    "svd_xt",
     // Mochi 1 (epic 1788 / sc-11991). ONE id covers BOTH backends — unlike LTX above, `mlx-gen-mochi`
     // and `candle-gen-mochi` both register `MODEL_ID = "mochi_1"`, so a single row is correct and a
     // `_distilled`-style sibling would resolve to nothing.
@@ -1002,15 +894,17 @@ fn registry_capabilities_from(
                     .is_some_and(|route| route.id == d.id)
         });
         let in_video = VIDEO_ENGINE_IDS.contains(&d.id);
-        // H3's active native providers implement the continuous window entry point. Keep
-        // ordinary video and a legacy worker's VideoGenerate capability separate at claim time.
+        // Both native H3 workflows depend on the descriptor's continuity extension.
         if in_video
             && d.id == "minimax_h3"
             && matches!(
                 d.modality,
                 gen_core::Modality::Video | gen_core::Modality::Both
             )
+            && d.capabilities
+                .supports_family_extension(gen_core::FamilyExtensionKind::H3Continuity)
         {
+            push(Cap::H3Continuity, &mut caps);
             push(Cap::VideoWindows, &mut caps);
         }
         if in_video
@@ -1148,7 +1042,9 @@ mod tests {
                 .any(|download| download["repo"] == row.default_repo));
             checked += 1;
         }
-        assert!(checked >= 49, "only {checked} retained image rows joined");
+        // SW-F408 retired the three Chroma rows and the SenseNova U1 8B / Infographic V2 pairs
+        // (49 -> 42).
+        assert!(checked >= 42, "only {checked} retained image rows joined");
     }
     use super::*;
     use sceneworks_core::contracts::WorkerCapability as Cap;
@@ -1450,7 +1346,7 @@ mod tests {
     }
 
     /// The engine registry id(s) a video manifest model resolves to, across backends — the union of
-    /// the mlx maps (`wan_engine_id` / `ltx_engine_id` / `svd_engine_id` + the native VACE-Fun
+    /// the mlx maps (`wan_engine_id` / `ltx_engine_id` + the native VACE-Fun
     /// dispatch) and the candle map (`candle_video_engine_id`) in `video_jobs`. LTX is backend-split
     /// (`ltx_2_3` on mlx, `ltx_2_3_distilled` on candle). `ltx_2_3_eros` is MLX-only after its
     /// undistilled Candle route failed exact-head CUDA acceptance (sc-18902), so it resolves only the
@@ -1463,7 +1359,6 @@ mod tests {
             "wan_2_2_t2v_14b" => &["wan2_2_t2v_14b"],
             "wan_2_2_i2v_14b" => &["wan2_2_i2v_14b"],
             "wan_2_2_vace_fun_14b" => &["wan2_2_vace_fun_14b"],
-            "svd" => &["svd_xt"],
             "ltx_2_3" => &["ltx_2_3", "ltx_2_3_distilled"],
             "ltx_2_5" => &["ltx_2_5", "ltx_2_5_distilled"],
             "ltx_2_3_eros" => &["ltx_2_3"],
@@ -1815,7 +1710,6 @@ mod tests {
             "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => s::SD3,
             "sdxl" => s::SDXL,
             "kolors" => s::KOLORS,
-            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => s::CHROMA,
             "flux1_schnell" | "flux1_dev" => s::FLUX,
             "flux2_dev" | "flux2_klein_9b" => s::FLUX2,
             "ideogram_4" | "ideogram_4_turbo" => s::IDEOGRAM,
@@ -1850,8 +1744,6 @@ mod tests {
             // carries no lattice.
             "minimax_h3_image" => 1,
             "z_image" | "z_image_turbo" => s::Z_IMAGE,
-            // bernini_image renders on a Wan2.2-A14B snapshot; its stride is wan's, not a bernini const.
-            "bernini" => s::WAN_14B,
             _ => return None,
         })
     }
@@ -1905,7 +1797,7 @@ mod tests {
     /// geometry — each `limits.resolutions` bucket AND the shipped `defaults.resolution` — must be
     /// LEGAL on the engine that actually ships, the one pinned by `Cargo.toml`'s `runtime-*` tag.
     ///
-    /// The bug this closes: `bernini_image`'s own 1024² default was engine-rejected on candle and
+    /// The bug this closes: an image model's own 1024² default was engine-rejected on candle and
     /// nothing caught it, because `limits.maxPixels` / `requiresDimensionsMultipleOf` are read only
     /// on the VIDEO request path (`video_request.rs`) — an image model's manifest buckets were an
     /// unchecked claim. This asserts them against the PINNED descriptor's `[min_size, max_size]`
@@ -2133,7 +2025,6 @@ mod tests {
             ("sdxl", SDXL_KOLORS_STRIDE),
             ("kolors", SDXL_KOLORS_STRIDE),
             ("sd3_5_large", 16),
-            ("chroma1_hd", 16),
             ("flux1_dev", 16),
             ("flux2_klein_9b", 16),
             ("ideogram_4", 16),
@@ -2149,7 +2040,6 @@ mod tests {
             ("supra2_img", 256),
             ("minimax_h3_image", 1),
             ("z_image_turbo", 16),
-            ("bernini", 16),
         ];
         for (engine_id, want) in expected {
             assert_eq!(
@@ -2298,14 +2188,18 @@ mod tests {
             assert_eq!(descriptor.id, "minimax_h3");
             assert_eq!(descriptor.backend, if mlx { "mlx" } else { "candle" });
             assert_eq!(descriptor.modality, gen_core::Modality::Video);
+            assert!(descriptor
+                .capabilities
+                .supports_family_extension(gen_core::FamilyExtensionKind::H3Continuity));
         }
 
         let enabled = registry_capabilities(&settings_with_backends(mlx, !mlx));
         assert!(enabled.contains(&Cap::VideoGenerate));
-        assert!(enabled.contains(&Cap::VideoWindows));
-
         let disabled = registry_capabilities(&settings_with_backends(false, false));
-        assert!(!disabled.contains(&Cap::VideoWindows));
+        for capability in [Cap::H3Continuity, Cap::VideoWindows] {
+            assert!(enabled.contains(&capability));
+            assert!(!disabled.contains(&capability));
+        }
     }
 
     #[cfg(native_lane)]
@@ -2616,17 +2510,34 @@ mod tests {
         }
     }
 
+    fn stub_minimax_h3_continuity_descriptor() -> gen_core::ModelDescriptor {
+        let mut descriptor = stub_minimax_h3_descriptor();
+        descriptor.capabilities.supported_family_extensions =
+            vec![gen_core::FamilyExtensionKind::H3Continuity];
+        descriptor
+    }
+
+    fn stub_mlx_minimax_h3_continuity_descriptor() -> gen_core::ModelDescriptor {
+        gen_core::ModelDescriptor {
+            backend: "mlx",
+            ..stub_minimax_h3_continuity_descriptor()
+        }
+    }
+
     #[test]
-    fn h3_windows_require_an_enabled_minimax_h3_video_registration() {
+    fn h3_workflows_require_enabled_native_continuity_registration() {
         let text = gen_core::core_llm::TextLlmRegistryBuilder::new()
             .build()
             .expect("empty LLM registry");
-        for (mlx, descriptor) in [
+        for (mlx, continuity, descriptor) in [
             (
                 true,
+                false,
                 stub_mlx_minimax_h3_descriptor as fn() -> gen_core::ModelDescriptor,
             ),
-            (false, stub_minimax_h3_descriptor),
+            (false, false, stub_minimax_h3_descriptor),
+            (true, true, stub_mlx_minimax_h3_continuity_descriptor),
+            (false, true, stub_minimax_h3_continuity_descriptor),
         ] {
             let media = gen_core::ProviderRegistryBuilder::new()
                 .register_generator(gen_core::ModelRegistration {
@@ -2639,7 +2550,9 @@ mod tests {
             let enabled =
                 registry_capabilities_from(&settings_with_backends(mlx, !mlx), &media, &text);
             assert!(enabled.contains(&Cap::VideoGenerate));
-            assert!(enabled.contains(&Cap::VideoWindows));
+            for cap in [Cap::H3Continuity, Cap::VideoWindows] {
+                assert_eq!(enabled.contains(&cap), continuity);
+            }
             for (allow_mlx, allow_candle) in [(!mlx, mlx), (false, false)] {
                 let disabled = registry_capabilities_from(
                     &settings_with_backends(allow_mlx, allow_candle),
@@ -2647,10 +2560,12 @@ mod tests {
                     &text,
                 );
                 assert!(!disabled.contains(&Cap::VideoGenerate));
+                assert!(!disabled.contains(&Cap::H3Continuity));
                 assert!(!disabled.contains(&Cap::VideoWindows));
             }
         }
         let absent = registry_capabilities_with_stubs(&settings_with_backends(true, true));
+        assert!(!absent.contains(&Cap::H3Continuity));
         assert!(!absent.contains(&Cap::VideoWindows));
     }
 
@@ -2922,7 +2837,7 @@ mod tests {
     // we can prove the unknown-id stub contributes nothing: with mlx enabled the unknown Image
     // stub (id not in MODEL_TABLE) must not derive image_generate by itself, and since no
     // video stub exists, video_generate is absent entirely — absence, not a runtime failure. On
-    // macOS the real Wan/LTX/SVD engines are linked, so video_generate legitimately exists and
+    // macOS the real Wan/LTX engines are linked, so video_generate legitimately exists and
     // this isolation no longer holds.
     #[cfg(not(target_os = "macos"))]
     #[test]

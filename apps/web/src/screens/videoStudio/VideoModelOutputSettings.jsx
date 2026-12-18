@@ -95,10 +95,17 @@ export function VideoModelOutputSettings({
         /* Models gated on the selected tab (sc-5716): show only models that serve the
            active mode, falling back to the full available list if none do (a reduced
            catalog) so the picker is never empty. */
-        options: modePickerModels.map((item) => ({
-          value: item.id,
-          label: updateOptionLabel(item),
-        })),
+        options: [
+          // A replayed recipe's unavailable model keeps its recorded id selected (SW-7541) so the
+          // picker shows what the clip was made with instead of a different model's name.
+          ...(recipeModelNotice && model === recipeModelNotice
+            ? [{ value: model, label: `Unavailable model: ${model}`, disabled: true }]
+            : []),
+          ...modePickerModels.map((item) => ({
+            value: item.id,
+            label: updateOptionLabel(item),
+          })),
+        ],
         hint: (
           <>
             {/* Licence-required attribution (sc-17227 §IV.2, landed on the generation surfaces
@@ -108,8 +115,8 @@ export function VideoModelOutputSettings({
             <ModelAttribution model={selectedModel} className="studio-model-attribution" />
             {recipeModelNotice ? (
               <span className="field-hint" role="status">
-                This clip was made with “{recipeModelNotice}”, which isn’t installed. Its
-                settings were restored — pick a model to re-run it.
+                This clip was made with “{recipeModelNotice}”, which isn’t available. Its
+                settings were restored — pick a supported model to re-run it.
               </span>
             ) : null}
           </>

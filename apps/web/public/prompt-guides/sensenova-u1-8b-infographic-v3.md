@@ -2,7 +2,7 @@
 
 ## Best For
 
-Information-dense visual content: infographics, posters, presentations, comics, resumes, and knowledge illustrations where dense small-text, precise layout, and visual hierarchy all matter. V3 keeps V2's dense small-text and stable complex layouts, and adds notably stronger image editing — both localized edits (change one label, swap a color, fix a word) and global changes (restyle or re-lay-out the whole design). It handles the same unified surface as the base and V2 — text-to-image, image editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image).
+Information-dense visual content: infographics, posters, presentations, comics, resumes, and knowledge illustrations where dense small-text, precise layout, and visual hierarchy all matter. V3 pairs dense small-text and stable complex layouts with strong image editing — both localized edits (change one label, swap a color, fix a word) and global changes (restyle or re-lay-out the whole design). It covers the full SenseNova-U1 surface — text-to-image, image editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image).
 
 ## Prompt Shape
 
@@ -54,7 +54,7 @@ Name the background you want (`white background`, `soft gradient`, `light paper 
 
 ### Editing
 
-Editing is V3's headline improvement over V2. Say what to preserve first, then what to change, and keep the instruction concrete and ordered.
+Editing is V3's headline strength. Say what to preserve first, then what to change, and keep the instruction concrete and ordered.
 
 - Localized edit: name the exact target and the exact new value — `keep the layout and colors; change the title text to "Q3 RESULTS"` or `keep everything; recolor the left sidebar to deep teal`.
 - Global edit: describe the whole target state — `keep the content and text; restyle the whole poster as a flat 1950s travel print` or `keep the copy; re-lay-out as a three-column grid`.
@@ -68,6 +68,20 @@ Editing is V3's headline improvement over V2. Say what to preserve first, then w
 - Cramming too many competing sections into one image; fewer, clearly bounded sections render more reliably.
 - Open-ended edit instructions ("make it better"); name what to preserve and what to change.
 - Generic quality tags like `masterpiece` or `best quality`; describe concrete content and structure instead.
+
+## Normalized Attention Guidance (NAG)
+
+NAG steers the result away from a separate **NAG negative prompt** inside the model's attention, so
+it works with classifier-free guidance (CFG) off. Enable **Normalized Attention Guidance (NAG)** in
+**Sampling** and list what to avoid in **NAG negative prompt**, such as
+`blurry text, misaligned columns, watermark`.
+
+- Set **Guidance** to **1** (CFG off); the Fast variant already runs there. The NAG negative prompt
+  is the only negative prompt these models have.
+- **Phi** sets the strength (initial **4.0**), **Alpha** blends the guided result with the unguided
+  one (initial **0.25**), and **Tau** caps how far a step can be pushed (initial **2.5**). Setting
+  Phi or Alpha to **0** turns NAG off.
+- Keep PAG off while NAG is on.
 
 ## Example Prompts
 

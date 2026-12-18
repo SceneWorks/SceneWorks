@@ -526,7 +526,7 @@ impl<'r> DataDrivenImageRouteResolver<'r> {
             }
             ImageRouteClass::TextToImage => {
                 if let Some(desc) = self.registry.generator_descriptor(base) {
-                    if desc.modality == Modality::Image || base == "bernini" {
+                    if desc.modality == Modality::Image {
                         let route_name = request
                             .route_name_override
                             .clone()
@@ -1151,7 +1151,7 @@ mod tests {
         }
 
         // Models without control routes refuse loudly (no silent T2I).
-        for uncontroled in ["flux_schnell", "chroma1_base", "flux2_klein_9b"] {
+        for uncontroled in ["flux_schnell", "flux2_klein_9b"] {
             let err = GenerationLane::plan(
                 "job-live-ctrl-reject",
                 JobType::ImageGenerate,

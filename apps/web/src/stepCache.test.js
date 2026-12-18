@@ -214,7 +214,7 @@ describe("diffusion step caching (SW-7444 / OPT-17)", () => {
       [{ id: "ltx_2_3", family: "ltx-video", type: "video" }, true],
       [{ id: "ltx_2_5", family: "ltx-video", type: "video" }, true],
       [{ id: "mochi_1", family: "mochi", type: "video" }, true],
-      [{ id: "svd", family: "svd", type: "video" }, false],
+      [{ id: "unlisted_video", family: "unlisted-video", type: "video" }, false],
     ]) {
       expect(
         evaluatePredicate(videoSpec.appliesWhen, buildOptionContext({ operation: "text_to_video", model })),

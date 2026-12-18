@@ -171,9 +171,10 @@ test("promoted measurements record isolation, triage, and the reviewed cause", a
 test("an elimination decision must name the story that owns the repack", async () => {
   const inputs = await realInputs();
   const ledger = clone(inputs.ledger);
-  const row = ledger.exceptions.find(
-    (item) => item.model === "chroma1_base" && item.component === "textEncoder",
-  );
+  // SW-F408 retired Chroma1, whose six T5/VAE pairs were the only shipped "eliminate" rows, so the
+  // decision is applied to a promoted "measure" row here to prove the ownership rule still fires.
+  const row = ledger.exceptions.find((item) => item.evidence?.triageDecision === "measure");
+  row.evidence.triageDecision = "eliminate";
   delete row.evidence.eliminationStory;
   const { errors } = validate({ ...inputs, ledger });
   assert.ok(
@@ -182,16 +183,15 @@ test("an elimination decision must name the story that owns the repack", async (
   );
 });
 
-test("only the six Chroma T5 and VAE pairs are scoped to sc-16462 elimination", async () => {
+test("no shipped row is scoped to elimination since the Chroma1 pairs retired", async () => {
+  // sc-16462 scoped exactly the six Chroma1 T5 and VAE pairs to elimination; SW-F408 retired Chroma1
+  // and its ledger rows with it. A new elimination must arrive with its own story and review here.
   const { ledger } = await realInputs();
   const actual = ledger.exceptions
     .filter((row) => row.evidence.triageDecision === "eliminate")
     .map((row) => `${row.model}::${row.component}::${row.evidence.eliminationStory}`)
     .sort();
-  const expected = ["chroma1_base", "chroma1_flash", "chroma1_hd"]
-    .flatMap((model) => ["textEncoder", "vae"].map((component) => `${model}::${component}::sc-16462`))
-    .sort();
-  assert.deepEqual(actual, expected);
+  assert.deepEqual(actual, []);
 });
 
 test("a promoted measurement is bound to the catalog's pinned artifact revision", async () => {
@@ -235,12 +235,10 @@ test("every VAE row uses its structured, numeric-receipt-bound residency scope",
 
   const ledger = clone(inputs.ledger);
   const victim = ledger.exceptions.find(
-    (row) =>
-      row.model === "chroma1_base" &&
-      row.component === "vae" &&
-      row.backends.join() === "mlx",
+    (row) => row.component === "vae" && row.backends.length === 1,
   );
-  victim.evidence.vaeScope = VAE_SCOPES.DECODER;
+  victim.evidence.vaeScope =
+    victim.evidence.vaeScope === VAE_SCOPES.FULL ? VAE_SCOPES.DECODER : VAE_SCOPES.FULL;
   const { errors } = validate({ ...inputs, ledger });
   assert.ok(
     errors.some((error) => error.includes("does not match the numeric receipt scope")),
@@ -327,7 +325,7 @@ test("SenseNova dense heads are declared per lane: candle f32, mlx bf16", async 
         row.backends[0] === lane,
     );
   const ids = [...new Set(senseNova.map((row) => row.model))];
-  assert.equal(ids.length, 6, "all six SenseNova-U1 entries must be declared");
+  assert.equal(ids.length, 2, "both shipped SenseNova-U1 entries (Infographic V3 + fast) must be declared");
   for (const id of ids) {
     for (const component of ["transformerHead", "visionTower"]) {
       const candle = byLane(id, component, "candle");
@@ -413,10 +411,8 @@ test("the lane oracle reads the routing tables, not the manifest's per-backend b
   }
 
   // FALSE NEGATIVE 1: rustfmt wraps long rows, and the pre-sc-17395 single-line regex matched none of
-  // the four multi-line sensenova_u1_8b_infographic_* declarations.
+  // the multi-line sensenova_u1_8b_infographic_* declarations.
   for (const id of [
-    "sensenova_u1_8b_infographic_v2",
-    "sensenova_u1_8b_infographic_v2_fast",
     "sensenova_u1_8b_infographic_v3",
     "sensenova_u1_8b_infographic_v3_fast",
   ]) {
@@ -445,7 +441,7 @@ test("the lane oracle reads the routing tables, not the manifest's per-backend b
 
   // And the oracle must still say NO where there is genuinely no lane — otherwise "resolves both for
   // everything" would satisfy every assertion above without discriminating anything.
-  assert.deepEqual([...(lanes.get("krea_realtime_14b") ?? [])], ["mlx"]);
+  assert.deepEqual([...(lanes.get("wan_2_2_vace_fun_14b") ?? [])], ["mlx"]);
 });
 
 test("mlx.rs contributes no bespoke lane — and this fails if it ever does", async () => {
@@ -519,39 +515,6 @@ test("no two rows claim the same (model, component, lane)", async () => {
       already.add(lane);
     }
     claimed.set(key, already);
-  }
-});
-
-test("chroma keeps its MLX bf16 rows and needs no Candle T5/VAE exception", async () => {
-  const { ledger } = await realInputs();
-  for (const model of ["chroma1_base", "chroma1_hd", "chroma1_flash"]) {
-    for (const [component, mlxBytes] of [
-      ["textEncoder", 9524621312],
-      ["vae", 167639366],
-    ]) {
-      const rows = ledger.exceptions.filter(
-        (row) => row.model === model && row.component === component,
-      );
-      const mlx = rows.find((row) => row.backends.join() === "mlx");
-      const candle = rows.find((row) => row.backends.join() === "candle");
-      assert.ok(mlx, `${model}/${component}: missing the mlx-lane row`);
-      assert.equal(
-        candle,
-        undefined,
-        `${model}/${component}: Candle now constructs this component in native bf16, so an f32 ` +
-          `above-tier exception would regress sc-17439`,
-      );
-      assert.equal(mlx.residentTier, "bf16");
-      assert.equal(mlx.evidence.costBytesByTier.q4, mlxBytes);
-      if (component === "vae") {
-        assert.equal(mlx.evidence.vaeScope, VAE_SCOPES.FULL);
-        assert.equal(
-          VAE_RESIDENCY_SCOPES[`${model}::vae::candle`],
-          undefined,
-          `${model}/vae: a removed decoder-only Candle receipt must not survive the exception row`,
-        );
-      }
-    }
   }
 });
 

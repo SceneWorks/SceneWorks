@@ -75,8 +75,8 @@ pub(super) fn ltx25_transformer_variant(
 ///
 /// Keyed on the SceneWorks model id rather than a lane-specific engine id, since the two lanes name
 /// the same checkpoints differently (`ltx_2_5` vs `ltx_2_5_distilled`). A non-LTX model carries no
-/// LTX-2.5 axes and stays `None` — the candle arm shares one `VideoGenInput` literal with Wan,
-/// Mochi and SVD. LTX-2.3 has no transformer-variant axis at all and is recorded as the distilled
+/// LTX-2.5 axes and stays `None` — the candle arm shares one `VideoGenInput` literal with Wan
+/// and Mochi. LTX-2.3 has no transformer-variant axis at all and is recorded as the distilled
 /// shape, which is what the MLX arm has always done.
 #[cfg(native_lane)]
 pub(super) fn ltx_memory_axes(
@@ -1924,11 +1924,9 @@ pub(super) fn clip_media_path_from_asset(
 /// which the engine VAE encode accepts. Extracted via the shared [`run_ffmpeg`] (binary
 /// resolution + heartbeat/cancel), then loaded off the async runtime.
 ///
-/// Shared by the macOS MLX Bernini conditioning and the candle Bernini VIDEO lane (sc-10997): both
-/// resolve arbitrary source-clip asset ids (mv2v supplies several via `sourceClipAssetIds`, ads2v
-/// appends the reference video) into planner `VideoClip` conditioning, so the per-asset-id loader is
-/// gated to both lanes (unlike `load_source_video_frames`, which reads only the request's single
-/// `sourceClipAssetId`).
+/// Shared by the LTX clip modes and SCAIL-2's driving video: both resolve an explicit source-clip
+/// asset id, so the per-asset-id loader is gated to both lanes (unlike `load_source_video_frames`,
+/// which reads only the request's single `sourceClipAssetId`).
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn extract_clip_frames(

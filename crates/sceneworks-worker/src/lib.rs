@@ -189,6 +189,11 @@ mod transform_cache;
 // the rust-api plan endpoint calls it), the cache-only install resolver, admission and the run.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub mod iris_restore;
+// Kandinsky ImageSR 2.0 (epic SW-F380, story SW-7280/SW-7281): cache-only local snapshot
+// resolver, structural validation, LoadSpec construction, checked per-lane memory bounds, and
+// native execution driver.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub mod kandinsky_imagesr;
 // sc-21027: MiniMax-H3's FL2VA provider labels its two conditioning-force boundaries. A Metal
 // watchdog timeout there poisons this process's command queue, so record the first timeout, refuse
 // the next claim, and clean-exit exactly once for the existing auto-worker supervisor to replace.
@@ -724,14 +729,6 @@ mod illustrious_train_apply_mlx_smoke;
 // `model.diffusion_model.` key prefix.
 #[cfg(all(test, target_os = "macos"))]
 mod krea_imported_bare_keys_mlx_smoke;
-// Real-weight MLX smoke for the Chroma1-Base Q4 worker lane (sc-8777, epic 8506 Group-B). Test-only +
-// macOS-only; drives `crate::inference_runtime::load("chroma1_base")` with a Q4 LoadSpec against the packed `q4/` turnkey
-// subdir. On-device evidence that the SceneWorks/chroma1-base-mlx pre-quantized q4 tier loads through the
-// worker packed path (`mlx.standardTierLayout` → `standard_tier_subdir` resolves `q4/`) and renders
-// non-degenerate. Chroma packs ONLY the transformer per-tier (the T5-XXL TE + VAE stay dense — chroma
-// never quantizes its T5, so no denseTextEncoderTier). hd/flash share this crate + layout.
-#[cfg(all(test, target_os = "macos"))]
-mod chroma1_base_q4_mlx_smoke;
 // Real-weight MLX smoke for the FLUX.2 Klein 9B q4 worker lane (sc-22765 / sc-22760). Test-only +
 // macOS-only; resolves the manifest's pinned rehost revision in the HF cache, asserts the router's
 // dense-TE decisions (`q4/` tier, load Quant None) and loads `flux2_klein_9b` on the RAW cache tier
@@ -825,13 +822,6 @@ mod wan_i2v_14b_tier_build;
 // for `SceneWorks/wan2.2-ti2v-5b-mlx`; not exercised in CI (needs the native checkpoint).
 #[cfg(all(test, target_os = "macos"))]
 mod wan_ti2v_5b_tier_build;
-// On-device build helper for the Bernini quant matrix (sc-9945, epic 8506). Composite model: derives
-// all three tiers (bf16/q8/q4) worker-side from the already-hosted lean bf16 snapshot — copy the dense
-// remainder, quantize the planner backbone (`runtime_macos::providers::bernini::convert::quantize_qwen_planner_backbone`)
-// + both renderer experts (`runtime_macos::providers::wan::convert::quantize_wan_transformer`), patch the two config
-// sidecars. Run one-off to build the artifacts for `SceneWorks/bernini-mlx`; not exercised in CI.
-#[cfg(all(test, target_os = "macos"))]
-mod bernini_tier_build;
 // The DWPose skeleton rasterizer is consumed only by the macOS Z-Image strict-pose
 // control path; on Mac AND the off-Mac candle DWPose lane (sc-5496) it backs the
 // `pose_jobs` skeleton render; on a candle-disabled box off Mac it still builds +

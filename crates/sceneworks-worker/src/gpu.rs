@@ -212,8 +212,8 @@ pub(crate) fn with_candle_capabilities(
             // AND the net-new SeedVR2 `video_upscale`. These are job-type capabilities (not a generation
             // modality), so they aren't in `registry_capabilities`; advertise them explicitly. The
             // routing gate (`upscale_job_is_candle_eligible` / `video_upscale_job_is_candle_eligible`)
-            // admits Real-ESRGAN + SeedVR2; only `aura-sr` has no candle path (dropped as an offered
-            // engine, sc-3668 / sc-5499) and remains queued if submitted defensively.
+            // admits Real-ESRGAN + SeedVR2; a retired engine is refused before enqueue by the shared
+            // retirement guard.
             extend_capabilities_unique(
                 &mut gpu.capabilities,
                 [
@@ -1468,7 +1468,7 @@ pub(crate) fn mlx_gpu(settings: &Settings) -> DiscoveredGpu {
         // onnxruntime/CoreML, served in-process by `upscale_jobs::run_image_upscale_job`.
         // Replaces the Python torch Real-ESRGAN path so the Image Editor upscale tool
         // works on a Python-free Mac. Only `engine=real-esrgan` (the default) is
-        // served here; `aura-sr` is dropped and remains queued if submitted defensively.
+        // served here; a retired engine is refused before enqueue by the shared retirement guard.
         WorkerCapability::ImageUpscale,
         // Dataset Doctor one-tap upscale (sc-6539): reuses the Real-ESRGAN engine to upscale flagged
         // low-resolution training items, then re-points each. Advertised wherever image_upscale is.
@@ -1559,6 +1559,7 @@ pub(crate) fn worker_capabilities_with_utility(
         capabilities.extend([
             WorkerCapability::FrameExtract,
             WorkerCapability::TimelineExport,
+            WorkerCapability::LinkedSequenceExport,
             WorkerCapability::ModelDownload,
             WorkerCapability::ModelImport,
             WorkerCapability::ModelConvert,

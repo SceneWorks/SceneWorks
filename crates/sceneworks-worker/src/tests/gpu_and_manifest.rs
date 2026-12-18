@@ -90,7 +90,11 @@ fn ideogram46_publisher_tiers_advertise_from_the_shipped_registry() {
     assert_eq!(tiers(Some(8.6)), ["ideogram_4_6_nf4"]);
     assert_eq!(
         tiers(Some(8.9)),
-        ["ideogram_4_6_fp8", "ideogram_4_6_nf4", "ideogram_4_6_convrot"]
+        [
+            "ideogram_4_6_fp8",
+            "ideogram_4_6_nf4",
+            "ideogram_4_6_convrot"
+        ]
     );
 }
 
@@ -239,6 +243,9 @@ fn utility_worker_specs_scale_to_requested_count() {
 
 #[test]
 fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
+    use crate::gpu::{worker_capabilities_for_scope, UtilityJobScope};
+    use sceneworks_core::contracts::WorkerCapability;
+
     let cpu_capabilities = worker_capabilities_with_utility(&cpu_gpu(), true);
 
     assert!(cpu_capabilities
@@ -250,6 +257,11 @@ fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "timeline_export"));
+    assert!(cpu_capabilities.contains(&WorkerCapability::LinkedSequenceExport));
+    let utilities_disabled = worker_capabilities_with_utility(&cpu_gpu(), false);
+    assert!(!utilities_disabled.contains(&WorkerCapability::LinkedSequenceExport));
+    let download_only = worker_capabilities_for_scope(&cpu_gpu(), UtilityJobScope::ModelDownload);
+    assert!(!download_only.contains(&WorkerCapability::LinkedSequenceExport));
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "dataset_parquet_import"));
@@ -342,6 +354,7 @@ fn mlx_gpu_advertises_generation_capabilities_only() {
         "model_download",
         "model_import",
         "timeline_export",
+        "linked_sequence_export",
         "cpu",
         "placeholder",
     ] {
@@ -372,6 +385,7 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         WorkerCapability::ImageGenerate,
         WorkerCapability::VideoGenerate,
         // SW-F406: Native H3 continuous video and LTX-2.3 linked/continuous workflows.
+        WorkerCapability::H3Continuity,
         WorkerCapability::VideoWindows,
         WorkerCapability::LtxContinuity,
         WorkerCapability::LtxVideoWindows,
@@ -502,24 +516,11 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         // not a capability the descriptor drops — so the descriptor-derived flags stay (true, true).
         ("realvisxl_lightning", true, true),
         ("kolors", true, true),
-        ("chroma1_hd", false, true),
-        ("chroma1_base", false, true),
-        ("chroma1_flash", false, true),
-        ("sensenova_u1_8b", true, false),
-        // Infographic-V2 (epic 9959): rides the base `sensenova_u1_8b` engine id, so its descriptor
-        // flags are identical to the base (guidance true, negative false).
-        ("sensenova_u1_8b_infographic_v2", true, false),
-        // Infographic-V3 (epic 13095): rides the base `sensenova_u1_8b` engine id → same flags.
+        // Infographic-V3 (epic 13095): rides the `sensenova_u1_8b` engine id (guidance true, negative
+        // false). SW-F408 retired the U1 8B / Infographic V2 catalog ids that shared it.
         ("sensenova_u1_8b_infographic_v3", true, false),
-        ("sensenova_u1_8b_fast", true, false),
-        // Infographic-V2 fast (epic 9959): rides the base `sensenova_u1_8b_fast` engine id → same flags.
-        ("sensenova_u1_8b_infographic_v2_fast", true, false),
-        // Infographic-V3 fast (epic 13095): rides the base `sensenova_u1_8b_fast` engine id → same flags.
+        // Infographic-V3 fast (epic 13095): rides the `sensenova_u1_8b_fast` engine id → same flags.
         ("sensenova_u1_8b_infographic_v3_fast", true, false),
-        // Bernini still-image companion (epic 4699 / sc-5424): the image-typed `bernini_image` id
-        // maps to the SAME `bernini` engine the video id uses (`Modality::Both`). Standard guidance
-        // family — `supports_guidance=true` (omega_txt) + `supports_negative_prompt=true`.
-        ("bernini_image", true, true),
         // Krea 2 Turbo (epic 7565 / sc-7572): TDM-distilled few-step, CFG-free
         // (supports_guidance=false) with no user negative prompt (supports_negative_prompt=false) — the
         // z_image_turbo / boogu_image_turbo distilled-turbo pattern.
@@ -848,18 +849,18 @@ fn every_image_model_with_a_candle_vram_block_declares_mlx_quantize() {
 /// the video resolver already produces.
 ///
 /// The video lane never reads `manifest.mlx.quantize`. `resolve_quant` (`image_jobs/base.rs`) is the
-/// image lane; the video lane resolves through `video_jobs::resolve_mlx_dense_quant` (shared by
-/// bernini / scail2 / krea_realtime) and the per-family tier orders, all of which key on
+/// image lane; the video lane resolves through `video_jobs::resolve_mlx_dense_quant` (SCAIL-2) and
+/// the per-family tier orders, all of which key on
 /// `advanced.mlxQuantize` alone and default to **Q4**. That is not an oversight to be fixed by wiring
 /// the manifest in: sc-10859 made the video lane's q4-first default an OWNED carve-out from epic
 /// 10721's app-wide Q8 default (there is no MLX video Q8 lever, so a silent Q8 only risks a
 /// video-runtime OOM at heavy res/frame counts), and letting a manifest key flip it would quietly undo
-/// that decision for all three families at once.
+/// that decision for every video family at once.
 ///
 /// So the invariant a video entry must satisfy is agreement: declare `4`, or declare nothing. Anything
 /// else is a manifest that documents a default the product does not honour — a lie that reads as
-/// authoritative to the next engineer and to anyone inspecting the catalog. Today all three video
-/// entries that declare the key declare `4`.
+/// authoritative to the next engineer and to anyone inspecting the catalog. Today the one video
+/// entry that declares the key (`scail2_14b`) declares `4`.
 ///
 /// Mutation check: set any video entry's `mlx.quantize` to `8` (or `0`) → RED naming it.
 #[test]
@@ -898,8 +899,8 @@ fn video_models_may_only_declare_the_mlx_quantize_the_video_lane_actually_defaul
     // Non-vacuity: the guard must actually be looking at entries. If a refactor moved the key or the
     // `type` label, `declaring` would silently empty out and the assertion above would pass on air.
     assert!(
-        declaring.contains(&"krea_realtime_14b".to_owned()),
-        "krea_realtime_14b declares mlx.quantize, so this guard must see it — an empty sweep would \
+        declaring.contains(&"scail2_14b".to_owned()),
+        "scail2_14b declares mlx.quantize, so this guard must see it — an empty sweep would \
          make the check vacuous; saw {declaring:?}"
     );
 }
@@ -2040,14 +2041,11 @@ fn declared_candle_vram_rows_are_well_formed() {
 ///
 /// Derived, with no hardcoded model or file roster: `src/image_jobs/` is enumerated from the
 /// directory itself, and the models are read off the two shapes an unmeasured reason takes at a
-/// live call site —
+/// live call site: a `"<id>" => CandleBaseEvidence::Ungateable(..)` dispatch arm, which names its
+/// model. (The second shape, a floor-only `admit_candle_base_floor_with_resident_overlay` lane, was
+/// retired with Bernini's still companion by SW-7541 together with the helper itself.)
 ///
-/// 1. a `"<id>" => CandleBaseEvidence::Ungateable(..)` dispatch arm, which names its model, and
-/// 2. a module that admits through `admit_candle_base_floor_with_resident_overlay(..)` — the
-///    floor-only helper, i.e. the whole lane is unmeasured — whose model is read from that
-///    module's own `request.model == "<id>"` eligibility guard.
-///
-/// Both rosters are re-derived on every run, so retiring a lane or a reason deletes its obligation
+/// The roster is re-derived on every run, so retiring a lane or a reason deletes its obligation
 /// automatically instead of staling a list.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
@@ -2066,8 +2064,8 @@ fn a_route_that_declares_a_model_unmeasured_contradicts_catalog_vram_rows_for_it
     }
 
     // The directory itself is the roster. `image_jobs.rs`'s `mod` lines are NOT enough: several
-    // lanes (bernini among them) are pulled in with `include!("image_jobs/<name>.rs")` instead, so
-    // a `mod`-only sweep silently skips exactly the floor-admitted lanes this check exists for.
+    // lanes are pulled in with `include!("image_jobs/<name>.rs")` instead, so a `mod`-only sweep
+    // silently skips lanes this check exists for.
     // `tests.rs` is the one exclusion — it is the module's own test harness, and the call-site
     // spellings it quotes in fixtures and assertions are not live routes.
     let module_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/image_jobs");
@@ -2092,22 +2090,10 @@ fn a_route_that_declares_a_model_unmeasured_contradicts_catalog_vram_rows_for_it
         for id in ids_before(&source, " => CandleBaseEvidence::Ungateable(") {
             unmeasured.push((id, format!("{module}: Ungateable evidence")));
         }
-        if source.contains("admit_candle_base_floor_with_resident_overlay(") {
-            for id in source
-                .match_indices("request.model == \"")
-                .filter_map(|(at, marker)| {
-                    source[at + marker.len()..]
-                        .split_once('"')
-                        .map(|(id, _)| id.to_owned())
-                })
-            {
-                unmeasured.push((id, format!("{module}: floor-only admission")));
-            }
-        }
     }
     unmeasured.sort();
     unmeasured.dedup();
-    // Not a population gate: this only proves the two SCANNERS still see the source shapes they
+    // Not a population gate: this only proves the SCANNER still sees the source shape it
     // parse. If every unmeasured lane is retired the derivation legitimately yields nothing, and
     // the loop below is vacuous rather than red.
     for (id, site) in &unmeasured {
@@ -2874,93 +2860,6 @@ fn wan_ti2v_5b_manifest_ships_the_quant_matrix() {
         .filter_map(|d| d.get("variant").and_then(Value::as_str))
         .collect();
     assert_eq!(defaults, vec!["q4"], "the macOS default tier is q4");
-}
-
-/// sc-9945 (epic 8506): BOTH Bernini catalog ids — the `bernini` video id and the `bernini_image`
-/// still-image companion — ship the same macOS quant matrix (per-tier `q4` default + `q8` + `bf16`
-/// self-contained SceneWorks HF downloads, each `variant`-tagged with an `estimatedSizeBytes` +
-/// `footprint`, all from the shared `SceneWorks/bernini-mlx` repo). Both load paths descend into the
-/// chosen tier (`video_jobs::bernini_tier_subdir`), so a drift that drops a tier, its size, or lets the
-/// two ids diverge would break the download UI + the RAM→tier suggestion — assert the shape here.
-#[test]
-fn bernini_manifest_ships_the_quant_matrix() {
-    for (id, ty) in [("bernini", "video"), ("bernini_image", "image")] {
-        let entry = builtin_model_entry(id);
-        assert_eq!(
-            entry.get("family").and_then(Value::as_str),
-            Some("bernini"),
-            "{id} family"
-        );
-        assert_eq!(
-            entry.get("type").and_then(Value::as_str),
-            Some(ty),
-            "{id} type"
-        );
-        let downloads = entry
-            .get("downloads")
-            .and_then(Value::as_array)
-            .unwrap_or_else(|| panic!("{id} downloads"));
-        let macos: Vec<&Value> = downloads
-            .iter()
-            .filter(|d| {
-                d.get("platforms")
-                    .and_then(Value::as_array)
-                    .map(|p| p.iter().any(|x| x.as_str() == Some("macos")))
-                    .unwrap_or(false)
-            })
-            .collect();
-        let variants: Vec<&str> = macos
-            .iter()
-            .filter_map(|d| d.get("variant").and_then(Value::as_str))
-            .collect();
-        assert_eq!(
-            variants,
-            vec!["q4", "q8", "bf16"],
-            "{id} ships the q4/q8/bf16 tier matrix on macOS"
-        );
-        for tier in &macos {
-            let variant = tier.get("variant").and_then(Value::as_str).unwrap();
-            assert_eq!(
-                tier.get("repo").and_then(Value::as_str),
-                Some("SceneWorks/bernini-mlx"),
-                "{id} {variant} tier hosts on the shared SceneWorks Bernini repo"
-            );
-            let files: Vec<String> = tier
-                .get("files")
-                .and_then(Value::as_array)
-                .map(|f| {
-                    f.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default();
-            assert_eq!(
-                files,
-                vec![format!("{variant}/*")],
-                "{id} {variant} tier installs only its own subdir"
-            );
-            assert!(
-                tier.get("estimatedSizeBytes")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|b| b > 0),
-                "{id} {variant} tier declares a nonzero estimatedSizeBytes"
-            );
-            assert!(
-                tier.get("footprint")
-                    .and_then(|f| f.get("diskSizeBytes"))
-                    .and_then(Value::as_u64)
-                    .is_some_and(|b| b > 0),
-                "{id} {variant} tier declares a footprint.diskSizeBytes"
-            );
-        }
-        let defaults: Vec<&str> = macos
-            .iter()
-            .filter(|d| d.get("default").and_then(Value::as_bool) == Some(true))
-            .filter_map(|d| d.get("variant").and_then(Value::as_str))
-            .collect();
-        assert_eq!(defaults, vec!["q4"], "{id} macOS default tier is q4");
-    }
 }
 
 #[tokio::test]

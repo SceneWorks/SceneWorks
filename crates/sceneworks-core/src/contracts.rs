@@ -177,7 +177,6 @@ string_enum! {
         MinimaxH3Image => "minimax_h3_image",
         SenseNovaU1 => "sensenova_u1",
         FluxDiffusers => "flux_diffusers",
-        ChromaDiffusers => "chroma_diffusers",
         KolorsDiffusers => "kolors_diffusers",
         SdxlDiffusers => "sdxl_diffusers",
         ProceduralVideo => "procedural_video",
@@ -514,6 +513,7 @@ string_enum! {
         VectorImageToSvg => "vector_image_to_svg",
         VectorTextToSvg => "vector_text_to_svg",
         VideoGenerate => "video_generate",
+        H3Continuity => "h3_continuity",
         VideoWindows => "video_windows",
         LtxContinuity => "ltx_continuity",
         LtxVideoWindows => "ltx_video_windows",
@@ -577,6 +577,8 @@ string_enum! {
         VideoUpscale => "video_upscale",
         FrameExtract => "frame_extract",
         TimelineExport => "timeline_export",
+        // The upgraded media worker can assemble an authorized H3/LTX sequence without a timeline id.
+        LinkedSequenceExport => "linked_sequence_export",
         ModelDownload => "model_download",
         ModelImport => "model_import",
         ModelConvert => "model_convert",
@@ -2278,14 +2280,16 @@ mod tests {
     }
 
     #[test]
-    fn chroma_diffusers_recipe_adapter_round_trips() {
-        assert_eq!(RecipeAdapter::ChromaDiffusers.as_str(), "chroma_diffusers");
+    fn retired_chroma_recipe_adapter_stamp_survives_as_recorded() {
+        // SW-F408 retired Chroma; a historical recipe keeps its recorded adapter stamp verbatim.
         let parsed: RecipeAdapter =
             serde_json::from_value(json!("chroma_diffusers")).expect("chroma adapter parses");
-        assert_eq!(parsed, RecipeAdapter::ChromaDiffusers);
         assert_eq!(
-            serde_json::to_value(RecipeAdapter::ChromaDiffusers)
-                .expect("chroma adapter serializes"),
+            parsed,
+            RecipeAdapter::Unknown("chroma_diffusers".to_owned())
+        );
+        assert_eq!(
+            serde_json::to_value(parsed).expect("chroma adapter serializes"),
             json!("chroma_diffusers")
         );
     }

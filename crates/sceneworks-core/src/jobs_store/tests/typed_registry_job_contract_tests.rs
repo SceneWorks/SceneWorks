@@ -21,6 +21,42 @@ fn worker(gpu_id: &str, capabilities: &[&str]) -> WorkerSnapshot {
 }
 
 #[test]
+fn linked_sequence_exports_require_current_media_workers() {
+    use crate::h3_sequence::{linked_sequence_family, H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY};
+    use crate::project_store::LinkedVideoFamily;
+
+    let legacy = job(
+        JobType::TimelineExport,
+        json!({"projectId":"p", "timelineId":"timeline", "timelinePath":"timelines/edit.json"}),
+    );
+    let old = worker("cpu", &["cpu", "timeline_export"]);
+    let current = worker("cpu", &["cpu", "timeline_export", "linked_sequence_export"]);
+    assert!(linked_sequence_family(&legacy).is_none());
+    assert_eq!(required_capability(&legacy), "timeline_export");
+    assert!(worker_supports_job(&old, &legacy));
+    assert!(worker_supports_job(&current, &legacy));
+
+    for key in [H3_SEQUENCE_KEY, LTX_SEQUENCE_KEY] {
+        let linked = job(
+            JobType::TimelineExport,
+            json!({"projectId":"p", (key): {"takes":[]}}),
+        );
+        assert!(matches!(
+            (key, linked_sequence_family(&linked)),
+            (H3_SEQUENCE_KEY, Some(LinkedVideoFamily::H3))
+                | (LTX_SEQUENCE_KEY, Some(LinkedVideoFamily::Ltx23))
+        ));
+        let facts = ClaimRoutingFacts::from_job(&linked);
+        assert_eq!(required_capability(&linked), "linked_sequence_export");
+        assert_eq!(facts.required_capability, "linked_sequence_export");
+        assert!(!worker_supports_job(&old, &linked));
+        assert!(!worker_supports_claim_routing_facts(&old, &facts));
+        assert!(worker_supports_job(&current, &linked));
+        assert!(worker_supports_claim_routing_facts(&current, &facts));
+    }
+}
+
+#[test]
 fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
     let ordinary = job(
         JobType::VideoGenerate,
@@ -52,6 +88,64 @@ fn continuous_video_cannot_be_claimed_as_an_ordinary_clip() {
     continuous.payload.get_mut("advanced").unwrap()["veda"] = json!({"enabled": true});
     assert!(worker_supports_job(&new_mlx, &continuous));
     assert!(!worker_supports_job(&new_cuda, &continuous));
+}
+
+#[test]
+fn native_h3_takes_require_continuity_capability_without_affecting_legacy_video() {
+    let ordinary_capture = job(
+        JobType::VideoGenerate,
+        json!({"model":"minimax_h3","mode":"text_to_video","prompt":"Walk through a doorway."}),
+    );
+    let ordinary_extend = job(
+        JobType::VideoExtend,
+        json!({"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take"}),
+    );
+    let mut capture = ordinary_capture.clone();
+    capture.payload.insert(
+        "advanced".into(),
+        json!({"h3Continuity":{"captureTailFrames":22}}),
+    );
+    let mut linked = ordinary_extend.clone();
+    linked.payload.insert(
+        "advanced".into(),
+        json!({"h3Continuity":{"captureTailFrames":22,"overlapFrames":22}}),
+    );
+
+    for (gpu_id, backend) in [("mlx", "mlx"), ("0", "candle")] {
+        // Even a worker that already advertises continuous H3 windows cannot
+        // claim a latent capture or linked Extend without the current contract.
+        let mut capabilities = vec![
+            "gpu",
+            backend,
+            "video_generate",
+            "video_extend",
+            "video_windows",
+        ];
+        let old = worker(gpu_id, &capabilities);
+        capabilities.push("h3_continuity");
+        let current = worker(gpu_id, &capabilities);
+        for job in [&ordinary_capture, &ordinary_extend] {
+            assert!(
+                worker_supports_job(&old, job),
+                "{backend}: {}",
+                job.job_type.as_str()
+            );
+            assert!(worker_supports_job(&current, job));
+        }
+        for job in [&capture, &linked] {
+            assert_eq!(required_capability(job), "h3_continuity");
+            let facts = ClaimRoutingFacts::from_job(job);
+            assert_eq!(facts.required_capability, "h3_continuity");
+            assert!(!worker_supports_job(&old, job));
+            assert!(!worker_supports_claim_routing_facts(&old, &facts));
+            assert!(
+                worker_supports_job(&current, job),
+                "{backend}: {}",
+                job.job_type.as_str()
+            );
+            assert!(worker_supports_claim_routing_facts(&current, &facts));
+        }
+    }
 }
 
 #[test]

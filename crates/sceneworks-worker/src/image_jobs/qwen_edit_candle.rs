@@ -25,8 +25,8 @@ use super::quantization::gate_tier_key;
 use super::quantization::gate_tier_key_resolved;
 use super::quantization::tier_key_from_resolved_dir;
 use super::render::compile_render_plan;
-use super::render::execute_planned_or_direct_single_image;
-use super::render::send_execution_and_pag_report;
+use super::render::execute_planned_or_direct_single_image_with_nag;
+use super::render::send_execution_pag_and_nag_report;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_u32_with;
 #[cfg(test)]
@@ -696,14 +696,38 @@ fn qwen_edit_candle_steps(request: &ImageRequest) -> u32 {
     )
 }
 
+/// The Candle Qwen edit provider id serving a catalog model.
+fn qwen_edit_candle_engine_id(model: &str) -> &'static str {
+    match model {
+        "qwen_image_edit_2509" => "qwen_image_edit_2509",
+        "qwen_image_edit_2511" => "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning" => "qwen_image_edit_2511_lightning",
+        _ => "qwen_image_edit",
+    }
+}
+
+/// The guidance workspace the Qwen edit lane admits above its NAG-off peak (SW-7523).
+///
+/// The lane runs no PAG; [`crate::execution_planner::request_pag_workspace_bytes`] already adds an
+/// active NAG's guided working set (and `0` when NAG is off), so it is charged exactly once here.
+/// Adding `request_nag_workspace_bytes` on top would reserve the NAG workspace twice.
+fn qwen_edit_guidance_workspace_bytes(
+    request: &ImageRequest,
+    width: u32,
+    height: u32,
+    steps: u32,
+) -> u64 {
+    crate::execution_planner::request_pag_workspace_bytes(request, width, height, 1, steps, None)
+}
+
 /// Resolve the true-CFG guidance. Character Studio sends `advanced.trueCfgScale`; legacy edit
 /// payloads keep their `guidanceScale`/manifest fallback.
 fn qwen_edit_candle_guidance(request: &ImageRequest) -> f32 {
-    if let Some(value) = request
-        .authored_advanced_f64("guidanceScale")
-        .or_else(|| request.authored_advanced_f64("trueCfgScale"))
-        .or_else(|| request.authored_advanced_f64("imageGuidanceScale"))
-    {
+    // The authored scale in the precedence enqueue validation reads for this route
+    // (`nag::CFG_SCALE_ALIAS_ROUTE`), so the CFG-off verdict NAG was admitted on is the one run.
+    if let Some(value) = sceneworks_core::options::nag::cfg_scale_by_precedence(|key| {
+        request.authored_advanced_f64(key)
+    }) {
         return value as f32;
     }
     request
@@ -894,10 +918,18 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     let references = load_qwen_edit_references(request, project_path, settings)?;
 
     let lightning = is_qwen_edit_lightning(&request.model);
-    let sampling = super::sampling::explicit_sampling_request(request);
+    let mut sampling = super::sampling::explicit_sampling_request(request);
     let steps = qwen_edit_candle_steps(request);
     // The Lightning default is CFG-off; explicit Advanced guidance remains editable.
     let guidance = qwen_edit_candle_guidance(request);
+    // SW-7523: `advanced.nag` resolved against the selected Qwen edit provider's DECLARED capability
+    // (its registered, weights-free descriptor) at the guidance this lane actually runs, before any
+    // download or load. A provider without NAG, or CFG left on, is a typed refusal here.
+    sampling.features.nag = super::lane_controls::resolve_registered_provider_nag(
+        request,
+        qwen_edit_candle_engine_id(&request.model),
+        guidance,
+    )?;
     let repo = qwen_edit_candle_repo(request);
     // The lightx2v distill LoRA, lazily fetched into the HF cache — `QwenEdit` folds it into the MMDiT at
     // load (sc-6220). Empty for the production (multi-step true-CFG) variants.
@@ -1011,9 +1043,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         // The manifest's Lightning rows already include the built-in distill LoRA. Charge only user
         // adapters, and only when the provider keeps them independently resident for this tier.
         let user_adapter_bytes = qwen_user_adapter_resident_bytes(&user_adapters, tier)?;
-        let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
-            request, width, height, 1, steps, None,
-        );
+        let pag_workspace_bytes = qwen_edit_guidance_workspace_bytes(request, width, height, steps);
         let selector_needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
             &request.model_manifest_entry,
             tier,
@@ -1233,12 +1263,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     };
     apply_request_scoped_candle_residency(use_sequential, &mut generation_memory);
 
-    let qwen_edit_engine_id: &'static str = match request.model.as_str() {
-        "qwen_image_edit_2509" => "qwen_image_edit_2509",
-        "qwen_image_edit_2511" => "qwen_image_edit_2511",
-        "qwen_image_edit_2511_lightning" => "qwen_image_edit_2511_lightning",
-        _ => "qwen_image_edit",
-    };
+    let qwen_edit_engine_id = qwen_edit_candle_engine_id(&request.model);
     let build_qwen_edit_request =
         move |seed: i64,
               prompt: String,
@@ -1268,6 +1293,8 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 ..Default::default()
             };
             req.features.pag = sampling.features.pag.clone();
+            // SW-7523: the config resolved above against this provider's declared capability.
+            req.features.nag = sampling.features.nag.clone();
             req
         };
     let planning_work = work.clone();
@@ -1344,21 +1371,27 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                         &cancel,
                     );
                     let render_plan = plans.get(index).and_then(Option::as_ref);
-                    let (out, execution, pag) = match execute_planned_or_direct_single_image(
-                        generator,
-                        &mut req,
-                        render_plan,
-                        Some(&memory_context),
-                        "Qwen edit",
-                        on_progress,
-                    ) {
-                        Ok(result) => result,
-                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
-                        Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => return Err(error),
-                    };
-                    let _ =
-                        send_execution_and_pag_report(&facts_tx, index, execution, pag.as_ref())?;
+                    let (out, execution, pag, nag_report) =
+                        match execute_planned_or_direct_single_image_with_nag(
+                            generator,
+                            &mut req,
+                            render_plan,
+                            Some(&memory_context),
+                            "Qwen edit",
+                            on_progress,
+                        ) {
+                            Ok(result) => result,
+                            Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
+                            Err(_) if cancel.is_cancelled() => return Ok(None),
+                            Err(error) => return Err(error),
+                        };
+                    let _ = send_execution_pag_and_nag_report(
+                        &facts_tx,
+                        index,
+                        execution,
+                        pag.as_ref(),
+                        nag_report.as_ref(),
+                    )?;
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )
@@ -1400,6 +1433,199 @@ pub(super) async fn generate_candle_qwen_edit_stream(
 mod qwen_edit_tier_reconcile_tests {
     use super::*;
     use serde_json::json;
+
+    /// SW-7523: the bespoke Qwen edit lane forwards NAG from its registered provider's DECLARED
+    /// capability (weights-free descriptor), at the true-CFG guidance it actually runs: CFG off is
+    /// admitted, CFG on is a typed refusal, and an inactive config is NAG off.
+    #[test]
+    fn edit_lane_resolves_nag_against_the_registered_provider_capability() {
+        assert!(super::super::routing::CandleImageRoute::QwenEdit.forwards_nag());
+        use crate::image_jobs::lane_controls::{
+            registered_provider_nag_capability, resolve_registered_provider_nag,
+        };
+        for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
+            let engine_id = qwen_edit_candle_engine_id(model);
+            let capability = registered_provider_nag_capability(engine_id)
+                .unwrap_or_else(|| panic!("{model}: the provider declares NAG"));
+            let request = |advanced: Value| {
+                let value = json!({"projectId":"p","model":model,"mode":"edit_image",
+                    "advanced":advanced});
+                let payload = value.as_object().unwrap();
+                ImageRequest::from_resolved(payload, payload).unwrap()
+            };
+            let nag = json!({"negativePrompt":"watermark","phi":4,"tau":2.5,"alpha":0.25});
+            let off = request(json!({"nag": nag, "guidanceScale": capability.cfg_off_guidance}));
+            let resolved =
+                resolve_registered_provider_nag(&off, engine_id, qwen_edit_candle_guidance(&off))
+                    .unwrap()
+                    .expect("NAG runs at CFG off");
+            assert_eq!(resolved.negative_prompt, "watermark");
+            let on = request(json!({"nag": nag, "guidanceScale": 4.0}));
+            let refusal =
+                resolve_registered_provider_nag(&on, engine_id, qwen_edit_candle_guidance(&on))
+                    .unwrap_err();
+            assert!(refusal.to_string().contains("CFG off"), "{refusal}");
+            let inactive = request(json!({"nag": {"negativePrompt":"watermark","phi":0}}));
+            assert_eq!(
+                resolve_registered_provider_nag(&inactive, engine_id, 4.0).unwrap(),
+                None
+            );
+            // A provider id nothing registers declares no NAG: active NAG is a typed refusal.
+            assert!(registered_provider_nag_capability("not_a_registered_provider").is_none());
+            assert!(
+                resolve_registered_provider_nag(&off, "not_a_registered_provider", 1.0).is_err()
+            );
+        }
+    }
+
+    /// SW-7523 review: enqueue validation and this lane resolve the executed CFG scale with ONE
+    /// precedence (`guidanceScale`, else `trueCfgScale`, else `imageGuidanceScale`), so an
+    /// alias-only CFG-off request is admitted at enqueue AND runs NAG here, and an alias-only CFG-on
+    /// request is refused by both. Enqueue used to read only `guidanceScale` and refuse the former.
+    #[test]
+    fn enqueue_and_lane_agree_on_alias_only_cfg_scale() {
+        for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
+            let capability = crate::image_jobs::lane_controls::registered_provider_nag_capability(
+                qwen_edit_candle_engine_id(model),
+            )
+            .unwrap_or_else(|| panic!("{model}: the provider declares NAG"));
+            // The registry entry as enqueue sees it: the declared family and the provider's NAG.
+            let entry = json!({"id":model,"family":"qwen-image",
+                "capabilities":["edit_image","character_image"],
+                "nag":{"defaultGuidance":capability.default_guidance,
+                    "cfgOffGuidance":capability.cfg_off_guidance,
+                    "workspace":{"hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":4,
+                        "maxTextTokens":8,"maxEditTextTokens":8,"activationElementBytes":4,
+                        "imagePatchEdge":16}}});
+            let entry = entry.as_object().unwrap();
+            let off = capability.cfg_off_guidance;
+            for mode in ["edit_image", "character_image"] {
+                for (guidance, admitted) in [
+                    (json!({"trueCfgScale": off}), true),
+                    (json!({"imageGuidanceScale": off}), true),
+                    (json!({"guidanceScale": off, "trueCfgScale": 6.0}), true),
+                    (json!({"trueCfgScale": 6.0}), false),
+                    (json!({"imageGuidanceScale": 6.0}), false),
+                    (json!({"guidanceScale": 6.0, "trueCfgScale": off}), false),
+                ] {
+                    let mut advanced = guidance.as_object().unwrap().clone();
+                    advanced.insert("nag".into(), json!({"negativePrompt":"watermark"}));
+                    let value = json!({"projectId":"p","model":model,"mode":mode,
+                        "referenceAssetId":"face","advanced":advanced});
+                    let payload = value.as_object().unwrap();
+                    let enqueue = sceneworks_core::options::nag::requested_nag(
+                        model, payload, &advanced, entry,
+                    );
+                    let request = ImageRequest::from_resolved(payload, payload).unwrap();
+                    let lane = request.resolved_nag_with_capability(
+                        Some(&capability),
+                        Some(qwen_edit_candle_guidance(&request)),
+                    );
+                    assert_eq!(
+                        enqueue.as_ref().is_ok_and(Option::is_some),
+                        admitted,
+                        "{model} {mode} {guidance}: enqueue {enqueue:?}"
+                    );
+                    assert_eq!(
+                        lane.as_ref().is_ok_and(Option::is_some),
+                        admitted,
+                        "{model} {mode} {guidance}: lane {lane:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// SW-7523 review: the edit lane's admitted guidance workspace carries an active NAG's
+    /// working set exactly ONCE (it used to add `request_nag_workspace_bytes` on top of
+    /// `request_pag_workspace_bytes`, which already includes it), and nothing when NAG is off.
+    #[test]
+    fn edit_lane_charges_active_nag_workspace_exactly_once() {
+        for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
+            let request = |advanced: Value| {
+                let value = json!({"projectId":"p","model":model,"mode":"edit_image",
+                    "sourceAssetId":"src","advanced":advanced});
+                let payload = value.as_object().unwrap();
+                ImageRequest::from_resolved(payload, payload).unwrap()
+            };
+            let active = request(json!({"nag":
+                {"negativePrompt":"watermark","phi":4,"tau":2.5,"alpha":0.25},
+                "guidanceScale": 1.0}));
+            let nag = crate::execution_planner::request_nag_workspace_bytes(&active, 1024, 1024, 1);
+            assert!(
+                nag > 0 && nag < u64::MAX,
+                "{model}: NAG priced from the declared capability"
+            );
+            assert_eq!(
+                qwen_edit_guidance_workspace_bytes(&active, 1024, 1024, 8),
+                nag,
+                "{model}: the active NAG workspace is reserved exactly once"
+            );
+            let off = request(json!({"nag": {"negativePrompt":"watermark","phi":0}}));
+            assert_eq!(qwen_edit_guidance_workspace_bytes(&off, 1024, 1024, 8), 0);
+        }
+    }
+
+    /// SW-7523 review: a no-pose `character_image` forwards its identity references to the engine
+    /// exactly as the equivalent `edit_image` forwards its edit references, so the lane reserves the
+    /// same NAG workspace for both (reference rows and the reference-bearing negative prefix). The
+    /// reservation used to price zero references for every Character Studio request.
+    #[test]
+    fn character_and_edit_requests_reserve_nag_for_the_references_they_forward() {
+        for model in ["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"] {
+            let request = |carrier: Value| {
+                let mut value = json!({"projectId":"p","model":model,"advanced":{"nag":
+                    {"negativePrompt":"watermark","phi":4,"tau":2.5,"alpha":0.25},
+                    "guidanceScale": 1.0}});
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(carrier.as_object().unwrap().clone());
+                let payload = value.as_object().unwrap();
+                ImageRequest::from_resolved(payload, payload).unwrap()
+            };
+            let reserve = |carrier: Value| {
+                let request = request(carrier);
+                assert!(
+                    qwen_edit_candle_mode(&request),
+                    "{model}: an edit-lane request"
+                );
+                (
+                    qwen_edit_candle_reference_ids(&request).len(),
+                    qwen_edit_guidance_workspace_bytes(&request, 1024, 1024, 8),
+                )
+            };
+            let (edit_refs, edit) = reserve(json!({"mode":"edit_image","sourceAssetId":"face"}));
+            let (character_refs, character) =
+                reserve(json!({"mode":"character_image","referenceAssetId":"face"}));
+            assert_eq!((edit_refs, character_refs), (1, 1));
+            assert!(edit > 0 && edit < u64::MAX, "{model}: NAG priced");
+            assert_eq!(
+                character, edit,
+                "{model}: equivalent edit and character requests"
+            );
+
+            let (edit_refs, edit) =
+                reserve(json!({"mode":"edit_image","referenceAssetIds":["a","b","c"]}));
+            let (character_refs, character) =
+                reserve(json!({"mode":"character_image","referenceAssetIds":["a","b","c"]}));
+            assert_eq!((edit_refs, character_refs), (3, 3));
+            assert_eq!(character, edit, "{model}: equivalent plural reference sets");
+            // More forwarded references reserve more: the identity rows are really priced.
+            let (_, one) = reserve(json!({"mode":"character_image","referenceAssetId":"a"}));
+            assert!(
+                character > one,
+                "{model}: three identity references exceed one"
+            );
+            // The reservation counts exactly the references the lane forwards.
+            assert_eq!(
+                crate::execution_planner::request_reference_image_count(&request(
+                    json!({"mode":"character_image","referenceAssetIds":["a","b","c"]})
+                )),
+                character_refs as u64
+            );
+        }
+    }
 
     #[test]
     fn edit_guidance_keeps_standard_and_lightning_defaults_and_explicit_values() {

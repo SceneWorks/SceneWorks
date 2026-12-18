@@ -15,7 +15,6 @@ import {
 import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
-import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
 import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
@@ -35,8 +34,14 @@ import {
   H3_IMAGE_SAMPLER_LABELS,
   LOW_RES_START_MAX_SCALE,
   LOW_RES_START_MIN_SCALE,
-  NAG_FIELDS,
 } from "./samplingControls.js";
+// Shared with Video Studio and only mounted for a model that declares NAG (or a restored NAG draft);
+// lazy-loaded to keep Image Studio under its route budget.
+const LazyNagControl = trackedLazy(() => import("../../components/NagControl.jsx"), "NagControl");
+// Only mounted in Sampling settings for a model whose `loraCompatibility.types` declares
+// "acceleration" (Krea 2's multi-phase denoise, text-to-image); lazy-loaded to keep Image Studio
+// and its Sampling settings chunk under their budgets.
+const LazyMultiPhaseEditor = trackedLazy(() => import("../../components/MultiPhaseEditor.jsx"), "MultiPhaseEditor");
 
 function AspectResolutionRenderer({ binding }) {
   return (
@@ -362,42 +367,16 @@ function ChainedDenoisePassesRenderer({ label, binding }) {
 }
 
 function NagRenderer({ label, binding }) {
-  const { value: nag, onChange: setNag } = binding;
   return (
-    <div role="group" aria-label={label} className="studio-settings-group">
-      <label className="checkline span-full">
-        <input
-          type="checkbox"
-          checked={nag.enabled}
-          onChange={(event) => setNag((current) => ({ ...current, enabled: event.target.checked }))}
-        />
-        Normalized Attention Guidance (NAG)
-      </label>
-      {nag.enabled ? (
-        <>
-          <label className="prompt-field span-full">
-            NAG negative prompt
-            <textarea
-              value={nag.negativePrompt}
-              onChange={(event) => setNag((current) => ({ ...current, negativePrompt: event.target.value }))}
-            />
-          </label>
-          {NAG_FIELDS.map(({ key, label: fieldLabel, min, max }) => (
-            <label key={key}>
-              {fieldLabel}
-              <input
-                type="number"
-                min={min}
-                max={max}
-                step="any"
-                value={nag[key]}
-                onChange={(event) => setNag((current) => ({ ...current, [key]: event.target.value }))}
-              />
-            </label>
-          ))}
-        </>
-      ) : null}
-    </div>
+    <React.Suspense fallback={null}>
+      <LazyNagControl
+        capability={binding.capability}
+        label={label}
+        onChange={binding.onChange}
+        supported={binding.supported}
+        value={binding.value}
+      />
+    </React.Suspense>
   );
 }
 
@@ -538,6 +517,14 @@ function SuspendedFlux3LayoutEditor(props) {
   );
 }
 
+function SuspendedMultiPhaseEditor(props) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyMultiPhaseEditor {...props} />
+    </React.Suspense>
+  );
+}
+
 function SuspendedPoseLibraryPicker(props) {
   return (
     <React.Suspense fallback={null}>
@@ -559,7 +546,7 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   pag: PagRenderer,
   h3ImageSampler: H3ImageSamplerRenderer,
   mossOrdinary: MossOrdinaryRenderer,
-  phaseEditor: createPhaseEditorRenderer(MultiPhaseEditor, InfoTip),
+  phaseEditor: createPhaseEditorRenderer(SuspendedMultiPhaseEditor, InfoTip),
   poseEditor: createPoseEditorRenderer(SuspendedPoseLibraryPicker),
   layoutEditor: createLayoutEditorRenderer(SuspendedFlux3LayoutEditor),
   structuredPrompt: StructuredPromptRenderer,
