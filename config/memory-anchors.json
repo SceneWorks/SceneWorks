@@ -10458,7 +10458,7 @@
       }
     },
     {
-      "id": "scail2_14b:candle:q8:base:base:scail2-14b-q8-candle-resident-eager-v1:imc-bb4ca06550046e7ffbb8",
+      "id": "scail2_14b:candle:q8:base:base:scail2-14b-q8-candle-resident-eager-v1:imc-4b9ea76a87ae3095a30b",
       "modelQuantId": "scail2_14b:candle:q8",
       "modelId": "scail2_14b",
       "modelFamily": "scail2",
@@ -10468,7 +10468,7 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -10482,15 +10482,15 @@
       "measuredRegime": {
         "decodeTiled": false,
         "transformerWindowed": false,
-        "staged": false,
+        "staged": true,
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/scail2-14b-q8-candle-evidence.json",
-        "sha256": "63934ca93230fc9ec41708c2413af6413f00fdd9a0a8e337fa905cc7de13d066",
-        "recordId": "imc-bb4ca06550046e7ffbb8",
+        "path": "docs/calibration/sw-f398/scail2-14b-q8-candle-evidence.json",
+        "sha256": "67d869dc074bdf03cfd126861c81cced6f826d81e75062db8c1bfb01da37bc5a",
+        "recordId": "imc-4b9ea76a87ae3095a30b",
         "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
-        "loaderClosureDigest": "9f9cf0723b20193e0d70159454891dcea838d728bca67da719828f87d8353f88"
+        "loaderClosureDigest": "9e61dad31bbcb4bcdc4b11847912cd8a93b9c57554382f0064922b2c83671077"
       },
       "geometry": {
         "width": 832,
@@ -10499,16 +10499,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 67650977792,
-        "denoise": 67692920832,
-        "decode": 67642589184
+        "conditioning": 40223375360,
+        "denoise": 40223375360,
+        "decode": 14420017152
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 67650977792,
-        "denoise": 67692920832,
-        "decode": 67642589184
+        "conditioning": 40223375360,
+        "denoise": 40223375360,
+        "decode": 14420017152
       },
-      "overallAllocatorEnvelopeBytes": 67692920832,
+      "overallAllocatorEnvelopeBytes": 40223375360,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 9467707366,
@@ -29780,6 +29780,79 @@
       "componentBytes": {
         "conditioning": 7348273009,
         "transformer": 17145970353,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "replace_person": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:scail2_14b:candle:q8:base:base:resident:scail2-14b-q8-candle-resident-eager-v1:imc-bb4ca06550046e7ffbb8",
+      "modelQuantId": "scail2_14b:candle:q8",
+      "modelId": "scail2_14b",
+      "modelFamily": "scail2",
+      "route": "scail2_14b",
+      "provider": "scail2_14b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "animation",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/scail2-14b-q8-candle-evidence.json",
+        "sha256": "63934ca93230fc9ec41708c2413af6413f00fdd9a0a8e337fa905cc7de13d066",
+        "recordId": "imc-bb4ca06550046e7ffbb8",
+        "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
+        "loaderClosureDigest": "9f9cf0723b20193e0d70159454891dcea838d728bca67da719828f87d8353f88"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67650977792,
+        "denoise": 67692920832,
+        "decode": 67642589184
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67650977792,
+        "denoise": 67692920832,
+        "decode": 67642589184
+      },
+      "overallAllocatorEnvelopeBytes": 67692920832,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 9467707366,
+        "transformer": 22091317188,
         "decoder": 508000000
       },
       "modeComponentBytes": {
