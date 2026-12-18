@@ -624,10 +624,15 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
                     "overlay": row["overlay"],
                     "geometry": row["geometry"],
                 },
-                "strategy": row["strategy"],
+                "strategy": {
+                    "rung": row["strategy"]["rung"],
+                    "engagedRungs": row["strategy"]["engagedRungs"],
+                    "parameters": row["strategy"].get("parameters").cloned().unwrap_or_else(|| json!({})),
+                },
             },
         });
-        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_or_else(|error| panic!("failed to resolve {key}: {error}"));
         let gen_req = match &resolved.request {
             Some(SynthesizedRequest::Generation(req)) => req,
             other => panic!("expected GenerationRequest for pulid_flux_dev, got {other:?}"),
