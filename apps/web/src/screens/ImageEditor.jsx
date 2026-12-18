@@ -18,7 +18,7 @@ import { useEditorSave } from "./imageEditor/useEditorSave.js";
 import { useEditorAiOps } from "./imageEditor/useEditorAiOps.js";
 import { useLayerOps } from "./imageEditor/useLayerOps.js";
 import { useEditorHistory } from "./imageEditor/useEditorHistory.js";
-import { MIN_SCALE, MAX_SCALE, ZOOM_STEP, MIN_CROP_PX, EDITOR_LAYOUT_KEY, readStoredEditorLayout, EDITOR_TOOL_ORDER, EDITOR_TOOL_META, EDITOR_TOOL_ICONS, IeChevron, IeEyeOpen, IeEyeOff, EDITOR_SHORTCUTS } from "./imageEditor/metadata.jsx";
+import { MIN_SCALE, MAX_SCALE, ZOOM_STEP, MIN_CROP_PX, EDITOR_LAYOUT_KEY, readStoredEditorLayout, EDITOR_TOOL_ORDER, EDITOR_TOOL_META, EDITOR_TOOL_ICONS, IeChevron, EDITOR_SHORTCUTS } from "./imageEditor/metadata.jsx";
 export { EDITOR_LAYOUTS, readStoredEditorLayout, EDITOR_TOOL_ORDER, EDITOR_TOOL_META, EDITOR_TOOL_ICONS } from "./imageEditor/metadata.jsx";
 import { leaveGuardArming, closeConfirmMessage, saveStatusIndicator } from "./imageEditor/leaveGuard.js";
 export { leaveGuardMessage, leaveGuardArming, closeConfirmMessage, saveStatusIndicator } from "./imageEditor/leaveGuard.js";
@@ -28,20 +28,20 @@ import { MAX_EDIT_REFERENCES, importEditorReferenceFiles, modelIsInpaintCapable 
 export { MAX_EDIT_REFERENCES, editReferenceIds, importEditorReferenceFiles, modelIsInpaintCapable } from "./imageEditor/references.js";
 
 export { editedFilename, buildSaveProvenance } from "./imageEditor/provenance.js";
-import { EDIT_OUTPUT_ASPECTS, clamp, cropRatioForKey, centeredCropRect, cropOverlayRects, BLANK_CANVAS_SIZES, blankCanvasDims } from "./imageEditor/geometry.js";
+import { EDIT_OUTPUT_ASPECTS, clamp, cropRatioForKey, centeredCropRect, BLANK_CANVAS_SIZES, blankCanvasDims } from "./imageEditor/geometry.js";
 export { EDIT_OUTPUT_ASPECTS, editOutputAspectRatio, editOutputDims, cropRatioForKey, centeredCropRect, BLANK_CANVAS_MIN, BLANK_CANVAS_MAX, BLANK_CANVAS_SIZES, blankCanvasDims } from "./imageEditor/geometry.js";
 import { compositeWorkingToCanvas, downloadSizeSentence, colorKeyMaskCanvasForImage, maskCutoutCanvasForImage, canvasToPngBlob, blobToEditorImage, revokeLayerUrls, collectCropLayers } from "./imageEditor/export.js";
 export { EDITOR_CANVAS_MAX_SIDE, EDITOR_CANVAS_MAX_AREA, boundedEditorCanvasDimensions, compositeWorkingToCanvas, workingToPngFile, exportEditorFile, MAX_DESKTOP_EXPORT_BYTES, RASTER_REASON_EDITED, RASTER_REASON_DESKTOP_CAP, editorDownloadPlan, downloadSizeSentence, editorDownloadNote, collectCropLayers } from "./imageEditor/export.js";
 
 export { HISTORY_LIMIT, emptyHistory, historyCheckpoint, historyUndo, historyRedo, canUndo, canRedo, runGuardedRestore } from "./imageEditor/history.js";
-import { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
+import { EditorLayersPanel } from "./imageEditor/EditorLayersPanel.jsx";
 export { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
 import { JOB_PATHS } from "../api/jobs.js";
 import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { blobToImage } from "../imageDimensions.js";
 import React, { useInsertionEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Stage, Layer, Group, Image as KonvaImage, Line, Rect, Transformer } from "react-konva";
+import { EditorCanvasStage } from "./imageEditor/EditorCanvasStage.jsx";
 import { isAbortError } from "../api.js";
 
 import { useAppContext } from "../context/AppContext.js";
@@ -64,7 +64,7 @@ import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
-import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
+import { activeLayerOf, drawLayerIntoCrop, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
 // so the Library batch flow can reuse them; imported for internal use and re-exported
@@ -671,7 +671,6 @@ export function ImageEditor() {
     boxes,
     selectedBoxId,
     boxColor,
-    boxDraft,
     setBoxes,
     setSelectedBoxId,
     setBoxColor,
@@ -680,15 +679,11 @@ export function ImageEditor() {
     boxColorRef,
     boxIdRef,
     boxDrawingRef,
-    boxTransformerRef,
     selectBoxTool,
-    registerBoxNode,
     boxPointerDown,
     boxPointerMove,
     boxPointerUp,
     updateBox,
-    handleBoxDragEnd,
-    handleBoxTransformEnd,
     chooseBoxColor,
     deleteBox,
     clearBoxes,
@@ -717,12 +712,9 @@ export function ImageEditor() {
     maskErase,
     maskRefineRadius,
     maskBaseImage,
-    maskOverlay,
     maskSubTool,
     maskSource,
     maskTargetLayerId,
-    maskCoordinateSpace,
-    selectDraft,
     setMaskMode,
     setMaskBrush,
     setMaskErase,
@@ -2260,141 +2252,6 @@ export function ImageEditor() {
       <ImageEditorToolPanel panelKey={key} {...toolPanels[key]} />
     );
 
-  const handleLayerOpacityInput = (id, raw) => {
-    const start = !layerOpacityGestureRef.current;
-    layerOpacityGestureRef.current = true;
-    changeLayerOpacity(id, Math.max(0, Math.min(100, Number(raw) || 0)) / 100, start);
-  };
-  const endLayerOpacityGesture = () => {
-    layerOpacityGestureRef.current = false;
-  };
-
-  const renderLayers = () => (
-    <aside className="ie-layers" aria-label="Layers">
-      <div className="ie-layers-head">
-        <button className="ie-layers-title" onClick={() => setLayersOpen((v) => !v)} title="Collapse layers" type="button">
-          <span className="ie-acc-chev" data-open={layersOpen}>
-            <IeChevron />
-          </span>
-          <svg fill="none" height="15" stroke="currentColor" strokeLinejoin="round" strokeWidth={2} viewBox="0 0 24 24" width="15">
-            <polygon points="12 2 2 7 12 12 22 7 12 2" />
-            <polyline points="2 17 12 22 22 17" />
-            <polyline points="2 12 12 17 22 12" />
-          </svg>
-          Layers
-          <span className="ie-layers-count">{layerCount}</span>
-        </button>
-        <button className="ie-btn icon sm ghost" disabled={Boolean(aiOp)} onClick={addBlankLayer} title="Add layer" type="button">
-          +
-        </button>
-      </div>
-      {layersOpen ? (
-        <div className="ie-layers-list">
-          {working.layers
-            .map((layer, index) => ({ layer, index }))
-            .reverse()
-            .map(({ layer, index }) => {
-              const isActive = layer.id === working.activeLayerId;
-              const pct = Math.round(layer.opacity * 100);
-              return (
-                <div className="ie-layer" data-active={isActive} key={layer.id} onClick={() => selectLayer(layer.id)}>
-                  <div className="ie-layer-row">
-                    <button
-                      className="ie-layer-vis"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggleLayerVisible(layer.id);
-                      }}
-                      title={suppressedLayers.has(layer.id)
-                        ? "Hide the De-AI result to see this source layer"
-                        : "Toggle visibility"}
-                      type="button"
-                    >
-                      {layer.visible ? <IeEyeOpen /> : <IeEyeOff />}
-                    </button>
-                    {layer.objectUrl ? (
-                      <img
-                        alt=""
-                        className="ie-layer-thumb"
-                        src={layer.objectUrl}
-                        style={layer.visible && !suppressedLayers.has(layer.id)
-                          ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
-                      />
-                    ) : (
-                      <span className="ie-layer-thumb" />
-                    )}
-                    <InlineLayerName layer={layer} onRename={renameLayer} />
-                    {layer.blendMode && layer.blendMode !== "source-over" ? (
-                      <span className="ie-layer-blend">
-                        {(BLEND_MODES.find((mode) => mode.value === layer.blendMode)?.label ?? layer.blendMode).slice(0, 4)}
-                      </span>
-                    ) : null}
-                  </div>
-                  {isActive ? (
-                    <>
-                      <div className="ie-layer-op" onClick={(event) => event.stopPropagation()}>
-                        <input
-                          className="ie-range"
-                          max={100}
-                          min={0}
-                          onBlur={endLayerOpacityGesture}
-                          onChange={(event) => handleLayerOpacityInput(layer.id, event.target.value)}
-                          onMouseUp={endLayerOpacityGesture}
-                          onTouchEnd={endLayerOpacityGesture}
-                          type="range"
-                          value={pct}
-                        />
-                        <div className="ie-layer-opnum">
-                          <input
-                            aria-label={`${layer.name} opacity`}
-                            className="ie-input"
-                            max={100}
-                            min={0}
-                            onBlur={endLayerOpacityGesture}
-                            onChange={(event) => handleLayerOpacityInput(layer.id, event.target.value)}
-                            type="number"
-                            value={pct}
-                          />
-                        </div>
-                      </div>
-                      <div className="ie-layer-blendsel" onClick={(event) => event.stopPropagation()}>
-                        <select
-                          aria-label={`${layer.name} blend mode`}
-                          className="ie-select"
-                          onChange={(event) => setLayerBlend(layer.id, event.target.value)}
-                          value={layer.blendMode || "source-over"}
-                        >
-                          {BLEND_MODES.map((mode) => (
-                            <option key={mode.value} value={mode.value}>
-                              {mode.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="ie-chip-row" onClick={(event) => event.stopPropagation()} style={{ marginTop: "8px" }}>
-                        <button className="ie-btn sm ghost" disabled={index >= working.layers.length - 1} onClick={() => reorderLayer(layer.id, index + 1)} title="Move up" type="button">
-                          ↑
-                        </button>
-                        <button className="ie-btn sm ghost" disabled={index <= 0} onClick={() => reorderLayer(layer.id, index - 1)} title="Move down" type="button">
-                          ↓
-                        </button>
-                        <button className="ie-btn sm ghost" onClick={() => duplicateLayerById(layer.id)} title="Duplicate" type="button">
-                          ⧉
-                        </button>
-                        <button className="ie-btn sm ghost danger" disabled={working.layers.length <= 1} onClick={() => deleteLayer(layer.id)} title="Delete" type="button">
-                          ✕
-                        </button>
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              );
-            })}
-        </div>
-      ) : null}
-    </aside>
-  );
-
   const renderInspectorBody = () => (
     <div className="ie-insp-body">
       {editorTools.map((key) => {
@@ -2656,235 +2513,34 @@ export function ImageEditor() {
           </div>
         ) : null}
         {working && stageSize.width > 0 && stageSize.height > 0 ? (
-          <Stage
-            draggable={tool !== "crop" && tool !== "boxes" && tool !== "transform" && tool !== "cutout" && !maskMode}
-            height={stageSize.height}
-            onDragEnd={(event) => {
-              if (event.target !== event.target.getStage()) return;
-              const stage = event.target.getStage();
-              setView((prev) => ({ ...prev, x: stage.x(), y: stage.y() }));
-            }}
-            onMouseDown={handleStagePointerDown}
-            onMouseMove={handleStagePointerMove}
-            onMouseUp={handleStagePointerUp}
-            onTouchStart={handleStagePointerDown}
-            onTouchMove={handleStagePointerMove}
-            onTouchEnd={handleStagePointerUp}
-            onWheel={handleWheel}
-            scaleX={view.scale}
-            scaleY={view.scale}
-            width={stageSize.width}
-            x={view.x}
-            y={view.y}
-          >
-            <Layer>
-              {/* Editor layers (sc-6117): one <KonvaImage> per raster layer, bottom→top,
-                  honoring per-layer visibility / opacity / blend / transform. The ACTIVE
-                  layer carries the color-grade filter + the cached node ref (the live
-                  preview) — multi-layer creation + selection arrive with sc-6118/6119. */}
-              {working.layers.map((layer) => {
-                const isActive = layer.id === working.activeLayerId;
-                const t = layer.transform;
-                return (
-                  <KonvaImage
-                    key={layer.id}
-                    globalCompositeOperation={layer.blendMode}
-                    height={layer.image.naturalHeight}
-                    image={isActive && maskCutoutPreview?.layerId === layer.id
-                      ? maskCutoutPreview.image
-                      : layer.image}
-                    name="editor-image"
-                    opacity={layer.opacity}
-                    rotation={t.rotation}
-                    scaleX={t.scaleX}
-                    scaleY={t.scaleY}
-                    visible={layer.visible && !suppressedDuringPreview.has(layer.id) && !hiddenDuringPreview.includes(layer)}
-                    width={layer.image.naturalWidth}
-                    x={t.x}
-                    y={t.y}
-                    {...(isActive
-                      ? {
-                          colorAdjust,
-                          gradeMode: colorMode,
-                          gradeLevels: levels,
-                          gradeCurves: curves,
-                          filters: [konvaColorFilter],
-                          ref: imageNodeRef,
-                        }
-                      : {})}
-                    {...(isActive && tool === "transform"
-                      ? { draggable: true, onDragEnd: commitActiveLayerTransform, onTransformEnd: commitActiveLayerTransform }
-                      : {})}
-                  />
-                );
-              })}
-              {deAiTool.deAiPreview ? (
-                <KonvaImage
-                  globalCompositeOperation={deAiTool.deAiPreview.blendMode}
-                  image={deAiTool.deAiPreview.canvas}
-                  listening={false}
-                  ref={deAiNodeRef}
-                />
-              ) : null}
-              {tool === "transform" ? (
-                // Per-layer transform (sc-6120): move / scale / rotate the active layer.
-                <Transformer anchorSize={8} borderStroke="#ffffff" ref={layerTransformerRef} rotateEnabled />
-              ) : null}
-              {tool === "crop" && cropRect ? (
-                <>
-                  {cropOverlayRects(working.width, working.height, cropRect).map((rect, index) => (
-                    <Rect
-                      key={index}
-                      fill="rgba(0,0,0,0.55)"
-                      height={rect.height}
-                      listening={false}
-                      width={rect.width}
-                      x={rect.x}
-                      y={rect.y}
-                    />
-                  ))}
-                  <Rect
-                    draggable
-                    fill="rgba(255,255,255,0.01)"
-                    height={cropRect.height}
-                    onDragEnd={handleCropDragEnd}
-                    onTransformEnd={handleCropTransformEnd}
-                    ref={cropRectRef}
-                    stroke="#ffffff"
-                    strokeScaleEnabled={false}
-                    strokeWidth={2}
-                    width={cropRect.width}
-                    x={cropRect.x}
-                    y={cropRect.y}
-                  />
-                  <Transformer
-                    anchorSize={8}
-                    borderStroke="#ffffff"
-                    boundBoxFunc={(oldBox, newBox) =>
-                      newBox.width < MIN_CROP_PX || newBox.height < MIN_CROP_PX ? oldBox : newBox
-                    }
-                    enabledAnchors={
-                      ratioKey === "free"
-                        ? ["top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center", "bottom-right"]
-                        : ["top-left", "top-right", "bottom-left", "bottom-right"]
-                    }
-                    keepRatio={ratioKey !== "free"}
-                    ref={transformerRef}
-                    rotateEnabled={false}
-                  />
-                </>
-              ) : null}
-            </Layer>
-            {maskMode && (maskLines.length || maskOverlay) ? (
-              // Isolated layer so the eraser's destination-out clears only the mask
-              // overlay, never the image beneath it. The smart-select base (sc-3751)
-              // renders first, with the brush strokes (and their erases) composited on top.
-              // Cutout masks are active-bitmap coordinates and mirror its transform;
-              // AI Edit masks remain document coordinates to align with composite
-              // staging and outpaint, including transformed/multi-layer documents.
-              <Layer listening={false}>
-                {(() => {
-                  const active = activeLayerOf(working);
-                  const t = maskCoordinateSpace === "layer"
-                    ? active?.transform ?? identityTransform()
-                    : identityTransform();
-                  return (
-                    <Group rotation={t.rotation} scaleX={t.scaleX} scaleY={t.scaleY} x={t.x} y={t.y}>
-                      {maskOverlay ? (
-                        <KonvaImage height={maskOverlay.height} image={maskOverlay} width={maskOverlay.width} x={0} y={0} />
-                      ) : null}
-                      {maskLines.map((line, index) => (
-                        <Line
-                          globalCompositeOperation={line.erase ? "destination-out" : "source-over"}
-                          key={index}
-                          lineCap="round"
-                          lineJoin="round"
-                          points={line.points}
-                          stroke="rgba(255,40,120,0.5)"
-                          strokeWidth={line.size}
-                        />
-                      ))}
-                    </Group>
-                  );
-                })()}
-              </Layer>
-            ) : null}
-            {(tool === "edit" || tool === "cutout") && maskMode && maskSubTool === "select" && selectDraft ? (
-              // Live smart-select box preview (sc-3751), image-pixel coords like the crop rect.
-              <Layer listening={false}>
-                {(() => {
-                  const t = maskCoordinateSpace === "layer"
-                    ? activeLayerOf(working)?.transform ?? identityTransform()
-                    : identityTransform();
-                  return (
-                    <Group rotation={t.rotation} scaleX={t.scaleX} scaleY={t.scaleY} x={t.x} y={t.y}>
-                      <Rect
-                        dash={[8, 6]}
-                        fill="rgba(255,40,120,0.12)"
-                        height={selectDraft.height}
-                        stroke="rgba(255,40,120,0.9)"
-                        strokeWidth={2 / view.scale}
-                        width={selectDraft.width}
-                        x={selectDraft.x}
-                        y={selectDraft.y}
-                      />
-                    </Group>
-                  );
-                })()}
-              </Layer>
-            ) : null}
-            {tool === "boxes" ? (
-              // Box layout overlay (sc-6090): colored rects + a transformer on the
-              // selected box + the dashed live-draw preview. Image-pixel coords, so
-              // it pans/zooms with the canvas like the crop rect and mask.
-              <Layer>
-                {boxes.map((box) => (
-                  <Rect
-                    draggable
-                    fill={boxFillStyle(box.color, 0.18)}
-                    height={box.rect.height}
-                    key={box.id}
-                    name="layout-box"
-                    onClick={() => setSelectedBoxId(box.id)}
-                    onDragEnd={(event) => handleBoxDragEnd(box.id, event)}
-                    onMouseDown={() => setSelectedBoxId(box.id)}
-                    onTap={() => setSelectedBoxId(box.id)}
-                    onTransformEnd={(event) => handleBoxTransformEnd(box.id, event)}
-                    ref={(node) => registerBoxNode(box.id, node)}
-                    stroke={box.color}
-                    strokeScaleEnabled={false}
-                    strokeWidth={selectedBoxId === box.id ? 3 : 2}
-                    width={box.rect.width}
-                    x={box.rect.x}
-                    y={box.rect.y}
-                  />
-                ))}
-                {boxDraft ? (
-                  <Rect
-                    dash={[6, 4]}
-                    fill={boxFillStyle(boxColor, 0.18)}
-                    height={boxDraft.height}
-                    listening={false}
-                    stroke={boxColor}
-                    strokeScaleEnabled={false}
-                    strokeWidth={2}
-                    width={boxDraft.width}
-                    x={boxDraft.x}
-                    y={boxDraft.y}
-                  />
-                ) : null}
-                <Transformer
-                  anchorSize={8}
-                  borderStroke="#ffffff"
-                  boundBoxFunc={(oldBox, newBox) =>
-                    newBox.width < MIN_BOX_PX || newBox.height < MIN_BOX_PX ? oldBox : newBox
-                  }
-                  ref={boxTransformerRef}
-                  rotateEnabled={false}
-                />
-              </Layer>
-            ) : null}
-          </Stage>
+          <EditorCanvasStage
+            working={working}
+            tool={tool}
+            stageSize={stageSize}
+            view={view}
+            setView={setView}
+            handleStagePointerDown={handleStagePointerDown}
+            handleStagePointerMove={handleStagePointerMove}
+            handleStagePointerUp={handleStagePointerUp}
+            handleWheel={handleWheel}
+            maskCutoutPreview={maskCutoutPreview}
+            suppressedDuringPreview={suppressedDuringPreview}
+            hiddenDuringPreview={hiddenDuringPreview}
+            colorGradeTool={colorGradeTool}
+            imageNodeRef={imageNodeRef}
+            commitActiveLayerTransform={commitActiveLayerTransform}
+            deAiTool={deAiTool}
+            deAiNodeRef={deAiNodeRef}
+            layerTransformerRef={layerTransformerRef}
+            cropRect={cropRect}
+            handleCropDragEnd={handleCropDragEnd}
+            handleCropTransformEnd={handleCropTransformEnd}
+            cropRectRef={cropRectRef}
+            ratioKey={ratioKey}
+            transformerRef={transformerRef}
+            maskTool={maskTool}
+            boxesTool={boxesTool}
+          />
         ) : (
           <div className="ie-canvas-empty">
             {status.loading ? (
@@ -3010,7 +2666,26 @@ export function ImageEditor() {
         </aside>
       ) : null}
 
-      {working ? renderLayers() : null}
+      {working ? (
+        <EditorLayersPanel
+          working={working}
+          layersOpen={layersOpen}
+          setLayersOpen={setLayersOpen}
+          layerCount={layerCount}
+          aiOp={aiOp}
+          addBlankLayer={addBlankLayer}
+          selectLayer={selectLayer}
+          toggleLayerVisible={toggleLayerVisible}
+          suppressedLayers={suppressedLayers}
+          renameLayer={renameLayer}
+          layerOpacityGestureRef={layerOpacityGestureRef}
+          changeLayerOpacity={changeLayerOpacity}
+          setLayerBlend={setLayerBlend}
+          reorderLayer={reorderLayer}
+          duplicateLayerById={duplicateLayerById}
+          deleteLayer={deleteLayer}
+        />
+      ) : null}
 
       <footer className="ie-statusbar">
         <span className="ie-status-dot" />

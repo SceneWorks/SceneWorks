@@ -1,0 +1,207 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/scail2-candle",
+        "resolvedRevision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+        "variant": "q8"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
+      "capturedAt": "2026-12-18T10:56:58Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102069436416,
+        "gpu": "0",
+        "observedAt": "2026-12-18T07:09:22.350Z",
+        "requirementBytes": 67692920832,
+        "requirementSource": "packaged scail2_14b:q8:candle:resident anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 102760448,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 66016247808
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 66034073600
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 66016247808
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 66034073600
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736-resident",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-b3d39f0afb14afbb4b0a",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/scail2-candle@b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-d43112965b85a44cc4a2",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 66016247808,
+          "allocatorBytes": 66016247808,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 66016247808,
+          "allocatorBytes": 66016247808,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 66034073600,
+          "allocatorBytes": 66034073600,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 66034073600,
+          "allocatorBytes": 66034073600,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 69323456512,
+        "decode": 69323456512,
+        "denoise": 69390565376,
+        "overall": 69390565376
+      },
+      "quality": {
+        "contract": "registered route single-render capture; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "1d1273e8f147fda06629719c70eba582994e0b0fb68954b9bd00065c3273e5e2",
+          "dirty": false,
+          "revision": "45927de9c1e97b21a2731b8230535e7e6fd9d6ce"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:d840472f05f1e0236dfe9c2856c2a696160e9199",
+          "revision": "465ab274612f9052250a6be62b6aa33544092dd5"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 69390565376,
+          "name": "exact_fit",
+          "predictedBytes": 69390565376,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route scail2_14b (animation) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 77,
+          "height": 480,
+          "width": 832
+        },
+        "mode": "animation",
+        "modelId": "scail2_14b",
+        "overlay": "none",
+        "provider": "scail2_14b",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

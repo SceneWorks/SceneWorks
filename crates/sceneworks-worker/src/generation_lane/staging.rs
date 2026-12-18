@@ -174,12 +174,8 @@ impl AttemptOutputStager {
         Ok(self.project_path.join(dir_rel))
     }
 
-    /// Ensure `<project>/.staging/attempts/<job_id>/<attempt_id>/.attempt.json` exists and
-    /// prepare the parent directory for `target_rel` inside the attempt staging tree.
-    pub(crate) fn prepare_staged_target(
-        &mut self,
-        target_rel: &str,
-    ) -> WorkerResult<(String, PathBuf)> {
+    /// Ensure the shared attempt marker exists and return the private attempt root.
+    pub(crate) fn prepare_attempt_dir(&mut self) -> WorkerResult<PathBuf> {
         if !self.marker_written {
             write_attempt_marker(
                 &self.project_path,
@@ -193,6 +189,15 @@ impl AttemptOutputStager {
             .map_err(|error| WorkerError::Io(std::io::Error::other(error.to_string())))?;
             self.marker_written = true;
         }
+        self.attempt_dir()
+    }
+
+    /// Prepare the parent directory for a validated public asset target inside the attempt tree.
+    pub(crate) fn prepare_staged_target(
+        &mut self,
+        target_rel: &str,
+    ) -> WorkerResult<(String, PathBuf)> {
+        self.prepare_attempt_dir()?;
         let staged_rel = staged_relative_path(&self.job_id, &self.attempt_id, target_rel)
             .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
         let staged_abs = confine_under(&self.project_path, &staged_rel, Confinement::SymlinkSafe)?;
@@ -687,7 +692,10 @@ pub(crate) async fn reclaim_worker_orphaned_attempt_staging(
             Ok(snapshot) => match snapshot.status {
                 JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted => true,
                 // If already completed AND `assetWrites` has been promoted/cleared, safe to remove.
-                JobStatus::Completed => !snapshot.result.contains_key("assetWrites"),
+                JobStatus::Completed => {
+                    !snapshot.result.contains_key("assetWrites")
+                        && !snapshot.result.contains_key("personTrackWrite")
+                }
                 _ => false,
             },
             Err(WorkerError::Api { status, .. }) if status == StatusCode::NOT_FOUND => true,

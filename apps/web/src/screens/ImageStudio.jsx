@@ -6,7 +6,7 @@ import { composeNegativePrompt } from "../data/appearanceCatalog.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { useStudioAdvancedSettings } from "../hooks/useStudioAdvancedSettings.js";
 import { useStudioPromptGuide } from "../hooks/useStudioPromptGuide.js";
-import { StudioPromptGuide, CharacterLookFields } from "../components/StudioFields.jsx";
+import { StudioPromptGuide } from "../components/StudioFields.jsx";
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { preferredOption, preferredResolution } from "../studioDefaults.js";
 import { ImagePromptComposer } from "./imageStudio/ImagePromptComposer.jsx";
@@ -15,9 +15,7 @@ import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./image
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
 import {
   GeneratedOptionControl,
-  GeneratedOptionDisclosure,
 } from "../optionPanels/GeneratedOptionControl.jsx";
-import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
@@ -39,7 +37,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { lazyInteraction, trackedLazy } from "../components/LazyScreen.jsx";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
-import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
+import { assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
@@ -77,61 +75,7 @@ import { imageStrictControlAdvanced } from "../imageJobAdvanced.js";
 import { reconcileDecoderSelection } from "../imageDecoderSelection.js";
 import { usePoseLibrary, useUserPoseLoader, poseRecordToPayload, WORKFLOW_POSE_CATEGORY } from "../poseLibrary.js";
 
-const PROMPT_SUGGESTION_POOL = [
-  "Barista pouring espresso, morning light",
-  "Runner cresting a dune at dawn",
-  "Dewdrop on a fern, soft bokeh",
-  "Watchmaker at her bench, warm tungsten",
-  "Cyclist on a wet cobblestone street, neon reflections",
-  "Cellist mid-bow, theater spotlight from above",
-  "Glassblower shaping a vessel, kiln glow",
-  "Fox watching from the edge of a snowy forest",
-  "Surfer at golden hour, backlit spray",
-  "Quiet kitchen window, herbs in low afternoon light",
-  "Vintage typewriter on a roll-top desk, dust motes",
-  "Lighthouse beam slicing through coastal fog",
-];
-
-// Character (IP-Adapter) variations: the reference image supplies identity, so
-// these describe scene / pose / lighting to vary rather than a standalone subject.
-const CHARACTER_SUGGESTION_POOL = [
-  "studio portrait, soft key light",
-  "in a sunlit park, candid",
-  "city street at dusk, cinematic",
-  "seated at a wooden desk, warm light",
-  "walking through a busy market, natural light",
-  "close-up, dramatic side lighting",
-  "outdoors at golden hour, backlit",
-  "neutral grey backdrop, even studio lighting",
-];
-
-function pickSuggestions(count, pool = PROMPT_SUGGESTION_POOL) {
-  const available = [...pool];
-  const result = [];
-  for (let index = 0; index < count && available.length; index += 1) {
-    const pick = Math.floor(Math.random() * available.length);
-    result.push(available.splice(pick, 1)[0]);
-  }
-  return result;
-}
-
-// Seeded into the prompt when entering character mode (only when untouched). The
-// character's own notes win if present; otherwise a neutral, type-appropriate
-// variation prompt — identity still comes from the reference image, not this text.
-function defaultCharacterPrompt(character) {
-  const note = (character?.description ?? "").trim();
-  if (note) {
-    return note;
-  }
-  switch (character?.type) {
-    case "creature":
-      return "The creature in a new setting, varied pose, natural lighting";
-    case "object":
-      return "The object from a fresh angle and setting, studio lighting";
-    default:
-      return "Portrait of the character, varied pose and expression, natural lighting";
-  }
-}
+import { CHARACTER_SUGGESTION_POOL, defaultCharacterPrompt, pickSuggestions } from "./imageStudio/promptSuggestions.js";
 import { finiteNumberOrUndefined, findModelEditLora, loraIsInstalled, serializeLora, composePreset } from "../presetUtils.js";
 import { useGenerationStudio, useQuantTierPicker, useSavePreset } from "../components/generationStudio.jsx";
 import { useAppContext } from "../context/AppContext.js";
@@ -194,7 +138,7 @@ import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
 import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
-import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
+import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope, selectedMegapixels } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
@@ -211,8 +155,11 @@ import {
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
-import { availableUpscaleEngines as upscaleEnginesForPlatform, isOfferedUpscaleEngine, kandinskyControlsFromRecord, upscaleEngineIsRestoration, upscaleFactorsForEngine, useUpscaleEngineFallback } from "../upscaleEngines.js";
-import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
+import { kandinskyControlsFromRecord } from "../upscaleEngines.js";
+import { useImageFinishState } from "./imageStudio/useImageFinishState.js";
+import { useImageLaunch } from "./imageStudio/useImageLaunch.js";
+import { IMAGE_MODES, normalizeImageMode } from "./imageStudio/imageModes.js";
+import { irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
 import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
@@ -240,6 +187,10 @@ const ImageStyleSettings = lazyInteraction(
 // Fetched when the Structure prompt tool first opens: the pose library picker and the control
 // overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
 const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
+// Character-only reference/pose controls load when Character mode is mounted.
+const ImageCharacterReferences = lazyInteraction(
+  () => import("./imageStudio/ImageCharacterReferences.jsx"), "ImageCharacterReferences", "Character references", { className: "span-full" },
+);
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
 const EditPromptTemplates = trackedLazy(
   () => import("../components/EditPromptTemplates.jsx"),
@@ -252,11 +203,6 @@ const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x128
 // studio's `loadStudioSettings`/`useStudioSettingsWriter` key so the sticky namespace is stable and
 // distinct from Video/Character studios. Change this and existing users lose their Image sticky.
 const TIER_SCREEN = "image";
-// Studio sub-modes a saved preset may restore (the "type") — the tabs the mode
-// segmented control actually exposes. Edit lives in its own workflow; text and
-// character share the text_to_image workflow.
-const IMAGE_MODES = ["text_to_image", "edit_image", "character_image"];
-
 // sc-12034: the reference-tuning knobs the fresh-mount declared-defaults resolver owns (see the
 // resolver + the recipe disarm below). A recipe or a saved preset that injects any of these must
 // disarm that resolver so its injected values survive the async catalog arrival instead of being
@@ -273,13 +219,6 @@ const REFERENCE_TUNING_PRESET_KEYS = [
 // (constants.js, SW-7479).
 // How many resolved batch prompts the length note inspects (it is a note, not a gate).
 const BATCH_CLIP_SCAN_LIMIT = 5000;
-
-// Fold any mode the tabs no longer expose (a legacy `style_variations` snapshot,
-// an unknown value) back to text_to_image so a restored studio never lands on a
-// missing tab. style_variations was a no-op duplicate of text_to_image (sc-5950).
-function normalizeImageMode(mode) {
-  return IMAGE_MODES.includes(mode) ? mode : "text_to_image";
-}
 
 // Greatest common divisor, for reducing a W×H resolution to an aspect ratio (sc-5997).
 function gcd(a, b) {
@@ -415,7 +354,6 @@ export function ImageStudio() {
     [recentImageAssets, latestImageAssets],
   );
   const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
-  const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
   const onLocalJobCreated = (job) => rememberLocalGenerationJob("image", job);
@@ -758,33 +696,39 @@ export function ImageStudio() {
   // the picker and the id→keypoints resolver below, so saved poses can generate.
   const loadUserPoses = useUserPoseLoader();
   const { byId: poseById } = usePoseLibrary({ loadUserPoses, extraPoses: workflowPoses });
-  const [upscaleEnabled, setUpscaleEnabled] = useState(saved.upscaleEnabled ?? false);
-  const [upscaleFactor, setUpscaleFactor] = useState(saved.upscaleFactor ?? 2);
-  const [upscaleEngine, setUpscaleEngine] = useState(saved.upscaleEngine ?? "real-esrgan");
-  // SeedVR2 detail/softness knob (0..1, sc-4815) — only used by the seedvr2 engine.
-  const [upscaleSoftness, setUpscaleSoftness] = useState(saved.upscaleSoftness ?? 0);
-  // Kandinsky ImageSR calibrated creativity preset (0..=8, default 4, SW-7281) plus optional
-  // advanced controls (`oneStepT`, `overlap`, `tileBatchSize`, `tileSize`) preserved on replay.
-  const [upscaleCreativity, setUpscaleCreativity] = useState(saved.upscaleCreativity ?? 4);
-  const [upscaleKandinsky, setUpscaleKandinsky] = useState(() =>
-    kandinskyControlsFromRecord(saved.upscaleKandinsky),
-  );
-  const handleUpscaleCreativityChange = useCallback((v) => {
-    setUpscaleCreativity(v);
-    setUpscaleKandinsky((p) => (p?.oneStepT == null ? p : kandinskyControlsFromRecord({ ...p, oneStepT: null })));
-  }, []);
-  // Iris restoration controls (sc-25683) — only used by the `iris` engine, which is sized by `scale`.
-  const [upscaleRestore, setUpscaleRestore] = useState(() =>
-    irisRestoreControls(saved.upscaleRestore ?? IRIS_RESTORE_DEFAULTS),
-  );
-  const [restorePlanStatus, setRestorePlanStatus] = useState({ ready: false, blocked: false, error: null });
-  const [hiresFixEnabled, setHiresFixEnabled] = useState(saved.hiresFixEnabled ?? false);
-  const [hiresFixSteps, setHiresFixSteps] = useState(saved.hiresFixSteps ?? 0);
-  const [hiresFixDenoisingStrength, setHiresFixDenoisingStrength] = useState(
-    saved.hiresFixDenoisingStrength ?? 0.7,
-  );
-  const [hiresFixUpscaleBy, setHiresFixUpscaleBy] = useState(saved.hiresFixUpscaleBy ?? 2);
-  const [hiresFixCfgScale, setHiresFixCfgScale] = useState(saved.hiresFixCfgScale ?? "");
+  const {
+    upscaleEnabled,
+    setUpscaleEnabled,
+    upscaleFactor,
+    setUpscaleFactor,
+    upscaleEngine,
+    setUpscaleEngine,
+    upscaleSoftness,
+    setUpscaleSoftness,
+    upscaleCreativity,
+    setUpscaleCreativity,
+    upscaleKandinsky,
+    setUpscaleKandinsky,
+    handleUpscaleCreativityChange,
+    upscaleRestore,
+    setUpscaleRestore,
+    restorePlanStatus,
+    setRestorePlanStatus,
+    hiresFixEnabled,
+    setHiresFixEnabled,
+    hiresFixSteps,
+    setHiresFixSteps,
+    hiresFixDenoisingStrength,
+    setHiresFixDenoisingStrength,
+    hiresFixUpscaleBy,
+    setHiresFixUpscaleBy,
+    hiresFixCfgScale,
+    setHiresFixCfgScale,
+    handleUpscaleEngineChange,
+    availableUpscaleEngines,
+    irisUpscale,
+    retiredUpscaleEngine,
+  } = useImageFinishState({ saved, macCapabilities, models, usePid, setUsePid });
   const [submitting, setSubmitting] = useState(false);
   // Auto-expand state (sc-6501): when a structured model is in plain-text mode, Generate first
   // expands the idea into a JSON caption via magic-prompt. `expanding` drives the button label;
@@ -859,143 +803,20 @@ export function ImageStudio() {
     setMode(nextMode);
   }
 
-  const handleUpscaleEngineChange = useCallback((nextEngine) => {
-    setUpscaleEngine(nextEngine);
-    const factors = upscaleFactorsForEngine(nextEngine);
-    if (!factors.includes(upscaleFactor)) {
-      setUpscaleFactor(factors[0]);
-    }
-  }, [upscaleFactor]);
-
-  // Engines offered in the picker on this platform.
-  // Iris restoration (sc-25683) is offered only once its own `iris_3b_restore` task is installed.
-  const availableUpscaleEngines = upscaleEnginesForPlatform(macCapabilities, models);
-  const irisUpscale = upscaleEnabled && upscaleEngineIsRestoration(upscaleEngine);
-  // A saved or replayed engine SceneWorks no longer ships (the retired `aura-sr`, SW-7541) keeps its
-  // recorded identity rather than being swapped for another upscaler; the run stays blocked until
-  // the user picks a supported engine.
-  const retiredUpscaleEngine = upscaleEnabled && !isOfferedUpscaleEngine(upscaleEngine);
-  // If a restored/saved shipped engine is gated out on this platform, fall back to the default
-  // real-esrgan engine so the user never submits a job the native workers refuse (sc-8853).
-  useUpscaleEngineFallback({
-    macCapabilities,
-    models,
-    upscaleEngine,
-    setUpscaleEngine,
-    upscaleFactor,
-    setUpscaleFactor,
-  });
-
-  // PiD, post-generation Upscale, and Hires.fix are mutually exclusive super-resolution paths.
-  // If restored state carries PiD plus either option, keep the explicit upscale process and drop PiD.
-  useEffect(() => {
-    if (usePid && (upscaleEnabled || hiresFixEnabled)) {
-      setUsePid(false);
-    }
-    if (upscaleEnabled && hiresFixEnabled) {
-      setUpscaleEnabled(false);
-    }
-  }, [usePid, upscaleEnabled, hiresFixEnabled, setUsePid]);
-
   useEffect(() => {
     if (mode === "edit_image" && selectedAssetEditableSourceId) {
       changeSourceAssetId(selectedAssetEditableSourceId, false);
     }
   }, [mode, selectedAssetEditableSourceId, changeSourceAssetId]);
 
-  // Derived outside the launch effect so a catalog refresh cannot re-fire the launch. The
-  // launch's model can name an id the catalog has not delivered yet: the FLUX.3 reference binding
-  // then stays pending (see the effect after the launch effect) and applies only if the model
-  // resolves to a FLUX.3 image model.
-  const launchTargetId = launchRequest?.model ?? model;
-  const launchTargetModel = models.find((entry) => entry.id === launchTargetId);
-  const launchTargetsFlux3 = isFlux3ImageModel(launchTargetModel);
-  const launchTargetPending = Boolean(launchTargetId) && !launchTargetModel;
-  const pendingFlux3Binding = useRef(null);
-  useEffect(() => {
-    if (launchRequest?.view !== "Image") {
-      return;
-    }
-    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
-      return;
-    }
-    const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
-    nonRecipeLaunchIdRef.current = launchRequest.id;
-    if (freshLaunch) {
-      // A fresh non-recipe launch is a new intent entering this keep-alive studio. Workflow pose
-      // records belong to the recipe launch that created them; carrying them into a character/edit
-      // launch would silently submit advanced.poses (and its face-restoration opt-in) from the last
-      // workflow. The id guard prevents an equivalent context-object rerender from clearing poses
-      // the user picked while editing this same launch.
-      setSelectedPoseIds([]);
-      setWorkflowPoses([]);
-      setPoseLibraryReplayOpen(false);
-      setFaceRestore(false);
-      setFlux3Layout({ version: 1, boxes: [] });
-      setFlux3ReferenceSlots([]);
-      setOrderedCharacterReferences(false);
-      setReferenceDimensionIntent(null);
-      setNag(nagDefaults());
-    }
-    if (launchRequest.characterId) {
-      setMode(normalizeImageMode(launchRequest.mode ?? "character_image"));
-      setCharacterId(launchRequest.characterId);
-      setCharacterLookId(launchRequest.lookId ?? "");
-      if (launchRequest.referenceAssetId) {
-        setReferenceAssetId(launchRequest.referenceAssetId);
-      }
-      return;
-    }
-    if (launchRequest.assetId !== selectedAsset?.id) {
-      return;
-    }
-    setMode(normalizeImageMode(launchRequest.mode));
-    // Preselect the family-matched edit model resolved at launch time (App.jsx). It's
-    // edit-capable by construction, so the availableModels snap-to-first effect leaves
-    // it in place; when absent the snap falls back to the default edit model.
-    if (launchRequest.model) {
-      setModel(launchRequest.model);
-    }
-    if (launchRequest.mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId, false);
-      requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
-      pendingFlux3Binding.current = null;
-      if (launchTargetsFlux3 || isIdeogram46(launchTargetId)) {
-        // A launch can switch models in this same commit, before changeSource sees the new model.
-        setReferenceAssetIds([selectedAssetEditableSourceId]);
-        if (launchTargetsFlux3) {
-          setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
-        }
-      } else if (launchTargetPending) {
-        pendingFlux3Binding.current = {
-          launchId: launchRequest.id, targetId: launchTargetId, sourceId: selectedAssetEditableSourceId,
-          mode: normalizeImageMode(launchRequest.mode),
-        };
-      }
-    }
-    // launchTargetsFlux3 / launchTargetPending are read at launch time; the pending binding below
-    // finishes the loading-catalog case without re-running the launch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId, requestEditAspectSnap]);
-  useEffect(() => {
-    const pending = pendingFlux3Binding.current;
-    if (!pending) return;
-    // The first model other than the launch's target is the automatic fallback while the target is
-    // missing from the catalog; a later different model is the user's choice.
-    if (launchTargetPending) {
-      if (model === pending.targetId) pending.seenTarget = true;
-      else if (pending.seenTarget && pending.snapModel === undefined) pending.snapModel = model;
-      return;
-    }
-    pendingFlux3Binding.current = null;
-    if (launchRequest?.id !== pending.launchId || !launchTargetsFlux3) return;
-    // A user change of model, mode or source after the launch wins over the deferred binding.
-    if ((model !== pending.targetId && model !== pending.snapModel) ||
-        mode !== pending.mode || sourceAssetId !== pending.sourceId) return;
-    setModel(pending.targetId);
-    setReferenceAssetIds([pending.sourceId]);
-    setFlux3ReferenceSlots(reconcileLayoutReferences([], [pending.sourceId]));
-  }, [launchTargetPending, launchTargetsFlux3, launchRequest?.id, model, mode, sourceAssetId]);
+  useImageLaunch({
+    launchRequest, models, model, mode, preferencesHydrated,
+    sourceAssetId, selectedAsset, selectedAssetEditableSourceId, changeSourceAssetId,
+    requestEditAspectSnap, setSelectedPoseIds, setWorkflowPoses, setPoseLibraryReplayOpen,
+    setFaceRestore, setFlux3Layout, setFlux3ReferenceSlots, setOrderedCharacterReferences,
+    setReferenceDimensionIntent, setNag, setMode, setCharacterId,
+    setCharacterLookId, setReferenceAssetId, setModel, setReferenceAssetIds,
+  });
 
   // Served platform availability: hide models blocked on the active backend. Inert pre-load /
   // observe mode.
@@ -1629,6 +1450,10 @@ export function ImageStudio() {
     () => resolutionEnvelope(selectedModel, resolutionOptions),
     [selectedModel, resolutionOptions],
   );
+  // The size picker's last request, and the Megapixels it shows: batch `[W:H]` prompts render at it.
+  // Saved with the draft: a side-capped `resolution` alone would restore a smaller batch.
+  const [sizeRequest, setSizeRequest] = useState(saved.sizeRequest ?? null);
+  const batchMegapixels = selectedMegapixels(sizeRequest, resolution, sizeEnvelope);
   // Accepting a size the prompt expander/rewriter proposes. Width/Height overrides outrank the
   // Aspect preset, so a preset must clear them or the accepted size would silently not render; a
   // size that is not a preset lands in the override fields instead (mirrors Simple Studio).
@@ -1843,6 +1668,7 @@ export function ImageStudio() {
     selectedModel,
     hiresFixAvailable,
     hiresFixInputBlocked,
+    setHiresFixEnabled,
   ]);
   const advancedDefaultsModel = useRef(model);
   const skipAdvancedDefaultsReset = useRef(false);
@@ -2778,6 +2604,7 @@ export function ImageStudio() {
     seed,
     negativePrompt: negativePromptDraft,
     resolution,
+    sizeRequest,
     widthOverride,
     heightOverride,
     fitMode,
@@ -3178,17 +3005,17 @@ export function ImageStudio() {
         resolutions: datasetBatchMode
           ? datasetBatchState.items.map((item) => largestResolutionForRatio(Number(item.width), Number(item.height), resolutionOptions))
           : batchMode
-          ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope).resolution)
+          ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope, batchMegapixels).resolution)
           : [],
       }),
-    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
+    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope, batchMegapixels],
   );
   const batchMissingKeys = missingKeys(batchPrompts, batchVariables);
   const batchGroupIssues = linkedGroupIssues(batchPrompts);
   let batchDimensionAdvice = null;
   if (uiOnlyDimensionAdvice && batchMode && !datasetBatchMode && batchTotal > 0) {
     for (const { prompt: directive } of iterateBatch(batchPrompts.map(leadingResolutionTemplate), batchVariables)) {
-      const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope);
+      const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope, batchMegapixels);
       const evaluation = evaluateModelDimensions({
         model: selectedModel,
         resolution: `${itemResolution?.width ?? width}x${itemResolution?.height ?? height}`,
@@ -3373,7 +3200,7 @@ export function ImageStudio() {
   if (batchMode && !datasetBatchMode && selectedModel && !structuredPromptModel && batchTotal > 0) {
     try {
       portableBatchRevision = JSON.stringify({
-        common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
+        common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope, batchMegapixels,
       });
     } catch { /* The server checks requests built from this draft. */ }
   }
@@ -3383,7 +3210,7 @@ export function ImageStudio() {
     function* batchRequests() {
       for (const { prompt: resolvedPrompt } of iterateBatch(batchPrompts, batchVariables)) {
         const { prompt: cleanPrompt, resolution: itemResolution } =
-          parsePromptResolution(resolvedPrompt, resolutionOptions, sizeEnvelope);
+          parsePromptResolution(resolvedPrompt, resolutionOptions, sizeEnvelope, batchMegapixels);
         yield buildBatchJobRequest(cleanPrompt, { resolution: itemResolution });
       }
     },
@@ -3441,6 +3268,7 @@ export function ImageStudio() {
   batchVariables,
   resolutionOptions,
   sizeEnvelope,
+  batchMegapixels,
   structuredPromptModel,
   batchJobCount: datasetBatchMode ? datasetBatchState.items.length : batchJobCount,
   datasetBatch: datasetBatchMode ? {
@@ -3666,6 +3494,7 @@ export function ImageStudio() {
             setBatchTagsText={setBatchTagsText}
             resolutionOptions={resolutionOptions}
             sizeEnvelope={sizeEnvelope}
+            batchMegapixels={batchMegapixels}
             setBatchPromptsText={setBatchPromptsText}
             batchVariableValues={batchVariableValues}
             setBatchVariableValues={setBatchVariableValues}
@@ -3935,156 +3764,43 @@ export function ImageStudio() {
             ) : null}
 
             {mode === "character_image" ? (
-              <>
-                <CharacterLookFields characters={characters} characterId={characterId} lookId={characterLookId}
-                  onCharacterChange={changeCharacterId} onLookChange={setCharacterLookId} characterPlaceholder="Select character" />
-                {flux3LayoutAvailable && !orderedCharacterReferences ? <button className="studio-input-action" type="button"
-                  onClick={() => changeReferenceAssetIds(referenceAssetId ? [referenceAssetId] : [])}>Edit reference images</button> : null}
-                {characterReferenceError ? <p className="inline-warning" role="alert">{characterReferenceError}</p> : null}
-                {characterId ? (
-                  characterReferences.length ? (
-                    <div className="character-reference-picker span-full">
-                      <span className="reference-picker-label">Reference identity</span>
-                      <div className="reference-thumb-row">
-                        {characterReferences.map((reference) => (
-                          <button
-                            aria-label={`Use ${reference.asset?.displayName ?? reference.assetId} as reference`}
-                            aria-pressed={reference.assetId === referenceAssetId}
-                            className={reference.assetId === referenceAssetId ? "reference-thumb active" : "reference-thumb"}
-                            key={reference.assetId}
-                            onClick={() => changeReferenceAssetId(reference.assetId)}
-                            title={reference.asset?.displayName ?? reference.assetId}
-                            type="button"
-                          >
-                            {reference.asset ? <AssetMedia asset={reference.asset} controls={false} /> : <span>Missing asset</span>}
-                          </button>
-                        ))}
-                      </div>
-                      {hideReferenceStrength ? null : (
-                        <label className="reference-strength">
-                          {referenceStrengthCfg?.label ??
-                            (identityStructure ? "Identity strength" : "Reference strength")}
-                          <input
-                            max={referenceStrengthCfg?.max ?? 1}
-                            min={referenceStrengthCfg?.min ?? 0}
-                            onChange={(event) => setIpAdapterScale(Number(event.target.value))}
-                            step={referenceStrengthCfg?.step ?? 0.05}
-                            type="range"
-                            value={ipAdapterScale}
-                          />
-                          <span>{ipAdapterScale.toFixed(2)}</span>
-                        </label>
-                      )}
-                      {identityStructure ? (
-                        <label className="reference-strength">
-                          {identityStructure.label ?? "Identity structure"}
-                          <input
-                            max={identityStructure.max ?? 1}
-                            min={identityStructure.min ?? 0}
-                            onChange={(event) => setControlnetScale(Number(event.target.value))}
-                            step={identityStructure.step ?? 0.05}
-                            type="range"
-                            value={controlnetScale}
-                          />
-                          <span>{controlnetScale.toFixed(2)}</span>
-                        </label>
-                      ) : null}
-                      {variationStrength ? (
-                        <label className="reference-strength">
-                          {variationStrength.label ?? "Variation"}
-                          <input
-                            max={variationStrength.max ?? 10}
-                            min={variationStrength.min ?? 1}
-                            onChange={(event) => setTrueCfgScale(Number(event.target.value))}
-                            step={variationStrength.step ?? 0.5}
-                            type="range"
-                            value={trueCfgScale}
-                          />
-                          <span>{trueCfgScale.toFixed(2)}</span>
-                        </label>
-                      ) : null}
-                      {viewAngles ? (
-                        <label className="reference-strength">
-                          View angle
-                          <select onChange={(event) => setViewAngle(event.target.value)} value={viewAngle}>
-                            <option value="">Match reference</option>
-                            {viewAngles.map((angle) => (
-                              <option key={angle.id} value={angle.id}>
-                                {angle.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : null}
-                      {poseLibrary && macPoseBlock ? (
-                        <p className="mac-gating-note">{macPoseBlock.text}</p>
-                      ) : poseLibrary ? (
-                        <GeneratedOptionDisclosure
-                          className="pose-library-details"
-                          onToggle={(event) => setPoseLibraryReplayOpen(event.currentTarget.open)}
-                          open={poseLibraryReplayOpen || undefined}
-                          summary={`Pose library${selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}`}
-                        >
-                          <GeneratedOptionPanel
-                            as={React.Fragment}
-                            customRenderers={IMAGE_CUSTOM_RENDERERS}
-                            items={[
-                              {
-                                id: "advanced.poses",
-                                skipPredicate: true,
-                                binding: {
-                                  extraPoses: workflowPoses,
-                                  loadUserPoses,
-                                  onClear: () => setSelectedPoseIds([]),
-                                  onToggle: (id) =>
-                                    setSelectedPoseIds((ids) =>
-                                      ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                                    ),
-                                  selectedIds: selectedPoseIds,
-                                  preferredCategory: workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null,
-                                },
-                              },
-                              {
-                                id: "advanced.faceRestore",
-                                skipPredicate: true,
-                                binding: {
-                                  label: "Restore face (sharper identity; off keeps the raw render)",
-                                  value: faceRestore,
-                                  onChange: setFaceRestore,
-                                },
-                              },
-                            ]}
-                            registry={IMAGE_OPTION_REGISTRY}
-                          />
-                          <p className="muted">Selecting poses generates one image per pose (overrides Variations).</p>
-                        </GeneratedOptionDisclosure>
-                      ) : null}
-                      <div className="guidance-strip">
-                        <strong>Identity from reference</strong>
-                        <span>
-                          {identityStructure
-                            ? "InstantID holds this person's face from the reference while the prompt drives the scene. Identity strength tunes likeness; Identity structure locks face geometry. Set a View angle to rotate the head (profiles, up/down, diagonals) with identity preserved. Raise Variations and leave the seed blank to explore takes."
-                            : variationStrength && hideReferenceStrength
-                            ? "Qwen's dual-control architecture (semantic + appearance) carries this reference's subject across new scenes and poses. Variation steers prompt-vs-reference balance: higher = more prompt-driven, lower = closer to the reference. Raise Variations and leave the seed blank to explore takes."
-                            : variationStrength
-                            ? "This reference's identity is carried across every variation. Reference strength tunes how strongly the reference conditions the result; Variation steers prompt adherence (raise for more variety, lower for closer to the reference). Raise Variations and leave the seed blank to explore takes."
-                            : "This reference's identity is carried across every variation. Raise Variations and leave the seed blank to explore different takes."}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="guidance-strip span-full">
-                      <strong>No approved reference</strong>
-                      <span>Approve a reference image for this character in Character Studio to generate identity-preserving variations. Generating now uses the prompt only.</span>
-                    </div>
-                  )
-                ) : (
-                  <div className="guidance-strip span-full">
-                    <strong>Select a character</strong>
-                    <span>Choose a character with an approved reference image to copy its identity across variations.</span>
-                  </div>
-                )}
-              </>
+              <ImageCharacterReferences
+                characters={characters}
+                characterId={characterId}
+                characterLookId={characterLookId}
+                changeCharacterId={changeCharacterId}
+                setCharacterLookId={setCharacterLookId}
+                flux3LayoutAvailable={flux3LayoutAvailable}
+                orderedCharacterReferences={orderedCharacterReferences}
+                changeReferenceAssetIds={changeReferenceAssetIds}
+                referenceAssetId={referenceAssetId}
+                characterReferenceError={characterReferenceError}
+                characterReferences={characterReferences}
+                changeReferenceAssetId={changeReferenceAssetId}
+                hideReferenceStrength={hideReferenceStrength}
+                referenceStrengthCfg={referenceStrengthCfg}
+                identityStructure={identityStructure}
+                setIpAdapterScale={setIpAdapterScale}
+                ipAdapterScale={ipAdapterScale}
+                setControlnetScale={setControlnetScale}
+                controlnetScale={controlnetScale}
+                variationStrength={variationStrength}
+                setTrueCfgScale={setTrueCfgScale}
+                trueCfgScale={trueCfgScale}
+                viewAngles={viewAngles}
+                setViewAngle={setViewAngle}
+                viewAngle={viewAngle}
+                poseLibrary={poseLibrary}
+                macPoseBlock={macPoseBlock}
+                poseLibraryReplayOpen={poseLibraryReplayOpen}
+                setPoseLibraryReplayOpen={setPoseLibraryReplayOpen}
+                selectedPoseIds={selectedPoseIds}
+                workflowPoses={workflowPoses}
+                loadUserPoses={loadUserPoses}
+                setSelectedPoseIds={setSelectedPoseIds}
+                faceRestore={faceRestore}
+                setFaceRestore={setFaceRestore}
+              />
             ) : null}
             {/* Quick edits (Edit mode): the built-in edit instructions. A scene description is not
                 an instruction, so Edit swaps the Try: suggestions for these. Free-text models only. */}
@@ -4152,6 +3868,8 @@ export function ImageStudio() {
                     handleResolutionChange={handleResolutionChange}
                     resolution={resolution}
                     sizeEnvelope={sizeEnvelope}
+                    sizeRequest={sizeRequest}
+                    setSizeRequest={setSizeRequest}
                     patchGridNotice={patchGridNotice}
                     nativeResolutionNotice={nativeResolutionNotice}
                     setCount={setCount}

@@ -87,6 +87,8 @@ export default function BatchPromptPanel({
   resolutionOptions,
   // Image Studio's size envelope: `[W:H]` previews the size the run will use (promptBatch.js).
   sizeEnvelope = null,
+  // The Megapixels selector's value, which sizes `[W:H]` prompts.
+  batchMegapixels,
   onPromptsTextChange,
   variableValues,
   onVariableValuesChange,
@@ -120,8 +122,8 @@ export default function BatchPromptPanel({
   // whole expansion, which inline alternation can make enormous. Strip any leading [WxH]
   // directive for display and surface the size as a badge (sc-10063).
   const preview = useMemo(
-    () => parsePromptResolution(firstResolvedPrompt(prompts, variables), resolutionOptions, sizeEnvelope),
-    [prompts, variables, resolutionOptions, sizeEnvelope],
+    () => parsePromptResolution(firstResolvedPrompt(prompts, variables), resolutionOptions, sizeEnvelope, batchMegapixels),
+    [prompts, variables, resolutionOptions, sizeEnvelope, batchMegapixels],
   );
   const previewPrompt = preview.prompt;
   const previewResolution = preview.resolution;
@@ -196,7 +198,7 @@ export default function BatchPromptPanel({
             aria-label="Batch prompts"
             className="batch-prompts"
             onChange={(event) => onPromptsTextChange(event.target.value)}
-            placeholder={"{{name}} with {{hair}} hair, front view\n{{name}} in a {{red|blue|green}} coat\n[832x1216] {{name}} full-body portrait\n\nStart with [WxH] for an exact size or [16:9] for the largest size near that aspect ratio · use --- for multi-line prompts"}
+            placeholder={"{{name}} with {{hair}} hair, front view\n{{name}} in a {{red|blue|green}} coat\n[832x1216] {{name}} full-body portrait\n\nStart with [WxH] for an exact size or [16:9] for that aspect ratio at the selected Megapixels · use --- for multi-line prompts"}
             value={promptsText}
           />
         </label>
@@ -226,7 +228,7 @@ export default function BatchPromptPanel({
         )}
 
         <p className="batch-hint">
-          Use <code>[16:9]</code>, <code>[4:3]</code>, or <code>[10:8]</code> to choose the largest available size within 10% of that aspect ratio (or the closest aspect if none qualify).
+          Use <code>[16:9]</code>, <code>[4:3]</code>, or <code>[10:8]</code> to render that aspect ratio at the selected Megapixels, as close as this model allows.
           {" "}Use <code>[WxH]</code> for an exact size.
         </p>
 

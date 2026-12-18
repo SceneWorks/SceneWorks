@@ -276,10 +276,6 @@ export function DatasetCaptionDialog({
                 />
               </label>
             </div>
-            <label className="training-toggle-line">
-              <input checked={settings.lowVram} onChange={(event) => onChange("lowVram", event.target.checked)} type="checkbox" />
-              <span>Low VRAM</span>
-            </label>
             {single ? null : (
               <label className="training-toggle-line">
                 <input checked={settings.recaption} onChange={(event) => onChange("recaption", event.target.checked)} type="checkbox" />

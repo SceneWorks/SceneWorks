@@ -1,3 +1,4 @@
+import { registerJobProgressFeed } from "../jobProgressEvents.js";
 import { jobEventsSource } from "../api/jobs.js";
 import { jobsApi } from "../api/jobsResources.js";
 import { backoffDelay } from "../retry.js";
@@ -73,6 +74,9 @@ export function useJobEvents({
       return undefined;
     }
 
+    const progressFeed = registerJobProgressFeed(token, (jobId) =>
+      jobsRef?.current?.find((job) => job.id === jobId),
+    );
     let events = null;
     let reconnectTimer = null;
     let reconnectAttempt = 0;
@@ -135,6 +139,7 @@ export function useJobEvents({
       if (!acceptsJobUpdate(currentJobs, job)) {
         return;
       }
+      progressFeed.publish(job);
       const terminalRevision = jobRevision(job);
       const previousTerminalRevision = appliedTerminalRevisionByJob.get(job.id);
       const duplicateTerminalEffects =
@@ -314,6 +319,10 @@ export function useJobEvents({
       const jobs = snapshotJobs.filter((job) => !authoritativeClearedJobIds.has(job.id));
       const currentJobs = jobsRef?.current ?? [];
       const currentById = new Map(currentJobs.map((job) => [job.id, job]));
+      for (const job of jobs) {
+        const current = currentById.get(job.id);
+        if (!current || acceptsJobUpdate([current], job)) progressFeed.publish(job);
+      }
       const missedTerminalTransitions = jobs.filter((job) => {
         const current = currentById.get(job.id);
         return (
@@ -470,14 +479,17 @@ export function useJobEvents({
       source.addEventListener("worker.updated", handleWorkerUpdated);
       source.addEventListener("queue.updated", handleQueueUpdated);
       source.onopen = () => {
+        if (closed || events !== source) return;
+        progressFeed.setConnected(true);
         reconnectAttempt = 0;
         refreshHealth();
       };
       source.onerror = () => {
         source.close();
-        if (closed) {
+        if (closed || events !== source) {
           return;
         }
+        progressFeed.setConnected(false);
         refreshHealth();
         const delay = backoffDelay(reconnectAttempt, { baseMs: 1000, maxMs: 30000 });
         reconnectAttempt += 1;
@@ -489,6 +501,7 @@ export function useJobEvents({
 
     return () => {
       closed = true;
+      progressFeed.close();
       ticketController.abort();
       if (reconnectTimer) {
         window.clearTimeout(reconnectTimer);

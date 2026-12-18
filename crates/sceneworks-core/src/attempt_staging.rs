@@ -67,6 +67,18 @@ pub const ALLOWED_GENERATED_OUTPUT_ASSET_DIRS: &[&str] = &[
     "masks",
 ];
 
+/// Native media utility jobs share terminal attempt publication, including linked exports.
+pub fn is_staged_media_utility(job_type: &crate::contracts::JobType) -> bool {
+    use crate::contracts::JobType;
+    matches!(
+        job_type,
+        JobType::FrameExtract
+            | JobType::PersonDetect
+            | JobType::PersonTrack
+            | JobType::TimelineExport
+    )
+}
+
 /// Server-minted attempt identity and private capability returned to the claiming worker on EVERY
 /// `claim_next_job_*` independent of dynamic-source key authentication.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -627,6 +639,13 @@ fn resolve_promotion_paths(
     let staged = confine_under(root, staged_rel, Confinement::SymlinkSafe)?;
     let target = confine_under(root, target_rel, Confinement::SymlinkSafe)?;
     let root = root.canonicalize()?;
+    if target_rel.starts_with("person-tracks/")
+        && (staged != root.join(staged_rel) || target != root.join(target_rel))
+    {
+        return Err(AttemptStagingError::InvalidPath(
+            "person track mask path aliases another file".to_owned(),
+        ));
+    }
     let attempt = root.join(attempt_staging_dir_rel(job_id, attempt_id)?);
     let private = |path: &Path| {
         path.strip_prefix(&root)
@@ -727,8 +746,24 @@ pub fn promote_staged_file(
     staged_rel: &str,
     target_rel: &str,
 ) -> Result<(bool, String), AttemptStagingError> {
-    let attempt_id = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
     validate_generated_output_target_rel(target_rel)?;
+    promote_validated_staged_file(
+        project_path,
+        job_id,
+        expected_attempt_id,
+        staged_rel,
+        target_rel,
+    )
+}
+
+fn promote_validated_staged_file(
+    project_path: &Path,
+    job_id: &str,
+    expected_attempt_id: Option<&str>,
+    staged_rel: &str,
+    target_rel: &str,
+) -> Result<(bool, String), AttemptStagingError> {
+    let attempt_id = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
     let private = is_h3_continuity_path(target_rel);
     let (staged_abs, target_abs) =
         resolve_promotion_paths(project_path, job_id, &attempt_id, staged_rel, target_rel)?;
@@ -795,6 +830,81 @@ pub fn promote_staged_file(
         staged_path: staged_rel.to_owned(),
         target_path: target_rel.to_owned(),
     })
+}
+
+/// Check a track's attempt identity and exact mask filenames before accepting terminal progress.
+/// Track masks keep the historical person-tracks layout, outside the generic asset allowlist.
+/// Only this dedicated person-track route may promote them; the sidecar is created by the store.
+pub fn validate_person_track_write<'a>(
+    write: &'a Value,
+    project_id: &str,
+    job_id: &str,
+    attempt_id: &str,
+) -> Result<(&'a Value, Vec<String>), AttemptStagingError> {
+    let invalid = |message: &str| AttemptStagingError::InvalidPath(message.to_owned());
+    if write.get(ATTEMPT_ID_KEY).and_then(Value::as_str) != Some(attempt_id) {
+        return Err(invalid("person track write attempt mismatch"));
+    }
+    let track = write
+        .get("track")
+        .ok_or_else(|| invalid("person track write missing track"))?;
+    let track_id = track
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| id.starts_with("track_") && is_safe_attempt_component(id))
+        .ok_or_else(|| invalid("invalid person track id"))?;
+    if track.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || track.get("projectId").and_then(Value::as_str) != Some(project_id)
+        || track.pointer("/lineage/jobId").and_then(Value::as_str) != Some(job_id)
+    {
+        return Err(invalid(
+            "person track write does not match the accepted job",
+        ));
+    }
+    let frames = track
+        .get("frames")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("person track write missing frames"))?;
+    let mut masks = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        if let Some(mask) = frame.get("mask").filter(|value| !value.is_null()) {
+            let target = format!("person-tracks/{track_id}/masks/frame_{:06}.png", index + 1);
+            if mask.as_str() != Some(target.as_str()) {
+                return Err(invalid("invalid person track mask path"));
+            }
+            masks.push(target);
+        }
+    }
+    Ok((track, masks))
+}
+
+/// Promote only the exact mask files bound to this track after terminal acceptance. Check all
+/// source/target pairs first, then use the existing idempotent promotion primitive.
+pub fn promote_person_track_masks(
+    project_path: &Path,
+    write: &Value,
+    project_id: &str,
+    job_id: &str,
+    attempt_id: &str,
+) -> Result<(), AttemptStagingError> {
+    let (_, masks) = validate_person_track_write(write, project_id, job_id, attempt_id)?;
+    let prefix = attempt_staging_dir_rel(job_id, attempt_id)?;
+    for target in &masks {
+        let staged = format!("{prefix}/{target}");
+        let (staged_abs, target_abs) =
+            resolve_promotion_paths(project_path, job_id, attempt_id, &staged, target)?;
+        if !staged_abs.is_file() && !target_abs.is_file() {
+            return Err(AttemptStagingError::MissingStagedFile {
+                staged_path: staged,
+                target_path: target.clone(),
+            });
+        }
+    }
+    for target in masks {
+        let staged = format!("{prefix}/{target}");
+        promote_validated_staged_file(project_path, job_id, Some(attempt_id), &staged, &target)?;
+    }
+    Ok(())
 }
 
 /// Promote all staged files declared on one `assetWrite` fact (`stagedMediaPath` -> `mediaPath`,
@@ -1359,6 +1469,50 @@ mod tests {
         );
         assert!(staged_file.is_file());
         assert_eq!(fs::read(private).unwrap(), b"immutable carry");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn person_track_masks_cannot_alias_other_attempts_or_carry_state() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = "person-tracks/track_test/masks/frame_000001.png";
+        let second = "person-tracks/track_test/masks/frame_000002.png";
+        let prefix = attempt_staging_dir_rel("job", "winner").unwrap();
+        let staged_first = root.join(&prefix).join(first);
+        let staged_second = root.join(&prefix).join(second);
+        let other_prefix = attempt_staging_dir_rel("job", "other").unwrap();
+        let other_file = root.join(other_prefix).join(second);
+        fs::create_dir_all(staged_first.parent().unwrap()).unwrap();
+        fs::create_dir_all(other_file.parent().unwrap()).unwrap();
+        fs::write(&staged_first, b"first mask").unwrap();
+        fs::write(&other_file, b"other attempt").unwrap();
+        symlink(&other_file, &staged_second).unwrap();
+        let write = serde_json::json!({
+            "attemptId": "winner", "track": {
+                "schemaVersion": 1, "id": "track_test", "projectId": "project",
+                "lineage": {"jobId": "job"},
+                "frames": [{"mask": first}, {"mask": second}]
+            }
+        });
+        assert!(promote_person_track_masks(root, &write, "project", "job", "winner").is_err());
+        assert!(staged_first.exists());
+        assert!(!root.join(first).exists());
+
+        fs::remove_file(&staged_second).unwrap();
+        fs::write(&staged_second, b"second mask").unwrap();
+        let private = root.join(h3_continuity_file_rel("owner").unwrap());
+        fs::create_dir_all(private.parent().unwrap()).unwrap();
+        fs::write(&private, b"immutable carry").unwrap();
+        fs::create_dir_all(root.join(second).parent().unwrap()).unwrap();
+        symlink(&private, root.join(second)).unwrap();
+        assert!(promote_person_track_masks(root, &write, "project", "job", "winner").is_err());
+        assert!(staged_first.exists());
+        assert!(!root.join(first).exists());
+        assert_eq!(fs::read(&private).unwrap(), b"immutable carry");
+        assert_eq!(fs::read(&other_file).unwrap(), b"other attempt");
     }
 
     #[test]

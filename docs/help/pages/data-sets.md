@@ -184,7 +184,7 @@ The **Captioner** dialog writes captions with a vision model.
   **Character name** replaces the person in captions when **Use character name** is ticked.
 - **Temperature**, **Top P** and **Max tokens** control how the model writes. Lower temperature
   gives plainer, more repeatable captions.
-- **Low VRAM** loads the model in a lighter way for machines with little GPU memory.
+- SceneWorks automatically selects the caption model's memory strategy based on available device memory.
 - **Re-caption images that already have a caption** also replaces existing captions. Without
   it, only images with no caption are captioned.
 - The check boxes at the bottom (**Use character name**, **Avoid fixed traits**, **Include

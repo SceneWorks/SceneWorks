@@ -78,7 +78,7 @@ export function createImageBatchRuntime(setBatchRun) {
   // posts independently so the worker runs them serially with its between-image cache
   // release, and progress/cancel read the live jobs feed.
   async function runBatch({
-    BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope = null,
+    BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope = null, batchMegapixels,
     structuredPromptModel, batchJobCount, selectedModel, token = "",
     buildBatchJobRequest, onMagicExpand, batchExpansion = null, createImageJob,
     datasetBatch = null, batchNegativePrompts = {},
@@ -99,7 +99,7 @@ export function createImageBatchRuntime(setBatchRun) {
         // Strip a leading [WxH] directive (sc-10063): the model gets the clean prompt, the job
         // gets that per-prompt resolution. A Batch Roulette line carries its own negative phrases
         // (SW-7483), added to the studio's negative prompt for that job only.
-        yield { ...parsePromptResolution(entry.prompt, resolutionOptions, sizeEnvelope), negativePrompt: batchNegativePrompts?.[entry.prompt] ?? "" };
+        yield { ...parsePromptResolution(entry.prompt, resolutionOptions, sizeEnvelope, batchMegapixels), negativePrompt: batchNegativePrompts?.[entry.prompt] ?? "" };
       }
     }
     // Prompt expansion runs to the end BEFORE the first image job is queued, so the expander and

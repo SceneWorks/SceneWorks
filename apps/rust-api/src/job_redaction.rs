@@ -8,6 +8,11 @@ use super::*;
 /// opaque option back into a host path and would let replay clients persist server-private
 /// metadata. Keep the stored row intact and remove only that private resolution from public clones.
 pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
+    if let Some(pending) = job.result.get_mut("personTrackWrite") {
+        // The worker's orphan reclaimer must see pending publication, without exposing the
+        // unaccepted sidecar or staged attempt identity to ordinary clients.
+        *pending = Value::Bool(true);
+    }
     if job.job_type == JobType::ImageAiAnalysis {
         job.payload
             .remove(sceneworks_core::image_ai_analysis::INPUT_KEY);
@@ -22,8 +27,20 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     {
         job.payload.remove("imagePaths");
     }
-    if (sceneworks_core::h3_sequence::is_linked_sequence_export(&job)
-        || sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload)
+    if sceneworks_core::attempt_staging::is_staged_media_utility(&job.job_type)
+        && (job.result.contains_key("personTrackWrite")
+            || job
+                .result
+                .get("assetWrites")
+                .and_then(Value::as_array)
+                .is_some_and(|writes| !writes.is_empty()))
+    {
+        job = crate::jobs::present_pending_side_effects(job, true);
+        for key in ["assetWrites", "assetIds", "frameAssetId", "renderPath"] {
+            job.result.remove(key);
+        }
+    }
+    if (sceneworks_core::options::ltx_continuity::ltx_continuity_authored(&job.payload)
         || job
             .payload
             .contains_key(sceneworks_core::project_store::LONG_VIDEO_RUN_ID_KEY))

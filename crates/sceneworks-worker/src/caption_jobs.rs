@@ -901,10 +901,8 @@ fn caption_job_options(payload: &JsonObject) -> CaptionJobOptions {
                 .unwrap_or_default(),
             name_input: option_string(&options, "nameInput", ""),
             custom_prompt: option_string(&options, "captionPrompt", ""),
-            low_vram: options
-                .get("lowVram")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            // Model residency is selected by memory admission. Ignore the legacy job option.
+            low_vram: false,
         },
         sampling: CaptionSampling {
             temperature: value_f64(options.get("temperature").unwrap_or(&Value::Null), 0.6) as f32,
@@ -1023,7 +1021,7 @@ mod tests {
         assert_eq!(options.options.extra_options, vec!["Mention lighting."]);
         assert_eq!(options.options.name_input, "Mira");
         assert_eq!(options.options.custom_prompt, "Use the custom prompt.");
-        assert!(options.options.low_vram);
+        assert!(!options.options.low_vram);
         assert_eq!(options.sampling.temperature, 0.5);
         assert_eq!(options.sampling.top_p, 0.8);
         assert_eq!(options.sampling.max_new_tokens, 128);

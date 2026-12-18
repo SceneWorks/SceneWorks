@@ -2483,8 +2483,24 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/scail2-14b-q4-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/scail2-14b-q4-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/scail2-14b-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/scail2-14b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/scail2-14b-q8-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/scail2-14b-q8-candle-resident-evidence.json"
+        ),
     ),
     (
         "docs/calibration/sw-f398/scail2-14b-q8-mlx-evidence.json",

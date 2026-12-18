@@ -1,4 +1,6 @@
 use super::*;
+use crate::generation_lane::staging::{AttemptOutputStager, SharedAttemptStager};
+use crate::generation_lane::video_adapter::commit_staged_lane_hooks_result;
 
 mod linked_h3_export;
 #[cfg(any(native_lane, test))]
@@ -113,29 +115,23 @@ pub(crate) async fn run_frame_extract_job(
         ),
     )
     .await?;
-    let result = run_frame_extract(api, settings, job).await?;
-    update_job(
+    let (result, stager) = run_frame_extract(api, settings, job).await?;
+    commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Timeline frame saved as an asset.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        "Frame extraction canceled before asset promotion.",
+        "Timeline frame saved as an asset.".to_owned(),
+        result,
+        stager,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
-/// The resolved source of a frame-extract / person-detect job: the project store + path, the source
+/// The resolved source of a frame-extract / person-detect job: the project path, the source
 /// asset JSON, and the on-disk media path (existence-checked). Shared prologue of both frame handlers
 /// (sc-8914 / F-112) — they resolve the same `projectId` + `sourceAssetId` identically.
 struct FrameSource {
-    store: ProjectStore,
     project_path: PathBuf,
     source_asset: Value,
     source_media_path: PathBuf,
@@ -164,7 +160,6 @@ fn resolve_frame_source(settings: &Settings, job: &JobSnapshot) -> WorkerResult<
         )));
     }
     Ok(FrameSource {
-        store,
         project_path,
         source_asset,
         source_media_path,
@@ -173,7 +168,7 @@ fn resolve_frame_source(settings: &Settings, job: &JobSnapshot) -> WorkerResult<
 
 /// The per-frame identity handed to the asset-builder closure of [`render_frame_asset`]: the freshly
 /// rendered frame's on-disk media path, its ids, and the source path relative to the project — enough
-/// for the closure to build the `"type":"frame"` asset JSON (its recipe/lineage/detection payload).
+/// for the closure to build the `"type":"frame"` fact (its recipe/lineage/detection payload).
 struct RenderedFrame {
     asset_id: String,
     created_at: String,
@@ -182,22 +177,16 @@ struct RenderedFrame {
     source_rel: String,
 }
 
-/// The single resolve→render→tmp-rename→asset-JSON→sidecar+recipe→index flow shared by both frame
-/// handlers (sc-8914 / F-112). Renders one frame at `timestamp` (dims `width×height`) into
-/// `assets/frames/{date}_{filename_kind}_{suffix}.png`, promotes it out of its `.tmp.png`, posts the
-/// `Saving` progress update, guards the promotion with a cancel check that cleans up the frame on
-/// cancel, then lets `build_asset` produce the full asset JSON (it runs *after* the frame exists, so
-/// person-detect can run its detector on the rendered PNG). Writes the sidecar + recipe and indexes
-/// the asset. Returns the asset id, the built asset JSON, and any per-handler `extra` the builder
-/// produced alongside it (the detection payload for person-detect, `()` for frame-extract) — passed
-/// back through the return value rather than stashed in an interior-mutability cell, so the handler
-/// future stays `Send` for the job dispatcher's `tokio::spawn`.
+/// Render both frame job types into their attempt's private staging tree. The detector can read
+/// the staged PNG while the API remains the only owner of public file promotion and asset indexing.
+/// The worker returns the flat asset fact and handler-specific result for terminal publication.
 #[allow(clippy::too_many_arguments)]
 async fn render_frame_asset<F, Fut, T>(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     source: &FrameSource,
+    stager: &mut AttemptOutputStager,
     timestamp: f64,
     width: u32,
     height: u32,
@@ -213,8 +202,6 @@ where
     Fut: std::future::Future<Output = WorkerResult<(Value, T)>>,
 {
     let project_path = &source.project_path;
-    tokio::fs::create_dir_all(project_path.join("assets").join("frames")).await?;
-    tokio::fs::create_dir_all(project_path.join("recipes")).await?;
     let asset_id = fresh_asset_id();
     let created_at = now_rfc3339();
     let filename = format!(
@@ -223,7 +210,7 @@ where
         asset_suffix(&asset_id)
     );
     let media_rel = format!("assets/frames/{filename}");
-    let media_path = project_path.join(&media_rel);
+    let (staged_rel, media_path) = stager.prepare_staged_target(&media_rel)?;
     let temp_path = media_path.with_extension("tmp.png");
 
     let ffmpeg_context = FfmpegContext {
@@ -259,7 +246,7 @@ where
 
     let source_rel = relative_path(project_path, &source.source_media_path)?;
     // Build the asset JSON now that the frame exists on disk (person-detect runs its detector here).
-    let (asset, extra) = build_asset(RenderedFrame {
+    let (mut asset, extra) = build_asset(RenderedFrame {
         asset_id: asset_id.clone(),
         created_at,
         media_rel,
@@ -282,29 +269,24 @@ where
         ),
     )
     .await?;
-    if let Err(error) = check_cancel(api, &job.id, promotion_cancel_message).await {
-        let _ = tokio::fs::remove_file(&media_path).await;
-        return Err(error);
-    }
-
-    let sidecar_path = media_path.with_extension("sceneworks.json");
-    let project_id = required_payload_string(&job.payload, "projectId")?;
-    let asset = source
-        .store
-        .persist_native_asset_sidecar(project_id, &sidecar_path, asset)?;
-
+    check_cancel(api, &job.id, promotion_cancel_message).await?;
+    asset["stagedMediaPath"] = Value::String(staged_rel);
     Ok((asset_id, asset, extra))
 }
 
-pub(crate) async fn run_frame_extract(
+async fn run_frame_extract(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-) -> WorkerResult<JsonObject> {
-    let project_id = required_payload_string(&job.payload, "projectId")?;
+) -> WorkerResult<(JsonObject, SharedAttemptStager)> {
     let source_asset_id = required_payload_string(&job.payload, "sourceAssetId")?;
     let timestamp = payload_f64(&job.payload, "sourceTimestamp", 0.0).clamp(0.0, 3600.0);
     let source = resolve_frame_source(settings, job)?;
+    let mut stager = AttemptOutputStager::for_active_attempt(
+        source.project_path.clone(),
+        &job.id,
+        &settings.worker_id,
+    );
 
     let intended_use = optional_payload_string(&job.payload, "intendedUse").unwrap_or("reuse");
     let source_display_name = source
@@ -313,11 +295,12 @@ pub(crate) async fn run_frame_extract(
         .and_then(Value::as_str)
         .unwrap_or("clip")
         .to_owned();
-    let (asset_id, asset, ()) = render_frame_asset(
+    let (_, asset, ()) = render_frame_asset(
         api,
         settings,
         job,
         &source,
+        &mut stager,
         timestamp,
         1920,
         1080,
@@ -344,28 +327,15 @@ pub(crate) async fn run_frame_extract(
                 .unwrap_or(Value::Null);
             Ok((
                 json!({
-                "schemaVersion": 1,
-                "id": frame.asset_id,
-                "projectId": project_id,
-                "generationSetId": Value::Null,
+                "index": 0,
+                "assetId": frame.asset_id,
                 "type": "frame",
                 "displayName": format!("Frame {timestamp:.2}s from {source_display_name}"),
                 "createdAt": frame.created_at,
-                "file": {
-                    "path": frame.media_rel,
-                    "mimeType": "image/png",
-                    "width": 1920,
-                    "height": 1080,
-                    "duration": Value::Null,
-                    "fps": Value::Null
-                },
-                "status": {
-                    "favorite": false,
-                    "rating": 0,
-                    "rejected": false,
-                    "trashed": false
-                },
-                "recipe": {
+                "mediaPath": frame.media_rel,
+                "mimeType": "image/png",
+                "width": 1920,
+                "height": 1080,
                     "mode": "frame_extract",
                     "model": "timeline-frame-extract",
                     "adapter": "ffmpeg-frame-extract",
@@ -381,17 +351,13 @@ pub(crate) async fn run_frame_extract(
                         "sourceTimestamp": timestamp,
                         "intendedUse": intended_use
                     },
-                    "rawAdapterSettings": { "sourcePath": frame.source_rel }
-                },
-                "lineage": {
+                    "rawAdapterSettings": { "sourcePath": frame.source_rel },
                     "parents": [source_asset_id],
                     "sourceAssetId": source_asset_id,
                     "sourceTimestamp": timestamp,
                     "timelineId": job.payload.get("timelineId").cloned().unwrap_or(Value::Null),
                     "timelineItemId": job.payload.get("timelineItemId").cloned().unwrap_or(Value::Null),
-                    "intendedUse": intended_use,
-                    "jobId": job.id
-                }
+                    "intendedUse": intended_use
                 }),
                 (),
             ))
@@ -400,8 +366,7 @@ pub(crate) async fn run_frame_extract(
     .await?;
 
     let mut result = JsonObject::new();
-    result.insert("assetIds".to_owned(), json!([asset_id]));
-    result.insert("assets".to_owned(), json!([asset]));
+    result.insert("assetWrites".to_owned(), json!([asset]));
     result.insert(
         "sourceAssetId".to_owned(),
         Value::String(source_asset_id.to_owned()),
@@ -421,7 +386,7 @@ pub(crate) async fn run_frame_extract(
             .cloned()
             .unwrap_or(Value::Null),
     );
-    Ok(result)
+    Ok((result, std::sync::Arc::new(std::sync::Mutex::new(stager))))
 }
 
 pub(crate) async fn run_person_detect_job(
@@ -465,22 +430,17 @@ pub(crate) async fn run_person_detect_job(
         ),
     )
     .await?;
-    let result = run_person_detect(api, settings, job).await?;
-    update_job(
+    let (result, stager) = run_person_detect(api, settings, job).await?;
+    commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Person candidates detected.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        "Person detection canceled before asset promotion.",
+        "Person candidates detected.".to_owned(),
+        result,
+        stager,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 /// The largest seek (seconds) a person-detect frame extraction will ever accept.
@@ -505,14 +465,18 @@ fn person_detect_source_timestamp(timestamp: f64, duration: f64) -> f64 {
     timestamp.clamp(0.0, duration.min(PERSON_DETECT_MAX_TIMESTAMP_SECONDS))
 }
 
-pub(crate) async fn run_person_detect(
+async fn run_person_detect(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-) -> WorkerResult<JsonObject> {
-    let project_id = required_payload_string(&job.payload, "projectId")?;
+) -> WorkerResult<(JsonObject, SharedAttemptStager)> {
     let source_asset_id = required_payload_string(&job.payload, "sourceAssetId")?;
     let source = resolve_frame_source(settings, job)?;
+    let mut stager = AttemptOutputStager::for_active_attempt(
+        source.project_path.clone(),
+        &job.id,
+        &settings.worker_id,
+    );
 
     let duration = source
         .source_asset
@@ -558,6 +522,7 @@ pub(crate) async fn run_person_detect(
         settings,
         job,
         &source,
+        &mut stager,
         timestamp,
         1280,
         720,
@@ -598,28 +563,15 @@ pub(crate) async fn run_person_detect(
                     )
                 };
             let asset = json!({
-                "schemaVersion": 1,
-                "id": frame.asset_id,
-                "projectId": project_id,
-                "generationSetId": Value::Null,
+                "index": 0,
+                "assetId": frame.asset_id,
                 "type": "frame",
                 "displayName": format!("Person selection frame from {source_display_name}"),
                 "createdAt": frame.created_at,
-                "file": {
-                    "path": frame.media_rel,
-                    "mimeType": "image/png",
-                    "width": 1280,
-                    "height": 720,
-                    "duration": Value::Null,
-                    "fps": Value::Null
-                },
-                "status": {
-                    "favorite": false,
-                    "rating": 0,
-                    "rejected": false,
-                    "trashed": false
-                },
-                "recipe": {
+                "mediaPath": frame.media_rel,
+                "mimeType": "image/png",
+                "width": 1280,
+                "height": 720,
                     "mode": "person_detect",
                     "model": detector_model,
                     "adapter": detector_adapter,
@@ -635,14 +587,10 @@ pub(crate) async fn run_person_detect(
                         "personDetectionActive": detection_active,
                         "detector": detector_meta
                     },
-                    "rawAdapterSettings": { "sourcePath": frame.source_rel }
-                },
-                "lineage": {
+                    "rawAdapterSettings": { "sourcePath": frame.source_rel },
                     "parents": [source_asset_id],
                     "sourceAssetId": source_asset_id,
-                    "sourceTimestamp": timestamp,
-                    "jobId": job.id
-                }
+                    "sourceTimestamp": timestamp
             });
             Ok((asset, (detections, detection_active)))
         },
@@ -651,7 +599,7 @@ pub(crate) async fn run_person_detect(
 
     let mut result = JsonObject::new();
     result.insert("frameAssetId".to_owned(), Value::String(asset_id));
-    result.insert("frameAsset".to_owned(), asset);
+    result.insert("assetWrites".to_owned(), json!([asset]));
     result.insert(
         "sourceAssetId".to_owned(),
         Value::String(source_asset_id.to_owned()),
@@ -669,7 +617,7 @@ pub(crate) async fn run_person_detect(
             "correction": "single selected box corrections can be added to the track sidecar later"
         }),
     );
-    Ok(result)
+    Ok((result, std::sync::Arc::new(std::sync::Mutex::new(stager))))
 }
 
 /// Run the YOLO11 person detector on a rendered frame, returning the normalized detection
@@ -1799,29 +1747,24 @@ pub(crate) async fn run_person_track_job(
         ),
     )
     .await?;
-    let result = run_person_track(api, settings, job).await?;
-    update_job(
+    let (result, stager) = run_person_track(api, settings, job).await?;
+    commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Reusable person track saved.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        "Person tracking canceled before sidecar publication.",
+        "Reusable person track saved.".to_owned(),
+        result,
+        stager,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
-pub(crate) async fn run_person_track(
+async fn run_person_track(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-) -> WorkerResult<JsonObject> {
+) -> WorkerResult<(JsonObject, SharedAttemptStager)> {
     let project_id = required_payload_string(&job.payload, "projectId")?;
     let source_asset_id = required_payload_string(&job.payload, "sourceAssetId")?;
     let detection = job
@@ -1845,6 +1788,9 @@ pub(crate) async fn run_person_track(
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store.get_project(project_id)?;
     let project_path = PathBuf::from(project.path);
+    let mut stager =
+        AttemptOutputStager::for_active_attempt(project_path.clone(), &job.id, &settings.worker_id);
+    let mask_staging_root = stager.prepare_attempt_dir()?;
     let source_asset = store.get_asset(project_id, source_asset_id)?;
     let source_file = source_asset
         .get("file")
@@ -1879,8 +1825,7 @@ pub(crate) async fn run_person_track(
     // Segmentation is on by default (Python `advanced.segment`); a per-frame SAM2 mask is
     // written for each detected target frame. `segment: false` skips it (maskState=missing).
     let segment_enabled = controls.segment;
-    // The track id is generated up front so the SAM2 segmentation pass can write masks under
-    // `person-tracks/{track_id}/masks/` before the sidecar is assembled.
+    // Use the final track-relative filenames inside the private attempt tree until API acceptance.
     let track_id = format!("track_{}", Uuid::new_v4().simple());
 
     // Preview jobs (CPU worker) keep the procedural placeholder. Real jobs run the native-MLX
@@ -1921,7 +1866,7 @@ pub(crate) async fn run_person_track(
             api,
             settings,
             job,
-            &project_path,
+            &mask_staging_root,
             &source_media_path,
             &detection,
             &track_id,
@@ -2049,16 +1994,15 @@ pub(crate) async fn run_person_track(
         "Person tracking canceled before sidecar write.",
     )
     .await?;
-    let track_path = project_path
-        .join("person-tracks")
-        .join(format!("{track_id}.sceneworks.person-track.json"));
-    write_json_value(&track_path, &track).await?;
-    let relative = relative_path(&project_path, &track_path)?;
     let mut result = JsonObject::new();
-    result.insert("trackId".to_owned(), Value::String(track_id));
-    result.insert("track".to_owned(), track);
-    result.insert("path".to_owned(), Value::String(relative));
-    Ok(result)
+    result.insert(
+        "personTrackWrite".to_owned(),
+        json!({
+            "attemptId": stager.attempt_id(),
+            "track": track,
+        }),
+    );
+    Ok((result, std::sync::Arc::new(std::sync::Mutex::new(stager))))
 }
 
 pub(crate) async fn run_timeline_export_job(
@@ -2372,8 +2316,8 @@ impl TimelineExport<'_> {
         (resolved, dropped)
     }
 
-    /// Mux the rendered segments into the project's render directory, write the
-    /// asset sidecar and recipe, index the asset, and report completion.
+    /// Mux the rendered segments into attempt-private staging and report the flat render fact
+    /// for API-owned file promotion and asset indexing.
     ///
     /// # No workflow travels in an export (sc-15956)
     ///
@@ -2413,11 +2357,12 @@ impl TimelineExport<'_> {
             slugify(&self.request.timeline_name, "timeline-export", Some(48)),
             asset_suffix(self.context.job_id)
         );
-        let output_path = self.project_path.join(&output_rel);
-        tokio::fs::create_dir_all(output_path.parent().ok_or_else(|| {
-            WorkerError::InvalidPayload("Render output has no parent directory.".to_owned())
-        })?)
-        .await?;
+        let mut stager = AttemptOutputStager::for_active_attempt(
+            self.project_path.clone(),
+            self.context.job_id,
+            &self.context.settings.worker_id,
+        );
+        let (staged_rel, output_path) = stager.prepare_staged_target(&output_rel)?;
         update_job(
             self.context.api,
             self.context.job_id,
@@ -2469,10 +2414,9 @@ impl TimelineExport<'_> {
         }
 
         let dropped_layers: Vec<Value> = dropped.iter().map(DroppedAudioLayer::to_json).collect();
-        let asset = build_render_asset(
+        let mut asset = build_render_asset_fact(
             &self.request,
             &self.timeline,
-            self.context.job_id,
             &output_rel,
             self.spec.width,
             self.spec.height,
@@ -2480,17 +2424,15 @@ impl TimelineExport<'_> {
             &audio,
             &dropped_layers,
         );
-        let sidecar_path = output_path.with_extension("sceneworks.json");
-        let asset_id = required_value_str(&asset, "id")?.to_owned();
-        let asset = self.store.persist_native_asset_sidecar(
-            &self.request.project_id,
-            &sidecar_path,
-            asset,
-        )?;
-
+        check_cancel(
+            self.context.api,
+            self.context.job_id,
+            self.context.cancel_message,
+        )
+        .await?;
+        asset["stagedMediaPath"] = Value::String(staged_rel);
         let mut result = JsonObject::new();
-        result.insert("assetIds".to_owned(), json!([asset_id]));
-        result.insert("assets".to_owned(), json!([asset]));
+        result.insert("assetWrites".to_owned(), json!([asset]));
         result.insert(
             "timelineId".to_owned(),
             Value::String(self.request.timeline_id.clone()),
@@ -2511,21 +2453,16 @@ impl TimelineExport<'_> {
             "adapter".to_owned(),
             Value::String("ffmpeg_timeline".to_owned()),
         );
-        update_job(
+        commit_staged_lane_hooks_result(
             self.context.api,
             self.context.job_id,
-            progress_payload(
-                JobStatus::Completed,
-                ProgressStage::Completed,
-                1.0,
-                "Timeline MP4 export saved.",
-                None,
-                Some(result),
-                None,
-            ),
+            None,
+            self.context.cancel_message,
+            "Timeline MP4 export saved.".to_owned(),
+            result,
+            std::sync::Arc::new(std::sync::Mutex::new(stager)),
         )
-        .await?;
-        Ok(())
+        .await
     }
 }
 
@@ -4023,10 +3960,9 @@ pub(crate) fn concat_file_contents<'a>(paths: impl Iterator<Item = &'a PathBuf>)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_render_asset(
+fn build_render_asset_fact(
     request: &TimelineExportRequest,
     timeline: &Value,
-    job_id: &str,
     media_rel: &str,
     width: u32,
     height: u32,
@@ -4075,29 +4011,18 @@ pub(crate) fn build_render_asset(
         .collect::<Vec<_>>();
     let has_audio = !audio_layers.is_empty();
     json!({
-        "schemaVersion": 1,
-        "id": asset_id,
-        "projectId": request.project_id,
-        "generationSetId": Value::Null,
+        "index": 0,
+        "assetId": asset_id,
         "type": "render",
         "displayName": format!("{} export", request.timeline_name),
         "createdAt": created_at,
-        "file": {
-            "path": media_rel,
-            "mimeType": "video/mp4",
-            "width": width,
-            "height": height,
-            "duration": (duration * 1000.0).round() / 1000.0,
-            "fps": request.fps,
-            "hasAudio": has_audio
-        },
-        "status": {
-            "favorite": false,
-            "rating": 0,
-            "rejected": false,
-            "trashed": false
-        },
-        "recipe": {
+        "mediaPath": media_rel,
+        "mimeType": "video/mp4",
+        "width": width,
+        "height": height,
+        "duration": (duration * 1000.0).round() / 1000.0,
+        "fps": request.fps,
+        "hasAudio": has_audio,
             "mode": "timeline_export",
             "model": "ffmpeg",
             "adapter": "ffmpeg_timeline",
@@ -4125,14 +4050,10 @@ pub(crate) fn build_render_asset(
                 // The layers that were PLACED but never reached the mix (sc-22715), beside the
                 // ones that did, with the reason each one was dropped.
                 "droppedAudioLayers": dropped_audio_layers
-            }
-        },
-        "lineage": {
-            "parents": source_asset_ids,
-            "sourceAssetId": request.timeline_id,
-            "sourceTimestamp": Value::Null,
-            "jobId": job_id
-        }
+            },
+        "parents": source_asset_ids,
+        "timelineId": request.timeline_id,
+        "sourceTimestamp": Value::Null
     })
 }
 
