@@ -6746,10 +6746,12 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n`);
     const incomplete = coverage.models.filter((model) => ["canonical", "derived"].includes(model.status)).flatMap((model) => model.cells
       .filter((cell) => cell.backend === args.backend && (!cell.resident || !cell.optimized))
-      .map((cell) => ({ key: cell.key, resident: cell.resident ? "measured" : cell.plannedResident ? "planned" : "missing plan/evidence", optimized: cell.optimized ? "measured" : cell.plannedOptimized ? "planned" : "missing plan/evidence", source: cell.parentKey ?? cell.key })));
+      .map((cell) => ({ key: cell.key, resident: cell.resident ? "retained measurement" : cell.plannedResident ? "planned" : "missing plan/evidence", optimized: cell.optimized ? "retained measurement" : cell.plannedOptimized ? "planned" : "missing plan/evidence", source: cell.parentKey ?? cell.key })));
     process.stdout.write(`\nCanonical endpoint coverage (including derived checkpoints):\n${table(incomplete, ["key", "resident", "optimized", "source"])}\n`);
     const variants = coverage.models.flatMap(model => model.pipelineCells ?? []);
     process.stdout.write(`\nVideo pipeline variants and decoders:\n${table(variants, ["key", "transformerVariant", "decoder", "resident", "optimized", "componentDeltaEvidence"])}\n`);
+    const tasks = coverage.models.flatMap(model => model.cells.flatMap(cell => cell.separateTaskCaptures ?? []));
+    process.stdout.write(`\nSeparate task capture currency:\n${table(tasks, ["slot", "status"])}\n`);
     const separate = coverage.models.filter((model) => ["separate_evidence", "component_only"].includes(model.status));
     process.stdout.write(`\nCatalog entries with separate calibration or component evidence:\n${table(separate, ["modelId", "type", "status", "reason"])}\n`);
     const separateCells = separate.flatMap((model) => model.cells.map((cell) => ({ modelId: model.modelId, ...cell })));

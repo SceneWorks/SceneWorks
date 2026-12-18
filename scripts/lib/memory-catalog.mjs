@@ -137,7 +137,9 @@ function deriveBackends(model, spec, routeEntry, capabilities) {
         : backend === "mlx"
           ? Boolean(routeEntry?.mlxRouted)
           : Boolean(routeEntry?.candleRouted);
-    if (declaredInManifest || routedInPolicy) {
+    const routedByMode = spec?.videoRoutes?.[backend]?.some((mode) =>
+      mode.engines?.some((engine) => engine.backend === backend && engine.id === route));
+    if (declaredInManifest || routedInPolicy || routedByMode) {
       backends.push(backend);
     }
   }
@@ -205,7 +207,7 @@ function deriveModes(model) {
  * `config/engine-capabilities/sga/{macos-mlx,candle-cuda}.json`.
  */
 export async function loadMemoryCatalog({ root = ROOT } = {}) {
-  const [manifestBody, evidenceBody, specsBody, routePolicyBody, memRoutePolicyBody, strategyBody, capabilities] =
+  const [manifestBody, evidenceBody, specsBody, routePolicyBody, memRoutePolicyBody, strategyBody, anchorClosuresBody, providerClosuresBody, capabilities] =
     await Promise.all([
       readFile(path.join(root, BUILTIN_MANIFEST_PATH), "utf8"),
       readFile(path.join(root, MEMORY_EVIDENCE_PATH), "utf8"),
@@ -213,6 +215,8 @@ export async function loadMemoryCatalog({ root = ROOT } = {}) {
       readFile(path.join(root, ROUTE_POLICY_PATH), "utf8"),
       readFile(path.join(root, MEMORY_ROUTE_POLICY_PATH), "utf8"),
       readFile(path.join(root, "config/anchor-lane-default-strategy.json"), "utf8"),
+      readFile(path.join(root, "config/anchor-loader-closures.json"), "utf8"),
+      readFile(path.join(root, "config/inference-provider-closures.json"), "utf8"),
       loadTypedSgaCapabilities(root),
     ]);
 
@@ -293,6 +297,8 @@ export async function loadMemoryCatalog({ root = ROOT } = {}) {
     capabilities,
     calibrationParents,
     defaultStrategy: JSON.parse(strategyBody),
+    anchorClosures: JSON.parse(anchorClosuresBody).models,
+    providerClosures: JSON.parse(providerClosuresBody).providers,
     distinctCalibrationRoutes: memRoutePolicy.distinctCalibrationRoutes ?? {},
   };
 }
@@ -356,12 +362,18 @@ export function reconcileCalibrationPlan(catalog, plan) {
       errors.push({ key, status: "ambiguous_calibration_route", reason: `multiple independent models (${[...owners].join(", ")}); declare the canonical parent or distinct execution route` });
     }
   }
-  for (const key of Object.keys(plan.anchors)) {
+  for (const [key, row] of Object.entries(plan.anchors)) {
     const coordinate = key.split(":").slice(0, 3).join(":");
     const cell = byKey.get(coordinate);
     if (!cell) {
       errors.push({ key, status: "unsupported_plan_cell", reason: "no supported catalog quant" });
       continue;
+    }
+    if (catalog.anchorClosures && !catalog.anchorClosures[`${cell.modelId}:${cell.backend}`]) {
+      errors.push({ key, status: "lane_undeclared", reason: "missing calibration loader closure declaration" });
+    }
+    if (catalog.providerClosures && !catalog.providerClosures[`${cell.backend}:${row.provider}`]) {
+      errors.push({ key, status: "provider_undeclared", reason: `missing provider closure declaration for ${row.provider}` });
     }
     const slots = planned.get(coordinate) ?? [];
     slots.push(key);
@@ -509,13 +521,22 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
     const rows = records.filter(row => matches(row) && !row.overlay);
     const planRows = Object.entries(plan.anchors).filter(([slot, row]) => (slot === key || slot.startsWith(`${key}:`))
       && (!variant || row.transformerVariant === variant) && (!decoder || row.decoder === decoder));
+    const residentEvidence = rows.filter(row => ["resident", "resident_and_optimized"].includes(row.anchorRole));
+    const optimizedEvidence = rows.filter(row => ["optimized", "resident_and_optimized"].includes(row.anchorRole));
     return {
-      resident: rows.some(row => ["resident", "resident_and_optimized"].includes(row.anchorRole)),
-      optimized: rows.some(row => ["optimized", "resident_and_optimized"].includes(row.anchorRole)),
+      resident: residentEvidence.length > 0,
+      optimized: optimizedEvidence.length > 0,
+      residentEvidence: residentEvidence.map(row => row.id),
+      optimizedEvidence: optimizedEvidence.map(row => row.id),
       plannedResident: planRows.some(([slot, row]) => slot.endsWith(":resident") || (slot === key && ((row.strategy?.rung ?? catalog.defaultStrategy?.lanes?.[backend]?.rung) === "resident" || catalog.defaultStrategy?.enginesThatAlwaysStage?.[backend]?.includes(row.provider)))),
       plannedOptimized: planRows.some(([slot]) => slot.endsWith(":optimized")),
       measuredLowerBounds: (store.exceededBounds ?? []).filter(matches).map(row => row.id),
-      ...(taskRouteCurrency.has(key) ? { separateTaskCapture: taskRouteCurrency.get(key) ? "current" : "stale" } : {}),
+      ...((taskRouteCurrency.has(key) || planRows.some(([slot]) => taskRouteCurrency.has(slot))) ? {
+        separateTaskCaptures: planRows.map(([slot]) => ({
+          slot,
+          status: taskRouteCurrency.has(slot) ? (taskRouteCurrency.get(slot) ? "current" : "stale") : "missing",
+        })),
+      } : {}),
     };
   };
   const models = catalog.manifest.models.map((model) => {

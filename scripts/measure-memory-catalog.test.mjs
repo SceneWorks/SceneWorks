@@ -55,6 +55,9 @@ test("calibration reconciliation detects omitted untiered and converted quants a
   assert.deepEqual(reconcileCalibrationPlan(catalog, valid).errors, []);
   const omitted = reconcileCalibrationPlan(catalog, { anchors: { "base:q4:mlx": {} } });
   assert.ok(omitted.errors.some((error) => error.key === "base:default:mlx" && error.status === "missing_plan_anchor"));
+  const missingClosure = reconcileCalibrationPlan({ ...catalog, anchorClosures: {}, providerClosures: {} }, valid);
+  assert.ok(missingClosure.errors.some((error) => error.key === "base:q4:mlx" && error.status === "lane_undeclared"));
+  assert.ok(missingClosure.errors.some((error) => error.key === "base:q4:mlx" && error.status === "provider_undeclared"));
   const duplicate = reconcileCalibrationPlan(catalog, { anchors: { ...valid.anchors, "fine_tune:q4:mlx": {}, "base:q4:candle": {} } });
   assert.ok(duplicate.errors.some((error) => error.status === "duplicate_calibration"));
   assert.ok(duplicate.errors.some((error) => error.status === "unsupported_plan_cell"));
@@ -3184,8 +3187,8 @@ async function computeMeasurabilityGaps() {
       !pinned.includes(gap) &&
       pinnedIds.mlx !== null &&
       pinnedIds.candle !== null &&
-      !pinnedIds.mlx.has(gap.modelId) &&
-      !pinnedIds.candle.has(gap.modelId),
+      !pinnedIds.mlx.has(gap.provider ?? gap.route) &&
+      !pinnedIds.candle.has(gap.provider ?? gap.route),
   );
   return {
     gaps: gaps.filter((gap) => !pinned.includes(gap) && !unpinned.includes(gap)),
@@ -5259,7 +5262,7 @@ test("every shipped tiered model is measurable", async () => {
   const pinnedCandle = await pinnedEngineIds("candle");
   for (const gap of await unpinnedProviderGaps()) {
     assert.ok(
-      !pinnedMlx.has(gap.modelId) && !pinnedCandle.has(gap.modelId),
+      !pinnedMlx.has(gap.provider ?? gap.route) && !pinnedCandle.has(gap.provider ?? gap.route),
       `${gap.key}: excused a cell whose provider the pinned runtime DOES register`,
     );
     // …and it must be one of the two shapes an unregistered provider can produce: no plan anchor
@@ -6626,7 +6629,7 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   }
   // The LANE is derived from the plan, never listed here: a video anchor is one whose planned
   // geometry renders more than one frame. Both video and image rows must exist for the check to
-  // mean anything: `minimax_h3` (a video entry) and `z_image_turbo` (a still one) land in the two
+  // mean anything: `minimax_h3` (a video entry) and `z_image` (a still one) land in the two
   // lanes, two budgets.
   const plan = await readPlan();
   const { rows } = await planRun({ backend: "mlx", anchors: null, campaign: "sc-catalog-test", hfCache: [], skipCurrent: false });
@@ -6640,7 +6643,7 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   assert.ok(video > 0 && video < rows.length, `${video} of ${rows.length} mlx rows are video anchors`);
   const byKey = new Map(rows.map((row) => [row.key, row]));
   assert.equal(byKey.get("minimax_h3:q8:mlx").videoLane, true);
-  assert.equal(byKey.get("z_image_turbo:q8:mlx").videoLane, false);
+  assert.equal(byKey.get("z_image:q8:mlx").videoLane, false);
 });
 
 test("the campaign can raise one lane's budget from the dispatch, with no source edit", async () => {

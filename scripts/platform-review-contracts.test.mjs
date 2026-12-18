@@ -4501,9 +4501,9 @@ const MLX_FATAL_GUARDS = [
   {
     step: "Validate five-rung reference identities",
     detects: "a five-rung capture pointed at some repository other than the fixed Z-Image artifact",
-    branch: ['if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-turbo-mlx" ]]; then'],
+    branch: ['if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-mlx" ]]; then'],
     diagnostic:
-      /^echo "z_image_repository must be the fixed SceneWorks\/z-image-turbo-mlx reference artifact" >&2$/,
+      /^echo "z_image_repository must be the fixed SceneWorks\/z-image-mlx reference artifact" >&2$/,
   },
   {
     step: "Validate five-rung reference identities",
