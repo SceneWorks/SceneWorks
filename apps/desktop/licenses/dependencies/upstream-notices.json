@@ -1,0 +1,482 @@
+{
+  "cargo": {
+    "alloc-stdlib@0.2.2": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae.txt",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "url": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/6032b6a9b20e03737135c55a0270ccffcc1438ef/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/dropbox/rust-alloc-no-stdlib/tree/6032b6a9b20e03737135c55a0270ccffcc1438ef/alloc-stdlib"
+    },
+    "alloc-stdlib@0.3.0": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae.txt",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "url": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/alloc-stdlib"
+    },
+    "block2@0.6.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/b4167b582b2f75f9a1be75495c41b765344fd03c/crates/block2"
+    },
+    "block@0.1.6": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/SSheldon/rust-block/tree/47178790cfc9d4a8b092051d8b413b78bd31254a"
+    },
+    "cudaforge@0.1.6": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/guoqingbao/cudaforge/tree/903f226b64b737a23610df361ec6371aaebdfd0d"
+    },
+    "dispatch2@0.3.1": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/8852b424193ca41602281b3d7540d7c8ed51e49a/crates/dispatch2"
+    },
+    "dlopen2@0.8.2": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2.txt",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "url": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/OpenByteDev/dlopen2/tree/cc80e4a0a90d499b677fdf7743699b4b3a43a989/dlopen2"
+    },
+    "dlopen2_derive@0.4.3": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2.txt",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "url": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/OpenByteDev/dlopen2/tree/cc80e4a0a90d499b677fdf7743699b4b3a43a989/dlopen2-derive"
+    },
+    "fs_at@0.2.1": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/rbtcollins/fs_at/tree/e8b58a0682496a0c6ddc9eae80942a2f29a5a7e4"
+    },
+    "jsonschema@0.28.3": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/0f614c290631feb320f6c0d54c72fc0f85b17ca6d6dc0b5a3383ea7de3e9dc69.txt",
+          "sha256": "0f614c290631feb320f6c0d54c72fc0f85b17ca6d6dc0b5a3383ea7de3e9dc69",
+          "url": "https://github.com/Stranger6667/jsonschema/blob/f50299a35b7c5e6b637207152909135cbf8a089d/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/Stranger6667/jsonschema/tree/f50299a35b7c5e6b637207152909135cbf8a089d/crates/jsonschema"
+    },
+    "libappindicator-sys@0.9.0": {
+      "documents": [
+        {
+          "label": "LICENSE-APACHE",
+          "path": "upstream/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "url": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-APACHE"
+        },
+        {
+          "label": "LICENSE-MIT",
+          "path": "upstream/eb227437252b2a7a9c1fc342c93ade1f3d7ce38cc6dd754f613db07d53ceff0b.txt",
+          "sha256": "eb227437252b2a7a9c1fc342c93ade1f3d7ce38cc6dd754f613db07d53ceff0b",
+          "url": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT"
+        }
+      ],
+      "upstream": "https://github.com/tauri-apps/libappindicator-rs/tree/eafd1e3682a1247f595410266091e9684021cb6f/sys"
+    },
+    "malloc_buf@0.0.6": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/SSheldon/malloc_buf/tree/a7811e5f4c6f9685dd57ad9bfe34e9bf6b0ba4f9"
+    },
+    "misaki-rs@0.3.0": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/MicheleYin/misaki-rs/tree/14f2620f494942101aa784df0737d7fa1ff85c1a"
+    },
+    "objc2-app-kit@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-app-kit"
+    },
+    "objc2-core-foundation@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-core-foundation"
+    },
+    "objc2-core-graphics@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-core-graphics"
+    },
+    "objc2-encode@4.1.0": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/8d214f5477365ffcbcbb7de058c86ed9a518efb7/crates/objc2-encode"
+    },
+    "objc2-exception-helper@0.1.1": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/8d214f5477365ffcbcbb7de058c86ed9a518efb7/crates/objc2-exception-helper"
+    },
+    "objc2-foundation@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-foundation"
+    },
+    "objc2-io-surface@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-io-surface"
+    },
+    "objc2-metal@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-metal"
+    },
+    "objc2-osa-kit@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-osa-kit"
+    },
+    "objc2-quartz-core@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-quartz-core"
+    },
+    "objc2-web-kit@0.3.2": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/framework-crates/objc2-web-kit"
+    },
+    "objc2@0.6.4": {
+      "documents": [
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "url": "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/madsmtm/objc2/tree/8852b424193ca41602281b3d7540d7c8ed51e49a/crates/objc2"
+    },
+    "pulp-wasm-simd-flag@0.1.1": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9.txt",
+          "sha256": "d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9",
+          "url": "https://github.com/sarah-quinones/pulp/blob/5eb07fd7b68edf0a5e19f71737d315f72a510295/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/sarah-quinones/pulp/tree/5eb07fd7b68edf0a5e19f71737d315f72a510295/pulp-wasm-simd-flag"
+    },
+    "referencing@0.28.3": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/0f614c290631feb320f6c0d54c72fc0f85b17ca6d6dc0b5a3383ea7de3e9dc69.txt",
+          "sha256": "0f614c290631feb320f6c0d54c72fc0f85b17ca6d6dc0b5a3383ea7de3e9dc69",
+          "url": "https://github.com/Stranger6667/jsonschema/blob/f50299a35b7c5e6b637207152909135cbf8a089d/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/Stranger6667/jsonschema/tree/f50299a35b7c5e6b637207152909135cbf8a089d/crates/jsonschema-referencing"
+    },
+    "selectors@0.38.0": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/servo/stylo/tree/572ecba2d1600e7c3d490586692a209faf703baa/selectors"
+    },
+    "sse-stream@0.2.4": {
+      "documents": [],
+      "standardText": true,
+      "upstream": "https://github.com/4t145/sse-stream/tree/92dcf45bf1917324e60378bddbc92de3ed258eb0"
+    },
+    "tauri-plugin@2.7.3": {
+      "documents": [
+        {
+          "label": "LICENSE-APACHE-2.0",
+          "path": "upstream/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+          "url": "https://github.com/tauri-apps/tauri/blob/4acdc0a2230ced11567a90962b07eedfa53dc3d2/LICENSE-APACHE-2.0"
+        },
+        {
+          "label": "LICENSE-MIT",
+          "path": "upstream/9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d.txt",
+          "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d",
+          "url": "https://github.com/tauri-apps/tauri/blob/4acdc0a2230ced11567a90962b07eedfa53dc3d2/LICENSE-MIT"
+        }
+      ],
+      "upstream": "https://github.com/tauri-apps/tauri/tree/4acdc0a2230ced11567a90962b07eedfa53dc3d2/crates/tauri-plugin"
+    },
+    "ug-cuda@0.5.0": {
+      "documents": [
+        {
+          "label": "LICENSE-APACHE",
+          "path": "upstream/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-APACHE"
+        },
+        {
+          "label": "LICENSE-MIT",
+          "path": "upstream/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-MIT"
+        }
+      ],
+      "upstream": "https://github.com/LaurentMazare/ug/tree/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/ug-cuda"
+    },
+    "ug-metal@0.5.0": {
+      "documents": [
+        {
+          "label": "LICENSE-APACHE",
+          "path": "upstream/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-APACHE"
+        },
+        {
+          "label": "LICENSE-MIT",
+          "path": "upstream/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-MIT"
+        }
+      ],
+      "upstream": "https://github.com/LaurentMazare/ug/tree/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/ug-metal"
+    },
+    "ug@0.5.0": {
+      "documents": [
+        {
+          "label": "LICENSE-APACHE",
+          "path": "upstream/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-APACHE"
+        },
+        {
+          "label": "LICENSE-MIT",
+          "path": "upstream/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "url": "https://github.com/LaurentMazare/ug/blob/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/LICENSE-MIT"
+        }
+      ],
+      "upstream": "https://github.com/LaurentMazare/ug/tree/8c6dd50d6e96a22db70e1462c0e49d0cda8294f7/ug-core"
+    },
+    "uuid-simd@0.8.0": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d.txt",
+          "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+          "url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/Nugine/simd/tree/d74c030d9dc4f3cae02146d1f497ff62726ef09a/crates/uuid-simd"
+    },
+    "vsimd@0.8.0": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d.txt",
+          "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+          "url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/Nugine/simd/tree/d74c030d9dc4f3cae02146d1f497ff62726ef09a/crates/vsimd"
+    },
+    "webview2-com-macros@0.8.1": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "url": "https://github.com/wravery/webview2-rs/blob/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/wravery/webview2-rs/tree/dffa41a8a46d3f5565eefbff2de57d38d399f158/crates/callback-macros"
+    },
+    "webview2-com-sys@0.39.1": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "url": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328/crates/bindings"
+    },
+    "webview2-com@0.39.1": {
+      "documents": [
+        {
+          "label": "LICENSE",
+          "path": "upstream/0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "url": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
+        }
+      ],
+      "upstream": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328/crates/webview2-com"
+    },
+    "zune-inflate@0.2.54": {
+      "documents": [
+        {
+          "label": "LICENSE-ZLIB",
+          "path": "upstream/7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352.txt",
+          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352",
+          "url": "https://github.com/etemesi254/zune-image/blob/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB"
+        },
+        {
+          "label": "LICENSE.md",
+          "path": "upstream/e870d7fd7819a9f0453c62798cb52ae95d148a8c91dc2de1d983f997143c72de.txt",
+          "sha256": "e870d7fd7819a9f0453c62798cb52ae95d148a8c91dc2de1d983f997143c72de",
+          "url": "https://github.com/etemesi254/zune-image/blob/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md"
+        }
+      ],
+      "standardText": true,
+      "upstream": "https://github.com/etemesi254/zune-image/tree/69502ce83fdfecdd0beefd677e2abb3781b29d98/zune-inflate"
+    }
+  },
+  "npm": {
+    "victory-vendor@36.9.2": {
+      "documents": [
+        {
+          "label": "LICENSE.txt",
+          "path": "upstream/34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4.txt",
+          "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4",
+          "url": "https://github.com/FormidableLabs/victory/blob/dd86278d205f3f306e2ab38c317a6f9c56f0a6f8/LICENSE.txt"
+        }
+      ],
+      "upstream": "https://github.com/FormidableLabs/victory/tree/dd86278d205f3f306e2ab38c317a6f9c56f0a6f8/packages/victory-vendor"
+    }
+  },
+  "standard": {
+    "Apache-2.0": {
+      "path": "upstream/074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff.txt",
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+      "url": "https://github.com/spdx/license-list-data/blob/8a04f0303d95c4f932210b118588c662665bd383/text/Apache-2.0.txt"
+    },
+    "BSD-3-Clause": {
+      "path": "upstream/5a93d5831e1297ab10fe643e1a631e83be392896da14ee2951285a79012df69d.txt",
+      "sha256": "5a93d5831e1297ab10fe643e1a631e83be392896da14ee2951285a79012df69d",
+      "url": "https://github.com/spdx/license-list-data/blob/8a04f0303d95c4f932210b118588c662665bd383/text/BSD-3-Clause.txt"
+    },
+    "MIT": {
+      "path": "upstream/6d7c9e9d7d12c8d3753bdb24417b84819ba4d6c2f025c37948113d86dc81eef9.txt",
+      "sha256": "6d7c9e9d7d12c8d3753bdb24417b84819ba4d6c2f025c37948113d86dc81eef9",
+      "url": "https://github.com/spdx/license-list-data/blob/8a04f0303d95c4f932210b118588c662665bd383/text/MIT.txt"
+    },
+    "MPL-2.0": {
+      "path": "upstream/66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+      "url": "https://github.com/spdx/license-list-data/blob/8a04f0303d95c4f932210b118588c662665bd383/text/MPL-2.0.txt"
+    },
+    "Zlib": {
+      "path": "upstream/bfb1112d49db5b1daecdfef24bd7e2f3ea0bafb33aa67aa0ab51e2bf8407c03d.txt",
+      "sha256": "bfb1112d49db5b1daecdfef24bd7e2f3ea0bafb33aa67aa0ab51e2bf8407c03d",
+      "url": "https://github.com/spdx/license-list-data/blob/8a04f0303d95c4f932210b118588c662665bd383/text/Zlib.txt"
+    }
+  }
+}
