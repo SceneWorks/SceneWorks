@@ -35,9 +35,8 @@ import sys
 import urllib.request
 import zipfile
 
-# Pin to the version the desktop venv currently resolves (imageio-ffmpeg 0.6.0 →
-# ffmpeg 7.1 macos-aarch64). Bump in lockstep with requirements-mlx.txt so the
-# bundled binary matches what dev/pre-bundle runs.
+# Standalone bundled wheel pin (imageio-ffmpeg 0.6.0 → ffmpeg 7.1 macos-aarch64).
+# Update the version, wheel URL and SHA256 together; see docs/sc-3767/ffmpeg-bundling.md.
 IMAGEIO_FFMPEG_VERSION = "0.6.0"
 
 # Pinned macOS arm64 wheel: URL on the PyPI CDN (files.pythonhosted.org) plus the

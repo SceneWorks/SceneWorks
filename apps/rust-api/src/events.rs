@@ -348,3 +348,35 @@ fn sse_message_event(message: EventMessage) -> Event {
 fn heartbeat_event() -> Event {
     Event::default().event("heartbeat").data(HEARTBEAT_SSE_DATA)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn heartbeat_event_matches_contract_wire_shape() {
+        let hub = EventHub::default();
+        let response = Sse::new(sse_event_stream(
+            hub.subscribe(),
+            Vec::new(),
+            tokio_util::sync::CancellationToken::new(),
+        ))
+        .into_response();
+        let mut body = response.into_body().into_data_stream();
+        let ready = body.next().await.unwrap().unwrap();
+        assert_eq!(
+            ready.as_ref(),
+            b"event: ready\ndata: {\"status\":\"connected\"}\n\n"
+        );
+        assert!(tokio::time::timeout(Duration::from_secs(14), body.next())
+            .await
+            .is_err());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let heartbeat = tokio::time::timeout(Duration::from_secs(1), body.next())
+            .await
+            .expect("heartbeat arrives at the interval")
+            .unwrap()
+            .unwrap();
+        assert_eq!(heartbeat.as_ref(), b"event: heartbeat\ndata: {}\n\n");
+    }
+}
