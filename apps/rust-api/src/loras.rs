@@ -1080,34 +1080,12 @@ pub(crate) async fn create_lora_import_job(
     State(state): State<AppState>,
     request: AxumRequest,
 ) -> Result<(StatusCode, Json<JobSnapshot>), Response> {
-    let is_multipart = request
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("multipart/form-data"));
-    if is_multipart {
-        let multipart = Multipart::from_request(request, &state)
-            .await
-            .map_err(|error| ApiError::bad_request(error.to_string()).into_response())?;
-        let (payload, staged_paths) = lora_import_request_from_multipart(&state, multipart)
-            .await
-            .map_err(IntoResponse::into_response)?;
-        let result = queue_lora_import_job(state, payload).await;
-        if result.is_err() {
-            for path in &staged_paths {
-                cleanup_staged_lora_upload(path).await;
-            }
-        }
-        return result.map_err(IntoResponse::into_response);
-    }
-
-    let payload = Json::<LoraImportRequest>::from_request(request, &state)
-        .await
-        .map(|Json(payload)| payload)
-        .map_err(json_rejection_response)?;
-    queue_lora_import_job(state, payload)
-        .await
-        .map_err(IntoResponse::into_response)
+    crate::uploads::submit_import_request(
+        state,
+        request,
+        |state, multipart| async move { lora_import_request_from_multipart(&state, multipart).await },
+        queue_lora_import_job,
+    ).await
 }
 
 pub(crate) async fn queue_lora_import_job(
@@ -1152,25 +1130,14 @@ pub(crate) async fn queue_lora_import_job(
         let models = model_catalog(&state).await?;
         payload.family = Some(validate_lora_family(&models, &family)?);
     }
-    let name = payload
-        .name
-        .clone()
-        .or_else(|| payload.repo.clone())
-        .or_else(|| {
-            payload
-                .source_url
-                .as_deref()
-                .and_then(|value| lora_source_url_file_stem(value).ok())
-        })
-        .or_else(|| {
-            payload.source_path.as_deref().and_then(|path| {
-                FsPath::new(path)
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(str::to_owned)
-            })
-        })
-        .unwrap_or_else(|| "Imported LoRA".to_owned());
+    let name = crate::uploads::import_display_name(
+        payload.name.as_deref(),
+        payload.repo.as_deref(),
+        None,
+        payload.source_url.as_deref(),
+        payload.source_path.as_deref(),
+        "Imported LoRA",
+    );
     // Scope-derived roots and the manifest path do not depend on the LoRA id, so
     // resolve them first. The id is minted *after* family resolution (below) so the
     // target folder can carry the canonical family token (sc-10214): a krea_2 and a
