@@ -284,10 +284,11 @@ pub(crate) async fn delete_lora(
     // Peek (not remove) the manifest entry so a failed move-to-trash leaves the
     // catalog intact for the client's permanent-delete confirmation prompt.
     let manifest_entry = if let Some(manifest_path) = manifest_path.as_deref() {
-        load_manifest_entries(&state, manifest_path, "loras")
+        load_manifest_snapshot(&state, manifest_path, "loras")
             .await?
-            .into_iter()
+            .iter()
             .find(|entry| entry.get("id").and_then(Value::as_str) == Some(lora_id.as_str()))
+            .cloned()
     } else {
         None
     };

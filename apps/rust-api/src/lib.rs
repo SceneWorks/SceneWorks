@@ -260,9 +260,9 @@ mod portable_admission;
 // Settings storage card, and the per-model keep/remove operations the Model Manager drives.
 mod model_cache;
 use manifest::{
-    acquire_manifest_file_lock, load_manifest_entries, manifest_write_lock, merge_entries_by_id,
-    merge_object, mutate_manifest_entries, remove_catalog_manifest_entry, write_manifest_atomic,
-    ManifestCache,
+    acquire_manifest_file_lock, load_manifest_entries, load_manifest_snapshot, manifest_write_lock,
+    merge_entries_by_id, merge_object, mutate_manifest_entries, remove_catalog_manifest_entry,
+    write_manifest_atomic, ManifestCache,
 };
 #[cfg(test)]
 use manifest::{strip_jsonc_comments, API_MANAGED_MANIFEST_HEADER};
@@ -2282,7 +2282,7 @@ fn normalize_lora_family(family: &str) -> String {
     canonical_lora_family(family)
 }
 
-fn known_lora_families(models: &[Value]) -> Vec<String> {
+fn known_lora_families<'a>(models: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
     let mut families = Vec::new();
     for model in models {
         families.extend(model_lora_families(model));
@@ -2298,12 +2298,11 @@ fn known_lora_families(models: &[Value]) -> Vec<String> {
 /// submit guardrail) stay local.
 async fn known_lora_families_from_manifests(state: &AppState) -> Result<Vec<String>, ApiError> {
     let manifest_dir = state.settings.config_dir.join("manifests");
-    let mut models =
-        load_manifest_entries(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
-    models.extend(
-        load_manifest_entries(state, &manifest_dir.join("user.models.jsonc"), "models").await?,
-    );
-    Ok(known_lora_families(&models))
+    let builtin =
+        load_manifest_snapshot(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
+    let user =
+        load_manifest_snapshot(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
+    Ok(known_lora_families(builtin.iter().chain(user.iter())))
 }
 
 fn slugify_lora_id(value: &str) -> String {
