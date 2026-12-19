@@ -1,0 +1,29 @@
+name: SW-4988 temporary Windows baseline evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-web-repeat:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d4b336d4bb3fdcbcfa088dbc03e5f48a0a01d5c4
+          persist-credentials: false
+      - name: Verify baseline revision
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne "d4b336d4bb3fdcbcfa088dbc03e5f48a0a01d5c4") { throw "baseline mismatch" }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24.15.0"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install exact web dependencies
+        run: npm ci --prefix apps/web
+      - name: First full Windows suite
+        run: npm --prefix apps/web run test
+      - name: Immediately repeat full Windows suite
+        run: npm --prefix apps/web run test
