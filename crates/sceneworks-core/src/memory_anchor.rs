@@ -1627,6 +1627,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/qwen-image-2-1-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-2-1-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/sana-1600m-bf16-mlx-optimized-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-mlx/sana-1600m-bf16-mlx-optimized-evidence.json"
