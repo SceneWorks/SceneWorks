@@ -138,6 +138,8 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase_if_next("common_load")?;
             }
+        } else {
+            eprintln!("memory calibration phase: common_load");
         }
         clear_cache();
         reset_peak_memory();
@@ -164,6 +166,8 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase("primary_conditioning")?;
             }
+        } else {
+            eprintln!("memory calibration phase: primary_conditioning");
         }
         Ok(())
     }
@@ -186,6 +190,8 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
                         self.progress_error = Some(error);
                     }
                 }
+            } else {
+                eprintln!("memory calibration phase: {phase_name}");
             }
         }
     }
@@ -203,6 +209,8 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase_if_next(boundary)?;
             }
+        } else {
+            eprintln!("memory calibration phase: {boundary}");
         }
         Ok(())
     }
