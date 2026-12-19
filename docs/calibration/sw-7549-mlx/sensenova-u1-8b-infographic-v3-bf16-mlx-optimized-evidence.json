@@ -1,0 +1,221 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx",
+        "resolvedRevision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1",
+      "capturedAt": "2026-12-19T22:18:43Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 18919615224
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 20758109498
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 18960096296
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 21139881290
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "infographic-v3-mlx-bf16-1024-seed22734-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-ecaa64027d8c707331c0",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/sensenova-u1-8b-infographic-v3-mlx@34f24bc8195f601cb90cb207acd4233eb7d0e2d3:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-4e52aa1d127437ee1a81",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 18919615224,
+          "allocatorBytes": 18919615284,
+          "reclaimableBytes": 60
+        },
+        "decode": {
+          "activeBytes": 18960096296,
+          "allocatorBytes": 18960096296,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 20758109498,
+          "allocatorBytes": 21139881290,
+          "reclaimableBytes": 381771792
+        },
+        "overall": {
+          "activeBytes": 20758109498,
+          "allocatorBytes": 21139881290,
+          "reclaimableBytes": 381771792
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 19931332608,
+        "decode": 19931332608,
+        "denoise": 22213033984,
+        "overall": 22213033984
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "90d66a9ce54e601c4876d79a6084578950457f017406fe38366944c4ab56e638",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:e8ce8ebc3381f0553831e7c5e639e1df06079d5a",
+          "revision": "7460dd320d099872330502a730326c8139691bfc"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 22213033984,
+          "name": "exact_fit",
+          "predictedBytes": 22213033984,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route sensenova_u1_8b (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              16777216
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 16777216,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "sensenova_u1_8b_infographic_v3",
+        "overlay": "none",
+        "provider": "sensenova_u1_8b",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
