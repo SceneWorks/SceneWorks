@@ -4088,7 +4088,7 @@ impl ExceededBound {
     }
 }
 
-/// The identity a request presents to [`MemoryAnchorStore::exceeded_bound_for`]. Every conjunct is
+/// The identity a request presents to [`MemoryAnchorStore::binding_exceeded_bound`]. Every conjunct is
 /// an axis a [`MemoryAnchor`] lookup also keys on, for the same reason: a bound measured on one
 /// provider, mode or pipeline cell says nothing about another's.
 #[derive(Debug, Clone, Copy)]
@@ -4216,7 +4216,7 @@ pub struct AnchorSource {
     /// The calibration campaign that produced the record. PROVENANCE, not currency: since sc-22511
     /// an anchor's currency is [`AnchorSource::loader_closure_digest`] and nothing else, so a new
     /// campaign fingerprint no longer demotes evidence whose loader never moved. It stays bound to
-    /// the source record by [`validate_anchor`] so the anchor cannot misattribute its own origin.
+    /// the source record by `validate_anchor` so the anchor cannot misattribute its own origin.
     pub calibration_fingerprint: String,
     /// THE CURRENCY KEY (sc-22511, epic 22505 E9): the digest of the model's OWN loader closure —
     /// the source files that load and execute this model on this backend — at the revision the

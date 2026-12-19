@@ -203,6 +203,10 @@ jobs:
         run: cargo test -p sceneworks-desktop
       - name: Check desktop Rust lint
         run: npm run desktop:check
+      - name: Strict Rustdoc (desktop)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps -p sceneworks-desktop
 
   # Full candle/CUDA package smoke on the self-hosted RTX box. push:main + dispatch
   # only (never PRs). Same box as windows-candle.yml; see the header for why it lives

@@ -1039,7 +1039,7 @@ pub(super) fn options_limit_seconds(out_dir: &Path) -> Result<u64, HarnessError>
 
 /// One change to an assembled sequence.
 ///
-/// Each of these changes exactly one input to [`relayout_timeline`] and then lets it recompute
+/// Each of these changes exactly one input to `relayout_timeline` and then lets it recompute
 /// every position, which is why a trim ripples, a reorder keeps every line against its beat, and a
 /// replaced take re-times the sequence around its new length — without any of the three knowing
 /// about the other two.

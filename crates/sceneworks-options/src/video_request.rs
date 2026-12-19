@@ -90,7 +90,7 @@ pub fn hard_min_duration(model_manifest_entry: &JsonObject) -> Option<f32> {
 /// silent-coercion bug class B3 exists to fix (the invisible 848→832 dimension rewrite, sc-11993 /
 /// sc-12294): duration is a creative choice, and returning a sixth of the clip the caller asked for
 /// — with no error — is worse than refusing. This is also why the cap has no home in
-/// [`VideoRequest::from_payload`], which is infallible by contract and has no error surface; the
+/// `VideoRequest::from_payload`, which is infallible by contract and has no error surface; the
 /// rejection lives where a rejection can actually happen.
 ///
 /// Message follows the house convention (`mlx_fit_gate::too_big_error`): name the model, state
@@ -163,7 +163,7 @@ pub fn default_duration(model_manifest_entry: &JsonObject) -> Option<f32> {
 /// documents. **Resolution, not rejection**: a value the caller *did* name is clamped and then
 /// judged by [`duration_limit_error`], never quietly shortened onto the cap.
 ///
-/// Reads through [`safe_float`], so the `safe_float` contract is unchanged: a numeric **string**
+/// Reads through `safe_float`, so the `safe_float` contract is unchanged: a numeric **string**
 /// (`"4.5"`) is a value the caller named. An unreadable / `null` duration is treated as absent — a
 /// value core cannot read is not a value the caller named.
 pub fn resolve_duration(requested: Option<&Value>, model_manifest_entry: &JsonObject) -> f32 {
@@ -198,9 +198,9 @@ const MAX_FPS: u32 = 60;
 /// 20% slow. Exactly the harm mochi's own manifest comment predicts. The web never had this
 /// problem because `VideoStudio.jsx:223` reads `defaults.fps`; only the backend ignored it.
 ///
-/// Same never-invent-a-constraint-from-a-typo posture as [`hard_max_duration`] / [`max_pixels_of`]:
-/// a default outside [`MIN_FPS`]`..=`[`MAX_FPS`] is not a frame rate anyone could have meant, so it
-/// falls back to [`DEFAULT_FPS`] rather than propagating a degenerate value into the frame count.
+/// Same never-invent-a-constraint-from-a-typo posture as [`hard_max_duration`] / `max_pixels_of`:
+/// a default outside `MIN_FPS``..=``MAX_FPS` is not a frame rate anyone could have meant, so it
+/// falls back to `DEFAULT_FPS` rather than propagating a degenerate value into the frame count.
 pub fn default_fps(model_manifest_entry: &JsonObject) -> Option<u32> {
     model_manifest_entry
         .get("defaults")
@@ -212,7 +212,7 @@ pub fn default_fps(model_manifest_entry: &JsonObject) -> Option<u32> {
 }
 
 /// `limits.fps` — the discrete set of frame rates a model advertises — or `None` for **no menu**,
-/// meaning any fps the blanket [`MIN_FPS`]`..=`[`MAX_FPS`] bound allows.
+/// meaning any fps the blanket `MIN_FPS``..=``MAX_FPS` bound allows.
 ///
 /// Unlike [`hard_max_duration`]'s scalar ceiling this is an **allowlist**, so the comparison is
 /// membership rather than `>`. It had ten declarations and zero *Rust* readers (sc-12347) while
@@ -241,10 +241,10 @@ pub fn allowed_fps(model_manifest_entry: &JsonObject) -> Option<Vec<u32>> {
 
 /// The fps a payload actually renders at: the caller's value clamped to the sanity bounds, or —
 /// when the caller named none — the model's declared [`default_fps`], falling back to the blanket
-/// [`DEFAULT_FPS`].
+/// `DEFAULT_FPS`.
 ///
-/// **Resolution, not rejection**, which is why it belongs in [`VideoRequest::from_payload`] (whose
-/// infallibility [`fps_limit_error`] must not disturb) next to [`normalized_dimensions`] — the
+/// **Resolution, not rejection**, which is why it belongs in `VideoRequest::from_payload` (whose
+/// infallibility [`fps_limit_error`] must not disturb) next to `normalized_dimensions` — the
 /// established precedent for consulting the manifest entry during the parse. Filling an omitted
 /// field from the model's own declaration is not coercion: nothing the caller asked for is being
 /// overridden, and the alternative is the blanket 25 that silently renders 7 of 10 models off-spec.
@@ -268,7 +268,7 @@ pub const DEFAULT_WIDTH: u32 = 768;
 pub const DEFAULT_HEIGHT: u32 = 512;
 
 /// The payload-sanity bounds on either dimension (the Python `normalized_dimensions` clamp). NOT a
-/// model's limit: the stride is [`dimension_multiple_of`] and the area cap is [`max_pixels_of`].
+/// model's limit: the stride is `dimension_multiple_of` and the area cap is `max_pixels_of`.
 pub const MIN_DIMENSION: u32 = 256;
 pub const MAX_DIMENSION: u32 = 1920;
 
@@ -277,7 +277,7 @@ pub const MAX_DIMENSION: u32 = 1920;
 ///
 /// The **third** instance of the dead-`defaults.*` key [`default_fps`] and [`default_duration`]
 /// document, and the one with no error surface at all: dimensions are *coerced* by
-/// [`normalized_dimensions`], never rejected, so this failure is silent by construction rather than
+/// `normalized_dimensions`, never rejected, so this failure is silent by construction rather than
 /// a 400 someone eventually reports.
 ///
 /// The blanket 768×512 is not merely un-declared for **8 of the 10** shipped video models — it is
@@ -290,7 +290,7 @@ pub const MAX_DIMENSION: u32 = 1920;
 /// Same never-invent-from-a-typo posture as its siblings: anything that is not `W x H` with both
 /// dimensions inside the clamp range falls back to the blanket rather than emitting a degenerate
 /// size. The value is deliberately NOT snapped to the model's stride here —
-/// [`normalized_dimensions`] does that for declared and blanket geometry alike, so a model whose
+/// `normalized_dimensions` does that for declared and blanket geometry alike, so a model whose
 /// advertised default is off its own lattice is floored exactly as a caller's request would be.
 pub fn default_resolution(model_manifest_entry: &JsonObject) -> Option<(u32, u32)> {
     declared_resolution(model_manifest_entry, MIN_DIMENSION, MAX_DIMENSION)

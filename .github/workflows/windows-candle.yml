@@ -26,11 +26,12 @@ name: Windows Candle worker
 # matches a native dump apart from its independently recorded revision label — the last step in the
 # job (sc-17592), the off-Mac mirror of the MLX step in macos-mlx.yml.
 #
-# RUNS ON A SELF-HOSTED Windows + NVIDIA (CUDA) RUNNER (label `cuda`). GitHub's
-# hosted windows runners have no GPU and only compile; a real candle build also
-# needs the box's MSVC 14.44 BuildTools toolset (CUDA 12.9's nvcc rejects VS2026's
-# 14.51, sc-3676). The runner reuses its `_work` target dir, so candle compiles
-# once and is incremental across runs. The real-weight GPU smokes stay `#[ignore]`d
+# RUNS ON THE SHARED Windows + NVIDIA CUDA runner group (label `cuda`). The four
+# organization listeners on the same two-GPU Windows host serve SceneWorks,
+# inference and ChatWorks, including desktop-windows.yml's CUDA packaging. The
+# runner reuses isolated persistent dependency and native build caches where the
+# host tooling permits. CUDA 12.9 requires the host's MSVC 14.44 BuildTools toolset
+# (nvcc rejects VS2026's 14.51, sc-3676). The real-weight GPU smokes stay `#[ignore]`d
 # (the ~logic tests run driver-free); add `-- --ignored` by hand for a GPU pass.
 # The synthetic `cuda_quant_smoke` inference kernel is also ignored here; its
 # unchanged assertions run only in the dispatched quant_kernel_only profile.
@@ -261,41 +262,26 @@ on:
 # pending run when a new one queues, so keying main on `github.ref` would still
 # drop the middle commit of any 3+ merge burst (A runs, B pends, C evicts B) even
 # with cancel-in-progress off. Keying main on `github.sha` puts every commit in its
-# own group, where nothing can evict it; runs then serialize on the single
-# self-hosted box instead. Do NOT collapse this back to `group: ...${{ github.ref }}`.
+# own group, where nothing can evict it; Actions can assign distinct commits to
+# different listeners concurrently. Shared physical GPU and host restrictions
+# still apply. Do not collapse main groups to `github.ref`.
 #
-# COST, re-measured 2026-08-05 over 85 completed `candle-worker` jobs in a 29.5h
-# window. This block previously claimed "~4.2m median (p90 4.5m)" and "the box sits
-# ~12% utilized". Both were wrong by the time anyone read them: duration was ~6x low,
-# and "the box" described a single machine that does not exist.
+# SW-5036, measured 2026-12-19: the latest 20 successful ordinary PR/push
+# candle-worker jobs ran for a median 28.27 minutes (maximum 32.85 minutes).
+# Queue waits reached 161.57 minutes. Sample includes runs 50423784596,
+# 50408968955, 50402646359 and 50379068030; times are job start to completion.
+# Live group 3 inventory at 02:29 UTC: 4 registered, 4 online, 4 label-compatible,
+# and 0 idle CUDA listeners. The observed sample ran on three of those listeners.
+# Only two carry the `real-weights` label. This is a shared two-GPU host, so these
+# job times cannot price global utilization or establish a worst-case cold build.
+# The 120-minute ordinary job cap covers the observed run durations with room for
+# cold compilation; preserve it and existing manual profile budgets. Keep the
+# shared `cuda` label so Actions can use all compatible listeners when available.
+# Refresh both organization and repository registration scopes, group access,
+# and all workflow labels before quoting capacity. Use jobs API started_at and
+# completed_at for execution time, and include other consumers for pool usage.
 #
-#   job duration   median 24.1m   p90 31.9m   max 44.0m   min 8.2m
-#   queue wait     median  0.1m   p90 18.0m   max 55.5m
-#   pool           FOUR runners carried the `cuda` label over that window
-#                  (cuda-windows, -2, -3, -4), load spread evenly across them:
-#                  23/18/22/22 jobs, 516/424/591/537 busy minutes
-#   utilization    ~29% per box
-#
-# THE CONCLUSION IS UNCHANGED — keeping main-push runs uncancelled is affordable, and
-# with more headroom than the old numbers implied. Only the magnitudes were wrong, and
-# they were wrong in both directions at once (each run costs ~6x more than stated; there
-# are ~4x more boxes to absorb it). Do not read the correction as "this lane got cheap".
-#
-# `queue: max` would be the other way to do this, but it cannot combine with
-# `cancel-in-progress: true`, which the PR side still wants.
-#
-# RE-MEASURE; DO NOT TRUST THESE NUMBERS ON SIGHT. They went ~6x stale without anyone
-# noticing, because nothing recomputes them and no test can — they describe fleet state,
-# not repo content. Method, so the next re-measure is comparable:
-#   * duration = repo-scoped jobs API `started_at` -> `completed_at`. Do NOT use
-#     `gh run list`'s createdAt -> updatedAt: that folds queue wait into run time and
-#     reports ~50m for a 24m job, which is how a wrong number gets quoted confidently.
-#   * exclude `cancelled` runs — they truncate low and drag the median down.
-#   * pool size = `gh api repos/{owner}/{repo}/actions/runners`. It is NOT fixed: two of
-#     the four boxes above were no longer online hours after this measurement, so quote
-#     the pool size and date together or the utilization figure means nothing.
-#
-# WHERE THE ~24m ACTUALLY GOES, and why the obvious saving is not one (sc-17820).
+# HISTORICAL AUGUST 2026 BREAKDOWN (sc-17820), before persistent dependency caches.
 # Step-level `started_at` -> `completed_at` from the jobs API, five runs on 2026-08-05/06
 # (31055081046, 31057684283, 31058077337, 31059604369, 31060918014). Those five ran
 # 18.0 - 25.8m end to end; the 24.1m median above is over 85 runs, so do not expect this
@@ -423,9 +409,8 @@ jobs:
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
     # Guardrail so a wedged step fails fast instead of riding GitHub's 6-hour
-    # default (sc-10420). This lane is the SOLE self-hosted cuda box and
-    # serializes main-push runs (github.sha concurrency), so a wedge here holds
-    # that box and starves every queued PR/main run on it until the cap fires
+    # default (sc-10420). Each wedged job holds a shared CUDA listener and may
+    # consume host resources needed by the other concurrent jobs until the cap fires
     # (sc-13603). The ordinary lane now carries the exhaustive worker suite,
     # sidecar build, memory-adapter checks, Clippy, and fresh capability dump.
     # SC-21707 measured a healthy warm PR run at 39m19s, then an exact-main push
@@ -1036,6 +1021,15 @@ jobs:
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           cargo clippy -p sceneworks-worker --features backend-candle --all-targets -- -D warnings
+      - name: Strict Rustdoc (Windows Candle workspace)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.provision_snapshot && !inputs.run_five_rung_reference) }}
+        shell: cmd
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          cargo doc --locked --no-deps --workspace --exclude sceneworks-desktop --features sceneworks-rust-api/backend-candle,sceneworks-memory-adapter/candle
       # sc-17592, the off-Mac mirror of macos-mlx.yml's MLX step. THE ONLY PR LANE THAT CAN PRODUCE
       # capabilities.candle.json, so it is the only place the checked-in file can be checked against
       # a real registry rather than taken on trust. (desktop-windows.yml builds the candle sidecar on

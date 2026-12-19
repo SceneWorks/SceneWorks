@@ -258,7 +258,7 @@ pub(crate) fn compose_preflight_message(guidance: &str, underlying: &str) -> Str
 /// session) currently holds the GPU, a cuBLAS/cuRAND handle failing to initialize under that
 /// same pressure, or any error we do not recognize — is reported and stepped over. The user
 /// keeps a usable app, and if they do start a generation the classified message from
-/// [`crate::classify_engine_error`] tells them what happened.
+/// `crate::classify_engine_error` tells them what happened.
 ///
 /// Takes the COMPOSED message (guidance + underlying), which is what crosses the process
 /// boundary; the `CUDA_ERROR_*` token survives in its tail.

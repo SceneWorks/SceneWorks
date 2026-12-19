@@ -956,7 +956,7 @@ pub fn import_detection_supported(detection: &BaseWeightDetection) -> Result<(),
 /// still classify).
 const GGUF_MAGIC: &[u8; 4] = b"GGUF";
 
-/// True when `path` begins with the [`GGUF_MAGIC`]. A read error (missing/locked
+/// True when `path` begins with the `GGUF_MAGIC`. A read error (missing/locked
 /// file) is treated as "not GGUF" — the caller then attempts the safetensors
 /// header and surfaces any real I/O error there.
 pub fn is_gguf_file(path: &Path) -> bool {

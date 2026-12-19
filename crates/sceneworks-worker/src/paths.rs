@@ -541,7 +541,7 @@ pub(crate) fn resolve_training_output_dir(
     resolve_training_output_dir_under(&settings.data_dir, output_dir, label)
 }
 
-/// [`resolve_training_output_dir`] keyed on the bare data dir, so the API can confine a training
+/// `resolve_training_output_dir` keyed on the bare data dir, so the API can confine a training
 /// plan's `output.outputDir` exactly as the worker does before it reads that directory (sc-25785).
 pub fn resolve_training_output_dir_under(
     data_dir_root: &Path,

@@ -1,5 +1,5 @@
 //! Pixel diagnostics for AI image analysis. The classifier can consume the original-resolution
-//! raster through [`ForensicSource::pixels`], independently of the diagnostics and source format.
+//! raster through [`ForensicSource::pixels`](crate::forensics::ForensicSource::pixels), independently of the diagnostics and source format.
 
 use std::{
     borrow::Cow,
