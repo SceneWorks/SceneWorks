@@ -25933,6 +25933,79 @@
       }
     },
     {
+      "id": "regime:ideogram_4_turbo:mlx:bf16:base:base:optimized:ideogram-4-turbo-bf16-mlx-shared-ladder-v1:imc-7b241515ac21d42e7d1c",
+      "modelQuantId": "ideogram_4_turbo:mlx:bf16",
+      "modelId": "ideogram_4_turbo",
+      "modelFamily": "ideogram",
+      "route": "ideogram_4_turbo",
+      "provider": "ideogram_4_turbo",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/ideogram-4-turbo-bf16-mlx-optimized-evidence.json",
+        "sha256": "71a3fe51c2c8933e646dd82791fb384e3a327c8a0ed9737e842f591f1a2b986f",
+        "recordId": "imc-7b241515ac21d42e7d1c",
+        "calibrationFingerprint": "ideogram-4-turbo-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "694a8547ece4085985084994ed69e0d8641bd9a7793d6ac92b1979cc2c1964fe"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15921868172,
+        "denoise": 7701177706,
+        "decode": 9475106186
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15921868172,
+        "denoise": 7701177706,
+        "decode": 9475106186
+      },
+      "overallAllocatorEnvelopeBytes": 15921868172,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 19048851046,
+        "transformer": 35376437658,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:illustrious_xl_v1:candle:bf16:base:base:resident:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-64aa2fe8e79a979f578f",
       "modelQuantId": "illustrious_xl_v1:candle:bf16",
       "modelId": "illustrious_xl_v1",
