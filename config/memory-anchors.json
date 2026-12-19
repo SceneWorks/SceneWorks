@@ -5113,6 +5113,71 @@
       }
     },
     {
+      "id": "instantid_realvisxl:mlx:q8:base:base:instantid-request-contract-v1:imc-cef632724dfbfd5a778f",
+      "modelQuantId": "instantid_realvisxl:mlx:q8",
+      "modelId": "instantid_realvisxl",
+      "modelFamily": "sdxl",
+      "route": "instantid",
+      "provider": "instantid",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 2307150368,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-evidence.json",
+        "sha256": "80b94de0d603c841181ba6c5210ce91381a82b76100e920213b8600f8757086d",
+        "recordId": "imc-cef632724dfbfd5a778f",
+        "calibrationFingerprint": "instantid-request-contract-v1",
+        "loaderClosureDigest": "87f1174a1fdd9e2bd93abf56c7b7ba25d0fe50352b85104d319c57de30b704f5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 11251542410,
+        "denoise": 11255007620,
+        "decode": 26122605860
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 22543708450,
+        "denoise": 22885103132,
+        "decode": 26122605860
+      },
+      "overallAllocatorEnvelopeBytes": 37752701372,
+      "componentBytes": {
+        "conditioning": 1200155645,
+        "transformer": 4017912378,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-e2216427d9fb892374c8",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
@@ -17614,17 +17679,6 @@
       }
     },
     {
-      "id": "analytic:instantid_realvisxl:mlx:q8",
-      "modelId": "instantid_realvisxl",
-      "modelFamily": "sdxl",
-      "route": "instantid",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:iris_3b:candle:q4",
       "modelId": "iris_3b",
       "modelFamily": "iris",
@@ -26658,6 +26712,73 @@
       "componentBytes": {
         "conditioning": 861093391,
         "transformer": 2882790916,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:instantid_realvisxl:mlx:q8:base:base:optimized:instantid-request-contract-v1:imc-96119a3668481e5c6ccc",
+      "modelQuantId": "instantid_realvisxl:mlx:q8",
+      "modelId": "instantid_realvisxl",
+      "modelFamily": "sdxl",
+      "route": "instantid",
+      "provider": "instantid",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 2307150368,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-optimized-evidence.json",
+        "sha256": "cfcecfe0d950deaa15549ef92239e113667935bde45987447370366433554ebb",
+        "recordId": "imc-96119a3668481e5c6ccc",
+        "calibrationFingerprint": "instantid-request-contract-v1",
+        "loaderClosureDigest": "87f1174a1fdd9e2bd93abf56c7b7ba25d0fe50352b85104d319c57de30b704f5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8609287350,
+        "denoise": 8609812916,
+        "decode": 9234952456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12621354366,
+        "denoise": 12664758138,
+        "decode": 9234952456
+      },
+      "overallAllocatorEnvelopeBytes": 13422931666,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200155645,
+        "transformer": 4017912378,
         "decoder": 167772160
       },
       "architectureFacts": {
