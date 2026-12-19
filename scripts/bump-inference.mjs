@@ -536,8 +536,8 @@ function inferenceSnapshotCacheRoot() {
   }
   const configured = process.env.XDG_CACHE_HOME || (process.platform === "win32" ? process.env.LOCALAPPDATA : undefined);
   const root = configured && isAbsolute(configured) ? configured : (process.platform === "win32"
-    ? join(homedir(), "AppData", "Local")
-    : process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache"));
+    ? join(homedir(), "AppData", "Local") // dev-host: allow-path OS cache fallback without DEV_HOST_ROOT
+    : process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache")); // dev-host: allow-path OS cache fallback without DEV_HOST_ROOT
   return join(root, "sceneworks", "inference-pin-snapshots");
 }
 
