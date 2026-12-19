@@ -1,5 +1,5 @@
 Rust dependency notices
-Cargo.lock SHA256: d78ba87f53295a1d28952b5380ec3e0f34c145f0af443447ccef283fa4f00b7d
+Cargo.lock SHA256: 0357bae14b1317fa4942693c6e4f713f3ba3c37e5591eeafc58b9267463d010e
 Conservative union of locked non-development runtime and build dependencies of shipped native and WebAssembly roots. Target-specific entries may not be present in every build.
 873 packages; 500 distinct notice texts.
 
@@ -520,49 +520,49 @@ Authors (package metadata): Without Boats <saoirse@without.boats>, Ashley Willia
 
 candle-audio 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-acestep 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-catalog 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-chatterbox 0.0.0
 License: MIT
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-chatterbox-ve 0.0.0
 License: MIT
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-clap 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-kokoro 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -570,7 +570,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-audio-mmaudio 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -595,35 +595,35 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-audio-moss-sfx 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-moss-tts 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-moss-tts-realtime 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-openvoice 0.0.0
 License: MIT
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-sheetsage2 0.0.0
 License: CC-BY-NC-4.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -631,21 +631,21 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-audio-stable-audio-3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-whisper 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-audio-yue 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -654,7 +654,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-audio-yue2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -677,13 +677,13 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-checkpoint 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-core 0.10.2
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/huggingface/candle
   ../../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -692,7 +692,7 @@ Upstream: https://github.com/huggingface/candle
 
 candle-flash-attn 0.10.2
 License: (MIT OR Apache-2.0) AND BSD-3-Clause
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/huggingface/candle
   ../../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -705,7 +705,7 @@ Upstream: https://github.com/huggingface/candle
 
 candle-gen 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -713,7 +713,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-anima 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -721,7 +721,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-gen-body 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -729,7 +729,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-catalog 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -737,7 +737,7 @@ Targets: Windows x64, Linux x64
 
 candle-gen-clip 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -745,7 +745,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-depth 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -753,7 +753,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-face 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -761,7 +761,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-flux 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -769,7 +769,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-flux2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -777,7 +777,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-flux3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -785,7 +785,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-gen-ideogram 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -793,7 +793,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-instantid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -801,7 +801,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-iris 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -810,7 +810,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-joycaption 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -818,7 +818,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-kandinsky-imagesr 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -826,7 +826,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-gen-kolors 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -834,7 +834,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-krea 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -842,7 +842,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-ltx 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -850,7 +850,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-minimax-h3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -858,7 +858,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-mochi 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -866,14 +866,14 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-moss-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-gen-perceptual 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -881,7 +881,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-pid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -889,7 +889,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-pulid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -897,7 +897,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-qwen-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -905,7 +905,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-qwen-image-2-1 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -914,7 +914,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-sam3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -922,7 +922,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-sana 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -931,7 +931,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-scail2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -939,7 +939,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-sd3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -947,7 +947,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-sdxl 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -955,7 +955,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-seedvr2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -963,7 +963,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-sensenova 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -971,14 +971,14 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-supra2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-gen-wan 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -986,7 +986,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-gen-z-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/michaeltrefry/candle-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -994,7 +994,7 @@ Upstream: https://github.com/michaeltrefry/candle-gen
 
 candle-kernels 0.10.2
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/huggingface/candle
   ../../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -1004,14 +1004,14 @@ Upstream: https://github.com/huggingface/candle
 
 candle-layers 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 candle-llm 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -1019,7 +1019,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 candle-metal-kernels 0.10.2
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/huggingface/candle
   ../../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -1029,7 +1029,7 @@ Upstream: https://github.com/huggingface/candle
 
 candle-nn 0.10.2
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/huggingface/candle
   ../../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -1039,7 +1039,7 @@ Upstream: https://github.com/huggingface/candle
 
 candle-quant-kernels 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -1325,7 +1325,7 @@ Authors (package metadata): The Servo Project Developers
 
 core-llm 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3429,7 +3429,7 @@ Upstream: https://github.com/MicheleYin/misaki-rs/tree/14f2620f494942101aa784df0
 
 mlx-gen 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3446,7 +3446,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-anima 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3456,7 +3456,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-body 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3466,7 +3466,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-catalog 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 18d87fbcec0b894bd5fe838cafc5bc447d58c28675c81f02ecabce04953fce8c
@@ -3476,7 +3476,7 @@ Targets: macOS arm64
 
 mlx-gen-clip 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3486,7 +3486,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-depth 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3496,7 +3496,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-face 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3506,7 +3506,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-flux 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3516,7 +3516,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-flux2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3526,7 +3526,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-flux3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/SceneWorks/inference
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3537,7 +3537,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 mlx-gen-ideogram 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3547,7 +3547,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-instantid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3557,7 +3557,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-iris 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3568,7 +3568,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-joycaption 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3578,7 +3578,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-kandinsky-imagesr 0.0.0
 License: MIT
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/SceneWorks/inference
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3588,7 +3588,7 @@ Upstream: https://github.com/SceneWorks/inference
 
 mlx-gen-kolors 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3598,7 +3598,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-krea 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3608,7 +3608,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-ltx 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3618,7 +3618,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-minimax-h3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3629,7 +3629,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-mochi 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3639,7 +3639,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-moss-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 18d87fbcec0b894bd5fe838cafc5bc447d58c28675c81f02ecabce04953fce8c
@@ -3649,7 +3649,7 @@ Targets: macOS arm64
 
 mlx-gen-perceptual 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3659,7 +3659,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-pid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3669,7 +3669,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-pulid 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3679,7 +3679,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-qwen-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3689,7 +3689,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-qwen-image-2-1 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3701,7 +3701,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sam2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3711,7 +3711,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sam3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3721,7 +3721,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sana 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3731,7 +3731,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-scail2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3741,7 +3741,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sd3 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3751,7 +3751,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sdxl 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3761,7 +3761,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-seedvr2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3771,7 +3771,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-sensenova 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3781,7 +3781,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-supra2 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
   ../LICENSE: SHA256 18d87fbcec0b894bd5fe838cafc5bc447d58c28675c81f02ecabce04953fce8c
@@ -3790,7 +3790,7 @@ Targets: macOS arm64
 
 mlx-gen-wan 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3800,7 +3800,7 @@ Upstream: https://github.com/michaeltrefry/mlx-gen
 
 mlx-gen-z-image 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/michaeltrefry/mlx-gen
   ../../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -3819,14 +3819,14 @@ Authors (package metadata): Minghua Wu <michael.wu1107@gmail.com>, David Chavez 
 
 mlx-layers 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 mlx-llm 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -4918,7 +4918,7 @@ Authors (package metadata): Dmitry Dygalo <dmitry@dygalo.dev>
 
 regex 1.13.0
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/rust-lang/regex
 Authors (package metadata): The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
@@ -4937,7 +4937,7 @@ Authors (package metadata): The Rust Project Developers, Andrew Gallant <jamslam
 
 regex-automata 0.4.15
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/rust-lang/regex
 Authors (package metadata): The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
@@ -4956,7 +4956,7 @@ Authors (package metadata): The Rust Project Developers, Andrew Gallant <jamslam
 
 regex-syntax 0.8.11
 License: MIT OR Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/rust-lang/regex
 Authors (package metadata): The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
@@ -5064,21 +5064,21 @@ Authors (package metadata): Yevhenii Reizner <razrfalcon@gmail.com>
 
 runtime-catalog 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 runtime-cuda 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 runtime-macos 0.0.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -5257,14 +5257,14 @@ Authors (package metadata): Andrew Gallant <jamslam@gmail.com>
 
 sceneworks-gen-backend 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -5277,35 +5277,35 @@ Upstream: https://github.com/SceneWorks/inference
 
 sceneworks-gen-core-checkpoint 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-dist 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-family 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-flux3 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-h3 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -5314,91 +5314,91 @@ Upstream: https://github.com/SceneWorks/inference
 
 sceneworks-gen-core-iris 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-kandinsky-imagesr 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-ltx 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-memory-wan 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-moss-image 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-moss-image-policy 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64, WebAssembly
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-nag-policy 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64, WebAssembly
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-pag-policy 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64, WebAssembly
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-supra2-policy 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64, WebAssembly
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-telemetry 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-tokenizer 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-core-train 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-cv 0.1.0
 License: AGPL-3.0-or-later
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -5407,21 +5407,21 @@ Upstream: https://github.com/SceneWorks/inference
 
 sceneworks-gen-model-flux3 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-gen-model-supra2 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
 Upstream: https://github.com/SceneWorks/inference
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
 sceneworks-load-progress 0.1.0
 License: Apache-2.0
-Source: git+https://github.com/SceneWorks/inference?rev=b7442545fb26e2de3df57d5a18f5b4cd3c13e44d#b7442545fb26e2de3df57d5a18f5b4cd3c13e44d
+Source: git+https://github.com/SceneWorks/inference?rev=d2b92ba6d86451e580fe065ebb2907bd47c82969#d2b92ba6d86451e580fe065ebb2907bd47c82969
 Targets: macOS arm64, Windows x64, Linux x64
   ../../../LICENSE: SHA256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 
