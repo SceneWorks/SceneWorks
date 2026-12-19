@@ -30762,6 +30762,74 @@
       }
     },
     {
+      "id": "regime:moss_image_base:candle:default:base:base:resident:moss-image-base-candle-v1:imc-484879b770f838f95026",
+      "modelQuantId": "moss_image_base:candle:default",
+      "modelId": "moss_image_base",
+      "modelFamily": "moss_image",
+      "route": "moss_image_base",
+      "provider": "moss_image_base",
+      "backend": "candle",
+      "tier": "default",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/moss-image-base-default-candle-resident-evidence.json",
+        "sha256": "dabcb59d1e345f5d48675329e2d723a04c0743bde74bd62e519a7c2666abf35e",
+        "recordId": "imc-484879b770f838f95026",
+        "calibrationFingerprint": "moss-image-base-candle-v1",
+        "loaderClosureDigest": "5921b26d420443a16621313476c6db0b8bf49db5ffa0cc2c729ccd0576648d7a"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 27402436608,
+        "denoise": 27974959104,
+        "decode": 38074843136
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 27402436608,
+        "denoise": 27974959104,
+        "decode": 38074843136
+      },
+      "overallAllocatorEnvelopeBytes": 38074843136,
+      "componentBytes": {
+        "conditioning": 16785390048,
+        "transformer": 10164617280,
+        "decoder": 249493396
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 16,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
