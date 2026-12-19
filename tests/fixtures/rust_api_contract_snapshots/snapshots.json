@@ -6165,6 +6165,12 @@
       "repairAvailable": false,
       "supportsLastOnlyImageToVideo": false,
       "supportsMinimaxH3Turbo": false,
+      "trainingBaseStatuses": {
+        "z_image_turbo_lora": {
+          "detail": "Base model 'z_image_turbo' is not installed. Install it from the model catalog before starting a real training run (dry runs work without it).",
+          "state": "missing"
+        }
+      },
       "type": "image",
       "ui": {
         "controlModes": [
