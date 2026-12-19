@@ -279,6 +279,62 @@ fn structured_input_fingerprint(record: &CatalogRecord) -> Option<&str> {
         .filter(|value| !value.is_empty() && *value != "unavailable")
 }
 
+/// Key the two analyzers on their own linked native code. The full runtime revision remains
+/// provenance but no longer invalidates results when unrelated providers change.
+fn semantic_runtime_closure_digest(analyzer: &str) -> Option<&'static str> {
+    static CONFIG: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let config = CONFIG.get_or_init(|| {
+        serde_json::from_str(
+            sceneworks_core::memory_calibration::PACKAGED_INFERENCE_PROVIDER_CLOSURES,
+        )
+        .expect("packaged inference closure config")
+    });
+    let key = match (inference_backend(), analyzer) {
+        ("mlx", "visionLanguage") => "mlx:visionLanguage",
+        ("mlx", "semanticEmbedding") => "mlx:semanticEmbedding",
+        ("candle", "visionLanguage") => "candle:visionLanguage",
+        ("candle", "semanticEmbedding") => "candle:semanticEmbedding",
+        _ => return None,
+    };
+    config
+        .get("catalogSemantic")?
+        .get(key)?
+        .get("digest")?
+        .as_str()
+}
+
+fn semantic_runtime_is_current(provenance: Option<&Value>, analyzer: &str) -> bool {
+    let Some(provenance) = provenance else {
+        return false;
+    };
+    match provenance.get("runtimeClosureDigest") {
+        Some(recorded) => recorded
+            .as_str()
+            .zip(semantic_runtime_closure_digest(analyzer))
+            .is_some_and(|(recorded, current)| recorded == current),
+        // Existing catalogs carry only the full revision. Accept their original same-pin
+        // evidence and attach the new key on reconciliation without rerunning inference.
+        None => {
+            provenance.get("runtimeRevision").and_then(Value::as_str)
+                == Some(INFERENCE_RUNTIME_REVISION)
+        }
+    }
+}
+
+fn backfill_semantic_runtime_digest(provenance: Option<&mut Value>, analyzer: &str) -> bool {
+    let Some(object) = provenance.and_then(Value::as_object_mut) else {
+        return false;
+    };
+    if object.contains_key("runtimeClosureDigest") {
+        return false;
+    }
+    let Some(digest) = semantic_runtime_closure_digest(analyzer) else {
+        return false;
+    };
+    object.insert("runtimeClosureDigest".to_owned(), json!(digest));
+    true
+}
+
 fn vision_is_current(record: &CatalogRecord, input_fingerprint: &str) -> bool {
     let value = record.metadata.pointer("/analysis/visionLanguage");
     value
@@ -301,10 +357,7 @@ fn vision_is_current(record: &CatalogRecord, input_fingerprint: &str) -> bool {
             .and_then(|value| value.get("taxonomyVersion"))
             .and_then(Value::as_str)
             == Some(TAXONOMY_VERSION)
-        && value
-            .and_then(|value| value.get("runtimeRevision"))
-            .and_then(Value::as_str)
-            == Some(INFERENCE_RUNTIME_REVISION)
+        && semantic_runtime_is_current(value, "visionLanguage")
         && value
             .and_then(|value| value.get("backend"))
             .and_then(Value::as_str)
@@ -334,10 +387,7 @@ fn embedding_is_current(record: &CatalogRecord, input_fingerprint: &str) -> bool
             .and_then(|value| value.get("modelRevision"))
             .and_then(Value::as_str)
             == Some(CLIP_MODEL_REVISION)
-        && value
-            .and_then(|value| value.get("runtimeRevision"))
-            .and_then(Value::as_str)
-            == Some(INFERENCE_RUNTIME_REVISION)
+        && semantic_runtime_is_current(value, "semanticEmbedding")
         && value
             .and_then(|value| value.get("backend"))
             .and_then(Value::as_str)
@@ -464,8 +514,19 @@ fn reconcile_semantic_records(
                         changed |= analysis.remove(key).is_some();
                     }
                 }
+                if vision_current {
+                    changed |= backfill_semantic_runtime_digest(
+                        analysis.get_mut("visionLanguage"),
+                        "visionLanguage",
+                    );
+                }
                 if !embedding_current {
                     changed |= analysis.remove("semanticEmbedding").is_some();
+                } else {
+                    changed |= backfill_semantic_runtime_digest(
+                        analysis.get_mut("semanticEmbedding"),
+                        "semanticEmbedding",
+                    );
                 }
                 let selection = if survivor {
                     json!({
@@ -731,6 +792,7 @@ fn apply_vision_outcome(
                     "modelId": VISION_MODEL_ID,
                     "modelRevision": VISION_MODEL_REVISION,
                     "runtimeRevision": INFERENCE_RUNTIME_REVISION,
+                    "runtimeClosureDigest": semantic_runtime_closure_digest("visionLanguage"),
                     "backend": inference_backend(),
                     "provider": vision_provider(),
                     "medium": result.medium,
@@ -756,6 +818,7 @@ fn apply_vision_outcome(
                     "modelId": VISION_MODEL_ID,
                     "modelRevision": VISION_MODEL_REVISION,
                     "runtimeRevision": INFERENCE_RUNTIME_REVISION,
+                    "runtimeClosureDigest": semantic_runtime_closure_digest("visionLanguage"),
                     "backend": inference_backend(),
                     "provider": vision_provider(),
                     "error": bounded_error(error),
@@ -1050,6 +1113,7 @@ fn run_embedding_pass_blocking(
                         "modelId": CLIP_MODEL_ID,
                         "modelRevision": CLIP_MODEL_REVISION,
                         "runtimeRevision": INFERENCE_RUNTIME_REVISION,
+                        "runtimeClosureDigest": semantic_runtime_closure_digest("semanticEmbedding"),
                         "embedderId": CLIP_EMBEDDER_ID,
                         "backend": descriptor.backend,
                         "provider": CLIP_PROVIDER,
@@ -1135,6 +1199,7 @@ fn persist_embedding_failure(
             "modelId": CLIP_MODEL_ID,
             "modelRevision": CLIP_MODEL_REVISION,
             "runtimeRevision": INFERENCE_RUNTIME_REVISION,
+            "runtimeClosureDigest": semantic_runtime_closure_digest("semanticEmbedding"),
             "embedderId": CLIP_EMBEDDER_ID,
             "backend": inference_backend(),
             "provider": CLIP_PROVIDER,
@@ -1664,6 +1729,20 @@ mod tests {
     #[test]
     fn semantic_provenance_matches_linked_inference_revision() {
         let manifest = include_str!("../Cargo.toml");
+        let config: Value = serde_json::from_str(
+            sceneworks_core::memory_calibration::PACKAGED_INFERENCE_PROVIDER_CLOSURES,
+        )
+        .expect("packaged closure config");
+        assert_eq!(config["inferenceRevision"], INFERENCE_RUNTIME_REVISION);
+        for backend in ["mlx", "candle"] {
+            for analyzer in ["visionLanguage", "semanticEmbedding"] {
+                let key = format!("{backend}:{analyzer}");
+                let digest = config["catalogSemantic"][key]["digest"]
+                    .as_str()
+                    .expect("analyzer closure digest");
+                assert!(digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            }
+        }
         for dependency in ["sceneworks-gen-core", "runtime-macos", "runtime-cuda"] {
             let prefix = format!("{dependency} =");
             let declaration = manifest
@@ -1904,6 +1983,28 @@ mod tests {
                     || !embedding_is_current(&stale, "sha256:abc"),
                 "{path} must participate in freshness"
             );
+        }
+        if semantic_runtime_closure_digest("visionLanguage").is_some() {
+            for analyzer in ["visionLanguage", "semanticEmbedding"] {
+                let provenance = &mut record.metadata["analysis"][analyzer];
+                assert!(backfill_semantic_runtime_digest(Some(provenance), analyzer));
+                assert!(!backfill_semantic_runtime_digest(
+                    Some(provenance),
+                    analyzer
+                ));
+                provenance["runtimeRevision"] = json!("an-unrelated-older-runtime");
+            }
+            assert!(vision_is_current(&record, "sha256:abc"));
+            assert!(embedding_is_current(&record, "sha256:abc"));
+            let mut changed_vision = record.clone();
+            changed_vision.metadata["analysis"]["visionLanguage"]["runtimeClosureDigest"] =
+                json!("changed");
+            assert!(!vision_is_current(&changed_vision, "sha256:abc"));
+            assert!(embedding_is_current(&changed_vision, "sha256:abc"));
+            record.metadata["analysis"]["semanticEmbedding"]["runtimeClosureDigest"] =
+                json!("changed");
+            assert!(vision_is_current(&record, "sha256:abc"));
+            assert!(!embedding_is_current(&record, "sha256:abc"));
         }
     }
 
