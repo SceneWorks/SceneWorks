@@ -3,6 +3,9 @@ use crate::contracts::{ContractNumber, HiresFixRequest, ImageUpscaleRequest, Jso
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The inert recipe metadata value for a generation without a style preset.
+pub const DEFAULT_STYLE_PRESET: &str = "none";
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageJobRequest<A = Value, M = Value> {
@@ -599,7 +602,7 @@ fn default_requested_gpu() -> String {
 }
 
 fn default_style_preset() -> String {
-    "cinematic".to_owned()
+    DEFAULT_STYLE_PRESET.to_owned()
 }
 
 fn default_video_mode() -> String {

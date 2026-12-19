@@ -723,11 +723,20 @@ fn instantid_tier_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
 /// `character_image` mode with a reference face whose SDXL base resolves locally. ALL InstantID
 /// modes are now native (sc-3345 identity + angle set; sc-3381 pose mode + face-restore via the
 /// #193 engine). Mirrors `jobs_store::instantid_mlx_eligible` so the worker and the router agree.
-pub(super) fn instantid_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn instantid_available(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
+) -> bool {
     request.model == INSTANTID_MODEL
         && request.mode == "character_image"
         && non_empty(&request.reference_asset_id)
-        && matches!(resolve_instantid_sdxl_base(request, settings), Ok(Some(_)))
+        && execution.map_or_else(
+            || matches!(resolve_instantid_sdxl_base(request, settings), Ok(Some(_))),
+            |execution| {
+                execution.specialized_base_weights_available(settings, resolve_instantid_sdxl_base)
+            },
+        )
 }
 
 /// The number of images an InstantID job produces: `n` for a pose set, the active angle
@@ -1207,9 +1216,11 @@ pub(super) async fn generate_instantid_stream(
     request
         .reject_chained_denoise_passes("InstantID")
         .map_err(WorkerError::InvalidPayload)?;
-    let sdxl_base = resolve_instantid_sdxl_base(request, settings)?.ok_or_else(|| {
-        WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
-    })?;
+    let sdxl_base = plan
+        .base_weights_dir_with(request, settings, resolve_instantid_sdxl_base)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
+        })?;
     let reference_id = request
         .reference_asset_id
         .as_deref()

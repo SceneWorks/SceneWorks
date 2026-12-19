@@ -272,16 +272,17 @@ pub(super) fn flux2_edit_reference_ids(
 /// to the bespoke route, including malformed 0/9+ reference requests: the stream preflight rejects
 /// their exact cardinality instead of letting the generic MLX lane silently discard conditioning.
 /// FLUX.2 Dev preserves its established reference-gated routing.
-pub(super) fn flux2_edit_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn flux2_edit_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     let Some(engine_id) = flux2_edit_engine_id(&request.model) else {
         return false;
     };
     let edit_mode = flux2_edit_route_mode(engine_id, &request.mode);
     let references_available = engine_id != "flux2_dev_edit"
         || flux2_edit_reference_ids(request, engine_id).is_ok_and(|ids| !ids.is_empty());
-    edit_mode
-        && references_available
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    edit_mode && references_available && weights_available()
 }
 
 pub(super) fn flux2_edit_route_mode(engine_id: &str, mode: &str) -> bool {
@@ -718,7 +719,8 @@ pub(super) async fn generate_flux2_edit_stream(
     // cannot fall through to generic MLX. Reject the exact 1..=8 contract before resolving weights,
     // adapters, PiD, or any reference bytes.
     let reference_ids = flux2_edit_reference_ids(request, engine_id)?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.2 weights not found".to_owned()))?;
     let (quant, quant_bits) =
         flux2_edit_resolved_quant(request, &weights_dir, &request.model, &job.id, backend);
@@ -1209,25 +1211,29 @@ const FLUX2_CONTROL_ADAPTER_LABEL: &str = "mlx_flux2";
 /// presence is NOT part of the gate: they are fetched on first use in the stream (a missing checkpoint
 /// downloads, then errors loudly only on a real failure — never silently drops the poses).
 pub(super) fn flux2_dev_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    flux2_dev_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    flux2_dev_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn flux2_dev_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    flux2_dev_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    flux2_dev_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn flux2_dev_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     mlx_flux_strict_control_engine_id(&request.model) == Some(FLUX2_DEV_CONTROL_ENGINE_ID)
         && request.mode != "edit_image"
         && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// The (repo, filename) of the FLUX.2-dev control weights — `advanced.controlWeights.{repo,filename}`
@@ -1489,7 +1495,8 @@ pub(super) async fn generate_flux2_dev_control_stream(
     // across the pose set. `None` → the pose-only tier (the validated sc-2292 default).
     let identity_init = resolve_identity_init(request, settings, project_path)?;
 
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.2-dev weights not found".to_owned()))?;
     let control_weights = ensure_flux2_control_weights(api, settings, job, request).await?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));

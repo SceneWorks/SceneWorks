@@ -2616,7 +2616,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,
@@ -2675,7 +2675,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,
@@ -4215,7 +4215,7 @@
         "referenceAssetIds": [],
         "seed": 101,
         "sourceAssetId": null,
-        "stylePreset": "cinematic",
+        "stylePreset": "none",
         "width": 1024
       },
       "progress": 0.0,
@@ -4368,7 +4368,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 1.0,
@@ -7819,7 +7819,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,
