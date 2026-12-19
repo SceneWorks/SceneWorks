@@ -8910,6 +8910,73 @@
       }
     },
     {
+      "id": "moss_image_base:mlx:default:base:base:moss-image-base-mlx-v1:imc-03928c09f1431afa0c99",
+      "modelQuantId": "moss_image_base:mlx:default",
+      "modelId": "moss_image_base",
+      "modelFamily": "moss_image",
+      "route": "moss_image_base",
+      "provider": "moss_image_base",
+      "backend": "mlx",
+      "tier": "default",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json",
+        "sha256": "5fc327296045d4cfc691b2251c5e8e31657737bb17c1ab19db363f91f6057e60",
+        "recordId": "imc-03928c09f1431afa0c99",
+        "calibrationFingerprint": "moss-image-base-mlx-v1",
+        "loaderClosureDigest": "50f3d1e99f6d21dd05973444b9477787d04375c0a14845d1907663a6a88c8380"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 26150732756,
+        "denoise": 27376196554,
+        "decode": 39544325024
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 26150749720,
+        "denoise": 30247403490,
+        "decode": 39544325024
+      },
+      "overallAllocatorEnvelopeBytes": 49086899620,
+      "componentBytes": {
+        "conditioning": 16785390048,
+        "transformer": 10164617280,
+        "decoder": 249493396
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 16,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-610d97db76b2ccf55586",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
@@ -17515,17 +17582,6 @@
       "modelFamily": "moss_image",
       "route": "moss_image_base",
       "backend": "candle",
-      "tier": "default",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:moss_image_base:mlx:default",
-      "modelId": "moss_image_base",
-      "modelFamily": "moss_image",
-      "route": "moss_image_base",
-      "backend": "mlx",
       "tier": "default",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
