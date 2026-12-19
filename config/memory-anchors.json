@@ -26722,6 +26722,73 @@
       }
     },
     {
+      "id": "regime:instantid_realvisxl:mlx:q8:base:base:optimized:instantid-request-contract-v1:imc-96119a3668481e5c6ccc",
+      "modelQuantId": "instantid_realvisxl:mlx:q8",
+      "modelId": "instantid_realvisxl",
+      "modelFamily": "sdxl",
+      "route": "instantid",
+      "provider": "instantid",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 2307150368,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-optimized-evidence.json",
+        "sha256": "cfcecfe0d950deaa15549ef92239e113667935bde45987447370366433554ebb",
+        "recordId": "imc-96119a3668481e5c6ccc",
+        "calibrationFingerprint": "instantid-request-contract-v1",
+        "loaderClosureDigest": "87f1174a1fdd9e2bd93abf56c7b7ba25d0fe50352b85104d319c57de30b704f5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8609287350,
+        "denoise": 8609812916,
+        "decode": 9234952456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12621354366,
+        "denoise": 12664758138,
+        "decode": 9234952456
+      },
+      "overallAllocatorEnvelopeBytes": 13422931666,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200155645,
+        "transformer": 4017912378,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:iris_3b:candle:bf16:base:base:resident:iris-3b-candle-derived-2026-10-12-v1:imc-59feecb0d31e907b9ebd",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
