@@ -38411,6 +38411,75 @@
       }
     },
     {
+      "id": "regime:supra2_img:mlx:bf16:base:base:optimized:supra2-mlx-v1:imc-1e15214e3dfdf33d9ed4",
+      "modelQuantId": "supra2_img:mlx:bf16",
+      "modelId": "supra2_img",
+      "modelFamily": "supra2",
+      "route": "supra2_img",
+      "provider": "supra2_img",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/supra2-img-bf16-mlx-optimized-evidence.json",
+        "sha256": "83078759d4c9ea86450b2d1a1fe6075408c8add9c1ebe55dc1ba9449a2655ea6",
+        "recordId": "imc-1e15214e3dfdf33d9ed4",
+        "calibrationFingerprint": "supra2-mlx-v1",
+        "loaderClosureDigest": "e782574323bbf683bf30fa0b6ffcc8eab1d07a89b755fc98cab40d6fc149f8f2"
+      },
+      "geometry": {
+        "width": 256,
+        "height": 256,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 538469160,
+        "denoise": 71634036,
+        "decode": 721944464
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 541083964,
+        "denoise": 71634036,
+        "decode": 721944464
+      },
+      "overallAllocatorEnvelopeBytes": 724559268,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 992770529,
+        "transformer": 416651529,
+        "decoder": 334643823
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 64,
+        "transformerBlocks": 24,
+        "patchSize": 2,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:wan_2_2:candle:bf16:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-e59003b29c4e184d3fe6",
       "modelQuantId": "wan_2_2:candle:bf16",
       "modelId": "wan_2_2",
