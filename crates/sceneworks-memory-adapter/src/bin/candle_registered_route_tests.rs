@@ -345,6 +345,7 @@ fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
         let Some(SynthesizedRequest::Generation(mut generation)) = plan.request.clone() else {
             panic!("LTX must synthesize a native generation request");
         };
+        assert!(generation.video_mode.is_none());
         hooks
             .project_loaded_memory_context(
                 "ltx_2_3_distilled",

@@ -2236,17 +2236,13 @@ fn build_generation_request(
         .or_else(|| parse_fixture_fps(&target.fixture))
         .unwrap_or(DEFAULT_VIDEO_FPS);
 
+    if modality == Modality::Video || (modality == Modality::Both && target.geometry.frames > 1) {
+        req.frames = Some(target.geometry.frames);
+        req.fps = Some(resolved_video_fps);
+        req.video_mode = calibration_video_mode(target)?;
+    }
+
     match modality {
-        Modality::Video => {
-            req.frames = Some(target.geometry.frames);
-            req.fps = Some(resolved_video_fps);
-            req.video_mode = Some(VideoMode::from_name(&target.mode));
-        }
-        Modality::Both if target.geometry.frames > 1 => {
-            req.frames = Some(target.geometry.frames);
-            req.fps = Some(resolved_video_fps);
-            req.video_mode = Some(VideoMode::from_name(&target.mode));
-        }
         Modality::Audio => {
             let voice = route
                 .and_then(|r| r.defaults.audio_voice)
@@ -2271,7 +2267,7 @@ fn build_generation_request(
                 ..Default::default()
             });
         }
-        Modality::Image | Modality::Both | Modality::Vector => {}
+        Modality::Image | Modality::Video | Modality::Both | Modality::Vector => {}
     }
 
     // Attach conditioning based on planned mode + overlay + RouteRecord declared conditioning kinds.
@@ -2285,6 +2281,31 @@ fn build_generation_request(
     )?;
 
     Ok(req)
+}
+
+fn calibration_video_mode(target: &PlannedTarget) -> Result<Option<VideoMode>, String> {
+    if matches!(
+        target.provider.as_str(),
+        "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
+    ) {
+        // LTX derives the route intent from conditioning. Its provider video mode
+        // is the independent audio selection, also used by the production worker.
+        let mut modes = target
+            .overlay
+            .split('+')
+            .filter_map(|axis| axis.strip_prefix("provider_video_mode:"));
+        let mode = match modes.next() {
+            None => None,
+            Some("no_audio") => Some(VideoMode::from_name("no_audio")),
+            Some(mode) => return Err(format!("unsupported LTX provider video mode {mode:?}")),
+        };
+        if modes.next().is_some() {
+            return Err("duplicate LTX provider video mode in calibration overlay".to_owned());
+        }
+        Ok(mode)
+    } else {
+        Ok(Some(VideoMode::from_name(&target.mode)))
+    }
 }
 
 fn validate_spatial_bounds(
@@ -2870,7 +2891,23 @@ mod tests {
             }
             MemorySafetyDecision::Accept
         }
-        struct Hooks(bool);
+        fn prepare_execution(
+            _: &LoadSpec,
+            contract: &MemoryProviderContract,
+            context: &MemoryRunContext,
+        ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'static>>> {
+            let execution = gen_core::PreparedMemoryExecution::from_contract(contract, context)?
+                .with_admitted_request_validator(|request| {
+                    if request.video_mode.is_some() {
+                        return Err(gen_core::Error::Unsupported(
+                            "injected invalid provider mode".into(),
+                        ));
+                    }
+                    Ok(())
+                });
+            Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
+        }
+        struct Hooks(bool, bool);
         impl BackendAdapterHooks for Hooks {
             fn backend_name(&self) -> &'static str {
                 "mlx"
@@ -2896,11 +2933,14 @@ mod tests {
                 _: &LoadSpec,
                 _: Option<&MemoryProviderContract>,
                 _: Option<&gen_core::MemoryStructuralResidentEvidence>,
-                _: &mut GenerationRequest,
+                request: &mut GenerationRequest,
                 context: &mut MemoryRunContext,
             ) -> Result<(), String> {
                 if self.0 {
                     context.evidence_revision = "native-fixture-revision".into();
+                }
+                if self.1 {
+                    request.video_mode = Some(VideoMode::from_name("invalid"));
                 }
                 Ok(())
             }
@@ -2911,6 +2951,11 @@ mod tests {
                 provider_id: "preflight_resident_fixture",
                 contract,
                 safety_check,
+            })
+            .register_memory_execution(gen_core::MemoryExecutionRegistration {
+                provider_id: "preflight_resident_fixture",
+                valid_fixtures: |_, _, _| Ok(Vec::new()),
+                prepare_execution,
             })
             .build()
             .unwrap();
@@ -2930,17 +2975,22 @@ mod tests {
         );
         request["weightsRoot"] = json!(weights.path());
         assert_eq!(
-            validate_registered_artifact_plan(&Hooks(true), &catalog, &request).unwrap(),
+            validate_registered_artifact_plan(&Hooks(true, false), &catalog, &request).unwrap(),
             json!({ "valid": true, "artifactContract": "validated" })
         );
         assert!(
-            validate_registered_artifact_plan(&Hooks(false), &catalog, &request)
+            validate_registered_artifact_plan(&Hooks(false, false), &catalog, &request)
                 .unwrap_err()
                 .contains("wrong native request receipt")
         );
+        assert!(
+            validate_registered_artifact_plan(&Hooks(true, true), &catalog, &request)
+                .unwrap_err()
+                .contains("injected invalid provider mode")
+        );
         request["planned"]["calibrationFingerprint"] = json!("stale-fp-v1");
         assert!(
-            validate_registered_artifact_plan(&Hooks(true), &catalog, &request)
+            validate_registered_artifact_plan(&Hooks(true, false), &catalog, &request)
                 .unwrap_err()
                 .contains("plan/provider calibration mismatch")
         );
@@ -2975,7 +3025,7 @@ mod tests {
             json!({ "valid": true })
         );
         assert!(
-            validate_registered_artifact_plan(&Hooks(true), &catalog, &request)
+            validate_registered_artifact_plan(&Hooks(true, false), &catalog, &request)
                 .unwrap_err()
                 .contains("did not publish its production calibration identity")
         );

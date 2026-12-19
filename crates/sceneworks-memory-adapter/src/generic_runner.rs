@@ -783,7 +783,7 @@ pub fn validate_registered_artifact_plan(
         MemoryCacheState::Cold,
         Some(&contract),
     );
-    if let Some(SynthesizedRequest::Generation(req)) = &plan.request {
+    let generation = if let Some(SynthesizedRequest::Generation(req)) = &plan.request {
         let mut generation = (**req).clone();
         if registry.has_video_plan(route.route_id) {
             registry
@@ -808,7 +808,10 @@ pub fn validate_registered_artifact_plan(
             &mut generation,
             &mut context,
         )?;
-    }
+        Some(generation)
+    } else {
+        None
+    };
     let Some(registration) = registration else {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     };
@@ -819,6 +822,30 @@ pub fn validate_registered_artifact_plan(
             "{} artifact admission refused: {reason}",
             route.route_id
         ));
+    }
+    // Exercise the provider's registered, weights-free execution scope against
+    // the exact installed-artifact contract and synthesized request. Admission
+    // alone cannot detect a provider-specific request field rejected at apply.
+    if let (Some(execution), Some(mut generation)) = (
+        registry.memory_execution_registration(route.route_id),
+        generation,
+    ) {
+        if let Some(mut handle) = (execution.prepare_execution)(&spec, &contract, &context)
+            .map_err(|error| format!("prepare {} artifact request: {error}", route.route_id))?
+        {
+            let applied = handle.apply_to_request(&mut generation);
+            let outcome = match &applied {
+                Ok(()) => MemoryRunOutcome::Canceled,
+                Err(error) => MemoryRunOutcome::Error {
+                    message: error.to_string(),
+                },
+            };
+            let finished = handle.finish(outcome);
+            applied
+                .map_err(|error| format!("apply {} artifact request: {error}", route.route_id))?;
+            finished
+                .map_err(|error| format!("release {} artifact request: {error}", route.route_id))?;
+        }
     }
     Ok(json!({ "valid": true, "artifactContract": "validated" }))
 }

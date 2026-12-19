@@ -172,6 +172,103 @@ fn sana_calibration_fingerprints_follow_the_native_offload_policy() {
 }
 
 #[test]
+fn ltx23_calibration_requests_pass_native_prepared_request_validation() {
+    let plan: Value = serde_json::from_str(include_str!(
+        "../../../../config/memory-calibration-plan.json"
+    ))
+    .unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for tier in ["bf16", "q4", "q8"] {
+        let key = format!("ltx_2_3:{tier}:mlx:optimized");
+        let row = &plan["anchors"][&key];
+        let mut request = json!({
+            "action": "validate_plan",
+            "planned": {
+                "backend": "mlx", "loadShape": row["loadShape"],
+                "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                "target": { "modelId": "ltx_2_3", "tier": tier, "provider": row["provider"],
+                    "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                "strategy": row["strategy"],
+            },
+        });
+        for (overlay, expected_mode) in [
+            ("none", None),
+            ("provider_video_mode:no_audio", Some("no_audio")),
+        ] {
+            request["planned"]["target"]["overlay"] = json!(overlay);
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            let Some(SynthesizedRequest::Generation(generation)) = &resolved.request else {
+                panic!("{key}: expected a generation request");
+            };
+            let mut generation = (**generation).clone();
+            assert_eq!(generation.video_mode.as_deref(), expected_mode, "{key}");
+            assert!(generation.conditioning.is_empty(), "{key}");
+            assert_eq!(generation.fps, Some(30), "{key}");
+            assert_eq!(generation.frames, Some(121), "{key}");
+            // The registered weights-free execution scope runs the native request
+            // validator without opening an actual model or allocating device memory.
+            let mut spec = resolved.load_spec.clone();
+            spec.quantize = resolved.selection.tier.quant;
+            let contract = resolved
+                .route_record
+                .unwrap()
+                .weights_free_memory_contract(&spec)
+                .unwrap();
+            let mut context = resolved.build_memory_run_context(
+                128_u64 * 1024 * 1024 * 1024,
+                gen_core::MemoryCacheState::Cold,
+                Some(&contract),
+            );
+            context.calibration_fingerprint =
+                contract.calibration.as_ref().unwrap().fingerprint.clone();
+            let registration = view.media.memory_execution_registration("ltx_2_3").unwrap();
+            let mut handle = (registration.prepare_execution)(&spec, &contract, &context)
+                .unwrap_or_else(|error| panic!("{key}: prepare: {error}"))
+                .expect("optimized LTX request has an execution scope");
+            let mut invalid = generation.clone();
+            invalid.video_mode = Some("text_to_video".into());
+            assert!(handle.apply_to_request(&mut invalid).is_err(), "{key}");
+            handle
+                .apply_to_request(&mut generation)
+                .unwrap_or_else(|error| panic!("{key}: apply: {error}"));
+        }
+        request["planned"]["target"]["overlay"] = json!("provider_video_mode:text_to_video");
+        assert!(resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_err()
+            .contains("unsupported LTX provider video mode"));
+        request["planned"]["target"]["overlay"] = json!("none");
+        request["planned"]["target"]["mode"] = json!("image_to_video");
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let Some(SynthesizedRequest::Generation(generation)) = resolved.request else {
+            panic!("{key}: expected a generation request");
+        };
+        assert!(generation.video_mode.is_none(), "{key}");
+        assert!(matches!(
+            generation.conditioning.as_slice(),
+            [gen_core::Conditioning::Reference { .. }]
+        ));
+    }
+
+    let row = &plan["anchors"]["wan_2_2:bf16:mlx:optimized"];
+    let request = json!({
+        "action": "validate_plan",
+        "planned": {
+            "backend": "mlx", "loadShape": row["loadShape"],
+            "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+            "target": { "modelId": "wan_2_2", "tier": "bf16", "provider": row["provider"],
+                "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+            "strategy": row["strategy"],
+        },
+    });
+    let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let Some(SynthesizedRequest::Generation(generation)) = resolved.request else {
+        panic!("Wan must synthesize a native generation request");
+    };
+    assert_eq!(generation.video_mode.as_deref(), Some("text_to_video"));
+}
+
+#[test]
 fn production_default_and_downstream_contracts_validate_actual_plans() {
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../config/memory-calibration-plan.json");
@@ -208,6 +305,10 @@ fn production_default_and_downstream_contracts_validate_actual_plans() {
             "{key}"
         );
         if model == "ltx_2_5" {
+            let Some(SynthesizedRequest::Generation(generation)) = &resolved.request else {
+                panic!("{key}: expected a generation request");
+            };
+            assert!(generation.video_mode.is_none());
             assert_eq!(
                 contract.calibration.as_ref().unwrap().fingerprint,
                 row["calibrationFingerprint"].as_str().unwrap()
