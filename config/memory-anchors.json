@@ -26180,6 +26180,72 @@
       }
     },
     {
+      "id": "regime:instantid_realvisxl:candle:bf16:base:base:optimized:instantid-candle-staged-conditioning-v1:imc-d0c40824a5bcc0c4a5bc",
+      "modelQuantId": "instantid_realvisxl:candle:bf16",
+      "modelId": "instantid_realvisxl",
+      "modelFamily": "sdxl",
+      "route": "instantid",
+      "provider": "instantid",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 3624995684,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/instantid-realvisxl-bf16-candle-optimized-evidence.json",
+        "sha256": "25a573b95d75c11847c739746c969f62fcbb2b2510d86f63d547ecc5d4b4899f",
+        "recordId": "imc-d0c40824a5bcc0c4a5bc",
+        "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+        "loaderClosureDigest": "f76a96751809789fc140065aba2f2d8748d17af7c8974cd9f831b3aee14466d1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 11598299136,
+        "denoise": 10325327872,
+        "decode": 13244563456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 11598299136,
+        "denoise": 10325327872,
+        "decode": 13244563456
+      },
+      "overallAllocatorEnvelopeBytes": 13244563456,
+      "componentBytes": {
+        "conditioning": 1596411748,
+        "transformer": 5344508896,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:iris_3b:candle:bf16:base:base:resident:iris-3b-candle-derived-2026-10-12-v1:imc-59feecb0d31e907b9ebd",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
