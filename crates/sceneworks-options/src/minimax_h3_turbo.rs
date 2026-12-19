@@ -44,7 +44,7 @@
 //! (`JointSchedule::with_shifts(evaluations + 1, ..)`), so there is **no +1 anywhere in
 //! SceneWorks** and every number above is comparable to every other one without adjustment. sc-18726
 //! flagged this as the design call that makes "every step count in the product off by one" if it is
-//! made twice; [`crate::video_request::steps_limit_error`] is the gate that reads the same unit, and
+//! made twice; [`crate::limits::steps_limit_error`] is the gate that reads the same unit, and
 //! `minimax_h3_turbo_steps_are_model_evaluations_not_grid_points` is the guard that pins it.
 //!
 //! # The audio shift is DECLARED, RECORDED and GUARDED — but not a request knob

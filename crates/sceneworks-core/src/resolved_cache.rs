@@ -64,7 +64,7 @@ pub const CONTENT_RECEIPT_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
 /// `deny_unknown_fields`, so a binary that predates them cannot read a derived journal. Declaring
 /// the higher version on exactly the documents that carry the new fields is what makes that a
 /// version statement rather than an unexplained decode failure: a reader that knows about versions
-/// but not about these fields refuses with [`UNSUPPORTED_JOURNAL_VERSION`] naming the version it
+/// but not about these fields refuses with `UNSUPPORTED_JOURNAL_VERSION` naming the version it
 /// found.
 ///
 /// A SOURCE-COPY entry keeps writing [`RESOLVED_CACHE_STORE_VERSION`] and, because both new fields
@@ -312,7 +312,7 @@ pub struct SourceVolumeObservation {
 
 /// How an entry's bundle came to exist, and therefore what retention may assume about it.
 ///
-/// The distinction is load-bearing exactly once, in [`retention`]'s eviction proof. A
+/// The distinction is load-bearing exactly once, in `retention`'s eviction proof. A
 /// [`Self::SourceCopy`] entry is only evictable while the source library still holds a verified
 /// second copy of every byte — deleting it would otherwise destroy the user's only copy. A
 /// [`Self::Derived`] entry has no second copy anywhere by construction: it was COMPUTED from an
@@ -678,7 +678,7 @@ impl ResolvedCacheStore {
     /// closed. This is the catalog/preflight read path (sc-19708): discovery must never stamp
     /// usage or take a session slot.
     ///
-    /// Read paths use [`EntryListing::Inspect`]: identity, shape, confinement, file presence and
+    /// Read paths use `EntryListing::Inspect`: identity, shape, confinement, file presence and
     /// sizes are still proven, but bundle bytes are not re-hashed. Re-hashing every complete
     /// bundle here would put gigabytes of I/O behind a catalog GET (and behind any status poll),
     /// and it would prove nothing a read surface may act on — the runtime load path
@@ -801,7 +801,7 @@ impl ResolvedCacheStore {
     /// the local tier cannot serve is skipped rather than poisoning the whole answer. Read-only:
     /// never creates a session, never stamps usage, and never repairs.
     ///
-    /// Verification here is [`ContentVerification::PathsAndSizesOnly`] — this is a *scan*, and its
+    /// Verification here is `ContentVerification::PathsAndSizesOnly` — this is a *scan*, and its
     /// cost is paid per job submission and per catalog build. The content re-hash belongs to
     /// [`Self::acquire_complete`], which re-runs this same validation at full strength under the
     /// entry's locks before a lease is issued, so an entry this scan offers can still be refused
@@ -1295,7 +1295,7 @@ impl ResolvedCacheStore {
     }
 
     /// Full runtime listing: complete entries are validated on identity, shape, confinement, file
-    /// presence and sizes (not content — see [`EntryListing`]). A malformed app-owned entry is
+    /// presence and sizes (not content — see `EntryListing`). A malformed app-owned entry is
     /// reported as corrupt without hiding unrelated entries; recovery and retention can then
     /// handle that one entry without disabling the whole cache.
     pub fn enumerate(&self) -> Result<Vec<ResolvedCacheEntrySummary>, ResolvedCacheError> {

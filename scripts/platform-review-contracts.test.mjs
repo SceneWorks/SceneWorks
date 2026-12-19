@@ -2172,6 +2172,7 @@ const COMPILE_CHAIN_STEPS = [
   "Check the candle sidecar builds (rust-api, backend-candle)",
   "Check and test the candle memory adapter (lib + memory-candle-adapter)",
   "Clippy (candle worker)",
+  "Strict Rustdoc (Windows Candle workspace)",
 ];
 
 // The ORDERED view of the job's steps. `stepBody()` above finds one step by name; this keeps
@@ -3942,6 +3943,15 @@ test("every required lane delegates its path filter to the shared gate, with a r
       /needs\.changes\.outputs\.relevant == 'true'/,
       `${path}: at least one job must be conditioned on the gate's verdict`,
     );
+  }
+});
+
+test("desktop Linux relevance covers its included Dockerfile, scripts and Rust toolchain", async () => {
+  const { parseWorkflowPaths } = await import("./merge-group-relevance.mjs");
+  const linux = await source(".github/workflows/desktop-linux-check.yml");
+  const paths = parseWorkflowPaths(linux, "desktop_linux_check_paths");
+  for (const file of ["docker/rust.Dockerfile", "package.json", "rust-toolchain.toml", ".cargo/config.toml"]) {
+    assert.ok(paths.includes(file), `${file} must trigger Linux desktop validation`);
   }
 });
 

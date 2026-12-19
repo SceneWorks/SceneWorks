@@ -1822,7 +1822,7 @@ struct WorkerSpawnCtx<'a> {
 /// How a supervised worker child died, when it died *abnormally* (sc-18182).
 ///
 /// The two cases are kept distinct because the API contract
-/// ([`WorkerTerminationRequest`]) sets exactly one of `signal` / `exitCode`, and the
+/// ([`WorkerTerminationRequest`](sceneworks_core::contracts::WorkerTerminationRequest)) sets exactly one of `signal` / `exitCode`, and the
 /// failure text it derives differs: a signal yields a named-signal message (with a
 /// job-type-tailored OOM hint for SIGKILL), a code yields an exit-code message.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -1896,7 +1896,7 @@ fn termination_report_request(worker_id: &str, exit: AbnormalExit) -> (String, S
     termination_report_request_with_oom(worker_id, exit, None)
 }
 
-/// Variant of [`termination_report_request`] that attaches a typed
+/// Variant of `termination_report_request` that attaches a typed
 /// [`sceneworks_core::memory_guard::OutOfMemoryFailure`] when the desktop supervisor's last-resort
 /// watchdog terminated the MLX worker after critical memory pressure persisted past the grace
 /// period (SW-7426 / E12 / D13).
@@ -2010,11 +2010,11 @@ fn run_mlx_oom_watchdog_loop(
 /// Reconcile the MLX worker OOM handoff file after an MLX worker child exits (SW-7426 / E12 /
 /// D13).
 ///
-/// - If the last-resort watchdog already recorded an [`OutOfMemoryFailure`], preserves it and
+/// - If the last-resort watchdog already recorded an [`OutOfMemoryFailure`](sceneworks_core::memory_guard::OutOfMemoryFailure), preserves it and
 ///   ensures any lingering handoff file is removed.
 /// - Otherwise, if the child was terminated by `SIGKILL` (`AbnormalExit::Signal(9)`, e.g. macOS
 ///   Jetsam killing the worker before the ~10s watchdog grace elapsed) while a matching-`child_pid`
-///   handoff file exists, promotes its [`OutOfMemoryFailure`] with `worker_restarted = true`.
+///   handoff file exists, promotes its [`OutOfMemoryFailure`](sceneworks_core::memory_guard::OutOfMemoryFailure) with `worker_restarted = true`.
 /// - Unconditionally clears the handoff file on MLX worker exit so no stale handoff survives
 ///   across restarts (including pre-grace crashes or app shutdown).
 #[cfg(any(target_os = "macos", test))]

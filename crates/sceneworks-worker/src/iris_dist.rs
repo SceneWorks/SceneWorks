@@ -402,7 +402,7 @@ pub(crate) fn apply_rank_world(
 // =============================================================================================
 
 /// The rank-process entry point. Call it FIRST in every binary that can host the worker: `None` when
-/// this process is not a rank (no [`RANK_SPEC_ENV`]); otherwise it trains one rank to completion
+/// this process is not a rank (no `RANK_SPEC_ENV`); otherwise it trains one rank to completion
 /// and returns the process exit code (0 trained, 3 canceled before the first step, 1 failed).
 pub fn iris_rank_entry() -> Option<i32> {
     let spec_path = PathBuf::from(std::env::var_os(RANK_SPEC_ENV)?);

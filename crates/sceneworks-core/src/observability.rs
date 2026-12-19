@@ -15,7 +15,7 @@
 //! 2. **A stable JSON envelope.** The desktop wrapper and the API's own ring buffer
 //!    ([`crate::session_log`]) ingest one JSON object per line and expect the
 //!    `{ event, level, reportedAt, ...fields }` envelope documented in
-//!    `docs/observability.md`. The custom [`SceneworksJsonFormat`] renders that exact
+//!    `docs/observability.md`. The custom `SceneworksJsonFormat` renders that exact
 //!    shape: `event` from a structured `event = "…"` field, `level` from the tracing
 //!    level (now the **authoritative**, declared level), `reportedAt` from the emit
 //!    time, and the remaining fields flattened alongside.
@@ -60,7 +60,7 @@ pub fn init_logging() {
 
 /// Install the logging subscriber for a process that also serves its own emitted
 /// events back over HTTP (the API's `GET /api/v1/logs`). In addition to the
-/// stdout layer, a [`SessionLogLayer`] feeds every event into `buffer` using the
+/// stdout layer, a `SessionLogLayer` feeds every event into `buffer` using the
 /// same `{ event, level, reportedAt, ... }` envelope, so the headless Logs surface
 /// sees declared levels with no separate `record_api_event` plumbing. Idempotent.
 pub fn init_logging_with_buffer(buffer: &'static SessionLog) {

@@ -13,7 +13,7 @@
 //! * [`ResolvedCacheStore::reserve_derived`] — the copy path requires a source-library second copy
 //!   of every byte before it will reserve. A derivative's bytes do not exist until a producer
 //!   makes them, so a derived reservation stages an entry whose bundle is still to be written, and
-//!   [`ResolvedCacheReservation::publish_produced`] enriches and publishes it through the same
+//!   `ResolvedCacheReservation::publish_produced` enriches and publishes it through the same
 //!   atomic rename, the same full re-validation, and the same completion receipt.
 //! * [`crate::model_artifacts::resolved_cache::ResolvedCacheProduction`] — retention only evicts a
 //!   copied bundle while the source library still proves a complete second copy. A derivative has

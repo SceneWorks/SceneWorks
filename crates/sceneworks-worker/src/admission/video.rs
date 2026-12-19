@@ -1,4 +1,4 @@
-//! Unified video admission decisions through [`AdmissionPipeline`] (`SW-7054` / `APP-4`).
+//! Unified video admission decisions through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline) (`SW-7054` / `APP-4`).
 //!
 //! Covers:
 //! - Video Plan-phase preflights (`vram_gate/video.rs`, `mlx_fit_gate/video.rs`): Mochi (MLX &
@@ -8,8 +8,8 @@
 //! - SCAIL-2 plural-reference dual-domain admission (`video_admission/scail2.rs`).
 //!
 //! Pure analytical/contract pricers remain in `video_admission` and `fit_gate`; every admit/refuse
-//! decision and typed [`AdmissionRefusal`] flows through [`AdmissionPipeline`] with the canonical
-//! [`route_admission_profile`] (`ADM-1`, `ADM-2`, `ADM-4`, `ADM-7`, `ADM-8`).
+//! decision and typed [`AdmissionRefusal`](sceneworks_core::admission::AdmissionRefusal) flows through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline) with the canonical
+//! [`route_admission_profile`](sceneworks_core::admission::route_admission_profile) (`ADM-1`, `ADM-2`, `ADM-4`, `ADM-7`, `ADM-8`).
 
 use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
@@ -28,7 +28,7 @@ use super::image::SnapshotBackendBudget;
 use super::{admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes};
 
 /// Admit a single-domain GiB-priced video Plan check (Mochi MLX/Candle, Wan measured/weights-floor,
-/// SCAIL-2 fail-closed, MiniMax-H3 fixture) through [`AdmissionPipeline`].
+/// SCAIL-2 fail-closed, MiniMax-H3 fixture) through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline).
 #[allow(clippy::too_many_arguments)]
 pub fn admit_video_plan_gib(
     family: AdmissionRouteFamily,
@@ -96,7 +96,7 @@ pub fn admit_video_plan_gib(
 }
 
 /// Admit a fail-closed video host-RAM requirement (`admit_video_host_bytes`,
-/// `admit_h3_host_bytes`) through [`AdmissionPipeline`] (`AdmissionRouteFamily::VideoFailClosed`,
+/// `admit_h3_host_bytes`) through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline) (`AdmissionRouteFamily::VideoFailClosed`,
 /// `BudgetDomain::HostRam`).
 pub fn admit_video_host_ram(
     route_id: &str,
@@ -131,7 +131,7 @@ pub fn admit_video_host_ram(
     )
 }
 
-/// Admit a MiniMax-H3 Veda sparse workspace Run-phase check through [`AdmissionPipeline`]
+/// Admit a MiniMax-H3 Veda sparse workspace Run-phase check through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline)
 /// (`AdmissionRouteFamily::VideoFailClosed`).
 pub fn admit_veda_workspace_bytes(
     backend: &'static str,
@@ -168,7 +168,7 @@ pub fn admit_veda_workspace_bytes(
 }
 
 /// Admit SCAIL-2 plural-reference dual-domain (accelerator + physical host RAM) demand through
-/// [`AdmissionPipeline`] (`AdmissionRouteFamily::VideoScail2Plural`).
+/// [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline) (`AdmissionRouteFamily::VideoScail2Plural`).
 ///
 /// Both domains fail closed on unavailable probes (`ADM-8`) and are checked independently without
 /// merging pools (`E2` / `MEM-3`).
@@ -257,7 +257,7 @@ pub fn admit_video_scail2_plural(
 }
 
 /// Record a Run-phase video admission decision (admit or fail-closed refusal) through
-/// [`AdmissionPipeline`] so video Run refusals are typed [`AdmissionRefusal`]s (`ADM-1`, `ADM-4`).
+/// [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline) so video Run refusals are typed [`AdmissionRefusal`](sceneworks_core::admission::AdmissionRefusal)s (`ADM-1`, `ADM-4`).
 #[allow(clippy::too_many_arguments)]
 pub fn admit_video_run_decision(
     family: AdmissionRouteFamily,

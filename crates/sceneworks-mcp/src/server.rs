@@ -815,11 +815,11 @@ fn moss_image_options_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sch
 
 /// Arguments for `submit_video_job`, mapped onto the API's `VideoJobRequest`
 /// (`apps/rust-api/src/dto.rs`). The tool exposes task-level modes and maps them to the API's wire
-/// modes in [`video_job_body`]; only provided fields are sent so the API's serde defaults
+/// modes in `video_job_body`; only provided fields are sent so the API's serde defaults
 /// (duration 6s, 25fps, 768x512, ltx_2_3 …) stay authoritative.
 ///
 /// sc-19576 completed the mapping: every mode `VIDEO_JOB_MODES` admits is now reachable from here,
-/// pinned by [`VIDEO_TOOL_MODES`] and the round-trip tests, so the count cannot drift back.
+/// pinned by `VIDEO_TOOL_MODES` and the round-trip tests, so the count cannot drift back.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitVideoJobArgs {

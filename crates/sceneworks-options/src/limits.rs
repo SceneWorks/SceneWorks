@@ -116,7 +116,7 @@ pub fn allowed_steps(model_manifest_entry: &JsonObject) -> Option<Vec<u32>> {
 /// a checked-conversion gate and reach it as 1 as well, which is the exact value the floor exists to
 /// refuse. Pinned by `requested_steps_reads_every_shape_the_worker_reads`.
 ///
-/// Unlike [`resolve_duration`] / [`resolve_fps`] this does **not** fall back to `defaults.steps`.
+/// Unlike [`crate::video_request::resolve_duration`] / [`crate::video_request::resolve_fps`] this does **not** fall back to `defaults.steps`.
 /// Those two resolve because the API serializes a value for them whether or not the caller named
 /// one, so the gate had to judge the resolved value or it would reject payloads the route built
 /// itself (sc-12400). `advanced` is a verbatim passthrough map with no blanket step count, so an
