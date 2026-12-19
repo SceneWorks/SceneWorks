@@ -173,7 +173,8 @@ pub(crate) async fn refmod_catalog(
             .into_iter()
             .flat_map(|(library, entries)| {
                 entries
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|entry| normalize_refmod_entry(&library, entry))
                     .collect::<Vec<_>>()
             })

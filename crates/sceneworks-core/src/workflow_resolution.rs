@@ -781,14 +781,13 @@ impl ResolutionReport {
 /// `stylePreset` is only a recipe-preset id when a preset actually ran — the API overwrites the
 /// field with the preset id in `apply_recipe_preset_to_image_payload`. With no preset it keeps the
 /// wire default [`DEFAULT_STYLE_PRESET`] that `ImageRequest::from_payload` fills in, which means
-/// EVERY generated envelope carries it (`crates/sceneworks-worker/src/image_jobs.rs` writes
-/// `request.style_preset` into the asset facts the builder reads). Older sidecars wrote the
-/// literal `"none"` for the same "no preset" state.
+/// the worker records it in the asset facts. Historical sidecars also used
+/// `"cinematic"` for the same "no preset" state.
 ///
 /// Looking either up in the preset catalog would fail for every shared image and mark all of them
 /// unreplayable, which is not an honest answer — the field names no preset, so there is nothing to
 /// resolve and nothing to report.
-pub const INERT_STYLE_PRESETS: &[&str] = &[DEFAULT_STYLE_PRESET, "none"];
+pub const INERT_STYLE_PRESETS: &[&str] = &[DEFAULT_STYLE_PRESET, "cinematic"];
 
 /// Whether a `stylePreset` value names a preset at all.
 fn names_a_preset(value: &str) -> bool {
@@ -1406,6 +1405,7 @@ mod tests {
     fn the_inert_style_presets_name_no_preset() {
         assert!(!names_a_preset(DEFAULT_STYLE_PRESET));
         assert!(!names_a_preset("None"));
+        assert!(!names_a_preset("cinematic"));
         assert!(!names_a_preset("   "));
         assert!(names_a_preset("preset_noir"));
     }

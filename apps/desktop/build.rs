@@ -10,6 +10,7 @@ fn main() {
             "get_session_logs",
             "get_app_settings",
             "get_storage_setup",
+            "get_model_library_filesystem_notice",
             "save_storage_setup",
             "complete_setup",
             "reset_setup",

@@ -131,7 +131,7 @@ How strongly the generated images keep the look of the approved reference. Highe
 
 ### Identity structure
 
-How firmly the face geometry of the reference is locked, on models with an identity network (InstantID, PuLID FLUX). On InstantID it runs from 0.3 to 1 and starts lower for an angle set than for a single image, because a softer lock sharpens the off-axis views. PuLID FLUX shows it as **Identity start step** (0 to 8, default 4), the step from which identity is applied.
+How firmly the face geometry of the reference is locked on InstantID. It runs from 0.3 to 1 and starts lower for an angle set than for a single image, because a softer lock sharpens the off-axis views.
 
 - **Default:** the selected model's default (`ui.identityStructure.default`)
 - **Models:** 1 of 44: InstantID (RealVisXL).

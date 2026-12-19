@@ -175,8 +175,7 @@ async fn inspect_returns_the_workflow_and_its_resolution_report() {
     );
     assert!(body["resolution"]["runnable"].is_boolean());
     assert!(body["resolution"]["inputImagesRequired"].is_u64());
-    // `stylePreset: "cinematic"` is the inert wire default EVERY generated image carries, so it is
-    // not a style requirement — otherwise every shared image would report an unresolved style.
+    // Historical `stylePreset: "cinematic"` is inert metadata, so it is not a style requirement.
     assert_eq!(body["resolution"]["styles"], json!([]));
     assert!(body.get("detail").is_none(), "success carries no detail");
     assert!(

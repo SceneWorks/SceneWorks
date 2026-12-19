@@ -129,6 +129,7 @@ fn main() {
             setup::get_session_logs,
             settings::get_app_settings,
             settings::get_storage_setup,
+            settings::get_model_library_filesystem_notice,
             settings::save_storage_setup,
             settings::complete_setup,
             settings::reset_setup,

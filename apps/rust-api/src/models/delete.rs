@@ -114,7 +114,7 @@ pub(super) async fn forget_linked_checkpoint(state: &AppState, entry: &Value) ->
         .settings
         .config_dir
         .join("manifests/user.models.jsonc");
-    match load_manifest_entries(state, &manifest, "models").await {
+    match load_manifest_snapshot(state, &manifest, "models").await {
         Ok(entries)
             if entries.iter().any(|entry| {
                 entry
@@ -183,10 +183,11 @@ pub(crate) async fn delete_model(
         .join("user.models.jsonc");
     // Peek (not remove) the manifest entry so that if moving the files to the OS
     // trash fails we can leave the catalog untouched and prompt for confirmation.
-    let manifest_entry = load_manifest_entries(&state, &manifest_path, "models")
+    let manifest_entry = load_manifest_snapshot(&state, &manifest_path, "models")
         .await?
-        .into_iter()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model_id.as_str()));
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
+        .cloned();
     let cleanup_source = manifest_entry.as_ref().unwrap_or(&model);
     // Keep a cross-process source guard through the actual trash/delete operation, not merely a
     // preflight. Dense imports have no derivative lease, but are just as in-use as normalized ones.

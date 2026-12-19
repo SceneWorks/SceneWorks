@@ -2378,7 +2378,7 @@
                 },
                 "default": {
                   "type": "boolean",
-                  "description": "Marks the canonical alternate used for displayed size, install path, and download jobs. For a quant matrix this marks the DEFAULT tier (the one that installs when no explicit variant is requested)."
+                  "description": "Marks the canonical alternate used for displayed size, install path, and download jobs. For a quant matrix this marks the DEFAULT tier (the one that installs when no explicit variant is requested). GET /api/v1/models projects the actual host-selected primary as variants[].default: true, with false on sibling variants. When no primary row explicitly declares a default, the first supported primary is selected."
                 },
                 "variant": {
                   "$ref": "#/$defs/quantVariantKey",

@@ -8864,20 +8864,9 @@
         "label": "PuLID-FLUX (FLUX.1 [dev])",
         "description": "Identity-preserving FLUX character generation: holds a person's face from a single reference image while the prompt drives scene, pose, and wardrobe. Built on FLUX.1-dev with PuLID's IDFormer cross-attention adapter — the sc-2012 spike measured 0.8016 ArcFace cosine vs reference at id_weight=1.0 / start-cfg=4 (above the InstantID-SDXL no-restore baseline; no face-restoration pass needed). Pick a character with an approved reference image, then raise Variations to explore takes. ~30 steps at guidance 4.0. The FLUX.1-dev backbone loads from the ungated SceneWorks quant-matrix re-host at a user-selectable tier (q4 default / q8 / bf16) on every platform — no Hugging Face token needed; the identity conditioning stays full-precision, so even q4 holds the face (ArcFace ~0.68). Needs the PuLID-FLUX adapter (~1.5GB) + EVA-CLIP-L (~1.6GB) + antelopev2 face pack, fetched on first use. License: FLUX.1 [dev] non-commercial.",
         "recommendedFor": ["character_image"],
-        // PuLID identity tuning surfaced in the character-image picker. The
-        // reference-strength slider drives idWeight (PuLID's identity-strength
-        // analog of InstantID's ip_adapter_scale); identityStructure adds a
-        // second slider for timestepToStartCfg (higher = identity injected later
-        // in the denoise = more editability but weaker identity; the upstream
-        // photoreal recommendation is 4, stylized is 0-1).
+        // Reference strength drives PuLID's identity weight. The CFG start
+        // step is inactive in the shipped native generation paths.
         "referenceStrengthDefault": 1.0,
-        "identityStructure": {
-          "label": "Identity start step",
-          "default": 4,
-          "min": 0,
-          "max": 8,
-          "step": 1
-        },
         "promptGuide": {
           "title": "PuLID-FLUX Prompt Guide",
           "path": "/prompt-guides/pulid-flux.md",

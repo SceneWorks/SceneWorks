@@ -80,6 +80,7 @@ export function inspectFailureMessage(error) {
 // superseding one cannot each reset a different subset — a substitute model left over from the
 // previous image would be the silent substitution this epic exists to prevent, wearing a fresh
 // panel's clothes.
+const EMPTY_MODELS = [];
 const EMPTY_FIXES = { substituteModelId: "", inputPicks: {}, installing: {}, queued: {} };
 
 export function useWorkflowDrop({
@@ -90,7 +91,7 @@ export function useWorkflowDrop({
   launchRecipe = null,
   // sc-15952. The installed models the studio would actually offer, so a substitute the user picked
   // is re-checked against the live list on every render rather than trusted once at pick time.
-  models = [],
+  models = EMPTY_MODELS,
   assets = [],
   // The FULL model catalog — every type, installed or not — used only to resolve an install
   // requirement's id to its real entry before handing it to `installModel` (sc-17227). Distinct
@@ -534,37 +535,46 @@ export function useWorkflowDrop({
     [fixes.installing, queued, installModel, installLora, catalogModels, catalogLoras, token],
   );
 
-  const [chainedValidation, setChainedValidation] = useState(null);
+  const [cachedChainedValidation, setCachedChainedValidation] = useState(null);
   const keptSubModelId = keptSubstituteModelId(fixes.substituteModelId, substituteModels);
-  useEffect(() => {
+  const chainedInput = useMemo(() => {
     const share = offer?.share;
-    if (!share || !isChainedDenoisePassesActive(share.advanced?.chainedDenoisePasses)) {
-      setChainedValidation(null);
+    if (!share || !isChainedDenoisePassesActive(share.advanced?.chainedDenoisePasses)) return null;
+    return { share, report: offer?.report ?? null, substituteModelId: keptSubModelId || null, models, token };
+  }, [offer?.share, offer?.report, keptSubModelId, models, token]);
+  // An effect's cleanup prevents late results from writing, but the former validation can still
+  // be in state during the first render of a new offer or selected target. Use only matching results.
+  const chainedValidation = cachedChainedValidation?.input === chainedInput
+    ? cachedChainedValidation.result
+    : null;
+  useEffect(() => {
+    if (!chainedInput) {
+      setCachedChainedValidation(null);
       return undefined;
     }
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     let active = true;
     import("../workflowChainedImportValidation.js")
       .then(({ validateChainedDenoiseImport }) =>
-        validateChainedDenoiseImport(share, {
-          report: offer?.report ?? null,
-          substituteModelId: keptSubModelId || null,
-          models,
-          token,
+        validateChainedDenoiseImport(chainedInput.share, {
+          report: chainedInput.report,
+          substituteModelId: chainedInput.substituteModelId,
+          models: chainedInput.models,
+          token: chainedInput.token,
           signal: controller?.signal,
         }),
       )
       .then((result) => {
-        if (active) setChainedValidation(result);
+        if (active) setCachedChainedValidation({ input: chainedInput, result });
       })
       .catch(() => {
-        if (active) setChainedValidation(null);
+        if (active) setCachedChainedValidation(null);
       });
     return () => {
       active = false;
       controller?.abort();
     };
-  }, [offer?.share, offer?.report, keptSubModelId, models, token]);
+  }, [chainedInput]);
 
   // "Use this workflow" — build the recipe and hand it to the SAME launch the viewer's
   // "Use this recipe" uses.

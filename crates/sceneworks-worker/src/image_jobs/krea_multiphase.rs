@@ -2,7 +2,6 @@ use super::adapters::resolve_adapters;
 #[cfg(not(target_os = "macos"))]
 use super::admit_candle_base;
 use super::artifact_resolution::model_repo;
-use super::artifact_resolution::resolve_weights_dir;
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::resolved_mlx_artifact_tier;
 use super::conditioning::resolve_text_style_gain;
@@ -154,10 +153,11 @@ pub(super) fn request_has_multiphase(request: &ImageRequest) -> bool {
 /// over the S3 whole-job turbo-on-Raw regime and the generic Raw t2i. The lane itself rejects
 /// edit/pose/reference/PiD shapes loudly (multi-phase renders from pure noise), so the gate claims the
 /// job and surfaces a clear error rather than diverting a conflicting shape elsewhere.
-pub(super) fn krea_multiphase_available(request: &ImageRequest, settings: &Settings) -> bool {
-    request.model == KREA_RAW_MODEL_ID
-        && request_has_multiphase(request)
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+pub(super) fn krea_multiphase_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
+    request.model == KREA_RAW_MODEL_ID && request_has_multiphase(request) && weights_available()
 }
 
 /// Reject the job SHAPES the multi-phase engine rejects, loudly and BEFORE the heavy load (mirrors
@@ -836,7 +836,8 @@ pub(super) async fn generate_krea_multiphase_stream(
 
     let raw_model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Krea 2 Raw weights not found".to_owned()))?;
     // The `krea_2_raw` engine IS the multi-phase driver — its descriptor id (`krea_2_raw`) is what the
     // engine's `validate_phases` requires (multi-phase is the Raw t2i variant only). Distinct from the
