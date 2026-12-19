@@ -38275,6 +38275,74 @@
       }
     },
     {
+      "id": "regime:supra2_img:candle:bf16:base:base:optimized:supra2-candle-v1:imc-83fc7af82612e86ae216",
+      "modelQuantId": "supra2_img:candle:bf16",
+      "modelId": "supra2_img",
+      "modelFamily": "supra2",
+      "route": "supra2_img",
+      "provider": "supra2_img",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/supra2-img-bf16-candle-optimized-evidence.json",
+        "sha256": "6b4ae56729d51ebb20c17da79b80e1999731a8563029501348c3f7668cbff6d8",
+        "recordId": "imc-83fc7af82612e86ae216",
+        "calibrationFingerprint": "supra2-candle-v1",
+        "loaderClosureDigest": "ea4b255c2e5cf9fd183c46c6df6f59bb9747aead5e31e6b96b66a25e553d6e54"
+      },
+      "geometry": {
+        "width": 256,
+        "height": 256,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1130364928,
+        "denoise": 828375040,
+        "decode": 1365245952
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1130364928,
+        "denoise": 828375040,
+        "decode": 1365245952
+      },
+      "overallAllocatorEnvelopeBytes": 1365245952,
+      "componentBytes": {
+        "conditioning": 992770529,
+        "transformer": 416651529,
+        "decoder": 334643823
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 64,
+        "transformerBlocks": 24,
+        "patchSize": 2,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:resident:supra2-img-candle-resident-v1:imc-720c45380d2ce4058aa0",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
