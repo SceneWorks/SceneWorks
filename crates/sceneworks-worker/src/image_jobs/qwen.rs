@@ -44,7 +44,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -267,23 +266,14 @@ pub(super) fn qwen_control_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("Qwen strict-pose generation failed", error))?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("Qwen strict-pose generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "Qwen strict-pose generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Qwen strict-pose")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 pub(super) fn qwen_control_raw_settings(
@@ -733,15 +723,9 @@ fn qwen_edit_raw_settings(
     reference_count: usize,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    super::sampling::insert_native_sampling(&mut raw, repo, steps, None, Some(quant_bits));
     // The engine guidance is the true CFG — record it under the key the Python path uses.
     raw.insert("trueCfgScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
     raw.insert(
         "editEngine".to_owned(),
         Value::String("qwen_image_edit".to_owned()),
@@ -800,24 +784,15 @@ pub(super) fn qwen_edit_generate_one(
         .map_err(|error| crate::generation_error("edit generation failed", error))?;
     let pag = completed.generation.pag;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("edit generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-                nag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "edit generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Qwen edit")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+        nag,
+    ))
 }
 
 /// Real Qwen-Image-Edit generation: load the `qwen_image_edit` engine model once, then

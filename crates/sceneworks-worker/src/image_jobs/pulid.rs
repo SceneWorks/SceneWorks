@@ -293,11 +293,14 @@ fn pulid_raw_settings(
     timestep_to_start_cfg: u32,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        Some(Some(guidance)),
+        Some(quant_bits),
+    );
     raw.insert("pulidFlux".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
     raw.insert("idWeight".to_owned(), json!(id_weight));
     raw.insert(
         "timestepToStartCfg".to_owned(),
@@ -307,10 +310,6 @@ fn pulid_raw_settings(
     raw.insert(
         "maxSequenceLength".to_owned(),
         json!(PULID_MAX_SEQUENCE_LENGTH),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
     );
     raw.insert(
         "pulidFluxEngine".to_owned(),

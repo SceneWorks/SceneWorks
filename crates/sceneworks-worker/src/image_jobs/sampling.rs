@@ -306,6 +306,26 @@ pub(super) fn resolve_negative_prompt(
     }
 }
 
+/// Insert the common native image telemetry. The outer option leaves the caller's raw field
+/// untouched; the inner option distinguishes a known value from an explicit JSON null.
+pub(super) fn insert_native_sampling(
+    raw: &mut JsonObject,
+    repo: &str,
+    steps: u32,
+    guidance: Option<Option<f32>>,
+    mlx_quantize: Option<Option<i64>>,
+) {
+    raw.insert("realModelInference".to_owned(), Value::Bool(true));
+    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
+    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    if let Some(guidance) = guidance {
+        raw.insert("guidanceScale".to_owned(), json!(guidance));
+    }
+    if let Some(bits) = mlx_quantize {
+        raw.insert("mlxQuantize".to_owned(), json!(bits));
+    }
+}
+
 pub(super) fn mlx_raw_settings(
     request: &ImageRequest,
     repo: &str,
@@ -367,18 +387,8 @@ pub(super) fn mlx_raw_settings_for_bundle(
             }),
         );
     }
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
     // Distilled variants run without CFG (guidance == None → null in the recipe).
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
+    insert_native_sampling(&mut raw, repo, steps, Some(guidance), Some(quant_bits));
     if request.hires_fix.enabled {
         raw.insert(
             "hiresFix".to_owned(),
@@ -417,20 +427,8 @@ pub(super) fn edit_raw_settings(
     reference_count: Option<usize>,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".to_owned(), json!(scale));
-    } else if quant_bits.is_some() {
-        raw.insert("guidanceScale".to_owned(), Value::Null);
-    }
-    if let Some(bits) = quant_bits {
-        raw.insert(
-            "mlxQuantize".to_owned(),
-            bits.map(|b| json!(b)).unwrap_or(Value::Null),
-        );
-    }
+    let guidance = guidance.map(Some).or_else(|| quant_bits.map(|_| None));
+    insert_native_sampling(&mut raw, repo, steps, guidance, quant_bits);
     raw.insert(
         "editEngine".to_owned(),
         Value::String(edit_engine.to_owned()),
@@ -452,10 +450,7 @@ pub(super) fn ipadapter_raw_settings(
     engine: &str,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
+    insert_native_sampling(&mut raw, repo, steps, Some(Some(guidance)), None);
     raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
     raw.insert(
         "ipAdapterEngine".to_owned(),
@@ -775,6 +770,36 @@ mod resolved_sampling_tests {
             malformed,
             Err(sceneworks_core::resolved_options::BindingError::InvalidEffectiveValue { .. })
         ));
+    }
+
+    #[test]
+    fn common_native_sampling_preserves_omitted_fields_and_overwrites_known_facts() {
+        let mut raw = json!({
+            "realModelInference": false,
+            "repo": "client",
+            "numInferenceSteps": 99,
+            "guidanceScale": 3.0,
+            "mlxQuantize": 8,
+            "trueCfgScale": 4.0,
+            "untouched": true
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        insert_native_sampling(&mut raw, "actual/repo", 12, None, None);
+        assert_eq!(raw["realModelInference"], json!(true));
+        assert_eq!(raw["repo"], json!("actual/repo"));
+        assert_eq!(raw["numInferenceSteps"], json!(12));
+        assert_eq!(raw["guidanceScale"], json!(3.0));
+        assert_eq!(raw["mlxQuantize"], json!(8));
+        insert_native_sampling(&mut raw, "actual/repo", 12, Some(None), Some(None));
+        assert_eq!(raw["guidanceScale"], Value::Null);
+        assert_eq!(raw["mlxQuantize"], Value::Null);
+        insert_native_sampling(&mut raw, "actual/repo", 12, Some(Some(2.5)), Some(Some(4)));
+        assert_eq!(raw["guidanceScale"], json!(2.5));
+        assert_eq!(raw["mlxQuantize"], json!(4));
+        assert_eq!(raw["trueCfgScale"], json!(4.0));
+        assert_eq!(raw["untouched"], json!(true));
     }
 
     #[test]

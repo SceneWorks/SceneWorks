@@ -937,13 +937,12 @@ fn instantid_raw_settings(
     angle_set: bool,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        Some(Some(guidance)),
+        Some(quant_bits),
     );
     raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
     raw.insert(
