@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { declaredSyntheticOwnedAccounting } from "./lib/flux3-owned-accounting-fixture.mjs";
-import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+import { isCanonicalAnchorOverlay, loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import {
   ANALYTIC_BASES,
   CONTRACT_LADDER_BACKENDS,
@@ -461,10 +461,16 @@ test("the compiled-in evidence list is parsed from its declaration, not guessed"
   );
 });
 
-test("an overlay render does not anchor the base cell", () => {
+test("an overlay render does not anchor an ordinary base cell", () => {
   // krea's q4 MLX evidence is control-branch-only, under its own `*_control` provider: it measures
   // a different resident set, so it may bound the cell but never anchor it.
   for (const anchor of store.anchors) {
+    // The dedicated identity routes' baseline workload is the actual reference-conditioned
+    // render. It has its own model quant and must carry positive measured identity residency.
+    if (anchor.overlay === "identity") {
+      assert.ok(isCanonicalAnchorOverlay(anchor), `${anchor.id}: invalid dedicated identity evidence`);
+      continue;
+    }
     assert.equal(
       anchor.overlay,
       null,
@@ -733,6 +739,9 @@ test("dedicated identity anchors require actual reference and identity residency
   const unobserved = structuredClone(identity);
   unobserved.diagnostics.measurements.pop();
   assert.equal(anchorCandidate(unobserved, corpus), null);
+  const wrongModel = structuredClone(identity);
+  wrongModel.target.modelId = "flux_dev";
+  assert.equal(anchorCandidate(wrongModel, corpus), null);
 });
 
 test("the representative is the largest envelope, tie-broken by path then record id", () => {
