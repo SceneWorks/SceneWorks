@@ -380,9 +380,13 @@ pub(super) async fn generate_stream_using(
     // Hoisted (also used at the load-spec seam below): the registered engine id, the sc-10733
     // capability-downtier fit key + `apply_residency_policy` sequential-capability key.
     let engine_id = model.engine_id();
-    ensure_ideogram_tier_present(api, settings, job, request).await?;
-    let weights_dir = resolve_weights_dir(request, settings)?
-        .ok_or_else(|| WorkerError::InvalidPayload("model weights not found".to_owned()))?;
+    let tier_fetched = ensure_ideogram_tier_present(api, settings, job, request).await?;
+    let weights_dir = if tier_fetched {
+        resolve_weights_dir(request, settings)
+    } else {
+        plan.base_weights_dir(request, settings)
+    }?
+    .ok_or_else(|| WorkerError::InvalidPayload("model weights not found".to_owned()))?;
     // sc-26241: distilled FLUX 3 loads the package the request names — the dense bf16 snapshot
     // root or a locally converted MLX affine q4/q8 — never the generic resolver's q8 default and
     // never a request-time quantization of the dense package. `None` for every other model.
@@ -455,8 +459,8 @@ pub(super) async fn generate_stream_using(
         &job.id,
         backend,
     );
-    // True-CFG families (Chroma) carry the CFG scale in `true_cfg`, not `guidance` (which their
-    // engine rejects); `None` for every other family. The recipe records the effective CFG knob.
+    // True-CFG families carry the CFG scale in `true_cfg`, not `guidance` (which their engine
+    // rejects); `None` for every other family. The recipe records the effective CFG knob.
     let model_true_cfg = resolve_true_cfg(request, &model);
     let negative_prompt = resolve_negative_prompt(request, &model);
     // Per-generation PiD decode (epic 7840, sc-7849): resolve the PiD checkpoint + Gemma for this
@@ -538,7 +542,7 @@ pub(super) async fn generate_stream_using(
         )?,
     );
     // The CFG scale passed to the engine as `true_cfg`: the FLUX.1-dev reference path's scale if
-    // present, otherwise the true-CFG family scale (Chroma). `None` for the guidance-scalar and
+    // present, otherwise the true-CFG family scale. `None` for the guidance-scalar and
     // distilled families, which carry CFG (if any) through `guidance` instead.
     let true_cfg = flux_true_cfg.or(model_true_cfg);
     let hires_fix = HiresRefinement::from_request(request, steps, guidance, true_cfg);
@@ -683,8 +687,8 @@ pub(super) async fn generate_stream_using(
                 && ideogram_edit_mask.is_none()
                 && hires_fix.is_none();
         // Finalize caller-selected text-encoder state before asking the provider about the real
-        // candidate. Chroma must see and reject an external encoder rather than being admitted against
-        // an incomplete LoadSpec which is mutated afterward.
+        // candidate. A provider must see and reject an external encoder rather than being admitted
+        // against an incomplete LoadSpec which is mutated afterward.
         let unattached_spec = spec;
         let attached_spec =
             attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;

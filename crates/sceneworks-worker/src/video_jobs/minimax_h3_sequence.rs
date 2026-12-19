@@ -111,6 +111,7 @@ pub(super) fn minimax_h3_packed_rows(
 ) -> Option<u64> {
     gen_core_h3::veda::workspace::h3_row_bound(gen_core_h3::veda::workspace::Request {
         veda: None,
+        trailing_scene: false,
         width,
         height,
         frames: legal_frames(frames),

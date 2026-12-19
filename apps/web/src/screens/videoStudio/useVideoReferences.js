@@ -1,5 +1,6 @@
 import { VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { useEffect, useRef } from "react";
+import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
 import { pickClosestResolution } from "../../resolutionMatch.js";
 import { DEFAULT_REF_MOD_STRENGTH } from "../../videoModelLimits.js";
 
@@ -12,6 +13,7 @@ export function useVideoReferences({
   setSourceAssetId,
   setSourceClipAssetId,
   launchRequest,
+  preferencesHydrated = true,
   setMode,
   setModel,
   setSelectedPresetId,
@@ -86,16 +88,14 @@ export function useVideoReferences({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAssetId, selectedAsset?.id, selectedAsset?.type]);
 
-  useEffect(() => {
-    if (launchRequest?.view !== "Video") {
-      return;
-    }
-    // A recipe launch is owned by the recipe effect below. It carries an `assetId` for selection
-    // context but no `mode`, so without this it would fall through to the asset path and both
-    // setMode(undefined) and adopt the replayed clip as its own source clip (sc-12324).
-    if (launchRequest.recipe) {
-      return;
-    }
+  // Presets, characters and RefMods are independent of the selected asset. A send-to-asset
+  // launch waits for its actual media type to resolve before it consumes the id.
+  const readyToApply = Boolean(launchRequest?.presetId || launchRequest?.refModId || launchRequest?.characterId || (
+    launchRequest?.assetId && launchRequest.assetId === selectedAsset?.id &&
+    ["image", "frame", "video"].includes(selectedAsset?.type)
+  ));
+  // Recipe replay is owned by its own effect, not the reference launch.
+  useStudioLaunchOnce(launchRequest, (launch) => launch.view === "Video" && !launch.recipe, () => {
     // sc-10516: a preset launch. `availablePresets` filters on mode + model, so the
     // preset only resolves once both match — set them alongside the id, then let
     // useSavePreset's hydrate effect apply its `defaults`. Returns before the asset
@@ -134,9 +134,6 @@ export function useVideoReferences({
       setCharacterLookId(launchRequest.lookId ?? "");
       return;
     }
-    if (launchRequest.assetId !== selectedAsset?.id) {
-      return;
-    }
     setMode(launchRequest.mode);
     if (selectedAsset?.type === "video") {
       setSourceClipAssetId(selectedAsset.id);
@@ -146,9 +143,7 @@ export function useVideoReferences({
       setSourceAssetOrigin("explicit");
       setSourceAssetId(selectedAsset.id);
     }
-    // A persistent launch is applied once per launch/asset identity, not on catalog object refresh.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest?.id, selectedAsset?.id, selectedAsset?.type]);
+  }, { consumer: "video-launch-apply", ready: preferencesHydrated && readyToApply });
 
   // Restore-time validation of the persisted asset selections (sc-11964). The snapshot seeds
   // sourceAssetId / referenceAssetIds / etc. at mount, but the asset catalog resolves

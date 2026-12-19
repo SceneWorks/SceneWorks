@@ -58,7 +58,7 @@ describe("model catalog truthful no-op removal surface (sc-18481)", () => {
     }
   });
 
-  it.each(["chroma1_hd", "chroma1_base", "chroma1_flash", "qwen_image"])(
+  it.each(["qwen_image"])(
     "%s does not restore the removed hidden style-variation no-op",
     (id) => {
       const model = fallbackModels.find((entry) => entry.id === id);
@@ -68,9 +68,6 @@ describe("model catalog truthful no-op removal surface (sc-18481)", () => {
   );
 
   it.each([
-    "chroma1_hd",
-    "chroma1_base",
-    "chroma1_flash",
     "qwen_image",
     "realvisxl_lightning",
   ])("builtin %s exposes no style-variation chip or recommendation", (id) => {

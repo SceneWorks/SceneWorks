@@ -27,6 +27,7 @@ const LazyPoseLibraryPicker = trackedLazy(() => import("../../components/PoseLib
 import { StepCacheControl } from "../../components/StepCacheControl.jsx";
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
+import { formatMegapixels, megapixelsOf } from "../../aspectResolution.js";
 import {
   CHAINED_DENOISE_PASSES_MAX_AUTHORED,
   defaultChainedPassEntry,
@@ -49,6 +50,8 @@ function AspectResolutionRenderer({ binding }) {
       envelope={binding.envelope}
       info={binding.info}
       onChange={binding.onChange}
+      onRequestChange={binding.onRequestChange}
+      request={binding.request}
       resolution={binding.value}
     />
   );
@@ -80,6 +83,9 @@ function StepCacheRenderer({ label, tooltip, binding }) {
 
 function LowResStartRenderer({ label, tooltip, binding }) {
   const { value: lowResStart, onChange: setLowResStart, resolved: lowResStartResolved } = binding;
+  const { lowWidth = 0, lowHeight = 0, fullWidth = 0, fullHeight = 0 } = lowResStartResolved?.dimensions ?? {};
+  const lowMegapixels = formatMegapixels(megapixelsOf(lowWidth, lowHeight));
+  const fullMegapixels = formatMegapixels(megapixelsOf(fullWidth, fullHeight));
   return (
     <div className="low-res-start-controls span-full">
       <label className="checkline low-res-start-toggle" title={tooltip}>
@@ -139,7 +145,13 @@ function LowResStartRenderer({ label, tooltip, binding }) {
             <span>{`${lowResStartResolved?.effectiveK ?? 1} / ${lowResStartResolved?.executedSteps ?? 0}`}</span>
           </label>
           <label>
-            Low-res scale
+            <span className="field-label">
+              Low-res scale
+              <InfoTip help="image-model-settings#low-res-start" label="About low-res scale">
+                Multiplies the width and the height, not the megapixels: 0.5 halves each side, so the low-res steps run
+                at a quarter of the pixels. 0.7 is about half the pixels.
+              </InfoTip>
+            </span>
             <input
               aria-label="Low-res scale"
               max={LOW_RES_START_MAX_SCALE}
@@ -161,7 +173,7 @@ function LowResStartRenderer({ label, tooltip, binding }) {
             role={lowResStartResolved?.error ? "alert" : "status"}
           >
             {lowResStartResolved?.error ||
-              `Resolved grid: ${lowResStartResolved?.dimensions?.lowWidth ?? 0}×${lowResStartResolved?.dimensions?.lowHeight ?? 0} → ${lowResStartResolved?.dimensions?.fullWidth ?? 0}×${lowResStartResolved?.dimensions?.fullHeight ?? 0} (K=${lowResStartResolved?.effectiveK ?? 1} / M=${lowResStartResolved?.executedSteps ?? 0})`}
+              `Resolved grid: ${lowWidth}×${lowHeight} → ${fullWidth}×${fullHeight} (K=${lowResStartResolved?.effectiveK ?? 1} / M=${lowResStartResolved?.executedSteps ?? 0}) · ${lowMegapixels} MP → ${fullMegapixels} MP`}
           </span>
         </div>
       ) : null}

@@ -418,7 +418,7 @@ fn read_hf_token_result() -> Result<Option<String>, String> {
     read_hf_token_with(&load_settings(), read_credential_secret_result)
 }
 
-/// Hugging Face token for injecting `HF_TOKEN` into the worker, from the host-keyed
+/// Read the Hugging Face token for keyring preflight, from the host-keyed
 /// `huggingface.co` credential. Gated on the non-secret `settings.json` metadata
 /// first: if no `huggingface.co` credential is recorded, returns `None` *without
 /// constructing a `keyring::Entry` or calling `get_password()`*, so a no-token
@@ -426,10 +426,8 @@ fn read_hf_token_result() -> Result<Option<String>, String> {
 /// prompt). The pre-migration `huggingface_token` fallback was removed for the same
 /// reason — it probed the keychain unconditionally (sc-5891).
 ///
-/// macOS no longer uses this eager push at all — the MLX worker pulls credentials
-/// lazily from the desktop credential socket (`cred_ipc`) — so it's compiled but
-/// uncalled there (the Python/candle spawn sites on other platforms still use it).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// Used by the Linux keyring preflight. The desktop bridge serves actual worker
+/// download credentials on demand.
 pub fn read_hf_token() -> Result<Option<String>, String> {
     let result = credential_read_for_platform(host_platform(), read_hf_token_result());
     if cfg!(target_os = "linux") {
@@ -442,11 +440,8 @@ pub fn read_hf_token() -> Result<Option<String>, String> {
     }
 }
 
-/// The non-secret hosts that have a credential recorded, handed to the MLX worker so
-/// it knows which hosts it may request from the credential socket (sc-5891). Reads
-/// `settings.json` metadata only — no keychain access — so an empty list (nothing
-/// recorded) keeps the worker from ever asking, hence no keychain touch.
-#[cfg(target_os = "macos")]
+/// The recorded host identities allow desktop workers to request a credential on
+/// demand. Reads settings metadata only, so an empty list causes no keychain access.
 pub fn recorded_credential_hosts() -> Vec<String> {
     load_settings()
         .credentials
@@ -506,13 +501,8 @@ fn credentials_env_json_result() -> Result<Option<String>, String> {
     )
 }
 
-/// All stored credentials serialized as the worker's `SCENEWORKS_CREDENTIALS` JSON
-/// map (`{ host: { token, scheme } }`), reading each secret from the keychain.
-/// `None` when no credentials are stored. Injected into the worker at spawn.
-///
-/// macOS uses the lazy credential socket (`cred_ipc`) instead, so this is compiled
-/// but uncalled there (the Python/candle spawn sites on other platforms use it).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// Read the recorded credentials to retain Linux's fail-closed keyring preflight.
+/// The returned JSON stays inside the desktop and is discarded by the preflight.
 pub fn credentials_env_json() -> Result<Option<String>, String> {
     let result = credential_read_for_platform(host_platform(), credentials_env_json_result());
     if cfg!(target_os = "linux") {
@@ -537,8 +527,8 @@ fn worker_credential_preflight_with(
     Ok(())
 }
 
-/// Fail Linux startup before spawning a worker with silently missing credential
-/// environment. The setup screen renders this error and offers Retry after the user
+/// Fail Linux startup before spawning a worker whose recorded credentials cannot
+/// be read. The setup screen renders this error and offers Retry after the user
 /// starts/unlocks Secret Service. This is a no-op on macOS/Windows, preserving their
 /// existing lazy/best-effort behavior without touching the native keychain.
 pub fn validate_worker_credentials() -> Result<(), String> {
@@ -1157,6 +1147,94 @@ fn unified_gpu_memory_limit_bytes(fraction: Option<f32>) -> Result<Option<u64>, 
     Ok(Some(bytes))
 }
 
+#[cfg(target_os = "macos")]
+const MODEL_LIBRARY_FILESYSTEM_NOTICE: &str = "This volume does not support native macOS extended attributes. macOS may create hidden ._ companion files alongside your model files. SceneWorks ignores them; they are harmless and can reappear after deletion. APFS supports native extended attributes.";
+
+/// Ask the volume, rather than guessing from a network filesystem's name. A FAT volume
+/// may not report capability validity, so fall back to its known filesystem type.
+#[cfg(target_os = "macos")]
+fn model_library_filesystem_notice(path: &Path) -> Option<&'static str> {
+    use nix::libc;
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut candidate = path;
+    let path = loop {
+        match candidate.canonicalize() {
+            Ok(path) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                candidate = candidate.parent()?;
+            }
+            Err(_) => return None,
+        }
+    };
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    #[repr(C)]
+    struct VolumeCapabilities {
+        length: u32,
+        attributes: libc::vol_capabilities_attr_t,
+    }
+    // SAFETY: both structures contain only integers. Darwin fills the output buffer on success.
+    let mut attributes: libc::attrlist = unsafe { std::mem::zeroed() };
+    attributes.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    attributes.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES;
+    let mut capability: VolumeCapabilities = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::getattrlist(
+            path.as_ptr(),
+            (&mut attributes as *mut libc::attrlist).cast(),
+            (&mut capability as *mut VolumeCapabilities).cast(),
+            std::mem::size_of::<VolumeCapabilities>(),
+            0,
+        )
+    };
+    if result == 0 && capability.length as usize >= std::mem::size_of::<VolumeCapabilities>() {
+        let index = libc::VOL_CAPABILITIES_INTERFACES;
+        let xattr = libc::VOL_CAP_INT_EXTENDED_ATTR;
+        if capability.attributes.valid[index] & xattr != 0 {
+            return filesystem_notice_from_capability(
+                Some(capability.attributes.capabilities[index] & xattr != 0),
+                b"",
+            );
+        }
+    }
+    // SAFETY: statfs fills this integer/character structure on success, including a
+    // null-terminated filesystem type name.
+    let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut filesystem) } != 0 {
+        return None;
+    }
+    let name = unsafe { CStr::from_ptr(filesystem.f_fstypename.as_ptr()) };
+    filesystem_notice_from_capability(None, name.to_bytes())
+}
+
+#[cfg(target_os = "macos")]
+fn filesystem_notice_from_capability(
+    native_xattrs: Option<bool>,
+    filesystem_type: &[u8],
+) -> Option<&'static str> {
+    let lacks_native_xattrs = native_xattrs
+        .map(|supported| !supported)
+        .unwrap_or_else(|| matches!(filesystem_type, b"exfat" | b"msdos"));
+    lacks_native_xattrs.then_some(MODEL_LIBRARY_FILESYSTEM_NOTICE)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn model_library_filesystem_notice(_path: &Path) -> Option<&'static str> {
+    None
+}
+
+#[tauri::command]
+pub async fn get_model_library_filesystem_notice(path: String) -> Option<&'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = storage_override_path(&path, false).unwrap_or_else(shared_huggingface_home);
+        model_library_filesystem_notice(&path)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// First-run storage state for the splash Step 1 + the in-app wizard gate. The
 /// `*Default` fields let the splash pre-fill the pickers with the locations the
 /// app would use today so a new user can just continue.
@@ -1175,6 +1253,7 @@ pub struct StorageSetup {
     /// True when an ambient `HF_HOME` is what decides `hf_home_active`; the persisted override is
     /// then inert and Settings says so instead of offering a change that would not take effect.
     hf_home_from_environment: bool,
+    hf_home_filesystem_notice: Option<&'static str>,
     storage_configured: bool,
     setup_completed: bool,
     gpu_setup_error: Option<String>,
@@ -1197,6 +1276,7 @@ fn get_storage_setup_blocking(app: &AppHandle) -> Result<StorageSetup, String> {
         hf_home_default: shared_huggingface_home().to_string_lossy().into_owned(),
         hf_home_active: hf_home_active.to_string_lossy().into_owned(),
         hf_home_from_environment,
+        hf_home_filesystem_notice: model_library_filesystem_notice(&hf_home_active),
         storage_configured: settings.storage_configured,
         setup_completed: settings.setup_completed,
         gpu_setup_error: crate::setup::gpu_setup_error(app)
@@ -1229,9 +1309,16 @@ fn save_storage_setup_blocking(
     let data_dir = storage_override_input("SceneWorks data directory", &data_dir)?;
     let hf_home = storage_override_input("Hugging Face cache directory", &hf_home)?
         .map(|hf_home| hf_home_from_picked_folder(&hf_home));
-    let body = format!("Workspace directory: {:?}\nModel cache home: {:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.",
+    let cache_home = hf_home
+        .clone()
+        .unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned());
+    let mut body = format!("Workspace directory: {:?}\nModel cache home: {:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.",
         data_dir.clone().unwrap_or_else(|| default_data_dir().to_string_lossy().into_owned()),
-        hf_home.clone().unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned()));
+        cache_home);
+    if let Some(notice) = model_library_filesystem_notice(Path::new(&cache_home)) {
+        body.push_str("\n\n");
+        body.push_str(notice);
+    }
     confirm_storage_action_with(|| {
         confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
@@ -1357,7 +1444,11 @@ pub async fn set_model_library(app: AppHandle, path: String) -> Result<AppSettin
 
 fn set_model_library_blocking(app: AppHandle, path: String) -> Result<AppSettings, String> {
     let path = model_library_override_for(&path, cfg!(all(unix, not(target_os = "macos"))))?;
-    let body = format!("Model cache home: {path:?}\n\nThis changes where SceneWorks reads and writes model files. Continue only if you started this change in SceneWorks.");
+    let mut body = format!("Model cache home: {path:?}\n\nThis changes where SceneWorks reads and writes model files. Continue only if you started this change in SceneWorks.");
+    if let Some(notice) = model_library_filesystem_notice(Path::new(&path)) {
+        body.push_str("\n\n");
+        body.push_str(notice);
+    }
     confirm_storage_action_with(|| {
         confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
@@ -2030,6 +2121,22 @@ fn get_gpu_info_blocking() -> GpuInfo {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn model_library_notice_respects_volume_xattr_capability_and_known_fat_fallback() {
+        use super::filesystem_notice_from_capability as notice;
+        assert!(notice(Some(true), b"smbfs").is_none());
+        assert!(notice(Some(false), b"smbfs").is_some());
+        assert!(notice(Some(false), b"nfs").is_some());
+        assert!(notice(None, b"smbfs").is_none());
+        assert!(notice(None, b"apfs").is_none());
+        for filesystem in [b"exfat".as_slice(), b"msdos".as_slice()] {
+            let warning = notice(None, filesystem).unwrap();
+            assert!(warning.contains("._ companion files"));
+            assert!(warning.contains("APFS"));
+        }
+    }
+
     /// SW-7032: the settings response always carries the GPU memory target, `null` when the user
     /// set none (including a settings file written before the key existed), so the web can show
     /// the served value instead of holding a default of its own.

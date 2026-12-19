@@ -115,6 +115,52 @@ fn validate_normalized_box(value: &Value) -> ProjectStoreResult<Value> {
 }
 
 impl ProjectStore {
+    /// Publish an accepted person-track result. Recovery may run more than once; preserve a
+    /// previously published track (including user corrections) and never overwrite another job's id.
+    pub fn persist_reported_person_track(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        attempt_id: &str,
+        write: &Value,
+    ) -> ProjectStoreResult<Value> {
+        use crate::attempt_staging::{self, AttemptStagingError};
+        use crate::safe_path::{confine_under, Confinement};
+        let (track, _) =
+            attempt_staging::validate_person_track_write(write, project_id, job_id, attempt_id)
+                .map_err(|error| ProjectStoreError::BadRequest(error.to_string()))?;
+        let track_id = required_str(track, "id")?;
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let relative = format!("person-tracks/{track_id}.sceneworks.person-track.json");
+        let path = confine_under(&project_path, &relative, Confinement::SymlinkSafe)?;
+        if path.is_file() {
+            let existing = read_json(&path)?;
+            if existing.pointer("/lineage/jobId").and_then(Value::as_str) != Some(job_id) {
+                return Err(ProjectStoreError::BadRequest(
+                    "Person track id already belongs to another job".to_owned(),
+                ));
+            }
+            return Ok(existing);
+        }
+        attempt_staging::promote_person_track_masks(
+            &project_path,
+            write,
+            project_id,
+            job_id,
+            attempt_id,
+        )
+        .map_err(|error| match error {
+            AttemptStagingError::InvalidPath(detail) => ProjectStoreError::BadRequest(detail),
+            AttemptStagingError::Io(error) => ProjectStoreError::Io(error),
+            other => ProjectStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                other.to_string(),
+            )),
+        })?;
+        write_json(&path, track)?;
+        Ok(track.clone())
+    }
+
     pub fn list_person_tracks(&self, project_id: &str) -> ProjectStoreResult<Vec<Value>> {
         let project_path = self.find_project_path(project_id)?;
         let folder = project_path.join("person-tracks");

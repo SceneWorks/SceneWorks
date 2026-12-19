@@ -2,6 +2,8 @@ import { submitJobRequest } from "./api/jobs.js";
 import { jobsApi } from "./api/jobsResources.js";
 
 import { errorStatuses } from "./jobTypes.js";
+import { observeJobProgress } from "./jobProgressEvents.js";
+import { isPageJobSummary } from "./pageJobState.js";
 
 // Resolve after `ms`, or reject with an AbortError if `signal` fires (or is already
 // aborted). Shared by the poll-to-completion runners so a caller's AbortController
@@ -85,6 +87,24 @@ export async function pollJobToCompletion({
     jobsApi.cancel(jobId, token, { method: "POST", signal: cancelRequestSignal() }).catch(() => {});
   }
 
+  async function pollUntilEvent(updates, requestSignal) {
+    // If a live update arrives during a fallback GET, let it win and cancel the redundant request.
+    const controller = new AbortController();
+    const abort = () => controller.abort(requestSignal.reason);
+    requestSignal?.throwIfAborted();
+    requestSignal?.addEventListener("abort", abort, { once: true });
+    try {
+      const result = await Promise.race([
+        jobsApi.item(jobId, token, { signal: controller.signal }).then((job) => ({ job, polled: true })),
+        updates.wait(controller.signal, null).then((job) => ({ job, polled: false })),
+      ]);
+      return result.polled ? updates.acceptPoll(result.job) : result.job;
+    } finally {
+      controller.abort();
+      requestSignal?.removeEventListener("abort", abort);
+    }
+  }
+
   async function run(requestSignal, restartDeadline) {
     const created = await submitJobRequest(createPath, token, {
       method: "POST",
@@ -97,28 +117,41 @@ export async function pollJobToCompletion({
     requestSignal?.throwIfAborted();
     if (!jobId) throw new Error(startError);
 
+    const updates = observeJobProgress(token, jobId, created);
     let lastProgress;
     const pollDeadline = cancelOnExit ? Infinity : Date.now() + deadlineMs;
-    while (Date.now() < pollDeadline) {
-      await abortableDelay(1000, requestSignal);
-      const job = await jobsApi.item(jobId, token, { signal: requestSignal });
-      requestSignal?.throwIfAborted();
-      if (job.status === "completed") {
-        terminal = true;
-        return resolveResult(job);
+    // Leave room for a REST check before even a short progress deadline. A healthy SSE
+    // stream otherwise needs at most one status request per ten quiet seconds.
+    const fallbackDelay = Math.max(1000, deadlineMs / 3);
+    try {
+      while (Date.now() < pollDeadline) {
+        let job = await updates.wait(requestSignal, Math.min(fallbackDelay, pollDeadline - Date.now()));
+        if (!job || (job.status === "completed" && isPageJobSummary(job))) {
+          // A terminal event may precede the creation receipt. The App can retain
+          // only a page summary by then, so recover the actual utility result once.
+          job = await pollUntilEvent(updates, requestSignal);
+        }
+        requestSignal?.throwIfAborted();
+        if (job.status === "completed") {
+          if (isPageJobSummary(job)) continue;
+          terminal = true;
+          return resolveResult(job);
+        }
+        if (errorStatuses.has(job.status)) {
+          terminal = true;
+          // `error` carries the cause. The job's status line can be a generic "… failed."
+          throw new Error(job.error || job.message || failureError);
+        }
+        if (restartDeadlineOnProgress) {
+          const progress = reportedProgress(job);
+          if (progress !== lastProgress) restartDeadline?.();
+          lastProgress = progress;
+        }
       }
-      if (errorStatuses.has(job.status)) {
-        terminal = true;
-        // `error` carries the cause. The job's status line can be a generic "… failed."
-        throw new Error(job.error || job.message || failureError);
-      }
-      if (restartDeadlineOnProgress) {
-        const progress = reportedProgress(job);
-        if (progress !== lastProgress) restartDeadline?.();
-        lastProgress = progress;
-      }
+      throw new Error(timeoutError);
+    } finally {
+      updates.close();
     }
-    throw new Error(timeoutError);
   }
 
   if (!cancelOnExit) return run(signal);

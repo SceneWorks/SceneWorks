@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -69,16 +69,30 @@ export async function waitForHealth({
   );
 }
 
+export async function prepareSmokeConfig(tempRoot, sourceConfig = path.resolve("config")) {
+  const tempConfig = path.join(tempRoot, "config");
+  await cp(sourceConfig, tempConfig, { recursive: true, dereference: true });
+  return tempConfig;
+}
+
 async function main() {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "sceneworks-rust-api-"));
   const tempData = path.join(tempRoot, "data");
-  await mkdir(path.join(tempData, "cache"), { recursive: true });
+  let tempConfig;
+  try {
+    await mkdir(path.join(tempData, "cache"), { recursive: true });
+    // The API may persist configuration during the smoke. Keep those writes in scratch.
+    tempConfig = await prepareSmokeConfig(tempRoot);
+  } catch (error) {
+    await rm(tempRoot, { recursive: true, force: true });
+    throw error;
+  }
 
   const env = {
     ...process.env,
     SCENEWORKS_API_PORT: port,
     SCENEWORKS_DATA_BIND: tempData,
-    SCENEWORKS_CONFIG_BIND: path.resolve("config"),
+    SCENEWORKS_CONFIG_BIND: tempConfig,
     // Leave this absent so Docker creates the bind as root. The one-shot
     // credentials initializer must prepare it for the non-root API.
     SCENEWORKS_CREDENTIALS_BIND: path.join(tempRoot, "credentials"),

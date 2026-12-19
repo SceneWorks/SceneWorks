@@ -188,63 +188,7 @@
       "candleQuantLora": false
     },
     {
-      "id": "chroma1_hd",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": true,
-      "candleQuantLora": false
-    },
-    {
-      "id": "chroma1_base",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": true,
-      "candleQuantLora": false
-    },
-    {
-      "id": "chroma1_flash",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": true,
-      "candleQuantLora": false
-    },
-    {
-      "id": "sensenova_u1_8b",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": false,
-      "candleQuantLora": false
-    },
-    {
-      "id": "sensenova_u1_8b_infographic_v2",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": false,
-      "candleQuantLora": false
-    },
-    {
       "id": "sensenova_u1_8b_infographic_v3",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": false,
-      "candleQuantLora": false
-    },
-    {
-      "id": "sensenova_u1_8b_fast",
-      "mlxRouted": true,
-      "candleRouted": true,
-      "candleQuant": true,
-      "candleLora": false,
-      "candleQuantLora": false
-    },
-    {
-      "id": "sensenova_u1_8b_infographic_v2_fast",
       "mlxRouted": true,
       "candleRouted": true,
       "candleQuant": true,

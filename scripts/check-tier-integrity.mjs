@@ -856,9 +856,8 @@ function renderMarkdown({ rows, unverifiedTiers }) {
     "**The same declared tier can yield different residency per backend**, so the `backends` column is",
     "part of each row's identity, not a footnote. The two ports make independent dtype decisions: the",
     "SenseNova-U1 vision conv kernels and `fm_head` are bf16 under `mlx-gen-sensenova` but **f32** under",
-    "`candle-gen-sensenova`, which widens every dense leaf it multiplies against an f32 activation; the",
-    "chroma T5-XXL is bf16 under `mlx-gen` but **f32** under `candle-gen-chroma`, which loads the bf16",
-    "checkpoint into f32 containers. Such a component is declared as one row PER LANE. A row listing both",
+    "`candle-gen-sensenova`, which widens every dense leaf it multiplies against an f32 activation.",
+    "Such a component is declared as one row PER LANE. A row listing both",
     "lanes claims the residency holds identically on both — which is now an explicit signature, not a",
     "default: `backends` is REQUIRED (sc-17395).",
     "",
@@ -1160,14 +1159,14 @@ async function selfTest() {
   }
 
   // 7f. A test that only asserts the oracle resolves something is a false green, so pin one row
-  //     directly: `sensenova_u1_8b_infographic_v2` (whose wrapped ModelCaps row the pre-sc-17395
+  //     directly: `sensenova_u1_8b_infographic_v3` (a multi-line row the pre-sc-17395
   //     regex missed) must resolve both lanes from its typed route-policy row.
   {
     const lanes = routedLanes(inputs);
-    const multiLine = lanes.get("sensenova_u1_8b_infographic_v2");
+    const multiLine = lanes.get("sensenova_u1_8b_infographic_v3");
     if (!multiLine || !multiLine.has("mlx") || !multiLine.has("candle")) {
       failures.push(
-        "route-policy lane oracle: sensenova_u1_8b_infographic_v2 must resolve to mlx+candle, got " +
+        "route-policy lane oracle: sensenova_u1_8b_infographic_v3 must resolve to mlx+candle, got " +
           `${multiLine ? [...multiLine].join(",") : "nothing"}`,
       );
     }

@@ -150,9 +150,8 @@ mod ort_cuda;
 // lane rather than only where an upscaler backend compiles. The non-test build is unchanged.
 #[cfg(any(native_lane, test))]
 mod single_child_asset;
-// Lazy, on-demand download-credential pull from the macOS desktop credential socket
-// (sc-5891). Compiles on all targets; the socket I/O is `cfg(unix)` and inert unless
-// the desktop injects `SCENEWORKS_CRED_IPC_*`, so server/Docker/Windows are unaffected.
+// Lazy, on-demand download credentials via the desktop's authenticated Unix or TCP
+// bridge. Standalone workers retain their environment/file-store credential handling.
 mod credentials_ipc;
 // Generic single-resident, dedicated-thread model cache scaffolding (sc-11191, F-019): the
 // `CacheThread<K, M>` + `Fingerprint` + panic/idle-timeout/oneshot-seam machinery shared verbatim by
@@ -729,14 +728,6 @@ mod illustrious_train_apply_mlx_smoke;
 // `model.diffusion_model.` key prefix.
 #[cfg(all(test, target_os = "macos"))]
 mod krea_imported_bare_keys_mlx_smoke;
-// Real-weight MLX smoke for the Chroma1-Base Q4 worker lane (sc-8777, epic 8506 Group-B). Test-only +
-// macOS-only; drives `crate::inference_runtime::load("chroma1_base")` with a Q4 LoadSpec against the packed `q4/` turnkey
-// subdir. On-device evidence that the SceneWorks/chroma1-base-mlx pre-quantized q4 tier loads through the
-// worker packed path (`mlx.standardTierLayout` → `standard_tier_subdir` resolves `q4/`) and renders
-// non-degenerate. Chroma packs ONLY the transformer per-tier (the T5-XXL TE + VAE stay dense — chroma
-// never quantizes its T5, so no denseTextEncoderTier). hd/flash share this crate + layout.
-#[cfg(all(test, target_os = "macos"))]
-mod chroma1_base_q4_mlx_smoke;
 // Real-weight MLX smoke for the FLUX.2 Klein 9B q4 worker lane (sc-22765 / sc-22760). Test-only +
 // macOS-only; resolves the manifest's pinned rehost revision in the HF cache, asserts the router's
 // dense-TE decisions (`q4/` tier, load Quant None) and loads `flux2_klein_9b` on the RAW cache tier

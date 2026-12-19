@@ -73,7 +73,7 @@ describe("resolutionFitsMemory", () => {
     const unserved = krea();
     delete unserved.memoryGuidance;
     expect(resolutionFitsMemory(unserved, "2048x2048", 8, { backend: "mlx" })).toBe(true);
-    const sensenova = shipped("sensenova_u1_8b");
+    const sensenova = shipped("sensenova_u1_8b_infographic_v3");
     expect(resolutionFitsMemory(sensenova, "2048x2048", 16, { backend: "mlx" })).toBe(true);
   });
 });

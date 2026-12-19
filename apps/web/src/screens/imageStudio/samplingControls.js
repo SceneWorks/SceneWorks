@@ -401,7 +401,6 @@ export function resolveLowResStartDimensions({
 }
 
 export function resolveLowResStart({
-  model = null,
   supported = false,
   options,
   executedSteps = 25,
@@ -409,7 +408,7 @@ export function resolveLowResStart({
   height = 1024,
 } = {}) {
   const m = Number.isFinite(Number(executedSteps)) ? Math.max(0, Math.trunc(Number(executedSteps))) : 0;
-  const maxK = lowResStartMaxK(model, m);
+  const maxK = lowResStartMaxK(m);
   const defaultK = defaultLowResStartK(m);
   const rawK = options?.k;
   const effectiveK =
@@ -448,10 +447,9 @@ export function resolveLowResStart({
   }
 
   if (!Number.isInteger(effectiveK) || effectiveK < 1 || effectiveK > maxK) {
-    const range = maxK < m - 1 ? `1 ≤ K ≤ ${maxK} (half of ${m} steps)` : `1 ≤ K < ${m}`;
     return {
       block: null,
-      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with ${range}.`,
+      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with 1 ≤ K < ${m}.`,
       effectiveK,
       executedSteps: m,
       maxK,

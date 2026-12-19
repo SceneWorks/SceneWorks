@@ -314,6 +314,7 @@ fn pulid_candle_raw_settings(
     raw.insert("numInferenceSteps".to_owned(), json!(steps));
     raw.insert("guidanceScale".to_owned(), json!(guidance));
     raw.insert("idWeight".to_owned(), json!(id_weight));
+    raw.insert("timestepToStartCfgApplied".to_owned(), Value::Bool(false));
     raw.insert(
         "pulidFluxEngine".to_owned(),
         Value::String(PULID_CANDLE_ENGINE.to_owned()),
@@ -888,6 +889,17 @@ pub(super) async fn generate_candle_pulid_stream(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_cfg_start_is_recorded_as_inactive_on_candle() {
+        let payload = json!({"projectId":"p", "model":PULID_CANDLE_MODEL,
+            "mode":"character_image", "referenceAssetId":"face", "advanced":{"timestepToStartCfg":7}});
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
+        let raw = pulid_candle_raw_settings(&request, PULID_CANDLE_FLUX_REPO, 30, 4.0, 1.0);
+        assert_eq!(raw["timestepToStartCfg"], json!(7));
+        assert_eq!(raw["timestepToStartCfgApplied"], json!(false));
+    }
 
     #[test]
     fn conditional_base_prefers_external_model_path_then_the_selected_tier() {

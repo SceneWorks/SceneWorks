@@ -103,6 +103,9 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
       expect(kmSlider.max).toBe("27");
       expect(scaleInput.value).toBe("0.5");
       expect(dimsReadout.textContent).toContain("512×512 → 1024×1024 (K=14 / M=28)");
+      // The scale is per side, so 0.5 is a quarter of the pixels; the readout and the (i) both say so.
+      expect(dimsReadout.textContent).toContain("0.25 MP → 1.00 MP");
+      expect(scaleInput.closest("label").querySelector(".info-tip").textContent).toContain("a quarter of the pixels");
 
       // 3. Linked K number input and K/M slider stay synchronized and scale quantizes to multiples of 16:
       await change(kmSlider, "8");
@@ -123,13 +126,13 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
     }
   });
 
-  it("caps Krea 2 at half the steps, for the builtin and imported checkpoints, and hides with a reference or chained passes", async () => {
+  it("lets Krea 2 switch at any step, for the builtin and imported checkpoints, and hides with a reference or chained passes", async () => {
     for (const id of ["krea_2_turbo", "imported_krea"]) {
       const model = { id, family: "krea_2", features: { low_res_start: true } };
       expect(supportsLowResStart(model)).toBe(true);
       expect(supportsLowResStart(model, { img2imgActive: true })).toBe(false);
       expect(supportsLowResStart(model, { chainedPassesActive: true })).toBe(false);
-      expect(lowResStartMaxK(model, 8)).toBe(4);
+      expect(lowResStartMaxK(8)).toBe(7);
       const resolve = (k) =>
         resolveLowResStart({
           model,
@@ -140,13 +143,15 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
           height: 2496,
         });
       expect(resolve("").block).toEqual({ version: 1, k: 4, scale: 0.5 });
-      expect(resolve(5).block).toBeNull();
-      expect(resolve(5).error).toContain("half of 8 steps");
+      expect(resolve(5).block).toEqual({ version: 1, k: 5, scale: 0.5 });
+      expect(resolve(7).block).toEqual({ version: 1, k: 7, scale: 0.5 });
+      expect(resolve(8).block).toBeNull();
+      expect(resolve(8).error).toContain("1 ≤ K < 8");
     }
     // Other families keep their existing range and their img2img support.
     const flux = { id: "flux_dev", family: "flux", features: { low_res_start: true } };
     expect(supportsLowResStart(flux, { img2imgActive: true })).toBe(true);
-    expect(lowResStartMaxK(flux, 8)).toBe(7);
+
 
     const catalog = currentCandidate();
     const krea = catalog.models.find((entry) => entry.id === "krea_2_turbo");
@@ -161,7 +166,7 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
       const toggle = checkboxByLabel(mounted.container, "Low-res start");
       expect(toggle?.checked).toBe(false);
       await click(toggle);
-      expect(mounted.container.querySelector('input[aria-label="Low-res K / M slider"]').max).toBe("4");
+      expect(mounted.container.querySelector('input[aria-label="Low-res K / M slider"]').max).toBe("7");
       await click(submissionButton(mounted.container, "image"));
       expect(mounted.calls[0].payload.advanced.lowResStart).toEqual({ version: 1, k: 4, scale: 0.5 });
     } finally {

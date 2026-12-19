@@ -47,7 +47,7 @@ it.each([[true, false, false], [false, false, false], [true, true, false], [fals
     if (path.endsWith("/assets")) return response(moss && !missingReference ? [asset, reference] : [asset]);
     if (path.endsWith("/assets/image-1")) return response(asset);
     if (path.endsWith("/assets/reference")) return missingReference
-      ? { ok: false, status: 404, json: async () => ({ error: "missing" }) } : response(reference);
+      ? new Response(JSON.stringify({ error: "missing" }), { status: 404 }) : response(reference);
     if (path.endsWith("/models")) return response([{ id: model, name: "Image model", type: "image", family: moss ? "moss_image" : "z-image", conditionalPurposes: { moss_image_edit: { installState: "installed" } } }]);
     if (path.endsWith("/jobs/original")) return response(original);
     if (options.method === "POST" && (path.endsWith("/duplicate") || path.endsWith("/image/jobs"))) {

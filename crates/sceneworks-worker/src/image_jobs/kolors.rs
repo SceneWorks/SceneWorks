@@ -24,7 +24,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -200,20 +199,24 @@ const KOLORS_POSE_IMG2IMG_STRENGTH: f32 = 1.0;
 /// base path. Mirrors the torch `_pose_entries` gate (poses ONLY with a reference). The ControlNet /
 /// IP-Adapter checkpoints are validated in the stream so a missing one errors loudly.
 pub(super) fn kolors_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    kolors_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    kolors_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn kolors_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    kolors_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    kolors_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn kolors_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     request.model == "kolors"
         && pose_count > 0
@@ -221,7 +224,7 @@ fn kolors_control_available_with_pose_count(
             .reference_asset_id
             .as_deref()
             .is_some_and(|id| !id.trim().is_empty())
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve the Kolors pose ControlNet snapshot directory (`diffusion_pytorch_model.safetensors`
@@ -338,17 +341,8 @@ fn kolors_control_generate_one(
     let completed = generator
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("kolors pose generation failed", error))?;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("kolors pose generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
-        }
-        _ => Err(WorkerError::Engine(
-            "kolors pose generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Kolors pose")?;
+    Ok((image.width, image.height, image.pixels, completed.execution))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -390,7 +384,8 @@ pub(super) async fn generate_kolors_control_stream(
     let request = &plan.request;
     let kolors = mlx_model("kolors")
         .ok_or_else(|| WorkerError::InvalidPayload("kolors model row missing".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Kolors weights not found".to_owned()))?;
     let control_dir = if request.portable_aux.has_paths() {
         request

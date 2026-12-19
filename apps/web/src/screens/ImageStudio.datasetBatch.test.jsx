@@ -41,7 +41,7 @@ afterEach(() => unmountRoot(root, container));
 function context(overrides = {}) {
   return {
     activeProject: { id: "project" }, assets: [], characters: [], imageModels: [model], models: [model],
-    latestImageAssets: [], recentImageAssets: [], imageLocalJobs: [], jobs: [], presets: [], loras: [], gpuOptions: [],
+    recentImageAssets: [], imageLocalJobs: [], jobs: [], presets: [], loras: [], gpuOptions: [],
     token: "token", selectedAsset: null, requestedGpu: "", preferencesHydrated: true,
     createImageJob: vi.fn(async (request) => ({ id: request.sourceAssetId || request.referenceAssetIds[0], status: "queued" })),
     jobAction: vi.fn(), rememberLocalGenerationJob: vi.fn(), setActiveView: vi.fn(), setPreviewAsset: vi.fn(),

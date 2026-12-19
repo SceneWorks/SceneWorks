@@ -607,7 +607,7 @@ async fn generate_candle_registry_stream_using(
     let is_ideogram = crate::ideogram_caption::is_ideogram_model(&request.model);
     let is_sana = matches!(engine_id, "sana_1600m" | "sana_sprint_1600m");
     let is_sd35 = crate::candle_memory_strategy::is_sd35(engine_id);
-    // Chroma, Ideogram and Kolors are priced from the same exact provider receipts SANA and SD3.5
+    // Ideogram and Kolors are priced from the same exact provider receipts SANA and SD3.5
     // are, so their executed load policy is bound by the same authority (sc-20799). Before this
     // they fell through to `resolve_offload(fit_decision(..))`, a manifest estimate, and an
     // admitted STAGED peak could be executed as a RESIDENT load that the receipt never bounded.
@@ -1554,7 +1554,7 @@ async fn generate_candle_registry_stream_using(
         tier,
         legacy_gate_overlay_bytes,
     );
-    // Chroma's selector prices the exact provider receipt after the load spec is sealed. Passing
+    // These selectors price the exact provider receipt after the load spec is sealed. Passing
     // generic source-file adapter bytes here would double-charge adapters, omit PiD's materialized
     // student/Gemma footprint, and let the public `lora` cell stand in for load identity. Other
     // providers retain their established source-byte accounting.
@@ -1562,9 +1562,6 @@ async fn generate_candle_registry_stream_using(
         engine_id,
         "flux3_klein"
             | "flux3_klein_base"
-            | "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
             | "ideogram_4"
             | "ideogram_4_turbo"
             | "sana_1600m"
@@ -3050,7 +3047,7 @@ async fn generate_candle_registry_stream_using(
                 // SANA's cache key must exactly retain the selector's own resident/staged policy.
                 //
                 // Ideogram/SANA/SD3.5 additionally REQUIRE a pre-load context: for them an absent
-                // one is a bug, not a fallback. Chroma and Kolors reach here only when the receipt
+                // one is a bug, not a fallback. Kolors reaches here only when the receipt
                 // actually priced the request (`receipt_selector_authoritative`); an uncertified
                 // import legitimately produced no receipt and keeps the historical resident path
                 // through the `else` arm below.
@@ -3087,7 +3084,7 @@ async fn generate_candle_registry_stream_using(
                         first_pass.cache_state = cache_state;
                     }
                 } else {
-                    // Chroma/Kolors: `optimized_shared_memory_context` drops a Resident context,
+                    // Kolors: `optimized_shared_memory_context` drops a Resident context,
                     // so `None` here means the receipt selected Resident, not that it was silent.
                     if let Some(context) = memory_strategy_context.as_mut() {
                         context.cache_state = cache_state;
@@ -3153,8 +3150,8 @@ async fn generate_candle_registry_stream_using(
                 }
                 let facts = contract.asset_facts;
                 // Only these three families expose a singular canonical physical receipt to name in
-                // the disclosure. Chroma and Kolors seal their identity as an ordered overlay
-                // receipt instead, already bound into the selection above; they take the policy
+                // the disclosure. Kolors seals its identity as an ordered overlay
+                // receipt instead, already bound into the selection above; it takes the policy
                 // guard without minting a second, weaker receipt here.
                 if is_ideogram || is_sana || is_sd35 || ideogram46_receipt.is_some() {
                     let physical_receipt = if is_sana {

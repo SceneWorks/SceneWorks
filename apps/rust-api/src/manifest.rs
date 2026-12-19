@@ -99,19 +99,18 @@ pub(crate) struct ManifestCacheKey {
 
 #[derive(Debug, Default)]
 pub(crate) struct ManifestCache {
-    entries: HashMap<ManifestCacheKey, Vec<Value>>,
+    entries: HashMap<ManifestCacheKey, Arc<Vec<Value>>>,
     order: VecDeque<ManifestCacheKey>,
 }
 
 impl ManifestCache {
-    fn get(&mut self, key: &ManifestCacheKey) -> Option<Vec<Value>> {
-        if self.entries.contains_key(key) {
-            self.touch(key);
-        }
-        self.entries.get(key).cloned()
+    fn get(&mut self, key: &ManifestCacheKey) -> Option<Arc<Vec<Value>>> {
+        let entries = self.entries.get(key)?.clone();
+        self.touch(key);
+        Some(entries)
     }
 
-    fn insert(&mut self, key: ManifestCacheKey, value: Vec<Value>) {
+    fn insert(&mut self, key: ManifestCacheKey, value: Arc<Vec<Value>>) {
         self.order.retain(|existing| existing != &key);
         self.order.push_back(key.clone());
         self.entries.insert(key, value);
@@ -266,9 +265,23 @@ pub(crate) async fn load_manifest_entries(
     path: &FsPath,
     field: &str,
 ) -> Result<Vec<Value>, ApiError> {
+    // Callers that normalize, merge or mutate a catalog need their own entries.
+    // Copy outside the cache lock; read-only callers can use the snapshot directly.
+    Ok(Arc::unwrap_or_clone(
+        load_manifest_snapshot(state, path, field).await?,
+    ))
+}
+
+pub(crate) async fn load_manifest_snapshot(
+    state: &AppState,
+    path: &FsPath,
+    field: &str,
+) -> Result<Arc<Vec<Value>>, ApiError> {
     let metadata = match tokio::fs::metadata(path).await {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Arc::new(Vec::new()))
+        }
         Err(error) => {
             return Err(ApiError::internal(format!(
                 "Failed to stat manifest {}: {error}",
@@ -292,7 +305,7 @@ pub(crate) async fn load_manifest_entries(
             path.display()
         ))
     })?;
-    let entries = parse_manifest_entries(path, &payload, field)?;
+    let entries = Arc::new(parse_manifest_entries(path, &payload, field)?);
     state
         .manifest_cache
         .lock()
@@ -388,6 +401,62 @@ pub(crate) fn merge_object(base: &mut Value, override_value: Value) {
 // Re-exported `pub(crate)` so the crate-root `use manifest::*` keeps it available
 // to the rest of the api (and tests) under the same path as before.
 pub(crate) use sceneworks_core::jsonc::strip_jsonc_comments;
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_cache_hits_share_entries_and_refresh_lru() {
+        let mut cache = ManifestCache::default();
+        let key = |index: usize| ManifestCacheKey {
+            path: PathBuf::from(format!("manifest-{index}.jsonc")),
+            field: "loras".to_owned(),
+            modified_ns: 0,
+            size: 0,
+        };
+        let entries = Arc::new(vec![json!({"id": "first"})]);
+        cache.insert(key(0), entries.clone());
+        for index in 1..MANIFEST_CACHE_LIMIT {
+            cache.insert(key(index), Arc::new(Vec::new()));
+        }
+        assert!(Arc::ptr_eq(&entries, &cache.get(&key(0)).unwrap()));
+        cache.insert(key(MANIFEST_CACHE_LIMIT), Arc::new(Vec::new()));
+        assert!(cache.get(&key(1)).is_none());
+        assert!(Arc::ptr_eq(&entries, &cache.get(&key(0)).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn manifest_snapshot_is_shared_and_owned_changes_are_isolated() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, state) =
+            create_app_with_state(crate::tests::support::test_settings(&temp)).unwrap();
+        let path = temp.path().join("manifest.jsonc");
+        tokio::fs::write(&path, r#"{"loras":[{"id":"one"}]}"#)
+            .await
+            .unwrap();
+        let first = load_manifest_snapshot(&state, &path, "loras")
+            .await
+            .unwrap();
+        let hit = load_manifest_snapshot(&state, &path, "loras")
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &hit));
+        let mut owned = load_manifest_entries(&state, &path, "loras").await.unwrap();
+        owned[0]["id"] = json!("changed");
+        assert_eq!(first[0]["id"], "one");
+
+        tokio::fs::write(&path, r#"{"loras":[{"id":"new-and-longer"}]}"#)
+            .await
+            .unwrap();
+        let fresh = load_manifest_snapshot(&state, &path, "loras")
+            .await
+            .unwrap();
+        assert!(!Arc::ptr_eq(&first, &fresh));
+        assert_eq!(fresh[0]["id"], "new-and-longer");
+        assert_eq!(first[0]["id"], "one");
+    }
+}
 
 #[cfg(test)]
 mod version_tests {

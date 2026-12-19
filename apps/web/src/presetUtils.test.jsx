@@ -297,8 +297,8 @@ describe("loraMatchesModel", () => {
   it("offers no LoRA for SenseNova when its schema-valid catalog rows omit the advertisement", () => {
     const seededSenseNova = fallbackModels.filter((model) => model.id.startsWith("sensenova_u1_"));
     expect(seededSenseNova.map((model) => model.id)).toEqual(expect.arrayContaining([
-      "sensenova_u1_8b",
-      "sensenova_u1_8b_fast",
+      "sensenova_u1_8b_infographic_v3",
+      "sensenova_u1_8b_infographic_v3_fast",
     ]));
     for (const model of seededSenseNova) {
       expect(model.loraCompatibility).toBeUndefined();
@@ -370,12 +370,13 @@ describe("loraMatchesModel", () => {
     });
 
     it("keeps the pre-existing image-side entries working in the same one direction", () => {
-      const chroma = { id: "chroma", family: "chroma", loraCompatibility: { families: ["chroma"] } };
       const fluxModel = { id: "flux", family: "flux", loraCompatibility: { families: ["flux"] } };
-      expect(loraMatchesModel({ id: "l", family: "flux" }, chroma)).toBe(true);
-      expect(loraMatchesModel({ id: "l", family: "chroma" }, fluxModel)).toBe(false);
       const klein = { id: "flux2_klein", family: "flux2-klein", loraCompatibility: { families: ["flux2-klein"] } };
       expect(loraMatchesModel({ id: "l", family: "flux2" }, klein)).toBe(true);
+      // The reverse direction stays closed: a klein LoRA is not a FLUX.1 LoRA.
+      expect(loraMatchesModel({ id: "l", family: "flux2-klein" }, fluxModel)).toBe(false);
+      // SW-F408: the retired Chroma family no longer borrows FLUX.1 LoRAs.
+      expect(EXTRA_COMPATIBLE_LORA_FAMILIES.chroma).toBeUndefined();
     });
   });
 });

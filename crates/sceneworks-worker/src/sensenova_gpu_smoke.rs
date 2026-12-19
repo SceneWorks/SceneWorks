@@ -30,7 +30,7 @@
 //!
 //! Setup (PowerShell):
 //! ```text
-//! $env:SENSENOVA_DIR="E:\huggingface\hub\models--SceneWorks--sensenova-u1-8b-fast-mlx\snapshots\<hash>\q8"
+//! $env:SENSENOVA_DIR="E:\huggingface\hub\models--SceneWorks--sensenova-u1-8b-infographic-v3-fast-mlx\snapshots\<hash>\q8"
 //! $env:SENSENOVA_OUT_DIR="D:\sceneworks-sensenova-validate"
 //! # optional: SENSENOVA_VARIANT=base|fast  SENSENOVA_W=1024 SENSENOVA_H=1024
 //! #           SENSENOVA_STEPS=..  SENSENOVA_GUIDANCE=..  SENSENOVA_SEED=42  SENSENOVA_PROMPT="..."

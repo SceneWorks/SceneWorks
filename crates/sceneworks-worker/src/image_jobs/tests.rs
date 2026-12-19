@@ -4605,7 +4605,7 @@ fn render_and_save_writes_png_and_contract_fact() {
     let req = request(json!({
         "projectId": "p", "model": "z_image_turbo", "prompt": "Mist over hills",
         "count": 2, "width": 320, "height": 256, "seed": 101,
-        "stylePreset": "cinematic", "modelManifestEntry": { "family": "z-image" }
+        "modelManifestEntry": { "family": "z-image" }
     }));
     let plan = ImagePlan::new(&req);
 
@@ -4657,6 +4657,7 @@ fn render_and_save_writes_png_and_contract_fact() {
     ] {
         assert!(fact.contains_key(key), "fact missing key {key}");
     }
+    assert_eq!(fact["stylePreset"], json!("none"));
     assert_eq!(fact["adapter"], json!("procedural_preview"));
     assert_eq!(fact["family"], json!("z-image"));
     assert_eq!(fact["seed"], json!(101));
@@ -6812,13 +6813,17 @@ fn mlx_model_table_maps_known_families() {
     }
     assert!(mlx_model("instantid_sdxl").is_none());
 
-    // SenseNova-U1 (sc-3900): base + 8-step distill `_fast`, each its own engine id. Uses
+    // SenseNova-U1 Infographic V3 (sc-3900 / epic 13095): base + 8-step distill `_fast`, riding the
+    // `sensenova_u1_8b` / `sensenova_u1_8b_fast` engine ids (SW-F408 retired the U1 8B catalog ids). Uses
     // text guidance (4.0 base / 1.0 fast) AND image guidance (true_cfg) but advertises NO
     // negative prompt — so it is NOT a `uses_true_cfg` family (see `uses_true_cfg`).
-    let base = mlx_model("sensenova_u1_8b").unwrap();
+    let base = mlx_model("sensenova_u1_8b_infographic_v3").unwrap();
     assert_eq!(base.engine_id(), "sensenova_u1_8b");
-    // sc-8771: base points at the SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed tiers).
-    assert_eq!(base.default_repo(), "SceneWorks/sensenova-u1-8b-mlx");
+    // V3 points at its SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed tiers).
+    assert_eq!(
+        base.default_repo(),
+        "SceneWorks/sensenova-u1-8b-infographic-v3-mlx"
+    );
     assert_eq!(base.default_steps(), 50);
     assert_eq!(base.default_guidance(), 4.0);
     assert_eq!(base.adapter_label(), "mlx_sensenova");
@@ -6827,11 +6832,14 @@ fn mlx_model_table_maps_known_families() {
         !uses_true_cfg(&base),
         "dual-CFG, not a true-CFG-only family"
     );
-    let fast = mlx_model("sensenova_u1_8b_fast").unwrap();
+    let fast = mlx_model("sensenova_u1_8b_infographic_v3_fast").unwrap();
     assert_eq!(fast.engine_id(), "sensenova_u1_8b_fast");
-    // sc-8775: _fast now points at its OWN SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed
-    // tiers with the 8-step distill LoRA pre-merged at convert time), distinct from the base re-host.
-    assert_eq!(fast.default_repo(), "SceneWorks/sensenova-u1-8b-fast-mlx");
+    // V3 _fast points at its OWN SceneWorks MLX quant-matrix re-host (q4/q8/bf16 packed tiers with
+    // the 8-step distill LoRA pre-merged at convert time), distinct from the V3 base re-host.
+    assert_eq!(
+        fast.default_repo(),
+        "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx"
+    );
     assert_eq!(fast.default_steps(), 8);
     assert_eq!(fast.default_guidance(), 1.0);
     assert_eq!(fast.adapter_label(), "mlx_sensenova");
@@ -6932,27 +6940,178 @@ fn sensenova_dual_cfg_and_shift_resolve_per_mode() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn prepared_mlx_base_weights_are_shared_by_route_and_render_plan() {
+    let data = tempfile::tempdir().expect("data root");
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let directory = data.path().join("selected");
+    std::fs::create_dir(&directory).unwrap();
+
+    let request = request(json!({
+        "model": "z_image_turbo",
+        "advanced": {"modelPath": directory}
+    }));
+    let execution = execution(&request);
+    let resolver_task = execution.clone();
+    assert_eq!(
+        prepare_image_route(&resolver_task, &settings)
+            .unwrap()
+            .expect("native route selected")
+            .kind(),
+        ImageRoute::Mlx
+    );
+    let selected = execution.prepared_base_weights().unwrap().clone();
+    let mut plan = ImagePlan::new(&request);
+    plan.prepared_base_weights = execution.prepared_base_weights().cloned();
+
+    // Force a fresh resolution to fail: neither rechecking the availability for this job nor
+    // reading the chosen source for its render should follow the changed filesystem. The actual
+    // provider still loads the selected directory and owns any subsequent I/O failure.
+    std::fs::remove_dir(&directory).unwrap();
+    assert!(resolve_weights_dir(&request, &settings).is_err());
+    assert!(execution.base_weights_available(&settings));
+    assert_eq!(
+        plan.base_weights_dir(&request, &settings).unwrap(),
+        Some(selected)
+    );
+    let new_plan = ImagePlan::new(&request);
+    assert!(new_plan.base_weights_dir(&request, &settings).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_identity_routes_keep_their_selected_base_directory() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+
+    for (model, route) in [
+        ("instantid_realvisxl", ImageRoute::InstantId),
+        ("pulid_flux_dev", ImageRoute::PulidFlux),
+    ] {
+        let directory = data.path().join(model);
+        std::fs::create_dir(&directory).unwrap();
+        let request = request(json!({
+            "model": model,
+            "mode": "character_image",
+            "referenceAssetId": "identity",
+            "advanced": {"modelPath": directory}
+        }));
+        let execution = execution(&request);
+        assert_eq!(
+            prepare_image_route(&execution, &settings)
+                .unwrap()
+                .unwrap()
+                .kind(),
+            route
+        );
+        let selected = execution.prepared_base_weights().unwrap().clone();
+        let mut plan = ImagePlan::new(&request);
+        plan.prepared_base_weights = execution.prepared_base_weights().cloned();
+        std::fs::remove_dir(&directory).unwrap();
+        assert_eq!(
+            plan.base_weights_dir_with(&request, &settings, |_, _| panic!("already selected"))
+                .unwrap(),
+            Some(selected)
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_krea_control_base_does_not_use_the_generic_base() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let generic = data.path().join("generic");
+    let control = data.path().join("control");
+    std::fs::create_dir(&generic).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    let control_path = control.to_string_lossy();
+    let _environment = EnvVars::set(&[("SCENEWORKS_KREA_CONTROL_BASE", &control_path)]);
+    let request = request(json!({
+        "model": "krea_2_turbo",
+        "advanced": {"poses": [{"id": "pose"}], "modelPath": generic}
+    }));
+    let execution = execution(&request);
+    assert_eq!(
+        prepare_image_route(&execution, &settings)
+            .unwrap()
+            .unwrap()
+            .kind(),
+        ImageRoute::KreaControl
+    );
+    let ordinary = execution
+        .base_weights_resolution(&settings)
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    assert_ne!(ordinary, execution.prepared_base_weights().unwrap());
+    assert_eq!(execution.prepared_base_weights(), Some(&control));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_missing_route_uses_the_same_refusal_until_the_next_job() {
+    let data = tempfile::tempdir().expect("data root");
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let directory = data.path().join("missing");
+    let request = request(json!({
+        "model": "z_image_turbo",
+        "advanced": {"modelPath": directory}
+    }));
+    let first_job = execution(&request);
+    assert!(prepare_image_route(&first_job, &settings)
+        .unwrap()
+        .is_none());
+
+    // A job must not change from an unclaimed native route to a procedural success if the
+    // underlying directory appears between availability and the missing-weight diagnostic.
+    std::fs::create_dir(&directory).unwrap();
+    let gap = super::stream::mlx_weights_gap_for_execution(&first_job, &settings)
+        .expect("retain the original refusal");
+    assert!(gap.contains("not installed"), "{gap}");
+    let new_job = execution(&request);
+    assert_eq!(
+        prepare_image_route(&new_job, &settings)
+            .unwrap()
+            .unwrap()
+            .kind(),
+        ImageRoute::Mlx
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn sensenova_edit_available_needs_a_reference() {
     // Plain T2I (no reference) is NOT the edit path — it rides the base mlx path.
     assert!(!sensenova_edit_available(
-        &request(json!({ "projectId": "p", "model": "sensenova_u1_8b", "prompt": "a fox" })),
-        &crate::test_env::offline_settings()
+        &request(
+            json!({ "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "prompt": "a fox" })
+        ),
+        || panic!("plain SenseNova text-to-image should not probe edit weights")
     ));
     // edit_image needs a source; character_image needs a reference. (Weights may be
     // absent in CI, so only assert the negative/structural cases here.)
     assert!(qwen_edit_reference_ids(&request(json!({
-        "projectId": "p", "model": "sensenova_u1_8b", "mode": "edit_image", "sourceAssetId": "s"
+        "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "mode": "edit_image", "sourceAssetId": "s"
     })))
     .contains(&"s".to_owned()));
     assert!(qwen_edit_reference_ids(&request(json!({
-        "projectId": "p", "model": "sensenova_u1_8b", "mode": "character_image",
+        "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "mode": "character_image",
         "referenceAssetId": "r"
     })))
     .contains(&"r".to_owned()));
 }
 
-/// Real-weights smoke: SenseNova-U1 it2i. Loads `sensenova_u1_8b` (the ~35GB
-/// `sensenova/SenseNova-U1-8B-MoT` snapshot) and generates one image conditioned on a synthetic
+/// Real-weights smoke: SenseNova-U1 it2i. Loads Infographic V3 on the `sensenova_u1_8b` engine (the
+/// ~35GB `sensenova/SenseNova-U1-8B-MoT-Infographic-V3` snapshot) and generates one image conditioned on a synthetic
 /// reference via the worker's dual-CFG it2i path (text `guidance` + image `true_cfg` +
 /// `scheduler_shift`). The worker-level entry for the sc-3900 parity gate (component +
 /// early-step + coherence, not pixel bit-parity — the port runs f32 vs the bf16 reference).
@@ -6961,11 +7120,13 @@ fn sensenova_edit_available_needs_a_reference() {
 /// Uses 8 steps + 512² for speed (the production base default is 50 steps).
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "needs real SenseNova-U1-8B-MoT weights (~35GB) + Metal device"]
+#[ignore = "needs real SenseNova-U1-8B-MoT-Infographic-V3 weights (~35GB) + Metal device"]
 fn sensenova_it2i_real_weights_generates_one_image() {
-    let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT");
+    let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT-Infographic-V3");
     let generator = load_engine(
-        mlx_model("sensenova_u1_8b").unwrap().engine_id(),
+        mlx_model("sensenova_u1_8b_infographic_v3")
+            .unwrap()
+            .engine_id(),
         snapshot,
         Some(gen_core::Quant::Q8),
         Vec::new(),
@@ -7019,11 +7180,13 @@ fn sensenova_it2i_real_weights_generates_one_image() {
 /// `cargo test -p sceneworks-worker --lib -- --ignored sensenova_fast_batch_releases_cache --nocapture`.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "needs real SenseNova-U1-8B-MoT weights (~35GB) + the _fast distill LoRA + a Metal device"]
+#[ignore = "needs real SenseNova-U1-8B-MoT-Infographic-V3 weights (~35GB) + the _fast distill LoRA + a Metal device"]
 fn sensenova_fast_batch_releases_cache_between_images() {
-    let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT");
+    let snapshot = hf_snapshot("models--sensenova--SenseNova-U1-8B-MoT-Infographic-V3");
     let generator = load_engine(
-        mlx_model("sensenova_u1_8b_fast").unwrap().engine_id(),
+        mlx_model("sensenova_u1_8b_infographic_v3_fast")
+            .unwrap()
+            .engine_id(),
         snapshot,
         Some(gen_core::Quant::Q8), // production default (resolve_quant)
         Vec::new(),
@@ -7543,7 +7706,7 @@ fn every_generating_mlx_route_has_a_real_generation_set_adapter() {
         (ImageRoute::SdxlAdvanced, "sdxl", "mlx_sdxl"),
         (
             ImageRoute::SensenovaEdit,
-            "sensenova_u1_8b",
+            "sensenova_u1_8b_infographic_v3",
             "mlx_sensenova",
         ),
         (ImageRoute::Mlx, "flux_schnell", "mlx_flux"),
@@ -7570,9 +7733,6 @@ fn mlx_engine_registry_links_image_families() {
         "qwen_image_edit",
         "flux2_klein_9b",
         "sdxl",
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
         "sensenova_u1_8b",
         "sensenova_u1_8b_fast",
         "kolors",
@@ -8703,109 +8863,6 @@ fn instantid_angle_kps_real_weights_fills_frame_and_holds_identity() {
         failures.is_empty(),
         "preset validation failures:\n  {}",
         failures.join("\n  ")
-    );
-}
-
-/// Load + generate one small image for a TRUE-CFG family (Chroma): the CFG scale rides
-/// `true_cfg` (not the distilled `guidance` scalar the engine rejects), mirroring
-/// [`generate_stream`]'s wiring. Sibling of [`smoke_generate_one`].
-#[cfg(target_os = "macos")]
-fn smoke_generate_one_true_cfg(
-    sceneworks_id: &str,
-    snapshot: std::path::PathBuf,
-    true_cfg: Option<f32>,
-    negative_prompt: Option<String>,
-) {
-    let model = mlx_model(sceneworks_id).unwrap();
-    let generator = load_engine(
-        model.engine_id(),
-        snapshot,
-        Some(gen_core::Quant::Q8),
-        Vec::new(),
-        None,
-    )
-    .unwrap();
-    let cancel = gen_core::CancelFlag::new();
-    let mut steps_seen = 0u32;
-    let steps = model.default_steps();
-    let (w, h, pixels) = generate_one(
-        generator.as_ref(),
-        "a serene mountain lake at dawn",
-        512,
-        512,
-        42,
-        steps,
-        None,
-        negative_prompt,
-        None,
-        &[],
-        None,
-        true_cfg,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        &PromptEnhance::default(),
-        gen_core::PromptEnhancementSink::default(),
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |p| {
-            if let gen_core::Progress::Step { current, .. } = p {
-                steps_seen = steps_seen.max(current);
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!((w, h), (512, 512));
-    assert_eq!(pixels.len(), 512 * 512 * 3);
-    assert!(steps_seen >= 1, "expected denoise step progress");
-    assert!(pixels.windows(2).any(|w| w[0] != w[1]));
-}
-
-/// Real-weights smoke: Chroma1-HD full true-CFG (sc-3843). Exercises the true-CFG worker
-/// path (`true_cfg` carries the scale; the engine rejects `guidance`). Needs the HF cache
-/// (`lodestones/Chroma1-HD`) + a Metal device.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real Chroma1-HD weights + Metal device"]
-fn chroma_hd_real_weights_generates_one_image() {
-    smoke_generate_one_true_cfg(
-        "chroma1_hd",
-        hf_snapshot("models--lodestones--Chroma1-HD"),
-        Some(3.0),
-        Some("blurry, low quality".to_owned()),
-    );
-}
-
-/// Real-weights smoke: Chroma1-Base (beta-sigma schedule, same true-CFG path as HD).
-/// Needs the HF cache (`lodestones/Chroma1-Base`) + a Metal device.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real Chroma1-Base weights + Metal device"]
-fn chroma_base_real_weights_generates_one_image() {
-    smoke_generate_one_true_cfg(
-        "chroma1_base",
-        hf_snapshot("models--lodestones--Chroma1-Base"),
-        Some(3.0),
-        Some("blurry, low quality".to_owned()),
-    );
-}
-
-/// Real-weights smoke: Chroma1-Flash few-step distilled (true_cfg≈1, negative inert).
-/// Needs the HF cache (`lodestones/Chroma1-Flash`) + a Metal device.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real Chroma1-Flash weights + Metal device"]
-fn chroma_flash_real_weights_generates_one_image() {
-    smoke_generate_one_true_cfg(
-        "chroma1_flash",
-        hf_snapshot("models--lodestones--Chroma1-Flash"),
-        Some(1.0),
-        None,
     );
 }
 
@@ -13232,7 +13289,7 @@ fn image_route_count_follows_dispatch_order() {
     assert_eq!(route.image_count(&sdxl_ip, &settings), 4);
 
     let sensenova_angle = request(json!({
-        "projectId": "p", "model": "sensenova_u1_8b", "mode": "character_image",
+        "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "mode": "character_image",
         "referenceAssetId": "ref", "count": 2,
         "advanced": { "modelPath": model_path.clone(), "angleSet": true }
     }));
@@ -13276,7 +13333,7 @@ fn image_route_count_follows_dispatch_order() {
 #[test]
 fn candle_conditioned_angle_work_uses_eleven_prompts_one_seed_and_route_total() {
     let req = request(json!({
-        "projectId": "p", "model": "sensenova_u1_8b", "mode": "character_image",
+        "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "mode": "character_image",
         "prompt": "portrait", "referenceAssetIds": ["first", "second"], "count": 1,
         "seed": 123, "advanced": { "angleSet": true, "trueCfgScale": 1.5 }
     }));
@@ -15253,7 +15310,7 @@ fn sensenova_q8_floor_keeps_the_capability_downtier_off_q4() {
     std::fs::create_dir_all(&hub).unwrap();
     let _hf = isolate_hf_hub_cache_to(&hub);
     let snapshot = hub
-        .join("models--SceneWorks--sensenova-u1-8b-fast-mlx")
+        .join("models--SceneWorks--sensenova-u1-8b-infographic-v3-fast-mlx")
         .join("snapshots")
         .join("installed");
     // ALL THREE tiers installed — the floor must be what excludes q4, not its absence from disk.
@@ -15267,10 +15324,10 @@ fn sensenova_q8_floor_keeps_the_capability_downtier_off_q4() {
 
     let req = |advanced: serde_json::Value| {
         request(json!({
-            "model": "sensenova_u1_8b_fast",
+            "model": "sensenova_u1_8b_infographic_v3_fast",
             "advanced": advanced,
             "modelManifestEntry": {
-                "repo": "SceneWorks/sensenova-u1-8b-fast-mlx",
+                "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx",
                 "mlx": { "standardTierLayout": true, "minQualityTier": "q8" }
             }
         }))
@@ -15323,7 +15380,7 @@ fn sensenova_weights_resolution_takes_the_standard_tier_descent() {
     std::fs::create_dir_all(&hub).unwrap();
     let _hf = isolate_hf_hub_cache_to(&hub);
     let snapshot = hub
-        .join("models--SceneWorks--sensenova-u1-8b-fast-mlx")
+        .join("models--SceneWorks--sensenova-u1-8b-infographic-v3-fast-mlx")
         .join("snapshots")
         .join("installed-revision");
     for file in [
@@ -15345,10 +15402,10 @@ fn sensenova_weights_resolution_takes_the_standard_tier_descent() {
         };
         request(json!({
             "projectId": "p",
-            "model": "sensenova_u1_8b_fast",
+            "model": "sensenova_u1_8b_infographic_v3_fast",
             "advanced": advanced,
             "modelManifestEntry": {
-                "repo": "SceneWorks/sensenova-u1-8b-fast-mlx",
+                "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx",
                 "mlx": { "standardTierLayout": true, "quantize": 4 }
             }
         }))

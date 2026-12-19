@@ -151,7 +151,7 @@ pub fn requested_low_res_start(
         ));
     };
     if let Some(steps) = effective_steps_for_low_res_start(advanced, model_manifest_entry) {
-        crate::low_res_start::validate_low_res_start_k(model_manifest_entry, k, steps)?;
+        crate::low_res_start::validate_low_res_start_k(k, steps)?;
     }
     let Some(scale) = obj.get("scale").and_then(Value::as_f64).filter(|v| {
         v.is_finite() && (*v >= LOW_RES_START_SCALE_MIN && *v <= LOW_RES_START_SCALE_MAX)

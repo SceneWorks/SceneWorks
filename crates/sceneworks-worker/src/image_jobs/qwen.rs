@@ -44,7 +44,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -88,25 +87,29 @@ pub(super) const QWEN_CONTROL_FILE: &str = "model.safetensors";
 /// is ignored for parity with the Python torch `QwenImageControlNetPipeline` path; identity comes
 /// from character LoRA adapters on the base transformer.
 pub(super) fn qwen_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    qwen_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    qwen_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn qwen_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    qwen_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    qwen_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn qwen_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     request.model == "qwen_image"
         && request.mode != "edit_image"
         && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve the 2512-Fun-Controlnet-Union checkpoint to a single `.safetensors` in the HF cache
@@ -263,23 +266,14 @@ pub(super) fn qwen_control_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("Qwen strict-pose generation failed", error))?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("Qwen strict-pose generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "Qwen strict-pose generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Qwen strict-pose")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 pub(super) fn qwen_control_raw_settings(
@@ -324,7 +318,8 @@ pub(super) async fn generate_qwen_control_stream(
     let sampling = super::sampling::explicit_sampling_request(request);
     let qwen = mlx_model("qwen_image")
         .ok_or_else(|| WorkerError::InvalidPayload("Qwen model row missing".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Qwen-Image weights not found".to_owned()))?;
     let control_weights = resolve_qwen_control_weights(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
@@ -701,10 +696,13 @@ pub(super) fn qwen_edit_reference_ids(request: &ImageRequest) -> Vec<String> {
 
 /// True when this is a Qwen edit job (a qwen edit-capable model + ≥1 reference) whose
 /// weights resolve — routed to the `qwen_image_edit` engine model rather than txt2img.
-pub(super) fn qwen_edit_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn qwen_edit_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     qwen_edit_engine_id(&request.model).is_some()
         && !qwen_edit_reference_ids(request).is_empty()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Advanced guidance overrides the prompt-strength default; legacy aliases remain supported, in the
@@ -725,15 +723,9 @@ fn qwen_edit_raw_settings(
     reference_count: usize,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    super::sampling::insert_native_sampling(&mut raw, repo, steps, None, Some(quant_bits));
     // The engine guidance is the true CFG — record it under the key the Python path uses.
     raw.insert("trueCfgScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
     raw.insert(
         "editEngine".to_owned(),
         Value::String("qwen_image_edit".to_owned()),
@@ -792,24 +784,15 @@ pub(super) fn qwen_edit_generate_one(
         .map_err(|error| crate::generation_error("edit generation failed", error))?;
     let pag = completed.generation.pag;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("edit generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-                nag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "edit generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Qwen edit")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+        nag,
+    ))
 }
 
 /// Real Qwen-Image-Edit generation: load the `qwen_image_edit` engine model once, then
@@ -844,7 +827,7 @@ pub(super) async fn generate_qwen_edit_stream(
     // NAG, or CFG left on, is a typed refusal here; the twin of the Candle Qwen edit lane.
     sampling.features.nag =
         super::lane_controls::resolve_registered_provider_nag(request, engine_id, guidance)?;
-    let weights_dir = resolve_weights_dir(request, settings)?.ok_or_else(|| {
+    let weights_dir = plan.base_weights_dir(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Qwen-Image-Edit weights not found".to_owned())
     })?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));

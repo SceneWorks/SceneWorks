@@ -92,10 +92,9 @@ pub(super) fn estimate_floor_parameters(
 ///
 /// * `StagedResidency` — the `candle.sequentialPeakGb` row plus [`crate::vram_gate::HEADROOM_GB`]
 ///   (`vram_gate::predicted_sequential_peak_gb`, the same padded row the legacy sequential-offload
-///   gate compares — a measured working set for legacy adopters). Chroma and the other
-///   receipt-priced families instead carry a structural floor: the provider receipt's largest
-///   materialized phase plus headroom, maxed against the padded row, required to remain genuinely
-///   below resident. Absent the row, other adopters use the resident estimate: staging stays
+///   gate compares — a measured working set for legacy adopters). The receipt-priced families
+///   instead carry a structural floor: the provider receipt's largest materialized phase plus
+///   headroom, maxed against the padded row, required to remain genuinely below resident. Absent the row, other adopters use the resident estimate: staging stays
 ///   selectable but promises no unmeasured saving.
 /// * Rungs 2–4 bound transients/residency the manifest has NOT measured for this cell. Since
 ///   sc-22664 they are priced per rung through the law (below); before it they took the STAGED
@@ -211,9 +210,9 @@ pub(super) fn synthesize_estimate_floors(
     // over the derivation.
     let raw_staged_row_bytes = crate::vram_gate::measured_sequential_peak_gb(manifest, tier_key)
         .map(|gb| (gb * BYTES_PER_GIB).ceil().clamp(0.0, u64::MAX as f64) as u64);
-    // Chroma claims a staged saving only when the receipt-derived largest phase plus exact
-    // auxiliaries is genuinely below its receipt-derived co-resident floor. Equal or crossed rows
-    // are not an optimized strategy and cannot become selectable through a tier label.
+    // A receipt-priced family claims a staged saving only when the receipt-derived largest phase
+    // plus exact auxiliaries is genuinely below its receipt-derived co-resident floor. Equal or
+    // crossed rows are not an optimized strategy and cannot become selectable through a tier label.
     if receipt_priced && staged_floor_bytes >= resident_peak_bytes {
         return Vec::new();
     }

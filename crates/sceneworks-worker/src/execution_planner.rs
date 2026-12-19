@@ -1379,17 +1379,18 @@ pub(crate) fn eng2_low_res_architecture_params(
             max_text_tokens: 512,
             head_dim: 128,
         }),
-        "chroma1_hd" | "chroma1_base" | "chroma1_flash" | "anima" | "anima_base"
-        | "anima_aesthetic" | "anima_turbo" | "krea_2_turbo" | "qwen_image" | "z_image"
-        | "z_image_turbo" | "z_image_edit" => Some(Eng2LowResArchitectureParams {
-            latent_channels: 16,
-            vae_spatial_scale: 8,
-            patch_size: 2,
-            requires_multiple: 16,
-            min_dim: 256,
-            max_text_tokens: 512,
-            head_dim: 128,
-        }),
+        "anima" | "anima_base" | "anima_aesthetic" | "anima_turbo" | "krea_2_turbo"
+        | "qwen_image" | "z_image" | "z_image_turbo" | "z_image_edit" => {
+            Some(Eng2LowResArchitectureParams {
+                latent_channels: 16,
+                vae_spatial_scale: 8,
+                patch_size: 2,
+                requires_multiple: 16,
+                min_dim: 256,
+                max_text_tokens: 512,
+                head_dim: 128,
+            })
+        }
         "qwen_image_2_1" | "qwen_image_2_1_turbo" => Some(Eng2LowResArchitectureParams {
             latent_channels: 64,
             vae_spatial_scale: 16,
@@ -1434,7 +1435,7 @@ pub(crate) fn eng2_low_res_architecture_params(
     }
 }
 
-/// Qualify the conservative byte bound for an `ENG-2` (`flux1_*`, `flux2_*`, `chroma1_*`, `lens*`,
+/// Qualify the conservative byte bound for an `ENG-2` (`flux1_*`, `flux2_*`, `lens*`,
 /// `anima*`, `sd3_5_*`, `sana_1600m`, `boogu_image`, `qwen_image`, `qwen_image_2_1*`, `z_image*`,
 /// curated `kolors`, curated `sdxl`) `low_res_start` transition (`§6.12`, `B4`, `SW-6942`, `SW-6948`).
 ///
@@ -4186,9 +4187,6 @@ mod corpus_replay_tests {
             "flux2_klein_9b",
             "flux2_klein_9b_kv",
             "flux2_klein_9b_true_v2",
-            "chroma1_hd",
-            "chroma1_base",
-            "chroma1_flash",
             "anima",
             "anima_base",
             "anima_aesthetic",

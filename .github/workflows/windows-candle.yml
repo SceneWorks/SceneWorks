@@ -308,6 +308,36 @@ on:
 #   Clippy (candle worker)                       0.5 - 1.0m
 #   Verify capabilities.candle.json              0.7 - 0.9m
 #
+# SW-5372 re-measure, 2026-12-19. Steps from successful Actions runs at the current
+# preflight layout (minutes:seconds):
+#
+#   run ID       worker test   API check   adapter check/test   combined
+#   50423186331     13:03        4:24            6:52             24:19
+#   50408968955     13:44        4:54            6:17             24:55
+#   50433524056     13:51        4:47            6:25             25:03
+#
+# Job 155578252443 logs 516 Compiling events in the worker test, 124 Compiling
+# and 393 Checking events in API check, and 220 Compiling and 148 Checking
+# events in the adapter step. All three rebuild/check runtime-cuda, candle-core,
+# candle-gen and candle-gen-wan; the adapter step checks AND compiles them.
+# The worker's no-run build took 7m14s, then its cached test build 2.13s and
+# the 3,919 passing lib tests (105 ignored) actually ran for 332.16s. The old
+# 2026-08 worker timing above describes a different test suite, not today's.
+#
+# Locked cargo tree --target x86_64-pc-windows-msvc -e features -i runtime-cuda
+# against main d4b336d4bb (inference b7442545fb26) identifies the reason:
+#   worker test / all-target Clippy: default, audio, media, media-flash-attn, cv
+#   API --tests check: the worker's features plus test-support
+#   adapter bin check / tests: default, audio, media, media-flash-attn, testkit
+# Cargo's metadata-only check and linked test modes also require different
+# artifacts. Combining package selections would unify CV, test-support and
+# testkit, removing the isolated worker, sidecar and calibration feature
+# configurations these checks deliberately cover. Preserve these graphs and
+# the existing test targets. A speedup that changes the tested feature sets
+# would not fulfill this lane's contract. The old no-default-features dump
+# invocation is gone; the present SGA route-profile verifier is a Node check
+# and took 0s in all three jobs. No fourth native graph is introduced there.
+#
 # IT IS ALL COMPILATION AND FETCHING. Inside the test step the split is stark and stable
 # across all five runs -- `Finished test profile in 3m 23s .. 5m 15s`, then:
 #

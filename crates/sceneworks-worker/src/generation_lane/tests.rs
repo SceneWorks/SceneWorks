@@ -1685,9 +1685,9 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
     let vqa_plan = GenerationLane::plan(
         "job-sw7062-vqa",
         JobType::ImageVqa,
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &SenseNovaRouteResolutionInput {
-            model_id: "sensenova_u1_8b".into(),
+            model_id: "sensenova_u1_8b_infographic_v3".into(),
             backend: "mlx".into(),
             kind: SenseNovaRouteKind::Vqa,
             max_images: 0,
@@ -1704,9 +1704,9 @@ fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
     let interleave_plan = GenerationLane::plan(
         "job-sw7062-interleave",
         JobType::ImageInterleave,
-        "sensenova_u1_8b",
+        "sensenova_u1_8b_infographic_v3",
         &SenseNovaRouteResolutionInput {
-            model_id: "sensenova_u1_8b".into(),
+            model_id: "sensenova_u1_8b_infographic_v3".into(),
             backend: "mlx".into(),
             kind: SenseNovaRouteKind::Interleave,
             max_images: 4,

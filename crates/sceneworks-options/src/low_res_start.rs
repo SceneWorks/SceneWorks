@@ -38,8 +38,7 @@ pub struct LowResStartResolved {
     pub full_height: u32,
 }
 
-/// Krea 2 starts low-res from noise only, and must reach full size by the middle of its schedule: a
-/// later switch leaves a ghost outline. The engine refuses the same requests.
+/// Krea 2 starts low-res from noise only: its reference latent is encoded at the output size.
 fn is_krea_2(entry: &JsonObject) -> bool {
     entry.get("family").and_then(Value::as_str) == Some("krea_2")
 }
@@ -49,35 +48,18 @@ pub fn low_res_start_is_text_to_image_only(entry: &JsonObject) -> bool {
     is_krea_2(entry)
 }
 
-/// The latest step at which a render of `executed_steps` may switch to full size.
-pub fn low_res_start_max_k(entry: &JsonObject, executed_steps: u32) -> u32 {
-    if is_krea_2(entry) {
-        executed_steps / 2
-    } else {
-        executed_steps.saturating_sub(1)
-    }
-}
-
-/// Refuse a `k` outside `1..=max` for this model without clamping.
-pub fn validate_low_res_start_k(
-    entry: &JsonObject,
-    k: u32,
-    executed_steps: u32,
-) -> Result<(), ValidationRefusal> {
-    let max_k = low_res_start_max_k(entry, executed_steps);
-    if k >= 1 && k <= max_k {
+/// Refuse a `k` outside `1..executed_steps` without clamping: at least one step must run small and
+/// at least one at full size. Any switch step in that range is the user's to try, on every model.
+pub fn validate_low_res_start_k(k: u32, executed_steps: u32) -> Result<(), ValidationRefusal> {
+    if k >= 1 && k < executed_steps {
         return Ok(());
     }
-    let detail = if is_krea_2(entry) {
-        format!(
-            "advanced.lowResStart.k must be at most half of the executed steps on Krea 2 (got k={k}, executed_steps={executed_steps})"
-        )
-    } else {
+    Err(ValidationRefusal::new(
+        "advanced.lowResStart.k",
         format!(
             "advanced.lowResStart.k must satisfy 1 <= k < executed_steps (got k={k}, executed_steps={executed_steps})"
-        )
-    };
-    Err(ValidationRefusal::new("advanced.lowResStart.k", detail))
+        ),
+    ))
 }
 
 fn normalize_serde_path(raw_path: &str, detail: &str) -> String {
@@ -229,8 +211,9 @@ pub fn pid_backbone_for(model: &str) -> Option<&'static str> {
         | "qwen_image_edit_2511_lightning"
         | "krea_2_turbo"
         | "krea_2_raw" => Some("qwenimage"),
-        "flux_dev" | "flux_schnell" | "pulid_flux_dev" | "chroma1_hd" | "chroma1_base"
-        | "chroma1_flash" | "z_image_turbo" | "z_image_edit" => Some("flux"),
+        "flux_dev" | "flux_schnell" | "pulid_flux_dev" | "z_image_turbo" | "z_image_edit" => {
+            Some("flux")
+        }
         "flux2_dev"
         | "flux2_klein_9b"
         | "flux2_klein_9b_kv"
@@ -688,7 +671,7 @@ pub fn requested_low_res_start_with_pid_active(
     }
 
     let executed_steps = resolve_executed_steps(model, payload, advanced, entry)?;
-    validate_low_res_start_k(entry, wire.k, executed_steps)?;
+    validate_low_res_start_k(wire.k, executed_steps)?;
 
     let (def_w, def_h) = crate::image_request::default_resolution(entry).unwrap_or((1024, 1024));
     let authored_width = crate::image_request::unsigned_or(payload.get("width"), def_w);
@@ -743,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn krea_2_switches_by_the_middle_and_is_text_to_image_only() {
+    fn krea_2_admits_any_switch_step_and_is_text_to_image_only() {
         let entry = json!({
             "id": "imported_krea",
             "family": "krea_2",
@@ -767,7 +750,7 @@ mod tests {
             let advanced = payload["advanced"].as_object().unwrap().clone();
             requested_low_res_start("imported_krea", &payload, &advanced, entry)
         };
-        for (steps, k, accepted) in [(8, 4, true), (8, 5, false), (10, 5, true), (10, 6, false)] {
+        for (steps, k, accepted) in [(8, 4, true), (8, 5, true), (8, 7, true), (8, 8, false)] {
             let result = resolve(steps, k, json!({}));
             assert_eq!(result.is_ok(), accepted, "switch at {k} of {steps}");
             if let Err(error) = result {
@@ -1474,11 +1457,11 @@ mod tests {
         .expect("present");
         assert_eq!(flux2_dev_resolved.executed_steps, 6);
 
-        // Pure text-to-image routes without ordinary img2img source resolution (e.g. chroma1_hd)
+        // Pure text-to-image routes without ordinary img2img source resolution (e.g. anima_base)
         // must refuse sourceAssetId + lowResStart instead of silently dropping the source:
-        let chroma_entry = json!({
-            "id": "chroma1_hd",
-            "family": "chroma",
+        let t2i_only_entry = json!({
+            "id": "anima_base",
+            "family": "anima",
             "defaults": {
                 "steps": 28,
                 "resolution": "1024x1024"
@@ -1490,8 +1473,8 @@ mod tests {
         .as_object()
         .unwrap()
         .clone();
-        let chroma_src_payload = json!({
-            "model": "chroma1_hd",
+        let t2i_only_src_payload = json!({
+            "model": "anima_base",
             "mode": "text_to_image",
             "sourceAssetId": "src_1",
             "width": 1024,
@@ -1506,13 +1489,13 @@ mod tests {
         .unwrap()
         .clone();
         let err = requested_low_res_start(
-            "chroma1_hd",
-            &chroma_src_payload,
-            chroma_src_payload["advanced"].as_object().unwrap(),
-            &chroma_entry,
+            "anima_base",
+            &t2i_only_src_payload,
+            t2i_only_src_payload["advanced"].as_object().unwrap(),
+            &t2i_only_entry,
         )
         .expect_err(
-            "chroma1_hd does not resolve sourceAssetId img2img and must refuse lowResStart",
+            "anima_base does not resolve sourceAssetId img2img and must refuse lowResStart",
         );
         assert_eq!(err.field, "advanced.lowResStart");
     }

@@ -1151,7 +1151,7 @@ mod tests {
         }
 
         // Models without control routes refuse loudly (no silent T2I).
-        for uncontroled in ["flux_schnell", "chroma1_base", "flux2_klein_9b"] {
+        for uncontroled in ["flux_schnell", "flux2_klein_9b"] {
             let err = GenerationLane::plan(
                 "job-live-ctrl-reject",
                 JobType::ImageGenerate,

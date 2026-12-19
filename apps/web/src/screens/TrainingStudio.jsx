@@ -1,5 +1,5 @@
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
-import { LOOP_CAPTIONER, LOOP_UTILITY_REPO, loopUtilityModel, loopUtilityTier } from "../loopUtility.js";
+import { loopUtilityModel, loopUtilityTier } from "../loopUtility.js";
 import { portableFeedbackBlocks } from "../portableFeedbackState.js";
 import { formatDecimalGb } from "../formatting.js";
 import React, { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
@@ -13,10 +13,9 @@ import {
   missingRequiredModels,
   trainingKernelBlocked,
 } from "../modelEligibility.js";
-import { API_BASE_URL, checkIrisDataset, irisItemSidecar, isAbortError } from "../api.js";
+import { checkIrisDataset, irisItemSidecar } from "../api.js";
 import { errorMessage } from "../errorMessage.js";
 import { Icon } from "../components/Icons.jsx";
-import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { TrainingRunHistory } from "./training/TrainingRunHistory.jsx";
 import { RefModPanel } from "./training/RefModPanel.jsx";
 import { JOY_CAPTION_MODEL_ID, POSE_DETECT_MODEL_ID, terminalStatuses } from "../constants.js";
@@ -24,9 +23,8 @@ import {
   buildJoyCaptionPrompt,
   defaultCaptionSettings,
   joyCaptionModel,
-  parseCaptionTriggerWords,
 } from "../training/joyCaptionPrompts.js";
-import { asText, boundedNumber, integerFromDraft } from "../training/drafts.js";
+import { asText } from "../training/drafts.js";
 import { subjectMaskFileError } from "../training/subjectMasks.js";
 import { trainingBaseState, trainingBaseTier } from "../trainingBase.js";
 import {
@@ -45,13 +43,7 @@ import {
   referenceDraftsFromDataset,
   selectionAfterDuplicateRemoval,
 } from "../training/datasetHelpers.js";
-import {
-  captionHash,
-  nextDismissedChecks,
-  readinessBySelectionKey,
-  readinessQueryParams,
-  trainBlockedByReadiness,
-} from "../training/datasetReadiness.js";
+import { useDatasetReadiness } from "../training/useDatasetReadiness.js";
 import {
   configDraftFromTarget,
   configReseedDecision,
@@ -64,7 +56,6 @@ import {
   defaultOptimizerOptions,
   defaultPresetForTarget,
   isFullFinetuneNetworkType,
-  loraTargetModulesDraft,
   lrSchedulerOptions,
   mergeCustomizedConfigDraft,
   presetForQualityTier,
@@ -81,18 +72,16 @@ import {
   trainingTargetLicense,
 } from "../training/trainingConfig.js";
 import { readLicenseAck, writeLicenseAck } from "../licenseAcknowledgment.js";
-import {
-  mergeTrainedLoraOfferDecisions,
-  rememberTrainedLoraOfferDecision,
-  trainedLoraDecisionsKey,
-  trainedLoraOfferCandidate,
-} from "../training/trainedLoraOffer.js";
+import { trainingCaptionJobPayload } from "../training/trainingCaptionJob.js";
+import { savedRunAdapterDraft, savedRunDatasetId, savedRunTargetId } from "../training/trainingRuns.js";
+import { useTrainedLoraOffer } from "../training/useTrainedLoraOffer.js";
+import { TrainingRunCards, TrainingLiveProgress } from "./training/TrainingRunCards.jsx";
+import { TrainedLoraOfferCard } from "./training/TrainedLoraOfferCard.jsx";
 import { appConfirm } from "../appConfirm.jsx";
 import { useValidation } from "../validation/useValidation.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { ConfigureJobPanel } from "./training/ConfigureJobPanel.jsx";
 import {
-  IRIS_TRAINING_KERNEL,
   irisCaptionFieldOptions,
   irisObjective,
   irisPreviousRuns,
@@ -102,7 +91,6 @@ import {
 import { irisTrainingResourceIds } from "../training/irisTaskOptions.js";
 import { useIrisDataWalk } from "../training/useIrisDataWalk.js";
 import { useIrisMetrics, useIrisPlanCheck, useIrisStagePresets } from "../training/useIrisCurricula.js";
-import { IrisRunMetrics } from "./training/IrisCurriculaOptions.jsx";
 import { collectCaptionSidecars, isJsonCaptionSidecar } from "../training/captionSidecars.js";
 import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
@@ -115,6 +103,7 @@ import { dataSetsHelp } from "./training/dataSets.help.js";
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
 export { configDraftFromTarget, trainingConfigSnapshot };
+export { trainingSampleGroups } from "../training/trainingRuns.js";
 const emptyProjects = Object.freeze([]);
 
 // Lowercased stem used to pair an image upload with its caption sidecar
@@ -166,257 +155,6 @@ function resolveSavedItemId(dataset, member) {
 
 
 
-
-function trainingCaptionJobPayload(settings) {
-  const mode = settings.mode || "default";
-  // Only the default mode sends a prompt: subject-only uses the worker's own prompt (the API
-  // refuses a caller prompt alongside it) and trigger-only runs no captioner.
-  const captionPrompt = mode === "default" ? String(settings.captionPrompt || buildJoyCaptionPrompt(settings)).trim() : "";
-  return {
-    captioner: settings.captioner === LOOP_CAPTIONER ? LOOP_CAPTIONER : "joy_caption",
-    ...(settings.captioner === LOOP_CAPTIONER && mode !== "triggerOnly" ? { variant: settings.variant } : {}),
-    mode,
-    // The dialog's trigger words (sc-24829): the API fills them into every item without its own,
-    // so trigger-only has words to write and default/subject-only captions get them prepended.
-    triggerWords: parseCaptionTriggerWords(settings.triggerWords),
-    modelNameOrPath: settings.captioner === LOOP_CAPTIONER
-      ? LOOP_UTILITY_REPO
-      : String(settings.modelNameOrPath ?? "").trim() || joyCaptionModel,
-    recaption: Boolean(settings.recaption),
-    requestedGpu: settings.requestedGpu || "auto",
-    options: {
-      captionType: settings.captionType,
-      captionLength: settings.captionLength,
-      extraOptions: settings.extraOptions,
-      nameInput: String(settings.nameInput ?? "").trim(),
-      temperature: boundedNumber(settings.temperature, 0.6, 0, 2),
-      topP: boundedNumber(settings.topP, 0.9, 0, 1),
-      maxNewTokens: integerFromDraft(settings.maxNewTokens, 256, 1, 1024),
-      captionPrompt,
-      lowVram: Boolean(settings.lowVram),
-    },
-  };
-}
-
-// Convert a training-sample record into an asset-shaped object that AssetThumbnail
-// (via assetUrl) can render. Worker emits {url, relativePath, step, prompt}; we
-// translate to either { url } (when relative) or { file: { path } } (when path-
-// based) so the shared component renders identically to other thumbnails.
-function trainingSampleToAsset(sample, projectId, label, key) {
-  if (sample?.url) {
-    let relative = sample.url;
-    if (sample.url.startsWith(API_BASE_URL)) {
-      relative = sample.url.slice(API_BASE_URL.length);
-    }
-    return { id: key, type: "image", projectId, url: relative, displayName: label };
-  }
-  if (sample?.relativePath) {
-    return {
-      id: key,
-      type: "image",
-      projectId,
-      file: { path: sample.relativePath, mimeType: "image/png" },
-      displayName: label,
-    };
-  }
-  return null;
-}
-
-function trainingSampleIdentity(sample, index) {
-  return sample?.relativePath ?? sample?.path ?? sample?.url ?? `${sample?.step ?? "sample"}-${sample?.prompt ?? ""}-${index}`;
-}
-
-function allTrainingSamples(job) {
-  const samples = Array.isArray(job.result?.trainingSamples) ? job.result.trainingSamples : [];
-  const latest = Array.isArray(job.result?.latestTrainingSamples) ? job.result.latestTrainingSamples : [];
-  const seen = new Set();
-  return [...samples, ...latest].filter((sample, index) => {
-    const key = trainingSampleIdentity(sample, index);
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
-}
-
-function sampleStepKey(sample, index) {
-  const numeric = Number(sample?.step);
-  return Number.isFinite(numeric) && numeric > 0 ? `step-${numeric}` : `sample-${index}`;
-}
-
-function sampleStepValue(samples, fallbackIndex) {
-  const numeric = Number(samples[0]?.step);
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : fallbackIndex;
-}
-
-// Resolve all training-sample cycles for a job. Each sampling step gets its own
-// worker-card section so newer cycles stack above older cycles instead of
-// replacing them.
-export function trainingSampleGroups(job, projectId) {
-  const samples = allTrainingSamples(job);
-  const samplePrompts = Array.isArray(job.result?.samplePrompts)
-    ? job.result.samplePrompts
-    : samplePromptsFromTrigger(job.payload?.plan?.config?.triggerWord);
-  const grouped = [];
-  const groupsByStep = new Map();
-  samples.forEach((sample, index) => {
-    const key = sampleStepKey(sample, index);
-    if (!groupsByStep.has(key)) {
-      const group = { key, firstIndex: index, samples: [] };
-      groupsByStep.set(key, group);
-      grouped.push(group);
-    }
-    groupsByStep.get(key).samples.push(sample);
-  });
-
-  return grouped
-    .map((group, index) => {
-      const step = sampleStepValue(group.samples, group.firstIndex);
-      return { ...group, chronologicalSampleNumber: index + 1, step };
-    })
-    .sort((a, b) => b.step - a.step)
-    .map((group) => {
-      const stepLabel = Number.isFinite(Number(group.samples[0]?.step)) ? ` - Step ${group.samples[0].step}` : "";
-      const assets = group.samples.map((sample, index) => {
-        const prompt = sample?.prompt ?? samplePrompts[index] ?? `Sample ${index + 1}`;
-        return trainingSampleToAsset(
-          sample,
-          projectId,
-          prompt,
-          `${job.id}-sample-${group.key}-${trainingSampleIdentity(sample, index)}`,
-        );
-      }).filter(Boolean);
-      return {
-        id: `${job.id}-sample-group-${group.key}`,
-        label: `Sample #${group.chronologicalSampleNumber}${stepLabel}`,
-        assets,
-      };
-    })
-    .filter((group) => group.assets.length);
-}
-
-// A live Iris run's holdout validation (sc-25689), re-read while it trains.
-function LiveIrisMetrics({ job, token, live = true }) {
-  return <IrisRunMetrics metrics={useIrisMetrics(job.id, token, { live })} />;
-}
-
-// A stopped Iris run that left a complete checkpoint resumes only through New training's Iris
-// resume picker (`resumeFromJobId`): the generic retry refuses a checkpointed Iris run, and Iris
-// never takes a retry's `resume`. One stopped before its first checkpoint can only restart from
-// step 0, which the retry allows. The saved-runs API reports which (`irisResumable`, from disk).
-function isResumableStoppedIrisRun(job) {
-  return job.payload?.plan?.target?.kernel === IRIS_TRAINING_KERNEL &&
-    ["canceled", "interrupted"].includes(job.status) && job.irisResumable === true;
-}
-
-function savedRunTargetId(job) {
-  return job?.payload?.plan?.target?.targetId ?? job?.payload?.targetId ?? "";
-}
-
-function savedRunDatasetId(job) {
-  return job?.payload?.plan?.dataset?.datasetId ?? job?.payload?.datasetId ?? "";
-}
-
-// A resume continues the SAME adapter: the API refuses a different network type, and the
-// checkpoint's factors fix the rank, alpha, LoKr factor and target modules. Carry them from the
-// saved plan into the freshly seeded draft (which holds the target's defaults).
-function savedRunAdapterDraft(job) {
-  const config = job?.payload?.plan?.config ?? {};
-  const advanced = config.advanced ?? {};
-  const fields = { networkType: String(advanced.networkType ?? "").trim() || "lora" };
-  if (Number.isFinite(config.rank)) fields.rank = String(config.rank);
-  if (Number.isFinite(config.alpha)) fields.alpha = String(config.alpha);
-  if (Number.isFinite(advanced.decomposeFactor)) fields.decomposeFactor = String(advanced.decomposeFactor);
-  if (Array.isArray(advanced.loraTargetModules)) fields.loraTargetModules = loraTargetModulesDraft(advanced.loraTargetModules);
-  return fields;
-}
-
-function TrainingRunCards({ jobs, projectId, onCancel, onContinueTraining, onRetry, onResumeIris, canResumeIris, onRemove, removing, removeDisabled = false, onPreview, token, completed = false }) {
-  return (
-      <div className="training-live-list worker-progress-card-stack">
-        {jobs.map((job) => {
-          const sampleGroups = trainingSampleGroups(job, projectId);
-          // Flatten every sample across cycles so the fullscreen preview can page
-          // through the whole run rather than just the clicked group.
-          const sampleScope = sampleGroups.flatMap((group) => group.assets);
-          return (
-            <React.Fragment key={job.id}>
-              <WorkerProgressCard
-                job={job}
-                thumbnailsVariant="image-grid"
-                thumbnailGroups={sampleGroups}
-                expectedThumbnailCount={4}
-                onCancel={onCancel}
-                onContinueTraining={onContinueTraining}
-                onRetry={isResumableStoppedIrisRun(job) ? undefined : onRetry}
-                extraActions={(
-                  <>
-                    {onResumeIris && isResumableStoppedIrisRun(job) ? (
-                      canResumeIris?.(job) === false ? (
-                        <span className="training-field-hint">This run's training target is no longer available.</span>
-                      ) : (
-                        <button className="secondary-action" type="button" onClick={() => onResumeIris(job)}>Resume in New training</button>
-                      )
-                    ) : null}
-                    {onRemove ? (
-                      <button className="secondary-action danger" type="button" disabled={removeDisabled || removing?.has(job.id)}
-                        onClick={() => onRemove(job)}>{removing?.has(job.id) ? "Removing…" : "Remove"}</button>
-                    ) : null}
-                  </>
-                )}
-                onThumbnailClick={onPreview ? (asset) => onPreview(asset, sampleScope) : undefined}
-              />
-              {job.payload?.plan?.target?.kernel === "iris_train" ? <LiveIrisMetrics job={job} token={token} live={!completed} /> : null}
-            </React.Fragment>
-          );
-        })}
-      </div>
-  );
-}
-
-function TrainingLiveProgress(props) {
-  if (!props.jobs.length) return null;
-  return (
-    <section className="training-live-panel" aria-label="Active training progress">
-      <div className="training-live-title">
-        <div><p className="eyebrow">Runs</p><h3>Training in progress</h3></div>
-        <span>{props.jobs.length} active</span>
-      </div>
-      <TrainingRunCards {...props} />
-    </section>
-  );
-}
-
-// sc-24815: the offer itself. An inline panel rather than a modal — a run finishing
-// while the user works elsewhere must not steal the screen, and the question waits in
-// Training Studio until it is answered. Names both halves of the link so the user is
-// never accepting something they cannot identify.
-function TrainedLoraOfferCard({ attaching, error, offer, onAccept, onDecline }) {
-  return (
-    <section aria-label="Attach trained LoRA" className="trained-lora-offer">
-      <div className="trained-lora-offer-copy" role="status">
-        <p className="eyebrow">Training complete</p>
-        <h3>
-          Attach &ldquo;{offer.loraName}&rdquo; to {offer.characterName}?
-        </h3>
-        <span>
-          The adapter is already in your LoRA library. Attaching it links it to {offer.characterName}, so
-          Character Studio's test images use it. In Image Studio and Video Studio, add it in the LoRA picker.
-        </span>
-        {error ? <span className="trained-lora-offer-error">{error}</span> : null}
-      </div>
-      <div className="trained-lora-offer-actions">
-        <button className="primary-action" disabled={attaching} onClick={onAccept} type="button">
-          {attaching ? "Attaching…" : `Attach to ${offer.characterName}`}
-        </button>
-        <button className="secondary-action" disabled={attaching} onClick={onDecline} type="button">
-          Not now
-        </button>
-      </div>
-    </section>
-  );
-}
 
 export function TrainingDataSetsLibrary() {
   return <TrainingStudio mode="datasets" />;
@@ -563,33 +301,6 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // if the draft it started from is still current after its second await.
   const datasetLoadGenerationRef = useRef(0);
   const handledDatasetJobsRef = useRef(new Set());
-  // sc-24815: the "attach this trained LoRA to <character>" offer. An answer is recorded
-  // twice — per project in localStorage (survives a reload) and in this Map (survives a
-  // blocked or quota-limited store) — and every check unions the two through
-  // mergeTrainedLoraOfferDecisions rather than trusting a snapshot. The offer itself is
-  // state rather than a derived value so a second run finishing cannot replace a question
-  // the user is still reading.
-  const trainedLoraDecisionsRef = useRef(new Map());
-  const attachingTrainedLoraRef = useRef(false);
-  const [trainedLoraOffer, setTrainedLoraOffer] = useState(null);
-  const [attachingTrainedLora, setAttachingTrainedLora] = useState(false);
-  // Keyed by the job it failed for, so a failure can never caption a different offer —
-  // one that replaced it after another window answered, or one in the project the user
-  // switched to while the attach was in flight.
-  const [trainedLoraOfferError, setTrainedLoraOfferError] = useState(null);
-  // Bumped whenever an answer is recorded (here or in another window). Answers live in a
-  // ref and in storage, neither of which re-runs the offer effect, so without this a
-  // decline would leave the next undecided run hidden until unrelated state changed.
-  const [trainedLoraDecisionRevision, setTrainedLoraDecisionRevision] = useState(0);
-  // Dataset Doctor readiness report (sc-6534), fetched server-side over the saved
-  // dataset. `null` until the first fetch resolves; the loading flag keeps badges in
-  // a neutral "not assessed" state rather than flashing green while a fetch is in flight.
-  const [readiness, setReadiness] = useState(null);
-  const [readinessLoading, setReadinessLoading] = useState(false);
-  const [readinessProgress, setReadinessProgress] = useState(null);
-  // Bumped after a per-image override write (sc-6534) to re-fetch readiness — an ack is a metadata
-  // write that doesn't change the dataset version, so it isn't caught by the version-keyed effect.
-  const [readinessRefreshTick, setReadinessRefreshTick] = useState(0);
   const [captionTriggerWords, setCaptionTriggerWords] = useState("");
   // Open caption settings dialog: null | { type: "all" } | { type: "item", member }.
   const [captionDialog, setCaptionDialog] = useState(null);
@@ -611,9 +322,6 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const [submittingJob, setSubmittingJob] = useState(false);
   const queuedTrainingRequestRef = useRef(null);
   const trainingSubmissionEpochRef = useRef(0);
-  // Subject masks (sc-2126): the saved dataset's /subject-masks report (coverage + per-image status),
-  // refetched on dataset version / mask-job completion, replaced by an upload's response.
-  const [subjectMasks, setSubjectMasks] = useState(null);
   // The config-draft basis, keyed on (target, dataset, default-preset). Value-preserving
   // across an async trainingPresets load (sc-11970): a preset-only basis flip no longer
   // wipes the user's config edits. See the basis effect below.
@@ -623,12 +331,6 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const customizedConfigFieldsRef = useRef(customizedConfigFields);
   customizedConfigFieldsRef.current = customizedConfigFields;
 
-  // Per-thumbnail readiness, keyed by the same selection id the caption grid renders
-  // under (sc-6534). An absent entry means "not assessed yet" — never silently good.
-  const readinessByKey = useMemo(() => readinessBySelectionKey(activeDataset, readiness), [activeDataset, readiness]);
-  // Train is disabled only when a saved report exists and is genuinely Blocked (too few
-  // images / a fatal flag). Bias to warn: no report or a warning gate never hard-blocks.
-  const readinessBlocksTraining = trainBlockedByReadiness(readiness);
   // Both jobs mutate the saved dataset asynchronously. Refresh captions just like imported
   // images, rather than leaving the editor's pre-job draft ready to overwrite the results.
   const completedDatasetJobs = useMemo(
@@ -643,18 +345,6 @@ export function TrainingStudio({ mode = "training" } = {}) {
     [jobs, activeDataset?.id, activeProject?.id],
   );
   const completedDatasetJob = completedDatasetJobs[0];
-  // The newest completed subject-mask job for this dataset (sc-2126): its id keys the mask-report
-  // refetch, so the editor picks up masks the moment the worker finishes.
-  const completedSubjectMaskJobId = useMemo(
-    () =>
-      jobs.find(
-        (job) =>
-          job.type === "dataset_subject_mask" &&
-          job.status === "completed" &&
-          job.payload?.datasetId === activeDataset?.id,
-      )?.id ?? "",
-    [jobs, activeDataset?.id],
-  );
   // One refresh covers all finished writes. Include every id so a job finishing out of
   // order still invalidates the editor even when the newest-created job was already handled.
   const completedDatasetJobId = completedDatasetJobs.map((job) => job.id).sort().join(",");
@@ -753,6 +443,16 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => targetPresets.find((preset) => preset.id === selectedPresetId) ?? defaultPresetForTarget(targetPresets, selectedTarget?.id),
     [selectedPresetId, selectedTarget?.id, targetPresets],
   );
+  const {
+    readiness, readinessLoading, readinessProgress, readinessByKey, readinessBlocksTraining,
+    subjectMasks, setSubjectMasks, toggleItemQualityAck,
+  } = useDatasetReadiness({
+    activeProject, activeDataset, characters,
+    associatedCharacterId, configDraft, selectedTarget,
+    selectedPreset, jobs, loadTrainingDatasetReadiness,
+    loadTrainingDatasetReadinessProgress, loadTrainingDatasetSubjectMasks, setTrainingDatasetItemQualityAck,
+    setDatasetError,
+  });
   // Quality tiers come from the preset registry, not from the target's limits: a tier
   // only exists if a sibling preset carries it, so the picker can never offer an
   // unreachable value (sc-10483).
@@ -997,150 +697,6 @@ export function TrainingStudio({ mode = "training" } = {}) {
     models, selectedTarget, selectedPreset, configDraft, token,
     irisPresets, irisPlanCheck, irisResumeMetrics, gpuOptions,
   ]);
-
-  // The dataset's character kind (person/style/object) — refines the readiness kind
-  // and thus the blur floor. "" when the dataset isn't tied to a character.
-  const datasetCharacterType = useMemo(
-    () => characters.find((character) => character.id === associatedCharacterId)?.type ?? "",
-    [characters, associatedCharacterId],
-  );
-  // Readiness query string. Blur/exposure are measured at the training bucket and the
-  // blur floor varies by kind, so the chosen resolution + target tags + character kind
-  // are threaded in — otherwise the badges would describe a different bucket than the
-  // user trains at (sc-6534). All optional; the server falls back to per-kind defaults.
-  const readinessQuery = useMemo(
-    () =>
-      readinessQueryParams({
-        resolution: configDraft.resolution,
-        recommendedFor: selectedTarget?.recommendedFor ?? selectedPreset?.recommendedFor ?? [],
-        characterType: datasetCharacterType,
-      }),
-    [configDraft.resolution, selectedTarget?.recommendedFor, selectedPreset?.recommendedFor, datasetCharacterType],
-  );
-  // A report describes one dataset; never leave the previous one's on screen while the next loads.
-  useEffect(() => setReadiness(null), [activeDataset?.id]);
-  // Fetch the readiness report for the SAVED dataset whenever the saved version or the
-  // training context changes. Kept entirely off the save-gate path: the first (uncached)
-  // pass decodes every image, so a slow assessment must never block editing or saving.
-  useEffect(() => {
-    const projectId = activeProject?.id;
-    const datasetId = activeDataset?.id;
-    if (!projectId || !datasetId || activeDataset.modality === "video" || typeof loadTrainingDatasetReadiness !== "function") {
-      setReadiness(null);
-      setReadinessLoading(false);
-      return undefined;
-    }
-    const controller = new AbortController();
-    setReadinessLoading(true);
-    loadTrainingDatasetReadiness(datasetId, readinessQuery, projectId, { signal: controller.signal })
-      .then((report) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        setReadiness(report ?? null);
-        setReadinessLoading(false);
-      })
-      .catch((err) => {
-        if (isAbortError(err) || controller.signal.aborted) {
-          return;
-        }
-        // Readiness is advisory — a failed assessment must not surface as a hard error
-        // or block training; just drop back to "not assessed".
-        setReadiness(null);
-        setReadinessLoading(false);
-      });
-    return () => controller.abort();
-  }, [
-    activeProject?.id,
-    activeDataset?.id,
-    activeDataset?.version,
-    activeDataset?.modality,
-    readinessQuery,
-    readinessRefreshTick,
-    loadTrainingDatasetReadiness,
-  ]);
-
-  // While a check runs, poll how far it has got. A dataset that was measured before answers well
-  // inside the first interval and never polls.
-  useEffect(() => {
-    const projectId = activeProject?.id;
-    const datasetId = activeDataset?.id;
-    setReadinessProgress(null);
-    if (
-      !readinessLoading || !projectId || !datasetId ||
-      typeof loadTrainingDatasetReadinessProgress !== "function"
-    ) {
-      return undefined;
-    }
-    const controller = new AbortController();
-    const timer = setInterval(() => {
-      loadTrainingDatasetReadinessProgress(datasetId, projectId, { signal: controller.signal })
-        .then((progress) => {
-          if (!controller.signal.aborted) {
-            setReadinessProgress(progress);
-          }
-        })
-        // Progress is decoration on a check that reports its own outcome.
-        .catch(() => {});
-    }, 1000);
-    return () => {
-      clearInterval(timer);
-      controller.abort();
-    };
-  }, [activeProject?.id, activeDataset?.id, readinessLoading, loadTrainingDatasetReadinessProgress]);
-
-  // Subject-mask report for the SAVED dataset (sc-2126). Advisory like readiness: a failed fetch
-  // drops back to "no masks yet" rather than blocking editing.
-  useEffect(() => {
-    const projectId = activeProject?.id;
-    const datasetId = activeDataset?.id;
-    if (!projectId || !datasetId || typeof loadTrainingDatasetSubjectMasks !== "function") {
-      setSubjectMasks(null);
-      return undefined;
-    }
-    const controller = new AbortController();
-    loadTrainingDatasetSubjectMasks(datasetId, projectId, { signal: controller.signal })
-      .then((report) => {
-        if (!controller.signal.aborted) {
-          setSubjectMasks(report ?? null);
-        }
-      })
-      .catch((err) => {
-        if (!isAbortError(err) && !controller.signal.aborted) {
-          setSubjectMasks(null);
-        }
-      });
-    return () => controller.abort();
-  }, [
-    activeProject?.id,
-    activeDataset?.id,
-    activeDataset?.version,
-    completedSubjectMaskJobId,
-    loadTrainingDatasetSubjectMasks,
-  ]);
-
-  // Dismiss/undo a single quality finding on an image (sc-6534). The endpoint replaces the item's
-  // full dismissed-check set, so we send the next set derived from the readiness entry, then refetch.
-  async function toggleItemQualityAck(entry, check, dismissed) {
-    if (!activeDataset?.id || !entry?.itemId || typeof setTrainingDatasetItemQualityAck !== "function") {
-      return;
-    }
-    const checks = nextDismissedChecks(entry, check, dismissed);
-    const item = activeDataset.items?.find((candidate) => candidate.id === entry.itemId);
-    if (!item?.contentHash) {
-      setDatasetError("Refresh the dataset before dismissing this finding.");
-      return;
-    }
-    try {
-      await setTrainingDatasetItemQualityAck(activeDataset.id, entry.itemId, checks, {
-        expectedContentHash: item.contentHash,
-        expectedCaptionHash: await captionHash(item.caption?.text ?? ""),
-      });
-      setReadinessRefreshTick((tick) => tick + 1);
-    } catch (err) {
-      setDatasetError(err.message);
-    }
-  }
 
   useEffect(() => {
     queuedTrainingRequestRef.current = null;
@@ -1610,133 +1166,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
   completedDatasetJobType, datasetDraftRevisionRef, datasetLibraryMode, dirty, refreshTrainingDatasets,
   setDatasetError, setDatasetMessage]);
 
-  // sc-24815 — offer to attach a finished run's adapter back to the character that owns
-  // the dataset it trained from. Single-fire is the entire safety story: `attach_lora`
-  // mints a fresh character_lora_<hex> id and prepends it per call
-  // (crates/sceneworks-core/src/character_store.rs:644), so a second attach is a
-  // duplicate rather than an upsert. Four separate things can re-present the same
-  // completed job — a re-render, a reload, a project switch, and the fact that BOTH
-  // Training panes stay mounted under keep-alive — so every check below reads the
-  // per-project answer FRESH (storage ∪ this window's Map) instead of depending on state
-  // that a sibling effect could still be stale about. Only the training-mode instance
-  // ever asks: the Data Sets pane renders this same component with `datasetLibraryMode`
-  // set, and two askers would mean two attaches.
-  useEffect(() => {
-    // A project switch drops any unanswered offer: the attach acts on the ACTIVE
-    // project, so a carried-over question could name a character the new project does
-    // not have. Nothing is cached here — the offer effect re-reads decisions per project.
-    setTrainedLoraOffer(null);
-    setTrainedLoraOfferError(null);
-  }, [activeProject?.id]);
-
-  useEffect(() => {
-    if (datasetLibraryMode || typeof attachCharacterLora !== "function") {
-      return;
-    }
-    const projectId = activeProject?.id;
-    const decided = mergeTrainedLoraOfferDecisions(
-      projectId,
-      trainedLoraDecisionsRef.current.get(projectId),
-    );
-    const candidate = trainedLoraOfferCandidate({
-      jobs,
-      datasets,
-      characters,
-      loras,
-      projectId,
-      decidedJobIds: decided,
-    });
-    // Keep an unanswered question on screen (a second run finishing must not replace
-    // it), but replace one that belongs to a project the user has left OR that has since
-    // been answered — here, across a project round trip, or in another window.
-    setTrainedLoraOffer((current) => {
-      if (current && (current.projectId !== projectId || decided.has(current.jobId))) {
-        return candidate;
-      }
-      return current ?? candidate;
-    });
-  }, [
-    activeProject?.id,
-    attachCharacterLora,
-    characters,
-    datasetLibraryMode,
-    datasets,
-    jobs,
-    loras,
-    trainedLoraDecisionRevision,
-  ]);
-
-  // A second window answering the same run must retire the offer in this one too, or
-  // each accept prepends its own link row. Re-running the offer effect does the
-  // retiring (it re-reads storage and replaces an answered offer with the next
-  // candidate) — nulling the offer here would leave that next run unoffered.
-  useEffect(() => {
-    const projectId = activeProject?.id;
-    if (datasetLibraryMode || !projectId || typeof window === "undefined") {
-      return undefined;
-    }
-    const key = trainedLoraDecisionsKey(projectId);
-    function retireIfAnswered(event) {
-      if (event?.key && event.key !== key) {
-        return;
-      }
-      setTrainedLoraDecisionRevision((revision) => revision + 1);
-    }
-    window.addEventListener("storage", retireIfAnswered);
-    return () => window.removeEventListener("storage", retireIfAnswered);
-  }, [activeProject?.id, datasetLibraryMode]);
-
-  // Records the answer in BOTH places before the offer disappears, so neither a
-  // re-render, a project round trip, nor a reload can present the same job id again —
-  // including when the storage write itself is what failed.
-  function decideTrainedLoraOffer(projectId, jobId) {
-    if (!projectId || !jobId) {
-      return;
-    }
-    const session = trainedLoraDecisionsRef.current.get(projectId) ?? new Set();
-    session.add(jobId);
-    trainedLoraDecisionsRef.current.set(projectId, session);
-    rememberTrainedLoraOfferDecision(projectId, jobId);
-    setTrainedLoraOffer((current) => (current?.jobId === jobId ? null : current));
-    setTrainedLoraOfferError(null);
-    setTrainedLoraDecisionRevision((revision) => revision + 1);
-  }
-
-  async function acceptTrainedLoraOffer() {
-    // A ref, not the state flag: the cost of a second call is a duplicate link row, and a
-    // ref cannot be raced by another click that lands before React commits the state.
-    if (!trainedLoraOffer || attachingTrainedLoraRef.current) {
-      return;
-    }
-    const offer = trainedLoraOffer;
-    attachingTrainedLoraRef.current = true;
-    setAttachingTrainedLora(true);
-    setTrainedLoraOfferError(null);
-    // `attachCharacterLora` reports failure through the shared error channel and
-    // resolves to null instead of throwing (useCharacters' withCharacterApi), so the
-    // returned character is the only success signal. Anything else keeps the offer up
-    // for a retry and records nothing — an adapter that never attached must not be
-    // written off as answered.
-    const updated = await attachCharacterLora(offer.characterId, offer.payload).catch(() => null);
-    attachingTrainedLoraRef.current = false;
-    setAttachingTrainedLora(false);
-    if (!updated) {
-      setTrainedLoraOfferError({
-        jobId: offer.jobId,
-        message: `Could not attach ${offer.loraName}. Try again, or attach it later from Character Studio.`,
-      });
-      return;
-    }
-    setConfigMessage(`Attached ${offer.loraName} to ${offer.characterName} — see its LoRAs panel in Character Studio.`);
-    decideTrainedLoraOffer(offer.projectId, offer.jobId);
-  }
-
-  function declineTrainedLoraOffer() {
-    if (!trainedLoraOffer || attachingTrainedLoraRef.current) {
-      return;
-    }
-    decideTrainedLoraOffer(trainedLoraOffer.projectId, trainedLoraOffer.jobId);
-  }
+  const { trainedLoraOffer, attachingTrainedLora, trainedLoraOfferError, acceptTrainedLoraOffer, declineTrainedLoraOffer } = useTrainedLoraOffer({
+    activeProject, attachCharacterLora, characters, datasetLibraryMode, datasets, jobs, loras, setConfigMessage,
+  });
 
   // Starting a new dataset abandons the current draft — confirm before discarding unsaved
   // work (sc-11970), then clear to a blank draft.

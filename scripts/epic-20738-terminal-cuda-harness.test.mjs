@@ -54,6 +54,9 @@ import {
   validateReceipt,
   validateRuntimeResult,
   verifyArtifactUnchanged,
+  parseRetiredAuthorities,
+  RETIRED_AUTHORITIES_PATH,
+  RETIRED_AUTHORITY_MODELS,
 } from "./epic-20738-terminal-cuda-harness.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
@@ -211,7 +214,10 @@ test("frozen download profiles reject selected gated authorities, not unrelated 
   const checked = profile();
   const evidence = JSON.parse(await readFile("config/download-pattern-evidence.json", "utf8"));
   const expected = expectedArtifactFilesFromEvidence(checked, evidence);
-  const selected = Object.values(checked.artifacts)[0];
+  // The first LIVE selected authority: the retired Chroma1 cells resolve from the frozen
+  // SW-F408 authorities instead (see the retired-authority test below).
+  const selected = Object.values(checked.artifacts)
+    .find((artifact) => !RETIRED_AUTHORITY_MODELS.includes(artifact.authority?.model));
   const selectedKey = `${selected.repository}@${selected.revision}`;
   // An unrelated selective source may legitimately be gated even though this historical
   // campaign consumes only ungated authorities. FLUX 3 itself is now whole-repo, not a row here.
@@ -234,6 +240,58 @@ test("frozen download profiles reject selected gated authorities, not unrelated 
     assert.throws(() => expectedArtifactFilesFromEvidence(checked, malformed),
       /not an exact immutable file census/);
   }
+});
+
+test("retired Chroma1 authorities resolve only from the pinned SW-F408 freeze", async () => {
+  const checked = profile();
+  const evidence = JSON.parse(await readFile("config/download-pattern-evidence.json", "utf8"));
+  const manifest = projectBuiltinMemoryEvidence(
+    JSON.parse(stripJsoncComments(await readFile("config/manifests/builtin.models.jsonc", "utf8"))),
+    JSON.parse(await readFile("config/manifests/registry/evidence.json", "utf8")),
+  );
+  const frozenBytes = await readFile(RETIRED_AUTHORITIES_PATH, "utf8");
+  const frozen = parseRetiredAuthorities(frozenBytes);
+  const retired = Object.entries(checked.artifacts)
+    .filter(([, artifact]) => RETIRED_AUTHORITY_MODELS.includes(artifact.authority?.model));
+  assert.deepEqual(retired.map(([id]) => id).sort(), [
+    "chroma1-base-q4", "chroma1-base-q8", "chroma1-flash-q4",
+    "chroma1-flash-q8", "chroma1-hd-q4", "chroma1-hd-q8",
+  ]);
+  // The live catalog and evidence no longer carry Chroma1; the frozen copy does, verbatim.
+  for (const model of RETIRED_AUTHORITY_MODELS) {
+    assert.ok(!manifest.models.some(({ id }) => id === model), `${model} is retired`);
+  }
+  for (const [, artifact] of retired) {
+    const key = `${artifact.repository}@${artifact.revision}`;
+    assert.ok(!evidence.repos.some((row) => row.key === key), `${key} left live evidence`);
+    assert.ok(frozen.downloadEvidence.some((row) => row.key === key), `${key} is frozen`);
+  }
+  assert.doesNotThrow(() => validateManifestAuthorities(checked, manifest));
+  const expected = expectedArtifactFilesFromEvidence(checked, evidence);
+  for (const [id] of retired) assert.ok(expected[id].length > 0, `${id} has a frozen census`);
+
+  // The fallback is keyed to the retired authority MODEL, never to a repo the freeze happens to
+  // carry: a retained authority pointed at a frozen-only repo still fails closed.
+  const [, chroma] = retired[0];
+  const borrowed = structuredClone(checked);
+  const live = Object.values(borrowed.artifacts)
+    .find((artifact) => !RETIRED_AUTHORITY_MODELS.includes(artifact.authority?.model));
+  live.repository = chroma.repository;
+  live.revision = chroma.revision;
+  assert.throws(() => expectedArtifactFilesFromEvidence(borrowed, evidence),
+    /missing exact authority SceneWorks\/chroma1-/);
+  const borrowedModel = structuredClone(checked);
+  const liveManifest = Object.values(borrowedModel.artifacts)
+    .find((artifact) => artifact.authority?.kind === "manifest"
+      && !RETIRED_AUTHORITY_MODELS.includes(artifact.authority.model));
+  const withoutLive = structuredClone(manifest);
+  withoutLive.models = withoutLive.models.filter(({ id }) => id !== liveManifest.authority.model);
+  assert.throws(() => validateManifestAuthorities(borrowedModel, withoutLive),
+    /authority model is absent/);
+
+  // A tampered freeze is refused by its pinned digest.
+  assert.throws(() => parseRetiredAuthorities(frozenBytes.replace('"q4/*"', '"q4/**"')),
+    /frozen retired-authority file digest drifted/);
 });
 
 test("current and legacy Illustrious download selectors fail closed independently", async () => {
@@ -270,8 +328,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2 with SceneWorks/qwen3.8-27b-dflash2-domain (192 keys).
   // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2 with SceneWorks/qwen4-35b-a3b-dflash2-domain (192 keys).
   // SW-F407 removes the retired SceneWorks/bernini-mlx listing; SW-F380 adds Kandinsky ImageSR 2.0.
+  // SW-F408 removes the fourteen retired Chroma1 and SenseNova-U1 8B / Infographic V2 listings.
   assert.equal(current.downloadEvidenceSha256,
-    "06cec72af11be18a923eb4846c24769ba29d8ffcaaaa2e3c72b7705bbb4cd1d4");
+    "9b4a46c577310987cc16b6374f6d7cbaa6a44ed0b5c9d5e53dfa63e16a042513");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

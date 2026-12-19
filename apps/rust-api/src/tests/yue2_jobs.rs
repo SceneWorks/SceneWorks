@@ -1437,7 +1437,7 @@ async fn usage_policies_survive_derivation_and_re_export() {
         export_asset["extra"]["usagePolicies"][0]["assetId"],
         "asset_song9"
     );
-    let timeline_id = timeline_placing(&app, &project_id, "asset_export1").await;
+    let timeline_id = timeline_placing(&app, &project_id, "asset_export1", "video").await;
     // Mutation that reds this: reading only `extra.usagePolicy` in `timeline_usage_policies`.
     let (status, response) = request(
         app.clone(),
@@ -1544,7 +1544,7 @@ async fn stems_of_an_icl_render_from_a_yue2_song_inherit_its_policy() {
             "{id}: {stored}"
         );
     }
-    let timeline_id = timeline_placing(&app, &project_id, "asset_icl_vocal").await;
+    let timeline_id = timeline_placing(&app, &project_id, "asset_icl_vocal", "audio").await;
     let (status, response) = request(
         app.clone(),
         "POST",
@@ -1568,7 +1568,7 @@ async fn stems_of_an_icl_render_from_a_yue2_song_inherit_its_policy() {
         json!([{"assetId": "asset_deleted_meanwhile", "policy": null, "unresolved": "not_found"}]),
         "{stored}"
     );
-    let timeline_id = timeline_placing(&app, &project_id, "asset_orphan").await;
+    let timeline_id = timeline_placing(&app, &project_id, "asset_orphan", "audio").await;
     let (status, response) = request(
         app.clone(),
         "POST",
@@ -1613,7 +1613,12 @@ fn a_noncommercial_asset_wins_the_code_over_unknown_lineage() {
     .is_ok());
 }
 
-async fn timeline_placing(app: &axum::Router, project_id: &str, asset_id: &str) -> String {
+async fn timeline_placing(
+    app: &axum::Router,
+    project_id: &str,
+    asset_id: &str,
+    asset_type: &str,
+) -> String {
     let (status, timeline) = request(
         app.clone(),
         "POST",
@@ -1624,9 +1629,10 @@ async fn timeline_placing(app: &axum::Router, project_id: &str, asset_id: &str) 
     assert_eq!(status, StatusCode::CREATED, "{timeline}");
     let timeline_id = timeline["id"].as_str().unwrap().to_owned();
     let mut document = timeline.clone();
-    let track_id = document["tracks"][2]["id"].clone();
-    document["tracks"][2]["items"] = json!([{
-        "id": "item-1", "trackId": track_id, "assetId": asset_id, "type": "audio",
+    let track_index = if asset_type == "video" { 0 } else { 2 };
+    let track_id = document["tracks"][track_index]["id"].clone();
+    document["tracks"][track_index]["items"] = json!([{
+        "id": "item-1", "trackId": track_id, "assetId": asset_id, "type": asset_type,
         "displayName": "Song", "sourceIn": 0, "sourceOut": 1, "timelineStart": 0,
         "timelineEnd": 1, "speed": 1, "fit": "fit", "volume": 1
     }]);
@@ -1647,7 +1653,7 @@ async fn export_timeline(
     placed: &str,
     export_asset: &str,
 ) -> Value {
-    let timeline_id = timeline_placing(app, project_id, placed).await;
+    let timeline_id = timeline_placing(app, project_id, placed, "audio").await;
     let (status, export) = request(
         app.clone(),
         "POST",
@@ -1675,9 +1681,11 @@ async fn export_timeline(
         with_remembered_attempt_claim(
             json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
                    "workerId": "export-worker",
-                   "result": {"generationSetId": "gsx", "assetWrites": [{
-                       "type": "video", "assetId": export_asset, "mediaPath": format!("assets/videos/{export_asset}.mp4"),
-                       "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
+                   "result": {"assetWrites": [{
+                       "type": "render", "assetId": export_asset, "mediaPath": format!("assets/renders/{export_asset}.mp4"),
+                       "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut",
+                       "mode": "timeline_export", "timelineId": timeline_id, "parents": [placed],
+                       "normalizedSettings": {"timelineId": timeline_id}
                    }]}}),
             &export_id,
         ),
@@ -1693,6 +1701,43 @@ async fn export_timeline(
     .await;
     assert_eq!(status, StatusCode::OK, "{asset}");
     asset
+}
+
+/// A native render's timeline id is not a library asset id. Its historical lineage remains
+/// readable, and re-exporting a policy-free render on the main video track remains eligible.
+#[tokio::test]
+async fn policy_free_native_render_remains_eligible_for_commercial_re_export() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().unwrap();
+    let (app, state) = app_with_yue1_and_yue2_state(&temp_dir);
+    let project_id = project(&app).await;
+    register(&app, WORKER).await;
+    let mut source = audio_fact("asset_policy_free_source");
+    source.as_object_mut().unwrap().remove("extra");
+    finish_generic_audio(&app, &state, &project_id, json!([source])).await;
+    let render = export_timeline(
+        &app,
+        &project_id,
+        "asset_policy_free_source",
+        "asset_policy_free_render",
+    )
+    .await;
+    assert_eq!(render["type"], "render");
+    assert_eq!(
+        render["lineage"]["sourceAssetId"],
+        render["recipe"]["normalizedSettings"]["timelineId"]
+    );
+    assert!(render.pointer("/extra/usagePolicies").is_none());
+    let timeline_id =
+        timeline_placing(&app, &project_id, "asset_policy_free_render", "video").await;
+    let (status, response) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/timelines/{timeline_id}/exports"),
+        json!({"commercialUse": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{response}");
 }
 
 /// Items 10 and 12: a malformed worker identity is a loud side-effect error (never replaced by the

@@ -122,27 +122,31 @@ pub(super) fn request_carries_img2img_reference(request: &ImageRequest) -> bool 
 /// `mlx_available` arm so it wins over plain Raw t2i (which would run the 52-step true-CFG regime and
 /// never accelerate).
 pub(super) fn krea_turbo_on_raw_available(request: &ImageRequest, settings: &Settings) -> bool {
-    krea_turbo_on_raw_available_with_pose_count(request, settings, pose_entries(request).len())
+    krea_turbo_on_raw_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn krea_turbo_on_raw_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    krea_turbo_on_raw_available_with_pose_count(execution, settings, execution.pose_source_count())
+    krea_turbo_on_raw_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn krea_turbo_on_raw_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     request.model == KREA_RAW_MODEL_ID
         && request.mode != "edit_image"
         && pose_count == 0
         && !request_carries_img2img_reference(request)
         && request_has_accelerator_lora(request)
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Flat telemetry for a turbo-on-Raw generation (parity with [`mlx_raw_settings`] /
@@ -344,7 +348,8 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     // sc-13882), so the fidelity base is unchanged — only the sampler regime differs.
     let raw_model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Krea 2 Raw weights not found".to_owned()))?;
 
     // The `krea_2_turbo` engine supplies the sampling REGIME. Same architecture / snapshot layout as

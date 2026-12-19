@@ -1231,7 +1231,7 @@ fn torn_sana_tier_reads_incomplete_not_installed() {
 /// shared `sensenova_tier_complete` (sc-14432).
 fn sensenova_matrix_model(repo: &str) -> Value {
     json!({
-        "id": "sensenova_u1_8b",
+        "id": "sensenova_u1_8b_infographic_v3",
         "family": "sensenova-u1",
         "downloads": [
             { "provider": "huggingface", "repo": repo, "variant": "q4", "default": true, "files": ["q4/*"] },
@@ -1269,7 +1269,7 @@ fn tokenizerless_sensenova_tier_reads_incomplete_unless_a_sibling_can_lend_one()
     let _env = isolate_hf_cache(); // seed/resolve under the tempdir, never a dev's real HF cache (sc-13835)
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path();
-    let repo = "SceneWorks/sensenova-u1-8b-mlx";
+    let repo = "SceneWorks/sensenova-u1-8b-infographic-v3-mlx";
     let model = sensenova_matrix_model(repo);
 
     // q4 alone, and it ships no tokenizer: nothing to borrow, so it cannot load.
@@ -1568,4 +1568,46 @@ fn variant_download_selector_picks_the_right_tier() {
             .and_then(|d| d.get("variant").and_then(Value::as_str).map(str::to_owned)),
         Some("q4".to_owned())
     );
+}
+
+#[test]
+fn catalog_default_variant_matches_the_host_primary_download() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let mut model = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry("krea_2_raw")
+            .expect("shipped Krea Raw")
+            .clone(),
+    );
+    for os in ["macos", "windows"] {
+        let mut platform = model.clone();
+        retain_downloads_for_os(&mut platform, os);
+        let selected = model_download(&platform).expect("download default");
+        assert_eq!(selected["variant"], "q8");
+        apply_variant_fields(platform.as_object_mut().unwrap(), data.path());
+        let defaults: Vec<_> = platform["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["default"] == true)
+            .collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0]["variant"], selected["variant"]);
+        assert!(platform["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["variant"] == "q4" && row["default"] == false));
+    }
+    model = quant_matrix_model("fixture/default-matrix");
+    model["downloads"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("default");
+    apply_variant_fields(model.as_object_mut().unwrap(), data.path());
+    assert_eq!(
+        model["variants"][0]["default"], true,
+        "first primary fallback is the actual default"
+    );
+    assert_eq!(model["variants"][1]["default"], false);
 }

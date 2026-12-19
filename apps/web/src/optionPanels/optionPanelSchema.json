@@ -3005,20 +3005,6 @@
       }
     },
     {
-      "id": "advanced.timestepToStartCfg",
-      "shape": "integer",
-      "default": {
-        "literal": "4"
-      },
-      "appliesWhen": {
-        "adapter": "pulid_flux"
-      },
-      "ui": {
-        "label": "timestepToStartCfg",
-        "renderer": "number"
-      }
-    },
-    {
       "id": "advanced.openPoseScale",
       "shape": "number",
       "default": {
@@ -15293,7 +15279,7 @@
       "id": "vqa.model",
       "shape": "text",
       "default": {
-        "literal": "\"sensenova_u1_8b\""
+        "literal": "\"sensenova_u1_8b_infographic_v3\""
       },
       "appliesWhen": {
         "capability": "vqa"
@@ -15424,7 +15410,7 @@
       "id": "interleave.model",
       "shape": "text",
       "default": {
-        "literal": "\"sensenova_u1_8b\""
+        "literal": "\"sensenova_u1_8b_infographic_v3\""
       },
       "appliesWhen": {
         "capability": "interleave"

@@ -24,8 +24,7 @@ pub(crate) use crate::{
     should_warn_open_bind, strip_jsonc_comments, sweep_stale_asset_uploads_before,
     sweep_stale_lora_uploads_before, sweep_stale_uploads, validate_model_id, Settings,
     WorkerCapability, WorkerSnapshot, WorkerStatus, API_MANAGED_MANIFEST_HEADER, DEFAULT_API_HOST,
-    EVENT_BUFFER_SIZE, HEARTBEAT_SSE_DATA, HEARTBEAT_SSE_WIRE, TEST_MAX_LORA_UPLOAD_BYTES,
-    TEST_MAX_WORKFLOW_INSPECT_BYTES,
+    EVENT_BUFFER_SIZE, TEST_MAX_LORA_UPLOAD_BYTES, TEST_MAX_WORKFLOW_INSPECT_BYTES,
 };
 
 pub(crate) use axum::body::{to_bytes, Body};
@@ -869,13 +868,13 @@ pub(crate) async fn request_multipart_lora_upload(
 // quiet period (handlers publish synchronously before the request future resolves, so
 // everything is already buffered by the time we drain).
 pub(crate) async fn drain_event_names(
-    events: &mut tokio_stream::wrappers::ReceiverStream<EventMessage>,
+    events: &mut (impl tokio_stream::Stream<Item = std::sync::Arc<EventMessage>> + Unpin),
 ) -> Vec<String> {
     let mut names = Vec::new();
     while let Ok(Some(message)) =
         tokio::time::timeout(Duration::from_millis(150), events.next()).await
     {
-        names.push(message.event);
+        names.push(message.event.clone());
     }
     names
 }

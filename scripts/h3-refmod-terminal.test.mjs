@@ -910,7 +910,7 @@ function fakeChild({ piped, onStdinEnd } = {}) {
   return child;
 }
 /** The API's in-process CPU utility loop as /api/v1/workers lists it (abridged capabilities). */
-const UTILITY_WORKER = Object.freeze({ id: "rust-utility-worker", gpuId: "cpu", status: "idle", capabilities: ["cpu", "lora_download", "lora_import", "model_download", "ref_mod_import"] });
+const UTILITY_WORKER = Object.freeze({ id: "rust-utility-worker-inprocess-0", gpuId: "cpu", status: "idle", capabilities: ["cpu", "lora_download", "lora_import", "model_download", "ref_mod_import"] });
 async function appFixture({ worker = {}, registers = true, library, utility = true, ...appOptions } = {}) {
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-proc-"));
   await mkdir(path.join(work, "app-state", "config"), { recursive: true });
@@ -1047,7 +1047,7 @@ test("the API is spawned with the desktop's utility loops on and no worker ident
   assert.equal(api.SCENEWORKS_WORKER_ID, undefined, "the utility loops must not register under the GPU worker's id");
   assert.equal(api.SCENEWORKS_GPU_ID, undefined);
   assert.deepEqual({ only: worker.SCENEWORKS_WORKER_ONLY, child: worker.SCENEWORKS_WORKER_CHILD, id: worker.SCENEWORKS_WORKER_ID, gpu: worker.SCENEWORKS_GPU_ID, utility: worker.SCENEWORKS_RUN_UTILITY_INPROCESS }, { only: "1", child: "1", id: f.app.workerId, gpu: "0", utility: undefined });
-  assert.deepEqual(f.app.utilityWorkers, ["rust-utility-worker"], "start() waits for a registered utility worker");
+  assert.deepEqual(f.app.utilityWorkers, ["rust-utility-worker-inprocess-0"], "start() waits for a registered utility worker");
   await f.app.stop();
   await f.cleanup();
 });

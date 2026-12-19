@@ -25,7 +25,7 @@ import {
 import { useAppContext } from "../context/AppContext.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
-import { DEFAULT_CAPABILITIES, documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, documentDownloadOffers, pickDocumentModelId } from "../modelEligibility.js";
 import { selectStackedJobs } from "../components/generationStudio.jsx";
 import { issue, summarize } from "../validation/issues.js";
 import { HelpLink } from "../help/HelpLink.jsx";
@@ -177,10 +177,10 @@ export function DocumentStudio() {
     [imageModels],
   );
   // Model-availability gate (sc-5947): when no interleave-capable model is present, show the
-  // recommended downloads (SenseNova-U1) instead of the compose form. Offers are mac-aware.
+  // downloads (SenseNova-U1 Infographic V3 first) instead of the compose form. Offers are mac-aware.
   const modelReady = interleaveModels.length > 0;
   const modelOffers = useMemo(
-    () => downloadOffersFor(models, documentModelUsable, macCapabilities),
+    () => documentDownloadOffers(models, macCapabilities),
     [models, macCapabilities],
   );
   const modelDownloadJobs = useMemo(
@@ -189,7 +189,10 @@ export function DocumentStudio() {
   );
   const saved = usePageDraft("Document", activeProject?.id);
   const [model, setModel] = useState(saved.model ?? "");
-  const selectedModel = interleaveModels.find((item) => item.id === model) ?? interleaveModels[0] ?? null;
+  // The saved/picked model while it is still offered, else the default (Infographic V3), else the
+  // first interleave model — a draft naming a retired or uninstalled model falls back to V3.
+  const effectiveModelId = pickDocumentModelId(interleaveModels, model);
+  const selectedModel = interleaveModels.find((item) => item.id === effectiveModelId) ?? null;
   const [prompt, setPrompt] = useState(saved.prompt ?? "");
   const [quickStart, setQuickStart] = useState(saved.quickStart ?? null);
   // Ordered, reorderable storyboard of reference frames. Replaces the flat multi-select:
@@ -223,10 +226,10 @@ export function DocumentStudio() {
   const makeFrame = (caption = "") => ({ id: `frame-${frameSeq.current++}`, assetId: null, caption });
 
   useEffect(() => {
-    if (interleaveModels.length && !interleaveModels.some((item) => item.id === model)) {
-      setModel(interleaveModels[0].id);
+    if (interleaveModels.length && effectiveModelId !== model) {
+      setModel(effectiveModelId);
     }
-  }, [interleaveModels, model]);
+  }, [interleaveModels, model, effectiveModelId]);
 
   const sourceImageAssets = useMemo(
     () => (assets ?? []).filter((asset) => asset.projectId === activeProject?.id &&
@@ -246,7 +249,7 @@ export function DocumentStudio() {
   const trimmedSystem = systemMessage.trim();
   const portableDraft = {
     prompt: prompt.trim(),
-    model: model || undefined,
+    model: effectiveModelId || undefined,
     maxImages: Number(maxImages),
     width: requestWidth,
     height: requestHeight,
@@ -391,7 +394,7 @@ export function DocumentStudio() {
       title="Document Studio needs an interleave-capable model"
       description={
         <>
-          Interleaved text-image documents need a model like SenseNova-U1. Download one to get started.{" "}
+          Interleaved text-image documents need an interleave-capable model such as SenseNova-U1 8B Infographic V3. Download it to get started.{" "}
           <HelpLink anchor="models-you-need" topic="document-studio" />
         </>
       }
@@ -633,7 +636,7 @@ export function DocumentStudio() {
                     value: item.id,
                     label: updateOptionLabel(item),
                   })),
-                  value: model,
+                  value: effectiveModelId,
                   hint: <StudioUpdateNotice item={selectedModel} onUpdate={createModelDownloadJob} />,
                 },
               },

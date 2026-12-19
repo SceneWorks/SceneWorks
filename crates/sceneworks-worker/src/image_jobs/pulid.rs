@@ -143,11 +143,20 @@ fn resolve_pulid_flux_base(
 /// `character_image` mode with a reference face whose FLUX.1-dev base resolves locally. Mirrors
 /// `jobs_store::pulid_flux_mlx_eligible` so the router and worker agree (and mirrors the shape of
 /// `instantid_available`). PuLID-FLUX is text-to-image-with-a-face only — no `edit_image`.
-pub(super) fn pulid_flux_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn pulid_flux_available(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
+) -> bool {
     is_pulid_flux_model(&request.model)
         && request.mode == "character_image"
         && non_empty(&request.reference_asset_id)
-        && matches!(resolve_pulid_flux_base(request, settings), Ok(Some(_)))
+        && execution.map_or_else(
+            || matches!(resolve_pulid_flux_base(request, settings), Ok(Some(_))),
+            |execution| {
+                execution.specialized_base_weights_available(settings, resolve_pulid_flux_base)
+            },
+        )
 }
 
 /// Resolve PuLID denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → 30.
@@ -284,23 +293,23 @@ fn pulid_raw_settings(
     timestep_to_start_cfg: u32,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        Some(Some(guidance)),
+        Some(quant_bits),
+    );
     raw.insert("pulidFlux".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
     raw.insert("idWeight".to_owned(), json!(id_weight));
     raw.insert(
         "timestepToStartCfg".to_owned(),
         json!(timestep_to_start_cfg),
     );
+    raw.insert("timestepToStartCfgApplied".to_owned(), Value::Bool(false));
     raw.insert(
         "maxSequenceLength".to_owned(),
         json!(PULID_MAX_SEQUENCE_LENGTH),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
     );
     raw.insert(
         "pulidFluxEngine".to_owned(),
@@ -389,9 +398,11 @@ pub(super) async fn generate_pulid_flux_stream(
         .reject_chained_denoise_passes("PuLID-FLUX")
         .map_err(WorkerError::InvalidPayload)?;
     let pag = super::sampling::resolve_bespoke_pag(request)?;
-    let flux_base = resolve_pulid_flux_base(request, settings)?.ok_or_else(|| {
-        WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
-    })?;
+    let flux_base = plan
+        .base_weights_dir_with(request, settings, resolve_pulid_flux_base)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
+        })?;
     let reference_id = request
         .reference_asset_id
         .as_deref()
@@ -796,6 +807,29 @@ pub(super) async fn generate_pulid_flux_stream(
 #[cfg(test)]
 mod pulid_tests {
     use super::*;
+
+    #[test]
+    fn legacy_cfg_start_is_recorded_as_inactive_on_mlx() {
+        let payload = json!({"projectId":"p", "model":PULID_MODEL,
+            "mode":"character_image", "referenceAssetId":"face", "advanced":{"timestepToStartCfg":7}});
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
+        let raw = pulid_raw_settings(
+            &request,
+            PULID_FLUX_REPO,
+            30,
+            Some(4),
+            4.0,
+            1.0,
+            pulid_timestep_to_start_cfg(&request),
+        );
+        assert_eq!(raw["timestepToStartCfg"], json!(7));
+        assert_eq!(raw["timestepToStartCfgApplied"], json!(false));
+        let manifest =
+            sceneworks_core::builtin_manifests::builtin_model_entry(PULID_MODEL).unwrap();
+        assert!(manifest["ui"].get("identityStructure").is_none());
+        assert_eq!(manifest["ui"]["referenceStrengthDefault"], json!(1.0));
+    }
 
     #[test]
     fn conditional_base_prefers_external_model_path_then_the_selected_tier() {

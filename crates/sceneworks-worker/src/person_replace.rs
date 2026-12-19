@@ -152,6 +152,8 @@ pub(crate) fn apply_track_corrections(track: &Value) -> Vec<Value> {
             if let Some(frame) = frames[index].as_object_mut() {
                 frame.insert("box".to_owned(), nearest);
                 frame.insert("mask".to_owned(), Value::Null);
+                // The replacement is now a borrowed box, not the user's earlier correction.
+                frame.remove("corrected");
             }
         }
     }
@@ -412,6 +414,27 @@ mod tests {
         assert_eq!(frames[1]["box"]["x"], json!(0.1));
         assert_eq!(frames[1]["mask"], Value::Null);
         assert_eq!(frames[1]["rejected"], json!(true));
+    }
+
+    #[test]
+    fn corrected_then_rejected_frame_no_longer_claims_the_borrowed_box_was_corrected() {
+        let track = json!({
+            "frames": [
+                { "box": { "x": 0.1, "y": 0.1, "width": 0.2, "height": 0.2 }, "mask": "m0.png" },
+                { "box": { "x": 0.5, "y": 0.5, "width": 0.2, "height": 0.2 }, "mask": "m1.png" }
+            ],
+            "corrections": [
+                { "frameIndex": 0, "box": { "x": 0.2, "y": 0.2, "width": 0.2, "height": 0.2 } },
+                { "frameIndex": 1, "box": { "x": 0.7, "y": 0.7, "width": 0.1, "height": 0.1 } },
+                { "frameIndex": 1, "rejected": true }
+            ]
+        });
+        let frames = apply_track_corrections(&track);
+        assert_eq!(frames[0]["corrected"], json!(true));
+        assert_eq!(frames[1]["box"], frames[0]["box"]);
+        assert_eq!(frames[1]["mask"], Value::Null);
+        assert_eq!(frames[1]["rejected"], json!(true));
+        assert!(frames[1].get("corrected").is_none());
     }
 
     #[test]

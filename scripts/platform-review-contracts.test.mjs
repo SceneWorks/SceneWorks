@@ -4212,7 +4212,8 @@ test("the worker packed-turnkey carve-out and FLUX.2 denseTextEncoderTier manife
       .exec(worker);
   assert.ok(carveOut, "image_jobs/memory.rs must still carve packed turnkeys out of the quant fold");
   const carved = new Set([...carveOut[1].matchAll(/"([a-z0-9_]+)"/g)].map(([, id]) => id));
-  assert.ok(carved.has("chroma1_hd"), "the parsed carve-out is the packed-turnkey list");
+  // SW-F408 retired Chroma1; SD3.5 Large is the remaining packed turnkey that anchors the parse.
+  assert.ok(carved.has("sd3_5_large"), "the parsed carve-out is the packed-turnkey list");
   for (const [providerId, expectCarved] of [
     ["kolors", false],
     ["ideogram_4", true],

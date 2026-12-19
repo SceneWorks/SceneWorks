@@ -287,7 +287,7 @@ describe("CharacterAdvancedOptions PiD toggle (sc-8372)", () => {
       },
     };
     const senseNova = {
-      id: "sensenova_u1_8b",
+      id: "sensenova_u1_8b_infographic_v3",
       ui: {
         hideReferenceStrength: true,
         variationStrength: { label: "Reference strength", default: 1.5, min: 1, max: 4, step: 0.1 },

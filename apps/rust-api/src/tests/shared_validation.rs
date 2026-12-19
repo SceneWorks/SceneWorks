@@ -97,7 +97,7 @@ async fn options_preview_rejects_unsupported_contracts_and_keeps_interleave_shif
         "POST",
         path,
         json!({"validatorSchemaVersion":1,"kind":"interleave","requests":[{
-            "projectId":"p","model":"sensenova_u1_8b","prompt":"a tree",
+            "projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"a tree",
             "advanced":{"schedulerShift":9,"timestepShift":1.5}
         }]}),
     )
@@ -268,7 +268,7 @@ async fn shared_refusals_survive_http_raw_deserialization() {
         (
             "/api/v1/image/interleave/jobs",
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","advanced":{"guidanceScale":"NaN"}}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","advanced":{"guidanceScale":"NaN"}}),
         ),
         (
             "/api/v1/audio/jobs",
@@ -463,41 +463,41 @@ async fn retired_promptless_svd_is_refused_and_ordinary_video_still_requires_a_p
 async fn sensenova_http_extractor_preserves_authored_numbers_and_shared_effective_values() {
     use axum::extract::FromRequest;
     use sceneworks_core::request_validation::resolve;
-    let facts = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b")
+    let facts = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b_infographic_v3")
         .unwrap()
         .project(None);
     for (kind, payload) in [
         (
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree"}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","maxImages":2}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","maxImages":2}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","maxImages":99}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","maxImages":99}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","maxImages":2,"advanced":{"maxImages":4}}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","maxImages":2,"advanced":{"maxImages":4}}),
         ),
         (
             "interleave",
-            json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"2.5","height":"1e100","maxImages":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"2.5","height":"1e100","maxImages":"bad"}),
         ),
         (
             "vqa",
-            json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":null,"maxImagePixels":"bad"}),
+            json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":null,"maxImagePixels":"bad"}),
         ),
     ] {
         let request = axum::http::Request::builder()
@@ -545,7 +545,7 @@ async fn interleave_distinct_shifts_survive_typed_and_raw_http_ingress() {
     let (_, project) = create_project(app.clone(), "Interleave shift carriers").await;
     let payload = json!({
         "projectId": project["id"],
-        "model": "sensenova_u1_8b",
+        "model": "sensenova_u1_8b_infographic_v3",
         "prompt": "tree",
         "advanced": { "schedulerShift": 9, "timestepShift": 1.5 },
     });

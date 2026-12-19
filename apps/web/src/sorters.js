@@ -5,6 +5,21 @@ export function sortNewest(a, b) {
   return b.createdAt.localeCompare(a.createdAt);
 }
 
+// Retain only a small newest-first result, preserving the input order when timestamps
+// tie (the same order as a stable sort followed by a slice).
+export function takeNewest(items, limit) {
+  const newest = [];
+  if (limit <= 0) return newest;
+  for (const item of items) {
+    if (newest.length === limit && sortNewest(item, newest[newest.length - 1]) >= 0) continue;
+    const index = newest.findIndex((current) => sortNewest(item, current) < 0);
+    if (index === -1) newest.push(item);
+    else newest.splice(index, 0, item);
+    if (newest.length > limit) newest.pop();
+  }
+  return newest;
+}
+
 export function sortOldest(a, b) {
   return a.createdAt.localeCompare(b.createdAt);
 }
@@ -46,9 +61,10 @@ export function acceptsJobUpdate(items, job) {
     current &&
     currentRevision !== null &&
     incomingRevision !== null &&
-    currentRevision > incomingRevision
+    currentRevision !== incomingRevision
   ) {
-    return false;
+    // A durable revision establishes order even when the API host clock moves backward.
+    return incomingRevision > currentRevision;
   }
   return !current || jobFreshnessMs(current) <= jobFreshnessMs(job);
 }

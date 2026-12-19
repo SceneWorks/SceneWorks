@@ -379,14 +379,17 @@ test("the tile run is stopped with the reason when the API exits", async () => {
   assert.deepEqual(run.tileRun.signals, ["SIGTERM"]);
 });
 
-test("a tile run that finishes on its own is not reported as an app exit", async () => {
-  const before = pendingTimers();
+test("a tile run that finishes on its own is not reported as an app exit", async (t) => {
+  const install = t.mock.method(globalThis, "setInterval");
+  const clear = t.mock.method(globalThis, "clearInterval");
   const run = watchedRun();
+  const watch = install.mock.calls.find((call) => call.arguments[1] === 5)?.result;
+  assert.ok(watch, "the tile watch installed its interval");
   setTimeout(() => run.tileRun.exit(0), 40);
   assert.deepEqual(await run.result, { code: 0, gone: null });
   assert.deepEqual(run.gone, []);
   assert.deepEqual(run.tileRun.signals, []);
-  assert.equal(pendingTimers(), before, "the 1 s watch is cleared");
+  assert.ok(clear.mock.calls.some((call) => call.arguments[0] === watch), "the exact tile watch interval is cleared");
 });
 
 /** The always() stop step's script against stand-in processes under a fresh output directory. */

@@ -2,7 +2,7 @@
 
 ## Best For
 
-Information-dense visual content: infographics, posters, presentations, comics, resumes, and knowledge illustrations where dense small-text, precise layout, and visual hierarchy all matter. V3 keeps V2's dense small-text and stable complex layouts, and adds notably stronger image editing — both localized edits (change one label, swap a color, fix a word) and global changes (restyle or re-lay-out the whole design). It handles the same unified surface as the base and V2 — text-to-image, image editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image).
+Information-dense visual content: infographics, posters, presentations, comics, resumes, and knowledge illustrations where dense small-text, precise layout, and visual hierarchy all matter. V3 pairs dense small-text and stable complex layouts with strong image editing — both localized edits (change one label, swap a color, fix a word) and global changes (restyle or re-lay-out the whole design). It covers the full SenseNova-U1 surface — text-to-image, image editing, wardrobe-preserving Character Studio, VQA, and Document Studio (interleaved text+image).
 
 ## Prompt Shape
 
@@ -54,7 +54,7 @@ Name the background you want (`white background`, `soft gradient`, `light paper 
 
 ### Editing
 
-Editing is V3's headline improvement over V2. Say what to preserve first, then what to change, and keep the instruction concrete and ordered.
+Editing is V3's headline strength. Say what to preserve first, then what to change, and keep the instruction concrete and ordered.
 
 - Localized edit: name the exact target and the exact new value — `keep the layout and colors; change the title text to "Q3 RESULTS"` or `keep everything; recolor the left sidebar to deep teal`.
 - Global edit: describe the whole target state — `keep the content and text; restyle the whole poster as a flat 1950s travel print` or `keep the copy; re-lay-out as a three-column grid`.

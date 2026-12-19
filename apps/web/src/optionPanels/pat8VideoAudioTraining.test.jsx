@@ -87,7 +87,7 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
       { platform: "linux", studio: "video", model: "minimax_h3", mode: "text_to_video" },
       { platform: "linux", studio: "audio", model: "kokoro_82m", mode: "speech" },
       { platform: "linux", studio: "training", model: "iris_3b_generation", mode: "train" },
-      { platform: "linux", studio: "document", model: "sensenova_u1_8b", mode: "interleave" },
+      { platform: "linux", studio: "document", model: "sensenova_u1_8b_infographic_v3", mode: "interleave" },
     ]) {
       const mounted = await mount(catalog, surface, { advancedOpen: false });
       try {
@@ -278,7 +278,7 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
     const docMounted = await mount(catalog, {
       platform: "linux",
       studio: "document",
-      model: "sensenova_u1_8b",
+      model: "sensenova_u1_8b_infographic_v3",
       mode: "interleave",
     }, { advancedOpen: false });
     try {

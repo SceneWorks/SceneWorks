@@ -475,10 +475,14 @@ mod tests {
         for (kind, model, extra) in [
             (
                 "vqa",
-                "sensenova_u1_8b",
+                "sensenova_u1_8b_infographic_v3",
                 json!({"sourceAssetId":"s","question":"What?"}),
             ),
-            ("interleave", "sensenova_u1_8b", json!({"prompt":"tree"})),
+            (
+                "interleave",
+                "sensenova_u1_8b_infographic_v3",
+                json!({"prompt":"tree"}),
+            ),
             (
                 "imageDetail",
                 "realvisxl",

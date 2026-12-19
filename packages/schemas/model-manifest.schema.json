@@ -2378,7 +2378,7 @@
                 },
                 "default": {
                   "type": "boolean",
-                  "description": "Marks the canonical alternate used for displayed size, install path, and download jobs. For a quant matrix this marks the DEFAULT tier (the one that installs when no explicit variant is requested)."
+                  "description": "Marks the canonical alternate used for displayed size, install path, and download jobs. For a quant matrix this marks the DEFAULT tier (the one that installs when no explicit variant is requested). GET /api/v1/models projects the actual host-selected primary as variants[].default: true, with false on sibling variants. When no primary row explicitly declares a default, the first supported primary is selected."
                 },
                 "variant": {
                   "$ref": "#/$defs/quantVariantKey",
@@ -2513,9 +2513,6 @@
                     "anima_turbo",
                     "chatterbox_tts",
                     "chatterbox_ve",
-                    "chroma1_base",
-                    "chroma1_flash",
-                    "chroma1_hd",
                     "clap_htsat_unfused",
                     "clip_vit_l14",
                     "controlnet_tile_sdxl",
@@ -2604,10 +2601,6 @@
                     "sd3_5_medium",
                     "sdxl",
                     "seedvr2_upscaler",
-                    "sensenova_u1_8b",
-                    "sensenova_u1_8b_fast",
-                    "sensenova_u1_8b_infographic_v2",
-                    "sensenova_u1_8b_infographic_v2_fast",
                     "sensenova_u1_8b_infographic_v3",
                     "sensenova_u1_8b_infographic_v3_fast",
                     "starvector_1b",

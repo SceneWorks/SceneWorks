@@ -489,6 +489,35 @@ describe("LogsScreen", () => {
     expect(logEntryClipboardText(null)).toBe("");
   });
 
+  it("pauses the incremental tail while hidden and resumes from the held cursor", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    try {
+      apiFetch.mockImplementation(async (path) => path.includes("afterSeq=") ? [] : logRows);
+      await render();
+      const tailCalls = () => apiFetch.mock.calls.filter(([path]) => path.includes("afterSeq="));
+      await act(async () => {
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(tailCalls()).toHaveLength(0);
+      await act(async () => {
+        hidden = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(tailCalls()).toHaveLength(1);
+      expect(tailCalls()[0][0]).toContain("afterSeq=2");
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(tailCalls()).toHaveLength(2);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("backs off the poll after consecutive failures and resets to 2s cadence on success (sc-11224)", async () => {
     vi.useFakeTimers();
     try {

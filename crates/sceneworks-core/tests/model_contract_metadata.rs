@@ -34,7 +34,8 @@ fn film_and_enqueue_use_the_same_canonical_one_directional_family_gate() {
             );
         }
     }
-    assert!(lora_family::accepted_lora_families("chroma").contains(&"flux".to_owned()));
+    // SW-7546: Chroma is retired; it no longer borrows FLUX LoRAs, and FLUX never accepts Chroma's.
+    assert!(!lora_family::accepted_lora_families("chroma").contains(&"flux".to_owned()));
     assert!(!lora_family::accepted_lora_families("flux").contains(&"chroma".to_owned()));
 }
 

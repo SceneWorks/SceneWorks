@@ -2041,29 +2041,29 @@ fn promoted_vector_workflow_keeps_raster_carrier_through_worker_admission() {
 #[cfg(test)]
 #[test]
 fn shared_sensenova_legacy_numbers_survive_worker_gate() {
-    let model = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b")
+    let model = sceneworks_core::registry::builtin_model_spec("sensenova_u1_8b_infographic_v3")
         .unwrap()
         .project(None);
     for (kind, job_type, mut payload) in [
         (
             "vqa",
             JobType::ImageVqa,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","sourceAssetId":"source","question":"What?","maxNewTokens":"4096","maxImagePixels":2.5}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":"9999","height":12.9,"advanced":{"timestepShift":1.5,"schedulerShift":9}}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":4096,"advanced":{"timestepShift":1.5},"maxImages":99}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":4096,"advanced":{"timestepShift":1.5},"maxImages":99}),
         ),
         (
             "interleave",
             JobType::ImageInterleave,
-            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"tree","width":4096,"maxImages":2,"advanced":{"timestepShift":1.5,"maxImages":4}}),
+            serde_json::json!({"projectId":"p","model":"sensenova_u1_8b_infographic_v3","prompt":"tree","width":4096,"maxImages":2,"advanced":{"timestepShift":1.5,"maxImages":4}}),
         ),
     ] {
         payload["modelManifestEntry"] = serde_json::json!(model);
@@ -4003,7 +4003,7 @@ mod minimum_admission_pre_guard_tests {
         // SenseNova-U1 VQA & Interleave: Candle refuses below minimum (legacy rule refuses), MLX
         // warns below minimum (legacy MLX SenseNova admits unpriced -> zero new refusals!).
         for job_type in [JobType::ImageVqa, JobType::ImageInterleave] {
-            let sn_payload = json!({ "model": "sensenova_u1_8b", "variant": "q4" })
+            let sn_payload = json!({ "model": "sensenova_u1_8b_infographic_v3", "variant": "q4" })
                 .as_object()
                 .cloned()
                 .unwrap();
@@ -4096,14 +4096,15 @@ mod minimum_admission_pre_guard_tests {
             let mut paired_sn_mlx_store = store.expect("packaged store").clone();
             let mut sn_mlx_opt = paired_sn_mlx_store
                 .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
-                    "sensenova_u1_8b",
+                    "sensenova_u1_8b_infographic_v3",
                     sceneworks_core::memory_anchor::AnchorBackend::Mlx,
                     "q4",
                 ))
                 .resident
-                .expect("packaged sensenova_u1_8b:mlx:q4 resident anchor")
+                .expect("packaged sensenova_u1_8b_infographic_v3:mlx:q4 resident anchor")
                 .clone();
-            sn_mlx_opt.id = "regime:sensenova_u1_8b:mlx:q4:base:base:optimized:test".to_owned();
+            sn_mlx_opt.id =
+                "regime:sensenova_u1_8b_infographic_v3:mlx:q4:base:base:optimized:test".to_owned();
             sn_mlx_opt.regime = Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized);
             sn_mlx_opt.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
             sn_mlx_opt.measured_regime.attention_chunked = true;

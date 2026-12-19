@@ -1518,11 +1518,7 @@ fn former_matrix_cells_keep_their_two_lane_answers() {
     }
     // sc18476_conditioning_cells_match_production_routes
     for model in [
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
         "qwen_image_edit_2511",
         "qwen_image_edit_2511_lightning",
@@ -1938,8 +1934,9 @@ fn builtin_mac_support_is_exactly_the_route_policy_admission() {
         );
         checked += 1;
     }
+    // 54 after SW-F408 retired Chroma1 and SenseNova-U1 8B / Infographic V2 (seven image builtins).
     assert!(
-        checked > 60,
+        checked > 50,
         "only {checked} image/video builtins were checked"
     );
 }

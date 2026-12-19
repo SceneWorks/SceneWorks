@@ -380,7 +380,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("tileControlNetRepo", Text, Provider("detail tile ControlNet repository"), DETAIL, WhatToMake, "detail ControlNet artifact"),
     opt!("ipAdapterRepo", Text, Provider("SDXL IP-Adapter repository"), Family("sdxl"), WhatToMake, "SDXL IP-Adapter snapshot"),
     opt!("idWeight", Number, Literal("1"), PULID, WhatToMake, "PuLID reference id_weight").limits(&["clamp 0..=3"]).compat(NUMBER_INPUT),
-    opt!("timestepToStartCfg", Integer, Literal("4"), PULID, WhatToMake, "PuLID timestep_to_start_cfg").limits(&["clamp 0..=20"]).compat(NUMBER_INPUT),
+    // Continue accepting saved PuLID requests; both production providers use distilled guidance.
+    opt!("timestepToStartCfg", Integer, Literal("4"), PULID, WhatToMake, "PuLID timestep_to_start_cfg")
+        .limits(&["clamp 0..=20"]).compat(NUMBER_INPUT).ui("Identity start step", "hidden"),
     opt!("openPoseScale", Number, Literal("0.7"), POSE, WhatToMake, "OpenPose conditioning strength").limits(&["clamp 0..=2"]).compat(NUMBER_INPUT),
     opt!("angleSet", Bool, Literal("false"), ModelField("ui.viewAngles"), WhatToMake, "character turnaround batch").compat(LEGACY_FLAG),
     opt!("keypointCollectionId", Text, Inherit("active angle collection"), ModelField("ui.viewAngles"), WhatToMake, "Key Point Library selection"),

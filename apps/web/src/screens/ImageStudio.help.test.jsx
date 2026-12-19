@@ -31,7 +31,7 @@ const MODEL = {
 const context = (overrides = {}) => ({
   token: "t", activeProject: { id: "p", name: "P" }, assets: [], characters: [], createImageJob: vi.fn(),
   createPreset: vi.fn(), refinePrompt: vi.fn(), deleteAsset: vi.fn(), purgeAsset: vi.fn(), gpuOptions: [],
-  imageModels: [MODEL], importAsset: vi.fn(), latestImageAssets: [], recentImageAssets: [], studioLaunch: null,
+  imageModels: [MODEL], importAsset: vi.fn(), recentImageAssets: [], studioLaunch: null,
   imageLocalJobs: [], loras: [], jobAction: vi.fn(), rememberLocalGenerationJob: vi.fn(), setActiveView: vi.fn(),
   setPreviewAsset: vi.fn(), presets: [], requestedGpu: "", selectedAsset: null, setRequestedGpu: vi.fn(),
   updateAssetStatus: vi.fn(), ...overrides,

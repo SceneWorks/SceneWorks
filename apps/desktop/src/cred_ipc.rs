@@ -1,7 +1,7 @@
 //! On-demand OS-credential bridge for the desktop (sc-5891, sc-23730).
 //!
-//! The desktop is the only process that reads the OS secret facility. The API and,
-//! on macOS, the MLX worker receive only an ephemeral endpoint plus a per-launch
+//! The desktop is the only process that reads the OS secret facility. The API and
+//! desktop workers receive only an ephemeral endpoint plus a per-launch
 //! capability and pull a recorded host's secret when an operation needs it. Unix
 //! desktops use a `0600` Unix socket. Windows uses a loopback-only, OS-assigned TCP
 //! port because it has no Unix socket with the same deployment contract.

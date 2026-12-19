@@ -590,9 +590,6 @@ fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
             | "flux2_klein_9b_edit"
             | "flux2_klein_9b_kv_edit"
             | "flux2_dev_control"
-            | "chroma1_hd"
-            | "chroma1_base"
-            | "chroma1_flash"
             | "anima"
             | "anima_base"
             | "anima_aesthetic"
@@ -931,12 +928,25 @@ pub(super) fn execute_planned_or_direct_single_image_with_nag(
     .map_err(|error| generation_error(&format!("{lane} generation failed"), error))?;
     let pag = completed.generation.pag;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0), completed.execution, pag, nag))
-        }
+    let image = single_rgb_image(completed.generation.output, lane)?;
+    Ok((image, completed.execution, pag, nag))
+}
+
+/// Validate a bespoke one-image request's completed RGB output before attaching the provider's
+/// execution report to an asset. Never silently select an image from an unexpectedly large batch.
+#[cfg(native_lane)]
+pub(super) fn single_rgb_image(
+    output: Option<GenerationOutput>,
+    lane: &str,
+) -> WorkerResult<Image> {
+    match output {
+        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => Ok(images.remove(0)),
+        Some(GenerationOutput::Images(images)) => Err(WorkerError::Engine(format!(
+            "{lane} did not complete exactly one RGB image (returned {})",
+            images.len()
+        ))),
         _ => Err(WorkerError::Engine(format!(
-            "{lane} did not complete exactly one RGB image"
+            "{lane} did not complete exactly one RGB image (non-RGB or missing output)"
         ))),
     }
 }
@@ -2793,9 +2803,6 @@ mod hires_report_tests {
             "flux2_klein_9b_edit",
             "flux2_klein_9b_kv_edit",
             "flux2_dev_control",
-            "chroma1_hd",
-            "chroma1_base",
-            "chroma1_flash",
             "anima",
             "anima_base",
             "anima_aesthetic",
@@ -2903,9 +2910,6 @@ mod hires_report_tests {
             ("flux1_dev", None, None, Some(3.5), None),
             ("flux2_dev", None, None, Some(3.5), None),
             ("flux2_klein_9b", None, None, None, None),
-            ("chroma1_hd", None, None, None, Some(4.0)),
-            ("chroma1_base", None, None, None, Some(4.0)),
-            ("chroma1_flash", None, None, None, None),
             ("anima_base", None, None, Some(4.0), None),
             ("anima_aesthetic", None, None, Some(4.0), None),
             ("anima_turbo", None, None, None, None),
@@ -3161,7 +3165,7 @@ mod hires_report_tests {
             );
         }
 
-        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (chroma1_hd, lens, anima_base,
+        // 4. T2I-only / non-img2img-noise-blend ENG-2 routes (lens, anima_base,
         // qwen_image_2_1, qwen_image_2_1_turbo, base flux1_dev without IP-Adapter)
         // refuse two-pass Hires.fix with fractional denoising_strength before load with InvalidPayload.
         for qwen_model in ["qwen_image_2_1", "qwen_image_2_1_turbo"] {
@@ -3220,7 +3224,7 @@ mod hires_report_tests {
                 "{qwen_model}: compile_hires_multi_pass_plan must reject fractional denoising_strength pre-load"
             );
         }
-        for t2i_only_route in ["flux1_dev", "chroma1_hd", "anima_base"] {
+        for t2i_only_route in ["flux1_dev", "anima_base"] {
             let first = gen_core::GenerationRequest {
                 prompt: "a portrait".to_owned(),
                 width: 512,
@@ -3827,6 +3831,33 @@ mod hires_report_tests {
 mod execute_single_image_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn single_rgb_output_validates_cardinality_and_type() {
+        let image = || Image {
+            width: 1,
+            height: 1,
+            pixels: vec![7, 8, 9],
+        };
+        let output = single_rgb_image(Some(GenerationOutput::Images(vec![image()])), "probe")
+            .expect("single RGB image");
+        assert_eq!(output.pixels, vec![7, 8, 9]);
+        for (output, expected) in [
+            (Some(GenerationOutput::Images(vec![])), "returned 0"),
+            (
+                Some(GenerationOutput::Images(vec![image(), image()])),
+                "returned 2",
+            ),
+            (Some(GenerationOutput::ImagesRgba(vec![])), "non-RGB"),
+            (None, "missing output"),
+        ] {
+            let error = single_rgb_image(output, "probe").unwrap_err().to_string();
+            assert!(
+                error.contains("probe") && error.contains(expected),
+                "{error}"
+            );
+        }
+    }
 
     struct ContractlessGenerator {
         descriptor: gen_core::ModelDescriptor,

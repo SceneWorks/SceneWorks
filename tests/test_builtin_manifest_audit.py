@@ -229,8 +229,18 @@ def test_builtin_catalog_excludes_retired_models():
         "krea_realtime_14b",
         "svd",
         "aura_sr_v2",
+        # SW-F408 (Chroma and SenseNova-U1 8B / Infographic V2)
+        "chroma1_hd",
+        "chroma1_base",
+        "chroma1_flash",
+        "sensenova_u1_8b",
+        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast",
     }
-    retired_families = {"bernini", "krea-realtime", "svd", "aura-sr"}
+    # SenseNova-U1 retires by exact catalog ID only: Infographic V3 keeps the `sensenova-u1`
+    # family and `sensenova_u1` adapter, so neither is a retired family identity.
+    retired_families = {"bernini", "krea-realtime", "svd", "aura-sr", "chroma"}
     models = _load_builtin_models_manifest()["models"]
     model_ids = {model["id"] for model in models}
     assert not (reintroduced := model_ids & retired_ids), sorted(reintroduced)
@@ -1227,10 +1237,6 @@ def test_sensenova_models_do_not_advertise_lora_compatibility():
         if model.get("family") == "sensenova-u1"
     }
     assert set(sensenova) == {
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3",
         "sensenova_u1_8b_infographic_v3_fast",
     }
@@ -4088,11 +4094,7 @@ IMAGE_MODELS_WITHOUT_NEGATIVE_ONLY = frozenset(
         "flux_dev",
         "ideogram_4",
         "flux2_dev",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
         "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
         "sensenova_u1_8b_infographic_v3_fast",
         "sana_sprint_1600m",
         "pulid_flux_dev",  # image_jobs/pulid.rs hard-sets negative_prompt: None
@@ -4172,7 +4174,7 @@ def test_guidance_taking_image_models_keep_both_axes():
         "unexpected `image` declarations — every other image entry must stay silent so it keeps "
         f"both controls: unexpected={sorted(declared - expected)}, missing={sorted(expected - declared)}"
     )
-    for model_id in ("chroma1_hd", "chroma1_base", "chroma1_flash", "sana_1600m", "krea_2_raw", "sdxl"):
+    for model_id in ("sana_1600m", "krea_2_raw", "sdxl"):
         block = models[model_id].get("image") or {}
         assert block.get("supportsGuidance") is not False, model_id
         assert block.get("supportsNegativePrompt") is not False, model_id
@@ -5234,10 +5236,7 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
         "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",
         "ideogram_4_turbo", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b",
         # SW-7285 wave 3.
-        "flux2_klein_9b", "chroma1_hd", "chroma1_base", "chroma1_flash", "sensenova_u1_8b",
-        "sensenova_u1_8b_fast", "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_infographic_v3_fast",
+        "flux2_klein_9b", "sensenova_u1_8b_infographic_v3", "sensenova_u1_8b_infographic_v3_fast",
     ):
         assert model_id in twinned, model_id
     violations = [violation for model in models for violation in _candle_twin_violations(model)]

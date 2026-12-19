@@ -76,7 +76,7 @@ function renderStudio(context = {}) {
       createPersonTrackJob: () => {},
       createVideoJob: () => {},
       gpuOptions: ["auto"],
-      latestVideoAssets: [],
+      recentVideoAssets: [],
       loras: [],
       setPreviewAsset: () => {},
       rememberLocalGenerationJob: () => {},
@@ -241,7 +241,7 @@ describe("video recipe replay (sc-12324)", () => {
     ];
     await launch({
       assets,
-      latestVideoAssets: assets,
+      recentVideoAssets: assets,
       studioLaunch: {
         id: "launch-1",
         view: "Video",
@@ -272,7 +272,7 @@ describe("video recipe replay (sc-12324)", () => {
     ];
     await launch({
       assets,
-      latestVideoAssets: assets,
+      recentVideoAssets: assets,
       studioLaunch: {
         id: "launch-1",
         view: "Video",
@@ -381,7 +381,7 @@ describe("video recipe replay (sc-12324)", () => {
     ];
     await launch({
       assets,
-      latestVideoAssets: assets,
+      recentVideoAssets: assets,
       createVideoJob,
       studioLaunch: {
         id: "launch-1",
@@ -547,7 +547,7 @@ describe("video recipe replay (sc-12324)", () => {
     const assets = [{ id: "asset-1", type: "video", displayName: "The clip", file: { path: "a.mp4" } }];
     await launch({
       assets,
-      latestVideoAssets: assets,
+      recentVideoAssets: assets,
       selectedAssetId: "asset-1",
       studioLaunch: {
         id: "launch-1",

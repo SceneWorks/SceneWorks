@@ -1397,7 +1397,7 @@ fn looks_like_a_location(value: &str) -> bool {
 /// How many PATH segments `value` has, counting only slashes that could be path separators.
 ///
 /// A filesystem separator is never written with a space beside it; a human list separator almost
-/// always is. `"PiD 1.5 Decoder (FLUX.1 / Boogu / Chroma / Z-Image)"` — a real
+/// always is. `"PiD 1.5 Decoder (FLUX.1 / Z-Image)"` — a real
 /// `config/manifests/builtin.models.jsonc` display name — is one label, not a four-deep tree, and
 /// the same free-label class travels for real in `loras[].name`: without this a LoRA the user
 /// named `"Ghibli watercolor / soft light / pastel"` would be dropped from their own share with
@@ -4129,7 +4129,7 @@ mod tests {
     fn a_slash_written_with_a_space_beside_it_is_a_list_separator() {
         for label in [
             // Shipped display names, verbatim from the builtin model manifest.
-            "PiD 1.5 Decoder (FLUX.1 / Boogu / Chroma / Z-Image)",
+            "PiD 1.5 Decoder (FLUX.1 / Z-Image)",
             "PiD 1.5 Decoder (FLUX.2 / Lens / Ideogram 4)",
             "PiD Decoder (SDXL / RealVisXL / Kolors)",
             // The class that actually travels: a LoRA the user named themselves.

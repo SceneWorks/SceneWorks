@@ -803,8 +803,8 @@ fn candle_refuses_quant_lora_combination_with_facts(
 }
 
 /// Pure decision seam for the deliberate standalone-quant + standalone-adapter catalog shape.
-/// Keeping this independent of a currently promoted model lets the staged Chroma catalog remain
-/// fail-closed while the composition rule stays directly testable.
+/// Keeping this independent of a currently promoted model keeps the composition rule directly
+/// testable.
 #[cfg(test)]
 pub(crate) fn candle_quant_lora_combination_is_unsupported(
     serves_quant: bool,
@@ -823,12 +823,7 @@ fn candle_refuses_quant_tier_with_facts(
     model: &str,
     facts: &crate::resolved_options::RouteOptionFacts,
 ) -> bool {
-    let Some(bits) = candle_requested_quant_bits_from_facts(facts) else {
-        return false;
-    };
-    !candle_family_serves_quant(model)
-        || (matches!(model, "chroma1_base" | "chroma1_flash" | "chroma1_hd")
-            && !matches!(bits, 4 | 8))
+    candle_requested_quant_bits_from_facts(facts).is_some() && !candle_family_serves_quant(model)
 }
 
 fn candle_refuses_flux1_unsupported_packed_tier_with_facts(
@@ -2208,7 +2203,7 @@ pub(crate) fn model_has_candle_pose_lane(model: &str) -> bool {
 }
 
 /// Material control intent on a **candle-routed model with no candle pose lane** —
-/// `sdxl` / `realvisxl` / `chroma*` / `flux*` / `lens*` / `sensenova*` (everything outside the wired
+/// `sdxl` / `realvisxl` / `flux*` / `sensenova*` (everything outside the wired
 /// pose families) (sc-5968, epic 5483). No native lane has a control path for these
 /// models off-Mac (the historical `sdxl` adapter's OpenPose lived only in
 /// the `instantid_realvisxl` adapter), so a generic claimant could silently drop the poses and render an unconditioned T2I

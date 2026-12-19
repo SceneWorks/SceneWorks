@@ -867,6 +867,10 @@ async fn run_image_generate_job_unexplained(
     let plan = ImagePlan::with_count(&request, request.count * upscale_mult, workflow_source);
 
     let mut plan = plan;
+    #[cfg(native_lane)]
+    {
+        plan.prepared_base_weights = execution.prepared_base_weights().cloned();
+    }
     if plan.workflow_source.is_some() {
         plan.model_hash =
             trusted_imported_model_hash(api, settings, job, plan.adapter, &request).await;
@@ -1123,7 +1127,7 @@ async fn run_image_generate_job_unexplained(
             // not-yet-ported families, non-macOS lanes).
             #[cfg(target_os = "macos")]
             if !handled {
-                if let Some(gap) = mlx_weights_gap(&request, settings) {
+                if let Some(gap) = stream::mlx_weights_gap_for_execution(&execution, settings) {
                     return Err(WorkerError::InvalidPayload(gap));
                 }
             }
@@ -2176,6 +2180,10 @@ pub(crate) struct ImagePlan {
     /// Worker-proven SHA-256 of the exact imported checkpoint selected by the resolved route.
     /// Never populated from the request payload.
     pub(crate) model_hash: Option<String>,
+    /// The source selected by native route preparation; absent for routes with distinct source
+    /// contracts and direct render tests. Never derived from a caller-supplied cached path.
+    #[cfg(native_lane)]
+    prepared_base_weights: Option<PathBuf>,
     /// Worker-resolved LoRAs in inference order. Names come from exact filenames, weights use the
     /// same parser as the engine adapter specs, and hashes come from those exact files.
     pub(crate) loras: Vec<WorkflowLora>,
@@ -2842,6 +2850,30 @@ pub(crate) fn standalone_kandinsky_workflow_share(
 }
 
 impl ImagePlan {
+    /// Reuse the base directory already selected by the route. Direct render invocations still
+    /// resolve their own source, and a caller that changes installed weights must resolve afresh.
+    #[cfg(native_lane)]
+    fn base_weights_dir(
+        &self,
+        request: &ImageRequest,
+        settings: &Settings,
+    ) -> WorkerResult<Option<PathBuf>> {
+        self.base_weights_dir_with(request, settings, artifact_resolution::resolve_weights_dir)
+    }
+
+    #[cfg(native_lane)]
+    fn base_weights_dir_with(
+        &self,
+        request: &ImageRequest,
+        settings: &Settings,
+        resolve: impl FnOnce(&ImageRequest, &Settings) -> WorkerResult<Option<PathBuf>>,
+    ) -> WorkerResult<Option<PathBuf>> {
+        match &self.prepared_base_weights {
+            Some(dir) => Ok(Some(dir.clone())),
+            None => resolve(request, settings),
+        }
+    }
+
     /// Test-only convenience: a plan whose image count is the request count, embedding nothing.
     /// Production always goes through [`ImagePlan::with_count`] (the FLUX.2 angle/pose sets need an
     /// effective count that differs from `request.count`).
@@ -2890,6 +2922,8 @@ impl ImagePlan {
             image_count,
             workflow_source,
             model_hash: None,
+            #[cfg(native_lane)]
+            prepared_base_weights: None,
             loras: Vec::new(),
         }
     }
@@ -4991,9 +5025,7 @@ pub(crate) use sampling::{
     curated_image_menu, emit_load_event, emit_sampling_knob_unsupported, normalize_sampling_knob,
 };
 
-#[cfg(target_os = "macos")]
-#[allow(unused_imports)]
-// Retain the existing crate-visible interface on every original cfg lane.
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) use stream::mlx_weights_gap;
 #[cfg(native_lane)]
 use stream::prepare_image_route_with_progress;

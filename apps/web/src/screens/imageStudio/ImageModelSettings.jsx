@@ -36,6 +36,8 @@ export function ImageModelSettings({
   handleResolutionChange,
   resolution,
   sizeEnvelope,
+  sizeRequest,
+  setSizeRequest,
   patchGridNotice,
   nativeResolutionNotice,
   setCount,
@@ -138,6 +140,8 @@ export function ImageModelSettings({
         value: resolution,
         onChange: handleResolutionChange,
         envelope: sizeEnvelope,
+        request: sizeRequest,
+        onRequestChange: setSizeRequest,
         // sc-25681: informational only — the size is never restricted.
         info: patchGridNotice || nativeResolutionNotice ? (
           <>

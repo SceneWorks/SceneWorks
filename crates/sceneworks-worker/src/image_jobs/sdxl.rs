@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::model_repo;
-use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::resolved_mlx_artifact_provenance;
 use super::artifact_resolution::resolved_mlx_artifact_tier;
 use super::conditioning::load_reference_image;
@@ -25,7 +24,6 @@ use super::stream::start_cached_gen_stream;
 use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -102,10 +100,13 @@ pub(super) fn sdxl_sub_mode(request: &ImageRequest) -> Option<SdxlSubMode> {
 
 /// True when this is an SDXL advanced job (sdxl-family model + an advanced sub-mode) whose
 /// base weights resolve — routed here rather than to plain txt2img.
-pub(super) fn sdxl_advanced_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn sdxl_advanced_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     sdxl_engine_model(&request.model).is_some()
         && sdxl_sub_mode(request).is_some()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve the IP-Adapter snapshot directory (`advanced.ipAdapterRepo` override, else the
@@ -212,23 +213,14 @@ fn sdxl_advanced_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("sdxl advanced generation failed", error))?;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images
-                .pop()
-                .ok_or_else(|| WorkerError::Engine("sdxl advanced produced no image".to_owned()))?;
-            Ok(SdxlAdvancedImage {
-                width: image.width,
-                height: image.height,
-                pixels: image.pixels,
-                execution: completed.execution,
-                nag,
-            })
-        }
-        _ => Err(WorkerError::Engine(
-            "sdxl advanced returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "SDXL advanced")?;
+    Ok(SdxlAdvancedImage {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
+        execution: completed.execution,
+        nag,
+    })
 }
 
 /// Recipe facts recorded on the assets (the sub-mode + strengths/IP scale that drove it).
@@ -276,7 +268,8 @@ pub(super) async fn generate_sdxl_advanced_stream(
     // edit lane. CFG left on, or a model without NAG, is a typed refusal before any load.
     sampling_controls.features.nag =
         super::lane_controls::resolve_declared_lane_nag(request, guidance)?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SDXL weights not found".to_owned()))?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);

@@ -354,8 +354,7 @@ function fakeModels() {
     { id: "sd3_5_medium", downloads: [{ repo: "SceneWorks/sd3.5-medium-mlx", revision: UPSTREAM, variant: "q8", files: ["q8/*"] }] },
     // sc-22731. SANA is the one family whose two lanes load DIFFERENT repositories: the MLX lane
     // opens the per-tier SceneWorks turnkey, the Candle lane the upstream dense diffusers snapshot
-    // at its root. Chroma1 is the ordinary shape — one per-tier turnkey serving both lanes — and is
-    // here so the lane override is proven to be a per-family override and not a global change.
+    // at its root.
     {
       id: "sana_1600m",
       downloads: [
@@ -363,7 +362,6 @@ function fakeModels() {
         { repo: "Efficient-Large-Model/Sana_1600M_1024px_diffusers", revision: UPSTREAM, variant: "bf16", files: [], platforms: ["windows", "linux"] },
       ],
     },
-    { id: "chroma1_hd", downloads: [{ repo: "SceneWorks/chroma1-hd-mlx", revision: REVISION, variant: "q4", files: ["q4/*"] }] },
     // sc-22738: the InstantID route — the plain RealVisXL rehost plus the three caller-staged SDXL
     // components, and an identity stack that is no download at all but two staged directories.
     {
@@ -504,13 +502,13 @@ function tinySafetensors() {
 }
 
 test("SenseNova preflight detects config-only and truncated weights before capture", async () => {
-  const modelId = "sensenova_u1_8b";
+  const modelId = "sensenova_u1_8b_infographic_v3";
   const repo = PROVIDER_FAMILIES[modelId].repo;
   const hub = await fakeHub([[repo, REVISION, "q4"]], { empty: true });
   const root = snapshotPath(hub, repo, REVISION, "q4");
   await writeFile(path.join(root, "config.json"), "{}");
   const models = [{ id: modelId, downloads: [{ repo, revision: REVISION, variant: "q4", files: ["q4/*"] }] }];
-  const classify = (backend) => classifyAnchor(`${modelId}:q4:${backend}`, { provider: modelId },
+  const classify = (backend) => classifyAnchor(`${modelId}:q4:${backend}`, { provider: "sensenova_u1_8b" },
     { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
   for (const backend of ["candle", "mlx"]) assert.equal((await classify(backend)).status, "weights_missing");
   const tensor = path.join(root, "model.safetensors");
@@ -1370,21 +1368,21 @@ test("each SD3.5 member binds its OWN artifact family on both lanes", async () =
 // than a classification. `classifyAnchor` now reads the marker off the resolved tier root and
 // refuses the cell by name before anything is scheduled.
 test("a _fast sensenova tier root without the pre-merge marker is refused by name, not scheduled", async () => {
-  const REPO = "SceneWorks/sensenova-u1-8b-fast-mlx";
+  const REPO = "SceneWorks/sensenova-u1-8b-infographic-v3-fast-mlx";
   const models = [
-    { id: "sensenova_u1_8b_fast", downloads: [{ repo: REPO, revision: REVISION, variant: "q4", files: ["q4/*"] }] },
-    { id: "sensenova_u1_8b", downloads: [{ repo: "SceneWorks/sensenova-u1-8b-mlx", revision: REVISION, variant: "q4", files: ["q4/*"] }] },
+    { id: "sensenova_u1_8b_infographic_v3_fast", downloads: [{ repo: REPO, revision: REVISION, variant: "q4", files: ["q4/*"] }] },
+    { id: "sensenova_u1_8b_infographic_v3", downloads: [{ repo: "SceneWorks/sensenova-u1-8b-infographic-v3-mlx", revision: REVISION, variant: "q4", files: ["q4/*"] }] },
   ];
   const hub = await fakeHub([
     [REPO, REVISION, "q4"],
-    ["SceneWorks/sensenova-u1-8b-mlx", REVISION, "q4"],
+    ["SceneWorks/sensenova-u1-8b-infographic-v3-mlx", REVISION, "q4"],
   ]);
   const planned = { provider: "sensenova_u1_8b_fast" };
   for (const backend of ["mlx", "candle"]) {
     const context = { models, backend, hubs: [hub], current: new Map(), captured: new Map() };
 
     // The marker is absent: refused by NAME, and the reason cites the file and the root.
-    const refused = await classifyAnchor(`sensenova_u1_8b_fast:q4:${backend}`, planned, context);
+    const refused = await classifyAnchor(`sensenova_u1_8b_infographic_v3_fast:q4:${backend}`, planned, context);
     assert.equal(refused.status, "weights_missing", `${backend}: ${refused.reason}`);
     assert.match(refused.reason, new RegExp(SENSENOVA_DISTILL_MERGED_MARKER.replace(".", "\\.")));
     assert.match(refused.reason, /calibration identity/);
@@ -1396,7 +1394,7 @@ test("a _fast sensenova tier root without the pre-merge marker is refused by nam
     // The QUALITY route declares no marker requirement, so the same hub runs it — proving the
     // probe is scoped to the `_fast` rows and is not a new blanket requirement.
     const quality = await classifyAnchor(
-      `sensenova_u1_8b:q4:${backend}`,
+      `sensenova_u1_8b_infographic_v3:q4:${backend}`,
       { provider: "sensenova_u1_8b" },
       context,
     );
@@ -1407,9 +1405,9 @@ test("a _fast sensenova tier root without the pre-merge marker is refused by nam
   await writeFile(path.join(snapshotPath(hub, REPO, REVISION, "q4"), SENSENOVA_DISTILL_MERGED_MARKER), "{}\n");
   for (const backend of ["mlx", "candle"]) {
     const context = { models, backend, hubs: [hub], current: new Map(), captured: new Map() };
-    const runnable = await classifyAnchor(`sensenova_u1_8b_fast:q4:${backend}`, planned, context);
+    const runnable = await classifyAnchor(`sensenova_u1_8b_infographic_v3_fast:q4:${backend}`, planned, context);
     assert.equal(runnable.status, "runnable", `${backend}: ${runnable.reason}`);
-    assert.equal(runnable.env.SCENEWORKS_SENSENOVA_U1_8B_FAST_ROOT, snapshotPath(hub, REPO, REVISION, "q4"));
+    assert.equal(runnable.env.SCENEWORKS_SENSENOVA_U1_8B_INFOGRAPHIC_V3_FAST_ROOT, snapshotPath(hub, REPO, REVISION, "q4"));
   }
 });
 
@@ -2020,11 +2018,10 @@ test("the flux.1 family: the two base providers bind their own artifacts, and Pu
   }
 });
 
-test("the sana family binds a different artifact per lane, and chroma1 binds one turnkey on both", async () => {
+test("the sana family binds a different artifact per lane", async () => {
   const hub = await fakeHub([
     ["SceneWorks/Sana_1600M_1024px_mlx", REVISION, "q4"],
     ["Efficient-Large-Model/Sana_1600M_1024px_diffusers", UPSTREAM],
-    ["SceneWorks/chroma1-hd-mlx", REVISION, "q4"],
   ]);
   const context = (backend) => ({ models: fakeModels(), backend, hubs: [hub], current: new Map(), captured: new Map() });
 
@@ -2075,38 +2072,24 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
     SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "Efficient-Large-Model/Sana_1600M_1024px_diffusers", UPSTREAM),
   });
   assert.equal(candle.roots.find((root) => root.label === "snapshot root").path, candle.env.SCENEWORKS_SANA_DENSE_ROOT);
-
-  // ...and the override is per family: Chroma1 derives the same per-tier root on both lanes.
-  for (const backend of ["mlx", "candle"]) {
-    const chroma = await classifyAnchor(`chroma1_hd:q4:${backend}`, { provider: "chroma1_hd" }, context(backend));
-    assert.equal(chroma.status, "runnable", `${backend}: ${chroma.reason}`);
-    assert.deepEqual(chroma.env, {
-      SCENEWORKS_CHROMA1_HD_REPOSITORY: "SceneWorks/chroma1-hd-mlx",
-      SCENEWORKS_CHROMA1_HD_REVISION: REVISION,
-      SCENEWORKS_CHROMA1_HD_ROOT: snapshotPath(hub, "SceneWorks/chroma1-hd-mlx", REVISION, "q4"),
-      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/chroma1-hd-mlx",
-      SCENEWORKS_ADAPTER_REVISION: REVISION,
-      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/chroma1-hd-mlx", REVISION, "q4"),
-    });
-  }
 });
 
 // sc-22731 review guard: the repository literal each family names is duplicated in the adapter's
 // lib.rs, and the env family label is duplicated in whichever adapter binary serves that lane.
 // Nothing bound the three copies. This parses the Rust and asserts they agree, so editing one alone
 // reds here instead of on a capture host with the weights already staged.
-test("every sana/chroma family repository and lane matches the manifest and typed SGA capabilities", async () => {
+test("every sana family repository and lane matches the manifest and typed SGA capabilities", async () => {
   const models = await readManifestModels();
   const modelById = new Map(models.map((m) => [m.id, m]));
   const arms = await adapterArms();
   const family = (id) => PROVIDER_FAMILIES[id];
   const expected = new Set(
-    ["sana_1600m", "sana_sprint_1600m", "chroma1_hd", "chroma1_base", "chroma1_flash"].flatMap((id) =>
+    ["sana_1600m", "sana_sprint_1600m"].flatMap((id) =>
       family(id).arms.map((backend) => `${id}:${backend}`),
     ),
   );
   const checked = new Set();
-  for (const id of ["sana_1600m", "sana_sprint_1600m", "chroma1_hd", "chroma1_base", "chroma1_flash"]) {
+  for (const id of ["sana_1600m", "sana_sprint_1600m"]) {
     const model = modelById.get(id);
     assert.ok(model, `${id} exists in builtin.models.jsonc`);
     const downloadRepos = new Set((model.downloads ?? []).map((d) => d.repo));
@@ -3308,13 +3291,15 @@ test("a lane only claims the tiers whose downloads that lane's host would fetch"
       `${modelId}: the packed tiers are macOS turnkeys; Candle loads the upstream dense snapshot`,
     );
   }
-  // Chroma's downloads carry no `platforms` key at all, so every tier is claimed on both lanes —
-  // the case that proves the rule above is a filter and not a blanket narrowing.
-  for (const modelId of ["chroma1_hd", "chroma1_base", "chroma1_flash"]) {
+  // SenseNova-U1 Infographic V3 splits its packed tiers by platform into MLX and `-candle` twins and
+  // ships an ungated bf16 tier, so every tier is still claimed on both lanes — the case that proves
+  // the rule above is a filter and not a blanket narrowing. (SW-F408 retired Chroma1, which held this
+  // role with downloads that carried no `platforms` key at all.)
+  for (const modelId of ["sensenova_u1_8b_infographic_v3", "sensenova_u1_8b_infographic_v3_fast"]) {
     assert.deepEqual(
       cells.filter((cell) => cell.modelId === modelId).map((cell) => cell.key).sort(),
       ["bf16", "q4", "q8"].flatMap((tier) => [`${modelId}:${tier}:candle`, `${modelId}:${tier}:mlx`]).sort(),
-      `${modelId}: an ungated download ships to both lanes`,
+      `${modelId}: every shipped tier reaches both lanes`,
     );
   }
   // And the invariant itself, over the whole catalog: a claimed cell is exactly one whose tier
@@ -3805,20 +3790,18 @@ test("the krea family is measurable on every shipped tier of every routed lane",
   assert.equal(gaps.length, 0, gapReport(gaps));
 });
 
-// sc-22731. Same shape claim, for the SANA and Chroma1 families. Chroma1 is the ordinary case —
-// three routes x three shipped tiers x two routed lanes. SANA is not: its packed tiers are
+// sc-22731. Same shape claim, for the SANA family (SW-F408 retired Chroma1, the ordinary case this
+// test once paired it with). SANA is not ordinary: its packed tiers are
 // `platforms: ["macos"]` turnkeys and the Candle lane has ONE dense cell per route, which is an
 // unrouted (lane, tier) rather than a measurement that has been skipped.
-test("the sana and chroma1 families are measurable on every shipped tier of every routed lane", async () => {
-  const family = ["sana_1600m", "sana_sprint_1600m", "chroma1_hd", "chroma1_base", "chroma1_flash"];
+test("the sana family is measurable on every shipped tier of every routed lane", async () => {
+  const family = ["sana_1600m", "sana_sprint_1600m"];
   const cells = (await shippedTieredCells()).filter((cell) => family.includes(cell.modelId));
-  // The expected KEY SET, spelled out (sc-22731 review). A frozen `2 * 4 + 3 * 3 * 2` said only how
-  // MANY cells there should be: if the Candle SANA axis silently regained q4/q8 while some Chroma1
-  // lane lost a tier, the count still came to 26 and this case stayed green. Every member below is
-  // derivable from the manifest — SANA's packed tiers are `platforms: ["macos"]` turnkeys and its
-  // only off-Mac download is the untiered dense diffusers snapshot, so its Candle lane has ONE cell
-  // per route; Chroma1's downloads carry no `platforms` key at all, so every tier is real on both
-  // lanes — and naming them is what makes a lost or gained cell say WHICH.
+  // The expected KEY SET, spelled out (sc-22731 review): a frozen count says only how MANY cells
+  // there should be. Every member below is derivable from the manifest — SANA's packed tiers are
+  // `platforms: ["macos"]` turnkeys and its only off-Mac download is the untiered dense diffusers
+  // snapshot, so its Candle lane has ONE cell per route — and naming them is what makes a lost or
+  // gained cell say WHICH.
   const expected = [
     ...["sana_1600m", "sana_sprint_1600m"].flatMap((id) => [
       `${id}:bf16:candle`,
@@ -3826,9 +3809,6 @@ test("the sana and chroma1 families are measurable on every shipped tier of ever
       `${id}:q4:mlx`,
       `${id}:q8:mlx`,
     ]),
-    ...["chroma1_hd", "chroma1_base", "chroma1_flash"].flatMap((id) =>
-      ["bf16", "q4", "q8"].flatMap((tier) => [`${id}:${tier}:candle`, `${id}:${tier}:mlx`]),
-    ),
   ];
   assert.deepEqual(cells.map((cell) => cell.key).sort(), expected.sort());
   const gaps = (await measurabilityGaps()).filter((gap) => family.includes(gap.modelId));
@@ -3892,22 +3872,19 @@ test("the turnkey still family binds one artifact per member, and Ideogram's bf1
 
 });
 
-// sc-22734. Same shape claim, for the SenseNova-U1 family: six catalog models on TWO engine ids
+// sc-22734. Same shape claim, for the SenseNova-U1 family: catalog models on TWO engine ids
 // (`sensenova_u1_8b` and its 8-step distill `sensenova_u1_8b_fast`), each shipping its own
-// independently pinned tiered rehost, all six routed on both lanes.
+// independently pinned tiered rehost, all routed on both lanes. SW-F408 retired the U1 8B base and
+// Infographic V2 catalog ids; Infographic V3 and its distilled twin remain on the same engines.
 const SENSENOVA_FAMILY = Object.freeze([
-  "sensenova_u1_8b",
-  "sensenova_u1_8b_infographic_v2",
   "sensenova_u1_8b_infographic_v3",
-  "sensenova_u1_8b_fast",
-  "sensenova_u1_8b_infographic_v2_fast",
   "sensenova_u1_8b_infographic_v3_fast",
 ]);
 
 test("the sensenova family is measurable on every shipped tier of every routed lane", async () => {
   const family = SENSENOVA_FAMILY;
   const cells = (await shippedTieredCells()).filter((cell) => family.includes(cell.modelId));
-  assert.equal(cells.length, family.length * 3 * 2, "six routes x three shipped tiers x two routed lanes");
+  assert.equal(cells.length, family.length * 3 * 2, "each route x three shipped tiers x two routed lanes");
   const gaps = (await measurabilityGaps()).filter((gap) => family.includes(gap.modelId));
   assert.equal(gaps.length, 0, gapReport(gaps));
 });
@@ -9013,17 +8990,10 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
     ["sd3_5_large", "sd3_5_large", "sd3.5-large"],
     ["sd3_5_large_turbo", "sd3_5_large_turbo", "sd3.5-large-turbo"],
     ["sd3_5_medium", "sd3_5_medium", "sd3.5-medium"],
-    // Wave 3: klein 9B base (its KV variant above), the three Chroma1 routes and the six
-    // model-keyed SenseNova-U1 re-hosts behind their two engine ids.
+    // Wave 3: klein 9B base (its KV variant above) and the model-keyed SenseNova-U1 Infographic V3
+    // re-hosts behind their two engine ids (SW-F408 retired Chroma1 and SenseNova U1 8B / V2).
     ["flux2_klein_9b", "flux2_klein_9b", "flux2-klein-9b"],
-    ["chroma1_hd", "chroma1_hd", "chroma1-hd"],
-    ["chroma1_base", "chroma1_base", "chroma1-base"],
-    ["chroma1_flash", "chroma1_flash", "chroma1-flash"],
-    ["sensenova_u1_8b", "sensenova_u1_8b", "sensenova-u1-8b"],
-    ["sensenova_u1_8b_infographic_v2", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v2"],
     ["sensenova_u1_8b_infographic_v3", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v3"],
-    ["sensenova_u1_8b_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-fast"],
-    ["sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v2-fast"],
     ["sensenova_u1_8b_infographic_v3_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v3-fast"],
   ]) {
     const family = familyFor(modelId, provider, PROVIDER_FAMILIES);

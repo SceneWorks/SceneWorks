@@ -346,7 +346,6 @@ pub fn canonical_anchor_model_for_family(family: &str) -> Option<&'static str> {
         "qwen-image" | "qwen_image" => Some("qwen_image"),
         "sd3.5" | "sd3_5" | "sd3-5" | "sd3_5_large" => Some("sd3_5_large"),
         "sana" | "sana_1600m" | "sana-1600m" => Some("sana_1600m"),
-        "chroma" | "chroma1" | "chroma1_hd" => Some("chroma1_hd"),
         "ideogram" | "ideogram_4" | "ideogram-4" => Some("ideogram_4"),
         "kolors" => Some("kolors"),
         "minimax_h3" | "minimax-h3" | "minimax_h3_image" => Some("minimax_h3_image"),
@@ -1929,7 +1928,7 @@ const QWEN_PE_T2I_REPO: &str = "Qwen/Qwen-Image-2.1-PE-T2I";
 const QWEN_PE_I2I_REPO: &str = "Qwen/Qwen-Image-2.1-PE-I2I";
 const QWEN_PE_T2I_MODEL_ID: &str = "qwen_image_2_1_pe_t2i";
 const QWEN_PE_I2I_MODEL_ID: &str = "qwen_image_2_1_pe_i2i";
-const DEFAULT_SENSENOVA_MODEL_ID: &str = "sensenova_u1_8b";
+use sceneworks_options::sensenova_validation::DEFAULT_SENSENOVA_MODEL_ID;
 const DEFAULT_VISION_TOKENS_PER_IMAGE: u32 = 576;
 
 /// Catalog-only resolved target identity of an LLM / VLM job (`SW-7421` / `MMA-5`).
@@ -5919,18 +5918,18 @@ mod tests {
         //    supply an anchor-derived VQA minimum — it falls back to the catalog floor. Once a
         //    paired optimized endpoint is present, cross-mode E2 derivation resolves `AnchorDerived`.
         let vqa_payload = json_obj(json!({
-            "model": "sensenova_u1_8b",
+            "model": "sensenova_u1_8b_infographic_v3",
             "variant": "q4",
             "question": "What is in the image?",
         }));
         let sn_pair = store.anchors_for_model_quant(&ModelQuantKey::image(
-            "sensenova_u1_8b",
+            "sensenova_u1_8b_infographic_v3",
             AnchorBackend::Candle,
             "q4",
         ));
         assert!(
             sn_pair.resident.is_some() && sn_pair.optimized.is_none(),
-            "packaged sensenova_u1_8b:candle:q4 must be resident-only for this regression"
+            "packaged sensenova_u1_8b_infographic_v3:candle:q4 must be resident-only for this regression"
         );
         let vqa_floor = registry
             .compute(&MinimumLookupContext::new(
@@ -5942,7 +5941,7 @@ mod tests {
             .resolved()
             .expect("SenseNova VQA Candle q4 floor fallback")
             .clone();
-        assert_eq!(vqa_floor.model_id, "sensenova_u1_8b");
+        assert_eq!(vqa_floor.model_id, "sensenova_u1_8b_infographic_v3");
         assert_eq!(vqa_floor.tier, "q4");
         assert_eq!(vqa_floor.basis, EvidenceBasis::Floor);
         assert!(vqa_floor.source_anchor_id.is_none());
@@ -5950,9 +5949,10 @@ mod tests {
         let mut paired_sn_store = store.clone();
         let mut sn_opt = sn_pair
             .resident
-            .expect("packaged sensenova_u1_8b:candle:q4 resident")
+            .expect("packaged sensenova_u1_8b_infographic_v3:candle:q4 resident")
             .clone();
-        sn_opt.id = "regime:sensenova_u1_8b:candle:q4:base:base:optimized:test".to_owned();
+        sn_opt.id =
+            "regime:sensenova_u1_8b_infographic_v3:candle:q4:base:base:optimized:test".to_owned();
         sn_opt.regime = Some(crate::memory_calibration::AnchorRegime::Optimized);
         sn_opt.anchor_role = Some(crate::memory_anchor::AnchorRole::Optimized);
         sn_opt.measured_regime.attention_chunked = true;
@@ -5967,7 +5967,7 @@ mod tests {
             .resolved()
             .expect("SenseNova VQA Candle q4 paired optimized anchor")
             .clone();
-        assert_eq!(vqa_min.model_id, "sensenova_u1_8b");
+        assert_eq!(vqa_min.model_id, "sensenova_u1_8b_infographic_v3");
         assert_eq!(vqa_min.tier, "q4");
         assert_eq!(vqa_min.basis, EvidenceBasis::AnchorDerived);
         assert!(vqa_min.minimum_bytes > 10 * BYTES_PER_GIB);
