@@ -3431,14 +3431,18 @@
       ]
     },
     {
-      "key": "SceneWorks/minimax-h3-mlx@137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+      "key": "SceneWorks/minimax-h3-mlx@8e92722c1138e3e2f179d035c4edc269f6f16f75",
       "repo": "SceneWorks/minimax-h3-mlx",
-      "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
-      "resolvedSha": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+      "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
+      "resolvedSha": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
       "servedRepo": "SceneWorks/minimax-h3-mlx",
       "gated": false,
       "files": [
         ".gitattributes",
+        "Apache-2.0.txt",
+        "LICENSE",
+        "NOTICE",
+        "README.md",
         "bf16/transformer/config.json",
         "bf16/transformer/diffusion_pytorch_model-00001-of-00014.safetensors",
         "bf16/transformer/diffusion_pytorch_model-00002-of-00014.safetensors",
