@@ -1792,7 +1792,11 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
     let postedMonotonicMs;
     const post = () => {
       posted = Date.now();
-      return endpoint.exchange("POST", route.endpoint, body, cfg.perf ? { onRequest: () => { postedMonotonicMs = performance.now(); } } : undefined);
+      // These historical pre/post Hires builds verify the imported checkpoint
+      // synchronously during admission. Keep the POST timing inclusive of that read.
+      const options = cfg.perf ? { onRequest: () => { postedMonotonicMs = performance.now(); } } : {};
+      if (cfg.hiresCopy) options.timeoutMs = 120_000;
+      return endpoint.exchange("POST", route.endpoint, body, options);
     };
     const sourceClaimDeadline = Math.min(deadline, Date.now() + 60_000);
     let response = await post();
