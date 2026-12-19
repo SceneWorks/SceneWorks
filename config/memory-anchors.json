@@ -9176,6 +9176,75 @@
       }
     },
     {
+      "id": "pulid_flux_dev:mlx:q4:base:base:pulid-flux-dev-q4-mlx-shared-ladder-2026-08-04-v1:imc-46baa3c8e5a31c8becb4",
+      "modelQuantId": "pulid_flux_dev:mlx:q4",
+      "modelId": "pulid_flux_dev",
+      "modelFamily": "flux",
+      "route": "pulid_flux",
+      "provider": "pulid_flux",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 3831877700,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/pulid-flux-dev-q4-mlx-evidence.json",
+        "sha256": "d8cd5374dff878b1c6469a9b2fc05e5a6a1720064763ca5449c85dd79fd502a0",
+        "recordId": "imc-46baa3c8e5a31c8becb4",
+        "calibrationFingerprint": "pulid-flux-dev-q4-mlx-shared-ladder-2026-08-04-v1",
+        "loaderClosureDigest": "cf1d51a69d666ff65dd5c1219152faf2eb54bf2b2137fd3d4c24e7dd3e784e03"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 14762139210,
+        "denoise": 15457247574,
+        "decode": 28805903226
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17639525214,
+        "denoise": 22141737974,
+        "decode": 28805903226
+      },
+      "overallAllocatorEnvelopeBytes": 35490393626,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 3212851258,
+        "transformer": 6236711265,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-610d97db76b2ccf55586",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
@@ -17851,17 +17920,6 @@
           "overlay": "identity"
         }
       }
-    },
-    {
-      "id": "analytic:pulid_flux_dev:mlx:q4",
-      "modelId": "pulid_flux_dev",
-      "modelFamily": "flux",
-      "route": "pulid_flux",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
     },
     {
       "id": "analytic:pulid_flux_dev:mlx:q8",
