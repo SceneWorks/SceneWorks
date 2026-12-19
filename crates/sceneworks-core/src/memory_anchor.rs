@@ -5581,17 +5581,6 @@ fn validate_anchor_with_sources(
         return Err("sampled accounting cannot satisfy a legacy residency/allocator anchor".into());
     }
     let target = record.get("target").unwrap_or(&serde_json::Value::Null);
-    if anchor.overlay.as_deref() == Some("identity") || anchor.identity_resident_bytes.is_some() {
-        let receipt: crate::memory_calibration::EvidenceRecord =
-            serde_json::from_value(record.clone()).map_err(|error| error.to_string())?;
-        let fixed = crate::memory_calibration::identity_runtime_resident_bytes(&receipt);
-        if fixed.is_none() || fixed != anchor.identity_resident_bytes {
-            return Err(format!(
-                "memory anchor {} lacks matching qualified identity residency evidence",
-                anchor.id
-            ));
-        }
-    }
     let str_at = |value: &serde_json::Value, key: &str| {
         value
             .get(key)
@@ -5796,6 +5785,17 @@ fn validate_anchor_with_sources(
             "memory anchor {} overlay/reference shape disagrees with its source record {}",
             anchor.id, anchor.source.record_id
         ));
+    }
+    if anchor.overlay.as_deref() == Some("identity") || anchor.identity_resident_bytes.is_some() {
+        let receipt: crate::memory_calibration::EvidenceRecord =
+            serde_json::from_value(record.clone()).map_err(|error| error.to_string())?;
+        let fixed = crate::memory_calibration::identity_runtime_resident_bytes(&receipt);
+        if fixed.is_none() || fixed != anchor.identity_resident_bytes {
+            return Err(format!(
+                "memory anchor {} lacks matching qualified identity residency evidence",
+                anchor.id
+            ));
+        }
     }
     let mut measured = BTreeMap::new();
     if let Some(measurements) = record
