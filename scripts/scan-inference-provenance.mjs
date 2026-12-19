@@ -206,6 +206,48 @@ export function scan(repo, revision = pinnedRevision()) {
   return candidates.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** Validate the recorded source coordinates against the immutable Rust tree. */
+export function verifyIncludeSites(repo, sites, revision = pinnedRevision(), readSource = (file) =>
+  execFileSync("git", ["-C", repo, "show", `${revision}:${file}`], { encoding: "utf8" })) {
+  const errors = [];
+  const sources = new Map();
+  for (const site of sites) {
+    const match = /^(.*\.rs):(\d+)(?:-(\d+))?$/.exec(site.source);
+    if (!match) {
+      errors.push(`audited include site "${site.source}" must name a Rust path and line or range.`);
+      continue;
+    }
+    const [, file, first, last = first] = match;
+    const start = Number(first), end = Number(last);
+    if (!sources.has(file)) {
+      try {
+        sources.set(file, readSource(file).split(/\r?\n/));
+      } catch {
+        sources.set(file, null);
+      }
+    }
+    const lines = sources.get(file);
+    if (!lines) {
+      errors.push(`audited include site "${site.source}" is absent at inference ${revision}.`);
+      continue;
+    }
+    const expected = site.included;
+    const matches = (line) => {
+      if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return false;
+      if (expected === "OUT_DIR/*.ptx") {
+        return /include_(?:str|bytes)!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"OUT_DIR"\s*\)\s*,\s*"\/[^"/]+\.ptx"\s*\)\s*\)/.test(line);
+      }
+      return [...line.matchAll(/include_(?:str|bytes)!\s*\(\s*"([^"\n]+)"\s*\)/g)]
+        .some(([, literal]) => literal === expected || (!expected.startsWith("../") && literal.replace(/^(?:\.\.\/)+/, "") === expected));
+    };
+    if (start >= 1 && end >= start && end <= lines.length && lines.slice(start - 1, end).every(matches)) continue;
+    const candidates = lines.flatMap((line, index) => matches(line) ? [index + 1] : []);
+    errors.push(`audited include site "${site.source}" does not include "${expected}" at inference ${revision}` +
+      (candidates.length ? `; matching call at line(s) ${candidates.join(", ")}.` : "; no matching call in the source file."));
+  }
+  return errors;
+}
+
 /**
  * Every crate prefix in `revision` that owns at least one production `.rs` file.
  *

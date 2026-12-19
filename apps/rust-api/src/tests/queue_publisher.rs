@@ -5,11 +5,12 @@
 use super::support::*;
 use crate::{flush_queue_publishes, request_queue_publish};
 use futures_util::FutureExt;
-use std::sync::atomic::Ordering;
-use tokio_stream::wrappers::ReceiverStream;
+use std::sync::{atomic::Ordering, Arc};
 
 /// Every event already delivered to `events`, without waiting for more.
-fn buffered(events: &mut ReceiverStream<EventMessage>) -> Vec<EventMessage> {
+fn buffered(
+    events: &mut (impl tokio_stream::Stream<Item = Arc<EventMessage>> + Unpin),
+) -> Vec<Arc<EventMessage>> {
     let mut out = Vec::new();
     while let Some(Some(message)) = events.next().now_or_never() {
         out.push(message);
@@ -17,7 +18,7 @@ fn buffered(events: &mut ReceiverStream<EventMessage>) -> Vec<EventMessage> {
     out
 }
 
-fn queue_updates(events: &[EventMessage]) -> Vec<Value> {
+fn queue_updates(events: &[Arc<EventMessage>]) -> Vec<Value> {
     events
         .iter()
         .filter(|message| message.event == "queue.updated")

@@ -868,13 +868,13 @@ pub(crate) async fn request_multipart_lora_upload(
 // quiet period (handlers publish synchronously before the request future resolves, so
 // everything is already buffered by the time we drain).
 pub(crate) async fn drain_event_names(
-    events: &mut tokio_stream::wrappers::ReceiverStream<EventMessage>,
+    events: &mut (impl tokio_stream::Stream<Item = std::sync::Arc<EventMessage>> + Unpin),
 ) -> Vec<String> {
     let mut names = Vec::new();
     while let Ok(Some(message)) =
         tokio::time::timeout(Duration::from_millis(150), events.next()).await
     {
-        names.push(message.event);
+        names.push(message.event.clone());
     }
     names
 }

@@ -96996,13 +96996,6 @@
       "type": "image",
       "ui": {
         "description": "Identity-preserving FLUX character generation: holds a person's face from a single reference image while the prompt drives scene, pose, and wardrobe. Built on FLUX.1-dev with PuLID's IDFormer cross-attention adapter — the sc-2012 spike measured 0.8016 ArcFace cosine vs reference at id_weight=1.0 / start-cfg=4 (above the InstantID-SDXL no-restore baseline; no face-restoration pass needed). Pick a character with an approved reference image, then raise Variations to explore takes. ~30 steps at guidance 4.0. The FLUX.1-dev backbone loads from the ungated SceneWorks quant-matrix re-host at a user-selectable tier (q4 default / q8 / bf16) on every platform — no Hugging Face token needed; the identity conditioning stays full-precision, so even q4 holds the face (ArcFace ~0.68). Needs the PuLID-FLUX adapter (~1.5GB) + EVA-CLIP-L (~1.6GB) + antelopev2 face pack, fetched on first use. License: FLUX.1 [dev] non-commercial.",
-        "identityStructure": {
-          "default": 4,
-          "label": "Identity start step",
-          "max": 8,
-          "min": 0,
-          "step": 1
-        },
         "label": "PuLID-FLUX (FLUX.1 [dev])",
         "promptGuide": {
           "path": "/prompt-guides/pulid-flux.md",

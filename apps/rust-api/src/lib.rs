@@ -80,9 +80,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::{Instant as TokioInstant, MissedTickBehavior};
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
@@ -264,9 +263,9 @@ mod portable_admission;
 // Settings storage card, and the per-model keep/remove operations the Model Manager drives.
 mod model_cache;
 use manifest::{
-    acquire_manifest_file_lock, load_manifest_entries, manifest_write_lock, merge_entries_by_id,
-    merge_object, mutate_manifest_entries, remove_catalog_manifest_entry, write_manifest_atomic,
-    ManifestCache,
+    acquire_manifest_file_lock, load_manifest_entries, load_manifest_snapshot, manifest_write_lock,
+    merge_entries_by_id, merge_object, mutate_manifest_entries, remove_catalog_manifest_entry,
+    write_manifest_atomic, ManifestCache,
 };
 #[cfg(test)]
 use manifest::{strip_jsonc_comments, API_MANAGED_MANIFEST_HEADER};
@@ -431,7 +430,8 @@ const DEFAULT_CORS_ORIGINS: &str = concat!(
     "http://localhost:5175,http://127.0.0.1:5175,",
     "http://localhost:5176,http://127.0.0.1:5176"
 );
-const EVENT_BUFFER_SIZE: usize = 100;
+// Tokio broadcast rounds capacity up to a power of two.
+const EVENT_BUFFER_SIZE: usize = 128;
 // SSE tickets are single-use and consumed on connect, so a tight window suffices.
 const EVENT_TICKET_TTL_SECONDS: u64 = 30;
 // Reconnect context is bounded independently from the router-wide 10 MiB JSON
@@ -2284,7 +2284,7 @@ fn normalize_lora_family(family: &str) -> String {
     canonical_lora_family(family)
 }
 
-fn known_lora_families(models: &[Value]) -> Vec<String> {
+fn known_lora_families<'a>(models: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
     let mut families = Vec::new();
     for model in models {
         families.extend(model_lora_families(model));
@@ -2300,12 +2300,11 @@ fn known_lora_families(models: &[Value]) -> Vec<String> {
 /// submit guardrail) stay local.
 async fn known_lora_families_from_manifests(state: &AppState) -> Result<Vec<String>, ApiError> {
     let manifest_dir = state.settings.config_dir.join("manifests");
-    let mut models =
-        load_manifest_entries(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
-    models.extend(
-        load_manifest_entries(state, &manifest_dir.join("user.models.jsonc"), "models").await?,
-    );
-    Ok(known_lora_families(&models))
+    let builtin =
+        load_manifest_snapshot(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
+    let user =
+        load_manifest_snapshot(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
+    Ok(known_lora_families(builtin.iter().chain(user.iter())))
 }
 
 fn slugify_lora_id(value: &str) -> String {

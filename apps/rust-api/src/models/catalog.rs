@@ -2710,9 +2710,9 @@ pub(crate) async fn resolve_model_manifest_entry(
     }
     let manifest_dir = state.settings.config_dir.join("manifests");
     let builtin =
-        load_manifest_entries(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
+        load_manifest_snapshot(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
     let user =
-        load_manifest_entries(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
+        load_manifest_snapshot(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
     let find = |entries: &[Value]| -> Option<Value> {
         entries
             .iter()

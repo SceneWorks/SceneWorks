@@ -1234,9 +1234,9 @@ pub(crate) struct SegmentClip {
 pub(crate) enum SegmentOutcome {
     /// One binary mask per clip frame (detected + gap), index-aligned with `SegmentClip::clip_paths`.
     Masks(Vec<Vec<u8>>),
-    /// Segmenter failed (engine error, task join, corrupt weights) → fall back to box-derived masks
-    /// at replacement time. Nothing the user can act on, so it degrades quietly as it always has.
-    Degraded,
+    /// Segmenter failed (engine error, task join, corrupt weights). Retain its diagnostic while
+    /// falling back to box-derived masks at replacement time.
+    Degraded(String),
     /// The segmenter weights are **not installed** — carries the actionable install message
     /// (sc-17629 / sc-17635).
     ///
@@ -1314,7 +1314,8 @@ where
         .join("person-tracks")
         .join(track_id)
         .join("masks");
-    if tokio::fs::create_dir_all(&masks_dir).await.is_err() {
+    if let Err(error) = tokio::fs::create_dir_all(&masks_dir).await {
+        tracing::warn!(event = "person_track_mask_directory_failed", track_id, detail = %error);
         return Ok("degraded");
     }
 
@@ -1330,6 +1331,12 @@ where
     // The bounds guard is load-bearing: a short `frame_paths` (fewer rendered frames than detected
     // assembly frames) would otherwise slice past the end and panic (OOB).
     if frame_paths.len() <= last {
+        tracing::warn!(
+            event = "person_track_segment_input_incomplete",
+            track_id,
+            required_frames = last + 1,
+            rendered_frames = frame_paths.len()
+        );
         return Ok("degraded");
     }
     let mut clip_paths = Vec::with_capacity(last - first + 1);
@@ -1391,15 +1398,34 @@ where
             return Ok("degraded");
         }
         // Any other failure (engine error, task join) degrades to box masks.
-        SegmentOutcome::Degraded => return Ok("degraded"),
+        SegmentOutcome::Degraded(message) => {
+            tracing::warn!(event = "person_track_segmentation_failed", track_id, detail = %message);
+            return Ok("degraded");
+        }
     };
 
     // Write every clip frame's non-empty mask (detected + gap) and set its sidecar `mask`. All the
     // PNG encoding is blocking, so it runs in one `spawn_blocking`.
+    let expected_masks = last - first + 1;
+    let returned_masks = masks.len();
+    if returned_masks != expected_masks {
+        tracing::warn!(
+            event = "person_track_segment_count_mismatch",
+            track_id,
+            expected_masks,
+            returned_masks
+        );
+    }
+    let (width, height) = TRACK_FRAME_SIZE;
+    let expected_pixels = width as usize * height as usize;
     let pending: Vec<(usize, String, PathBuf, Vec<u8>)> = masks
         .into_iter()
+        .take(expected_masks)
         .enumerate()
-        .filter(|(_, pixels)| pixels.iter().any(|&p| p > 127))
+        .filter(|(_, pixels)| {
+            !pixels.is_empty()
+                && (pixels.len() != expected_pixels || pixels.iter().any(|&p| p > 127))
+        })
         .map(|(clip_idx, pixels)| {
             let assembly_idx = first + clip_idx;
             let rel = format!(
@@ -1410,15 +1436,20 @@ where
             (assembly_idx, rel, out_path, pixels)
         })
         .collect();
-    let (width, height) = TRACK_FRAME_SIZE;
+    let attempted_writes = pending.len();
+    let writer_track_id = track_id.to_owned();
     let written = match crate::load_progress::spawn_blocking(move || {
-        write_track_mask_pngs(width, height, pending)
+        write_track_mask_pngs(&writer_track_id, width, height, pending)
     })
     .await
     {
         Ok(written) => written,
-        Err(_) => return Ok("degraded"),
+        Err(error) => {
+            tracing::warn!(event = "person_track_mask_writer_failed", track_id, detail = %error);
+            return Ok("degraded");
+        }
     };
+    let failed_writes = attempted_writes - written.len();
 
     let mut generated = 0usize;
     for (assembly_idx, rel) in written {
@@ -1434,6 +1465,14 @@ where
         }
     }
 
+    tracing::info!(
+        event = "person_track_mask_coverage",
+        track_id,
+        detected_frames = detected_total,
+        masked_detected_frames = generated,
+        attempted_writes,
+        failed_writes
+    );
     Ok(mask_rollup_state(generated, detected_total))
 }
 
@@ -1468,7 +1507,7 @@ async fn run_macos_segmenter(
                     Err(WorkerError::InvalidPayload(message)) => {
                         return SegmentOutcome::Unavailable(message)
                     }
-                    Err(_) => return SegmentOutcome::Degraded,
+                    Err(error) => return SegmentOutcome::Degraded(error.to_string()),
                 };
             let flag = cancel.clone();
             run_blocking_with_heartbeat(
@@ -1501,7 +1540,7 @@ async fn run_macos_segmenter(
                 Err(WorkerError::InvalidPayload(message)) => {
                     return SegmentOutcome::Unavailable(message)
                 }
-                Err(_) => return SegmentOutcome::Degraded,
+                Err(error) => return SegmentOutcome::Degraded(error.to_string()),
             };
             let flag = cancel.clone();
             run_blocking_with_heartbeat(
@@ -1530,7 +1569,7 @@ async fn run_macos_segmenter(
     match outcome {
         Ok(masks) => SegmentOutcome::Masks(masks),
         Err(WorkerError::Canceled(message)) => SegmentOutcome::Canceled(message),
-        Err(_) => SegmentOutcome::Degraded,
+        Err(error) => SegmentOutcome::Degraded(error.to_string()),
     }
 }
 
@@ -1558,7 +1597,7 @@ async fn run_candle_segmenter(
             Err(WorkerError::InvalidPayload(message)) => {
                 return SegmentOutcome::Unavailable(message)
             }
-            Err(_) => return SegmentOutcome::Degraded,
+            Err(error) => return SegmentOutcome::Degraded(error.to_string()),
         };
     let cancel = gen_core::CancelFlag::new();
     let flag = cancel.clone();
@@ -1587,7 +1626,7 @@ async fn run_candle_segmenter(
     match outcome {
         Ok(masks) => SegmentOutcome::Masks(masks),
         Err(WorkerError::Canceled(message)) => SegmentOutcome::Canceled(message),
-        Err(_) => SegmentOutcome::Degraded,
+        Err(error) => SegmentOutcome::Degraded(error.to_string()),
     }
 }
 
@@ -1597,17 +1636,41 @@ async fn run_candle_segmenter(
 /// to a box mask at replacement time. Shared by the macOS and off-Mac candle segmentation passes.
 #[cfg(native_lane)]
 fn write_track_mask_pngs(
+    track_id: &str,
     width: u32,
     height: u32,
     pending: Vec<(usize, String, PathBuf, Vec<u8>)>,
 ) -> Vec<(usize, String)> {
     let mut written = Vec::with_capacity(pending.len());
     for (assembly_idx, rel, out_path, pixels) in pending {
+        let pixel_count = pixels.len();
+        let expected_pixels = width as usize * height as usize;
+        if pixel_count != expected_pixels {
+            tracing::warn!(
+                event = "person_track_mask_size_mismatch",
+                track_id,
+                frame_index = assembly_idx,
+                pixel_count,
+                expected_pixels
+            );
+            continue;
+        }
         let Some(gray) = image::GrayImage::from_raw(width, height, pixels) else {
+            tracing::warn!(
+                event = "person_track_mask_buffer_invalid",
+                track_id,
+                frame_index = assembly_idx
+            );
             continue;
         };
-        if gray.save(&out_path).is_ok() {
-            written.push((assembly_idx, rel));
+        match gray.save(&out_path) {
+            Ok(()) => written.push((assembly_idx, rel)),
+            Err(error) => tracing::warn!(
+                event = "person_track_mask_write_failed",
+                track_id,
+                frame_index = assembly_idx,
+                detail = %error
+            ),
         }
     }
     written

@@ -452,7 +452,7 @@ describe("runTiles (resumable loop, API stubbed)", () => {
     const calls = new Map();
     const records = await runTiles(tiles, {
       out: "/out",
-      exists: (path) => path === `/out/${tiles[0].path}`,
+      exists: (path) => path === join("/out", tiles[0].path),
       sizeKB: () => 12.5,
       backoffMs: 0,
       log: quiet,
@@ -500,7 +500,7 @@ describe("runTiles (resumable loop, API stubbed)", () => {
     const attempts = [];
     const records = await runTiles(tiles, {
       out: "/out",
-      exists: (path) => path === `/out/${tiles[0].path}`,
+      exists: (path) => path === join("/out", tiles[0].path),
       sizeKB: () => 12.5,
       backoffMs: 0,
       log: quiet,
@@ -651,7 +651,7 @@ describe("parseArgs", () => {
       dryRun: false,
       force: false,
     });
-    expect(opts.out.endsWith("apps/web/public/prompt-builder")).toBe(true);
+    expect(opts.out.endsWith(join("apps", "web", "public", "prompt-builder"))).toBe(true);
     expect(opts.masters).toBeUndefined();
   });
 
