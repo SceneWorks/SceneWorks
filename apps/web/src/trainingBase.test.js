@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainingBaseState, trainingBaseTier } from "./trainingBase.js";
+import { missingTrainingBase, trainingBaseState, trainingBaseTier } from "./trainingBase.js";
 
 // A /models-shaped base with per-variant install states (sc-8508). `installState` is the string the
 // catalog emits per tier ("installed" / "missing").
@@ -78,5 +78,24 @@ describe("trainingBaseState", () => {
     // Defensive: trainingBaseTier says "training" but no matching entry carries a state.
     const weird = { installState: "installed", variants: [{ variant: "training" }] };
     expect(trainingBaseState(weird)).toBe("missing");
+  });
+});
+
+describe("missingTrainingBase", () => {
+  const target = { id: "krea_lora" };
+  it("uses the server's actual training admission verdict over a generation install state", () => {
+    const model = { id: "krea", name: "Krea", ...base([v("q4", "installed"), v("bf16", "installed")]),
+      trainingBaseStatuses: { [target.id]: { state: "tierMissing" } } };
+    expect(missingTrainingBase(model, target)).toMatchObject({ tier: "bf16", message: expect.stringContaining("installed for generation") });
+    model.trainingBaseStatuses[target.id].state = "ready";
+    expect(missingTrainingBase(model, target)).toBeNull();
+  });
+  it("distinguishes an uninstalled base and respects a selectable training tier", () => {
+    const model = { id: "krea", name: "Krea", ...base([v("q4", "missing"), v("bf16", "missing")], "missing") };
+    expect(missingTrainingBase(model, target).message).toBe("Install Krea (bf16 tier) before starting training.");
+    const h3Target = { id: "h3", limits: { baseTiers: ["auto", "bf16", "q8", "q4"] } };
+    model.variants[0].installState = "installed";
+    expect(missingTrainingBase(model, h3Target, "auto")).toBeNull();
+    expect(missingTrainingBase(model, h3Target, "bf16").tier).toBe("bf16");
   });
 });

@@ -5839,6 +5839,10 @@ input.dataset-name-input.boxed:focus {
   grid-template-columns: repeat(4, minmax(120px, 1fr));
 }
 
+.training-base-notice {
+  grid-column: 1 / -1;
+}
+
 .training-seed-control {
   align-items: end;
 }

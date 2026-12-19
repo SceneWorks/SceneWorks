@@ -4421,6 +4421,46 @@ pub(crate) enum TrainingBaseStatus {
     Missing,
 }
 
+/// Project the ordinary training admission probe into the live model catalog. A generation
+/// variant's broader cache search alone cannot certify the exact training snapshot.
+pub(crate) fn annotate_training_base_statuses(
+    model: &mut Value,
+    targets: &[TrainingTarget],
+    data_dir: &FsPath,
+) {
+    let Some(id) = model.get("id").and_then(Value::as_str) else {
+        return;
+    };
+    let statuses: JsonObject = targets
+        .iter()
+        .filter(|target| target.base_model == id)
+        // These task-specific trainers admit a selected tier or task resource set separately.
+        .filter(|target| {
+            !sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
+                && !sceneworks_core::training::is_minimax_h3_image_training_kernel(&target.kernel)
+        })
+        .map(|target| {
+            let status = training_base_model_status(data_dir, target);
+            let state = match status {
+                TrainingBaseStatus::Ready => "ready",
+                TrainingBaseStatus::Missing => "missing",
+                TrainingBaseStatus::TrainingTierMissing => "tierMissing",
+                TrainingBaseStatus::TrainingCoRequisiteMissing(_) => "coRequisiteMissing",
+            };
+            (
+                target.id.clone(),
+                json!({
+                    "state": state,
+                    "detail": training_base_unavailable_message_with_qlora(status, &target.base_model, false, None),
+                }),
+            )
+        })
+        .collect();
+    if !statuses.is_empty() {
+        model["trainingBaseStatuses"] = Value::Object(statuses);
+    }
+}
+
 /// Whether the training target's base model weights are present on disk, using
 /// the same resolution `model_catalog` reports: the shared Hugging Face hub
 /// cache for the target's repo, or a SceneWorks-managed `data/models/<id>`

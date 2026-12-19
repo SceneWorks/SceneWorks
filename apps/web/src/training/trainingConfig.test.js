@@ -573,6 +573,14 @@ describe("configValidation", () => {
     expect(configValidation(wholeDraft, ctx)).toEqual([]);
   });
 
+  it("disables a fully configured run until the selected training base is ready", () => {
+    const message = "Training needs the bf16 tier.";
+    const blocked = summarize(configValidation(wholeDraft, { ...ctx, missingTrainingBase: { message } }));
+    expect(blocked.ready).toBe(false);
+    expect(blocked.invalidFields.has("targetId")).toBe(true);
+    expect(summarize(configValidation(wholeDraft, ctx)).ready).toBe(true);
+  });
+
   it("marks the unfilled fields as requirements, which block without speaking", () => {
     const issues = configValidation({ ...wholeDraft, outputName: "", triggerWord: "  " }, { activeDataset: null, selectedTarget: null });
     expect(kindsOf(issues, "target")).toEqual(["requirement"]);

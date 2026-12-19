@@ -6598,12 +6598,22 @@ fn training_base_status_distinguishes_missing_from_tier_missing() {
         .expect("z_image_turbo target");
     let repo = target.base_model_repo.clone().expect("repo set");
     let repo_root = huggingface_repo_cache_path(&data_dir, &repo).expect("repo cache path");
+    let assert_catalog_status = |expected| {
+        let mut model = json!({"id": target.base_model, "variants": [{"variant": "bf16", "installState": "installed"}]});
+        crate::training::annotate_training_base_statuses(
+            &mut model,
+            std::slice::from_ref(&target),
+            &data_dir,
+        );
+        assert_eq!(model["trainingBaseStatuses"][&target.id]["state"], expected);
+    };
 
     // Nothing on disk → Missing, with the original "not installed / install it from the catalog" text.
     assert_eq!(
         training_base_model_status(&data_dir, &target),
         TrainingBaseStatus::Missing
     );
+    assert_catalog_status("missing");
     let missing =
         training_base_unavailable_message(TrainingBaseStatus::Missing, &target.base_model)
             .expect("Missing blocks a real run");
@@ -6627,6 +6637,7 @@ fn training_base_status_distinguishes_missing_from_tier_missing() {
         training_base_model_status(&data_dir, &target),
         TrainingBaseStatus::TrainingTierMissing
     );
+    assert_catalog_status("tierMissing");
     let tier = training_base_unavailable_message(
         TrainingBaseStatus::TrainingTierMissing,
         &target.base_model,
@@ -6647,6 +6658,7 @@ fn training_base_status_distinguishes_missing_from_tier_missing() {
         training_base_model_status(&data_dir, &target),
         TrainingBaseStatus::Ready
     );
+    assert_catalog_status("ready");
     assert_eq!(
         training_base_unavailable_message(TrainingBaseStatus::Ready, &target.base_model),
         None,
