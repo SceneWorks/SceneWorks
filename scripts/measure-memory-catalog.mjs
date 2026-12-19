@@ -6815,10 +6815,33 @@ export async function validateCampaignPlan(rows, args, plan, invoke = run) {
   return { validated, failures };
 }
 
+/** Check every canonical endpoint with the native adapter, even if its weights are absent or
+ * its historical anchor is already retained. Synthetic paths carry route shape only. */
+export async function validateCanonicalCampaignPlan(catalog, args, plan, invoke = run) {
+  const root = path.join(args.workDir, "unprovisioned");
+  const rows = calibrationEndpointKeys(catalog, plan, args.backend).map(key => {
+    const { modelId, tier } = parseAnchorKey(key);
+    const row = { key, status: "runnable", env: {} };
+    if (modelId === "ltx_2_5") row.ltx25SnapshotRoot = path.join(root, modelId);
+    if (modelId === "ideogram_4_6_dev" && Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, tier)) {
+      const component = IDEOGRAM46_NAMED_COMPONENTS[tier];
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${component}`] = path.join(root, component);
+    }
+    return row;
+  });
+  return validateCampaignPlan(rows, args, plan, invoke);
+}
+
 async function assertNativeCampaignPlan(rows, args, plan) {
   const { validated, failures } = await validateCampaignPlan(rows, args, plan);
   process.stdout.write(`Native plan validation: ${validated} runnable case(s) passed; ${failures.length} failed\n`);
   if (failures.length) fail(`native calibration plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
+}
+
+async function assertCanonicalCampaignPlan(catalog, args, plan) {
+  const { validated, failures } = await validateCanonicalCampaignPlan(catalog, args, plan);
+  process.stdout.write(`Canonical native plan validation: ${validated} case(s) passed; ${failures.length} failed\n`);
+  if (failures.length) fail(`canonical calibration plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -6898,12 +6921,16 @@ export async function main(argv = process.argv.slice(2)) {
       for (const [name, value] of Object.entries(row.env)) process.stdout.write(`  ${name}=${value}\n`);
     }
     if (preflight.length > 0) process.stdout.write(`\npreflight would refuse:\n- ${preflight.join("\n- ")}\n`);
-    if (args.adapter && preflight.length === 0) await assertNativeCampaignPlan(rows, args, plan);
+    if (args.adapter && preflight.length === 0) {
+      await assertCanonicalCampaignPlan(catalog, args, plan);
+      await assertNativeCampaignPlan(rows, args, plan);
+    }
     process.stdout.write(`\ndry run: ${runnable.length} anchor(s) would be captured, nothing executed\n`);
     if (coverage.errors.length) process.exitCode = 2;
     return;
   }
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
+  await assertCanonicalCampaignPlan(catalog, args, plan);
   const provisioned = await provisionIdeogram46Campaign(rows, args);
   let native, identity;
   try {

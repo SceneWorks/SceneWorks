@@ -6,6 +6,7 @@ use super::*;
 use runtime_cuda::gen_core::{LoadShape, Modality, Quant};
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
+    validate_registered_plan_with_env,
 };
 use sceneworks_memory_adapter::registered_route::{
     resolve_planned_route_with_env, RouteDispatchKind, SynthesizedRequest,
@@ -60,6 +61,37 @@ fn synthetic_plan_request(
 
 fn empty_env(_: &str) -> Option<String> {
     None
+}
+
+#[test]
+fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for model in ["iris_3b", "kolors"] {
+        let resident = if model == "kolors" { ":resident" } else { "" };
+        for tier in ["bf16", "q4", "q8"] {
+            for role in [resident, ":optimized"] {
+                let key = format!("{model}:{tier}:candle{role}");
+                let row = &plan["anchors"][&key];
+                let request = json!({
+                    "action": "validate_plan",
+                    "planned": {
+                        "backend": "candle", "loadShape": row["loadShape"],
+                        "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                        "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                            "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                        "strategy": row["strategy"],
+                    },
+                });
+                let receipt = validate_registered_plan_with_env(&view, &request, &empty_env, None)
+                    .unwrap_or_else(|error| panic!("{key}: {error}"));
+                assert_eq!(receipt["valid"], true, "{key}");
+            }
+        }
+    }
 }
 
 #[test]

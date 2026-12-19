@@ -560,17 +560,17 @@ enum ContractValidationStage {
     /// Weights-free preflight before touching disk or loading model weights.
     ///
     /// Providers whose real production calibration fingerprint is sealed from weight headers
-    /// intentionally mint a `-weights-free-conformance-` sentinel on their weights-free contract
-    /// (sc-22736: Wan 2.2 A14B, SCAIL2 14B, SANA, SenseNova). That sentinel is disjoint from
-    /// every production fingerprint by design, so preflight defers fingerprint equality to the
+    /// publish a weights-free conformance or registry behavior identity. Those namespaces are
+    /// disjoint from production fingerprints, so preflight defers fingerprint equality to the
     /// post-load `Loaded` check while still validating strategy selection parameters up front.
     WeightsFreePreflight,
     /// Post-load validation against the loaded provider's real contract before running inference.
     Loaded,
 }
 
-fn is_weights_free_conformance_fingerprint(fingerprint: &str) -> bool {
+fn is_weights_free_fingerprint(fingerprint: &str) -> bool {
     fingerprint.contains("-weights-free-conformance-")
+        || fingerprint.contains("-registry-behavior-")
 }
 
 fn validate_contract_fields(
@@ -583,8 +583,7 @@ fn validate_contract_fields(
         return Ok(());
     };
     if let Some(calibration) = &contract.calibration {
-        let is_conformance_sentinel =
-            is_weights_free_conformance_fingerprint(&calibration.fingerprint);
+        let is_conformance_sentinel = is_weights_free_fingerprint(&calibration.fingerprint);
         let defer_to_post_load =
             stage == ContractValidationStage::WeightsFreePreflight && is_conformance_sentinel;
         if !defer_to_post_load
@@ -613,6 +612,21 @@ fn validate_plan_against_contract(
     contract: Option<&MemoryProviderContract>,
     stage: ContractValidationStage,
 ) -> Result<(), PreflightContractRejection> {
+    if stage == ContractValidationStage::Loaded
+        && plan
+            .memory_contract
+            .as_ref()
+            .and_then(|contract| contract.calibration.as_ref())
+            .is_some_and(|calibration| is_weights_free_fingerprint(&calibration.fingerprint))
+        && contract
+            .and_then(|contract| contract.calibration.as_ref())
+            .is_none()
+    {
+        return Err(PreflightContractRejection::FingerprintMismatch(format!(
+            "loaded provider {} did not publish its production calibration identity",
+            plan.target.provider
+        )));
+    }
     validate_contract_fields(
         &plan.target.calibration_fingerprint,
         &plan.selection,
@@ -5842,6 +5856,30 @@ mod tests {
         assert!(matches!(
             sentinel_err,
             PreflightContractRejection::FingerprintMismatch(_)
+        ));
+
+        // Kolors publishes registry behavior at the declaration surface and a physical-tier
+        // identity only after opening the artifact. Apply the same preflight/load boundary.
+        let registry_fp = "kolors-candle-registry-behavior-v1-kolors";
+        wf_contract.calibration = Some(MemoryCalibrationIdentity::new(
+            registry_fp,
+            LoadShape::EagerMaterialization,
+        ));
+        validate_contract_fields(
+            "kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1",
+            &selection,
+            Some(&wf_contract),
+            ContractValidationStage::WeightsFreePreflight,
+        )
+        .expect("registry behavior must defer fingerprint equality to post-load");
+        assert!(matches!(
+            validate_contract_fields(
+                registry_fp,
+                &selection,
+                Some(&wf_contract),
+                ContractValidationStage::Loaded,
+            ),
+            Err(PreflightContractRejection::FingerprintMismatch(_))
         ));
 
         // Non-conformance fingerprints remain strictly checked during weights-free preflight.

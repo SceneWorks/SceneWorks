@@ -111,6 +111,7 @@ import {
   classifyAnchor,
   provisionIdeogram46Campaign,
   validateCampaignPlan,
+  validateCanonicalCampaignPlan,
   requiredComponentsFor,
   artifactRootSuffix,
   incompleteTierWeights,
@@ -388,6 +389,30 @@ test("campaign validates the exact runnable native plans before dispatch, includ
   assert.deepEqual(cases, [planAnchor(plan, klein), planAnchor(plan, ltx)]);
   assert.equal(result.validated, 1);
   assert.deepEqual(result.failures, [{ key: klein, reason: "native plan fingerprint mismatch" }]);
+});
+
+test("native catalog preflight visits all canonical Candle endpoints regardless of the selected campaign", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const workDir = path.join(tmpdir(), "catalog-plan-only");
+  const keys = calibrationEndpointKeys(catalog, plan, "candle");
+  const cases = [];
+  const result = await validateCanonicalCampaignPlan(catalog,
+    { backend: "candle", adapter: "memory-candle-adapter", workDir, anchors: ["anima_base:default:candle:resident"] },
+    plan, async (_command, _args, { input, env }) => {
+      const request = JSON.parse(input);
+      const { modelId, tier, transformerVariant } = request.planned.target;
+      assert.equal(request.action, "validate_plan");
+      cases.push(request.planned);
+      if (modelId === "ltx_2_5") assert.equal(request.weightsRoot, path.join(workDir, "unprovisioned", modelId, transformerVariant, tier));
+      if (modelId === "ideogram_4_6_dev" && tier === "fp8") {
+        assert.equal(env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_FP8_SNAPSHOT,
+          path.join(workDir, "unprovisioned", "IDEOGRAM_4_6_FP8_SNAPSHOT"));
+      }
+      return { stdout: JSON.stringify({ valid: true }) };
+    });
+  assert.deepEqual(cases, keys.map(key => planAnchor(plan, key)));
+  assert.deepEqual(result, { validated: keys.length, failures: [] });
 });
 
 const execFileAsync = promisify(execFile);
