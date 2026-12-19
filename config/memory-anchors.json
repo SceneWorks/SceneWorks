@@ -38892,6 +38892,73 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
+      "id": "regime:sensenova_u1_8b_infographic_v3:candle:q4:base:base:optimized:sensenova-u1-infographic3-q4-candle-request-memory-ladder-v1:imc-4874f6ee3a7385c3131b",
+      "modelQuantId": "sensenova_u1_8b_infographic_v3:candle:q4",
+      "modelId": "sensenova_u1_8b_infographic_v3",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b",
+      "provider": "sensenova_u1_8b",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-q4-candle-optimized-evidence.json",
+        "sha256": "e0774b42b6b6f5719294be3d0df5baee1a24809cbae22de05803bb74cb0c93d9",
+        "recordId": "imc-4874f6ee3a7385c3131b",
+        "calibrationFingerprint": "sensenova-u1-infographic3-q4-candle-request-memory-ladder-v1",
+        "loaderClosureDigest": "6135cdf0829a4ec538d6059da095bc36f636eb2f262f47948f6724898af5c7dc"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 9787408384,
+        "denoise": 9787408384,
+        "decode": 8780775424
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9787408384,
+        "denoise": 9787408384,
+        "decode": 8780775424
+      },
+      "overallAllocatorEnvelopeBytes": 9787408384,
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 12837147007,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:optimized:supra2-candle-v1:imc-83fc7af82612e86ae216",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
