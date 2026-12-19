@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 
 import {
   assertProviderIsDeclaredInCrate,
+  catalogSemanticDigests,
   closureText,
   digestsAtRevision,
   lockedClosure,
@@ -291,6 +292,35 @@ test("a derivation reuses immutable manifest reads without changing any provider
     assert.ok(next.get(provider).crates.includes("crates/unused"));
   }
   compareWithUncached("main");
+});
+
+test("catalog analyzer keys track their own closure, shared contracts and actual routing sources", () => {
+  const revisions = {
+    base: workspace(),
+    unrelated: workspace({ "crates/a/a-sub/src/lib.rs": "pub fn unrelated_provider() {}\n" }),
+    vision: workspace({ "crates/a/src/lib.rs": "pub fn changed_vision() {}\n" }),
+    embedding: workspace({ "crates/b/src/lib.rs": "pub fn changed_embedding() {}\n" }),
+    route: workspace({ "crates/unused/src/lib.rs": "pub fn new_route() {}\n" }),
+    contract: workspace({ "crates/contracts/gen-core/src/lib.rs": "pub fn contract_changed() {}\n" }),
+  };
+  const analyzers = {
+    vision: { crate: "crates/a", routing: ["crates/unused/src/lib.rs"] },
+    embedding: { crate: "crates/b", routing: [] },
+  };
+  const calculate = (revision, selected = analyzers) => catalogSemanticDigests({
+    repo: "/fake", revision, analyzers: selected,
+    readBodies: fakeBodies(revisions), runGit: fakeGit(revisions),
+  });
+  const baseline = calculate("base");
+  assert.notEqual(calculate("vision").vision.digest, baseline.vision.digest);
+  assert.equal(calculate("vision").embedding.digest, baseline.embedding.digest);
+  assert.equal(calculate("embedding").vision.digest, baseline.vision.digest);
+  assert.notEqual(calculate("embedding").embedding.digest, baseline.embedding.digest);
+  assert.notEqual(calculate("route").vision.digest, baseline.vision.digest);
+  assert.equal(calculate("route").embedding.digest, baseline.embedding.digest);
+  assert.deepEqual(calculate("unrelated"), baseline);
+  assert.notEqual(calculate("contract").vision.digest, baseline.vision.digest);
+  assert.notEqual(calculate("contract").embedding.digest, baseline.embedding.digest);
 });
 
 test("a provider's closure is its crate plus what it links, and nothing else", () => {

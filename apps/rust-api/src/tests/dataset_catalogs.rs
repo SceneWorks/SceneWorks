@@ -270,6 +270,7 @@ fn cached_materialization_record(
                     "modelId": "caption-model",
                     "modelRevision": "sha256:caption",
                     "runtimeRevision": "runtime-v1",
+                    "runtimeClosureDigest": "closure-vlm-v1",
                     "backend": "mlx",
                     "provider": "local",
                     "taxonomyVersion": "taxonomy-v1",
@@ -473,6 +474,10 @@ async fn materialization_replaces_invalid_cache_deterministically_and_survives_c
     assert_eq!(
         analyzer_provenance["visionLanguage"]["runtimeRevision"],
         "runtime-v1"
+    );
+    assert_eq!(
+        analyzer_provenance["visionLanguage"]["runtimeClosureDigest"],
+        "closure-vlm-v1"
     );
     assert_eq!(analyzer_provenance["visionLanguage"]["schemaVersion"], 1);
     assert_eq!(analyzer_provenance["visionLanguage"]["backend"], "mlx");
