@@ -2400,7 +2400,9 @@
                 "breaking": {
                   "type": "boolean",
                   "default": false,
-                  "description": "Whether replacing an older receipt-backed install is mandatory. When true, stale files are not considered usable; omitted/false preserves the installed model and surfaces updateAvailable."
+                  "x-sceneworks-contract": "binding",
+                  "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/model_artifacts/artifact_selection.rs", "anchor": "download.get(\"breaking\")" }, { "path": "apps/rust-api/src/models/install_state.rs", "anchor": "breaking_row_cache_health" }],
+                  "description": "Whether replacing a defective older artifact is mandatory. True requires this download's current immutable revision for install health and runtime source selection, including receipt-backed installs. Omitted/false preserves ordinary nonbreaking revision compatibility."
                 },
                 "pendingArtifact": {
                   "type": "boolean",
@@ -2471,7 +2473,9 @@
           "breaking": {
             "type": "boolean",
             "default": false,
-            "description": "Model-wide default for whether a stale receipt-backed download is unusable. Individual download entries may opt in independently; omitted/false is non-breaking."
+            "x-sceneworks-contract": "binding",
+            "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/model_artifacts/artifact_selection.rs", "anchor": "model.get(\"breaking\")" }],
+            "description": "Model-wide mandatory revision policy. True requires the current immutable revision of every download; individual download rows can opt in when the model-wide flag is omitted/false."
           },
           "resources": {
             "type": "object",

@@ -1,4 +1,5 @@
 use super::*;
+use sceneworks_core::model_artifacts::artifact_selection::breaking_revision_required;
 
 // sc-4205 (F-API-12): the per-model install/cache state, formerly threaded through a
 // 5-tuple that was easy to mis-order. Named fields make the catalog loop legible.
@@ -17,6 +18,7 @@ pub(super) struct ModelCatalogEntryState {
 pub(super) struct ReceiptFileSet {
     pub(super) files: Vec<String>,
     pub(super) revision: Option<String>,
+    pub(super) variant: Option<String>,
 }
 
 pub(super) fn receipt_entries(managed_path: &FsPath) -> Vec<Value> {
@@ -67,7 +69,15 @@ pub(super) fn receipt_file_sets(
                 .get("snapshotRevision")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            (!files.is_empty()).then_some(ReceiptFileSet { files, revision })
+            let variant = entry
+                .get("variant")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            (!files.is_empty()).then_some(ReceiptFileSet {
+                files,
+                revision,
+                variant,
+            })
         })
         .collect()
 }
@@ -437,7 +447,13 @@ pub(super) fn backfill_current_receipt(
                         .cloned()
                         .and_then(&resolve_snapshot)
                 })
-                .or_else(|| candidates.into_iter().find_map(&resolve_snapshot))?;
+                .or_else(|| {
+                    if breaking_revision_required(model, entry) {
+                        None
+                    } else {
+                        candidates.into_iter().find_map(&resolve_snapshot)
+                    }
+                })?;
             // Record WHICH snapshot these files were read from (sc-19712 F-5). A revision-less
             // receipt makes its whole repository unserveable from the resolved cache — there is no
             // pair to compare coverage against — so a backfilled install silently dropped out of
@@ -714,6 +730,9 @@ pub(super) fn install_state_for(
     if let Some(download_context) = download_context {
         let model_id = model.get("id").and_then(Value::as_str).unwrap_or_default();
         let selected_download = model_download(model);
+        let breaking_primary = selected_download
+            .as_ref()
+            .is_some_and(|row| breaking_revision_required(model, row));
         let managed_path = data_dir
             .join("models")
             .join(safe_download_dir(&download_context.repo));
@@ -762,14 +781,24 @@ pub(super) fn install_state_for(
                     .unwrap_or_default();
                 (any_installed, incomplete, missing)
             } else {
-                let cache_health = model_cache_health_for_download(
-                    model_id,
-                    &download_context.repo,
-                    selected_download.as_ref(),
-                    cache_path.as_deref(),
-                    &download_context.files,
-                    data_dir,
-                );
+                let cache_health = if breaking_primary
+                    && !is_flux3_runtime_model(model_id)
+                    && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
+                    && model_id != sceneworks_core::loop_utility::MODEL_ID
+                {
+                    selected_download
+                        .as_ref()
+                        .map(|row| breaking_row_cache_health(model, row, data_dir))
+                } else {
+                    model_cache_health_for_download(
+                        model_id,
+                        &download_context.repo,
+                        selected_download.as_ref(),
+                        cache_path.as_deref(),
+                        &download_context.files,
+                        data_dir,
+                    )
+                };
                 let installed = cache_health.as_ref().is_some_and(|health| health.installed);
                 let incomplete = cache_health
                     .as_ref()
@@ -840,7 +869,8 @@ pub(super) fn install_state_for(
                 missing_required_files = missing;
             }
         }
-        let managed_installed = if is_flux3_runtime_model(model_id)
+        let managed_installed = if breaking_primary
+            || is_flux3_runtime_model(model_id)
             || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
         {
             false // The shared receipt-resolved cache health already covers managed snapshots.
@@ -854,46 +884,34 @@ pub(super) fn install_state_for(
         if cache_installed && !is_flux3_runtime_model(model_id) {
             backfill_current_receipt(&managed_path, model, &download_context, data_dir);
         }
-        let stale_files_present = !is_flux3_runtime_model(model_id)
+        let mut stale_files_present = false;
+        let mut compatible_stale_receipt = false;
+        if !is_flux3_runtime_model(model_id)
             && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
             && model_id != sceneworks_core::loop_utility::MODEL_ID
             && !cache_installed
-            && receipt_file_sets.iter().any(|receipt| {
-                receipt_files_present(
-                    data_dir,
-                    &download_context.repo,
-                    receipt,
-                    model_family_tier_predicate(model),
-                )
-            });
-        let breaking_update = model
-            .get("breaking")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            || model
-                .get("downloads")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .any(|entry| {
-                    !is_co_requisite_download(entry)
-                        && entry.get("repo").and_then(Value::as_str)
-                            == Some(download_context.repo.as_str())
-                        && string_array_field(entry, "files") == download_context.files
-                        && entry
-                            .get("breaking")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false)
-                });
-        // A receipt proves the primary files exist, not that their dependencies still do.
-        // Do not let it override missing dependencies. A partial nonbreaking primary update
-        // may still use its complete older receipt.
-        // A pin-exact model's job loads only the pinned snapshot, so older files stay an update
-        // offer, never an install.
-        let usable_stale = stale_files_present
-            && !breaking_update
-            && !tier_dependencies_missing
-            && !is_pin_exact_model(model_id);
+        {
+            let family = model_family_tier_predicate(model);
+            for receipt in &receipt_file_sets {
+                if receipt_files_present(data_dir, &download_context.repo, receipt, family) {
+                    stale_files_present = true;
+                    compatible_stale_receipt |= stale_receipt_permitted(
+                        model,
+                        &download_context.repo,
+                        selected_download.as_ref(),
+                        receipt,
+                    );
+                    if compatible_stale_receipt {
+                        break;
+                    }
+                }
+            }
+        }
+        // Only compatible receipts may establish a still-usable stale install. In a matrix,
+        // match the receipt's own tier (or legacy file selectors), so a defective q4 receipt
+        // cannot mask a redownload offer and a nonbreaking q8 receipt remains independent.
+        let usable_stale =
+            compatible_stale_receipt && !tier_dependencies_missing && !is_pin_exact_model(model_id);
         let primary_installed = managed_installed || cache_installed || usable_stale;
         let installed_path = if is_flux3_runtime_model(model_id) {
             if cache_installed || (cache_incomplete && !managed_installed) {
@@ -1172,7 +1190,15 @@ fn model_co_requisite_cache_health(
     if model["id"] == sceneworks_core::image_request::ideogram46::ID {
         return Some(ideogram46_row_health(download, data_dir));
     }
-    let mut health = co_requisite_cache_health(data_dir, download)?;
+    let mut health = if breaking_revision_required(model, download)
+        && matches!(
+            sceneworks_core::managed_file::ManagedFileIdentity::from_download(download),
+            Ok(None)
+        ) {
+        breaking_row_cache_health(model, download, data_dir)
+    } else {
+        co_requisite_cache_health(data_dir, download)?
+    };
     if !health.installed || model.get("family").and_then(Value::as_str) != Some("minimax-h3") {
         return Some(health);
     }
@@ -1271,6 +1297,9 @@ pub(super) fn co_requisite_cache_health(
             )))
         }
         Ok(None) => {}
+    }
+    if breaking_revision_required(&Value::Null, download) {
+        return Some(breaking_row_cache_health(&Value::Null, download, data_dir));
     }
     let repo = download.get("repo").and_then(Value::as_str)?;
     let files = string_array_field(download, "files");
@@ -1739,6 +1768,109 @@ fn required_co_requisite_health(
     .collect()
 }
 
+/// A breaking row can only be certified by its exact immutable snapshot. Whole-repository
+/// downloads need the actual receipt ledger because no per-file selectors were declared.
+fn breaking_row_cache_health(
+    model: &Value,
+    row: &Value,
+    data_dir: &FsPath,
+) -> HuggingFaceCacheHealth {
+    let (Some(repo), Some(revision)) = (
+        row.get("repo").and_then(Value::as_str),
+        row.get("revision").and_then(Value::as_str),
+    ) else {
+        return HuggingFaceCacheHealth::missing(vec!["immutable revision required".to_owned()]);
+    };
+    if sceneworks_core::model_artifacts::validate_immutable_revision(revision).is_err() {
+        return HuggingFaceCacheHealth::missing(vec![format!("{repo}@{revision}")]);
+    }
+    if let Some(health) = managed_file_cache_health(data_dir, row) {
+        return health;
+    }
+    let files = string_array_field(row, "files");
+    if files.is_empty() {
+        let managed = data_dir.join("models").join(safe_download_dir(repo));
+        let model_id = (!is_co_requisite_download(row))
+            .then(|| model.get("id").and_then(Value::as_str))
+            .flatten();
+        let receipts = receipt_file_sets(&managed, repo, model_id);
+        return if receipts.iter().any(|receipt| {
+            receipt.revision.as_deref() == Some(revision)
+                && receipt_files_present(
+                    data_dir,
+                    repo,
+                    receipt,
+                    model_family_tier_predicate(model),
+                )
+        }) {
+            HuggingFaceCacheHealth::installed()
+        } else {
+            HuggingFaceCacheHealth::absent(vec![format!("{repo}@{revision}")])
+        };
+    }
+    let health = pinned_tier_cache_health(row, data_dir);
+    if !health.installed {
+        return health;
+    }
+    // Check family-specific completeness inside this exact revision, not in an older complete tier.
+    let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
+        sceneworks_core::hf_home::model_source_library(data_dir),
+    );
+    if resolver
+        .discover_source_snapshot(repo, Some(revision))
+        .ok()
+        .is_some_and(|(_, snapshot)| {
+            snapshot_tier_is_loadable(&snapshot, &files, model_family_tier_predicate(model))
+        })
+    {
+        health
+    } else {
+        HuggingFaceCacheHealth::missing(vec![torn_tier_marker(&files)])
+    }
+}
+
+fn stale_receipt_permitted(
+    model: &Value,
+    repo: &str,
+    selected: Option<&Value>,
+    receipt: &ReceiptFileSet,
+) -> bool {
+    if !model_has_variant_matrix(model) {
+        return selected.is_none_or(|row| !breaking_revision_required(model, row));
+    }
+    let rows = model_variant_downloads(model)
+        .into_iter()
+        .filter(|row| row.get("repo").and_then(Value::as_str) == Some(repo))
+        .collect::<Vec<_>>();
+    if !rows
+        .iter()
+        .any(|row| breaking_revision_required(model, row))
+    {
+        return true;
+    }
+    let relevant = rows
+        .iter()
+        .filter(|row| {
+            let variant = row
+                .get("variant")
+                .and_then(Value::as_str)
+                .unwrap_or("default");
+            if let Some(recorded) = receipt.variant.as_deref() {
+                return recorded == variant;
+            }
+            let selectors = string_array_field(row, "files");
+            receipt
+                .files
+                .iter()
+                .all(|file| allow_pattern_matches(file, &selectors))
+        })
+        .collect::<Vec<_>>();
+    !relevant.is_empty()
+        && relevant
+            .iter()
+            .all(|row| !breaking_revision_required(model, row))
+}
+
 /// Whether `tier` of `model` (already narrowed to this host's platform) is installed at the exact
 /// revision its download row pins ([`pinned_tier_cache_health`]) with every required co-requisite
 /// (the expander's upstream `prompt/` files) installed too, so a job admitted on this answer runs
@@ -1801,9 +1933,12 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             let files = string_array_field(entry, "files");
             let cache_path = huggingface_repo_cache_path(data_dir, &repo);
             let loop_model = model_id == sceneworks_core::loop_utility::MODEL_ID;
+            let breaking = breaking_revision_required(model, entry);
             let cache_health = (model_id == sceneworks_core::image_request::ideogram46::ID)
                 .then(|| ideogram46_row_health(entry, data_dir))
-                .or_else(|| (!loop_model).then(|| superseded_revision_tier_cache_health(data_dir, entry, &files)).flatten())
+                .or_else(|| (breaking && !is_flux3_runtime_model(model_id) && !loop_model
+                    && model_id != sceneworks_core::image_ai_analysis::MODEL_ID).then(|| breaking_row_cache_health(model, entry, data_dir)))
+                .or_else(|| (!breaking && !loop_model).then(|| superseded_revision_tier_cache_health(data_dir, entry, &files)).flatten())
                 .or_else(|| {
                     is_pin_exact_model(model_id)
                         .then(|| pinned_tier_cache_health(entry, data_dir))
@@ -1835,7 +1970,7 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             let managed_path = data_dir.join("models").join(safe_download_dir(&repo));
             // FLUX 3: the shared receipt resolver already judged this root. A pin-exact model
             // (or the Loop utility): only the pinned snapshot, judged above, is what the job loads.
-            let managed_installed = if loop_model
+            let managed_installed = if breaking || loop_model
                 || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
                 || is_flux3_runtime_model(model_id)
                 || is_pin_exact_model(model_id)

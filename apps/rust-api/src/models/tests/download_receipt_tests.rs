@@ -625,7 +625,8 @@ fn multi_repo_marker_filters_nested_receipts_by_requested_repo() {
         primary,
         vec![ReceiptFileSet {
             files: vec!["model.safetensors".to_owned()],
-            revision: Some("primary-rev".to_owned())
+            revision: Some("primary-rev".to_owned()),
+            variant: None
         }]
     );
     let dependency = receipt_file_sets(&managed, "owner/corequisite", None);
@@ -633,7 +634,8 @@ fn multi_repo_marker_filters_nested_receipts_by_requested_repo() {
         dependency,
         vec![ReceiptFileSet {
             files: vec!["encoder.safetensors".to_owned()],
-            revision: Some("dependency-rev".to_owned())
+            revision: Some("dependency-rev".to_owned()),
+            variant: None
         }]
     );
 }
