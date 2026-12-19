@@ -1,0 +1,197 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "circlestone-labs/Anima",
+        "resolvedRevision": "f7382c4bf9d7ffe4ceea593a0adbb470c56dd79b",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+      "capturedAt": "2026-12-18T22:54:20Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 4103342710
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 5799459784
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 12664365900
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 15423908114
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7549-anima_base-mlx-q8-1024-seed7549-step28",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-9489f8e5afc4b733ca7f",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "circlestone-labs/Anima@f7382c4bf9d7ffe4ceea593a0adbb470c56dd79b:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-de199ff5f8491649c396",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 4103342710,
+          "allocatorBytes": 4168249886,
+          "reclaimableBytes": 64907176
+        },
+        "decode": {
+          "activeBytes": 12664365900,
+          "allocatorBytes": 12664365900,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 5799459784,
+          "allocatorBytes": 8559001998,
+          "reclaimableBytes": 2759542214
+        },
+        "overall": {
+          "activeBytes": 12664365900,
+          "allocatorBytes": 15423908114,
+          "reclaimableBytes": 2759542214
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 4429185024,
+        "decode": 13354663936,
+        "denoise": 8992587776,
+        "overall": 16240345088
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "7f2839f2c466175179d190c35dfe03d0f170b195fa6c8f1e36c6b00929220c0b",
+          "dirty": false,
+          "revision": "8ac4afbce364d2c06a6175f5511a18b96e00685e"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:3744df2a225d20d54bb75127b5525457fd0b0646",
+          "revision": "f504f00aaddf6c022bc3cf2e32ce5ed5a66c8921"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 16240345088,
+          "name": "exact_fit",
+          "predictedBytes": 16240345088,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route anima_base (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "anima_base",
+        "overlay": "none",
+        "provider": "anima_base",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

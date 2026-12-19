@@ -1051,6 +1051,60 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json"),
     ),
