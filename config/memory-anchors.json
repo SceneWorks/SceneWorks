@@ -38825,6 +38825,73 @@
       }
     },
     {
+      "id": "regime:sensenova_u1_8b_infographic_v3:candle:bf16:base:base:optimized:sensenova-u1-infographic3-bf16-candle-request-memory-ladder-v1:imc-60076a1724b98b4bb53d",
+      "modelQuantId": "sensenova_u1_8b_infographic_v3:candle:bf16",
+      "modelId": "sensenova_u1_8b_infographic_v3",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b",
+      "provider": "sensenova_u1_8b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-bf16-candle-optimized-evidence.json",
+        "sha256": "00ac9bed378d5a99d2700119e3028a5ced3c44376641e06389e787548a499438",
+        "recordId": "imc-60076a1724b98b4bb53d",
+        "calibrationFingerprint": "sensenova-u1-infographic3-bf16-candle-request-memory-ladder-v1",
+        "loaderClosureDigest": "6135cdf0829a4ec538d6059da095bc36f636eb2f262f47948f6724898af5c7dc"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20994588672,
+        "denoise": 21028143104,
+        "decode": 19920846848
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20994588672,
+        "denoise": 21028143104,
+        "decode": 19920846848
+      },
+      "overallAllocatorEnvelopeBytes": 21028143104,
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 35121597119,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:sensenova_u1_8b_infographic_v3:mlx:bf16:base:base:optimized:sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1:imc-ecaa64027d8c707331c0",
       "modelQuantId": "sensenova_u1_8b_infographic_v3:mlx:bf16",
       "modelId": "sensenova_u1_8b_infographic_v3",
