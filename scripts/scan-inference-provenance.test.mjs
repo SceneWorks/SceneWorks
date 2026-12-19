@@ -177,3 +177,23 @@ test("root-owned Rust uses an explicit narrow label and does not swallow a neste
     [ROOT_CRATE_PREFIX, "crates/media/nested"],
   );
 });
+
+
+test("pinned source include coordinates reject unrelated lines, wrong literals, and incomplete generated ranges", async () => {
+  const { verifyIncludeSites } = await import("./scan-inference-provenance.mjs");
+  const revision = "a".repeat(40);
+  const contents = [
+    "// include_bytes!(\"../assets/token.json\")",
+    "const TOKEN: &[u8] = include_bytes!(\"../assets/token.json\");",
+    'const A: &str = include_str!(concat!(env!("OUT_DIR"), "/a.ptx"));',
+    'const B: &str = include_str!(concat!(env!("OUT_DIR"), "/b.ptx"));',
+    "fn main() {}",
+  ].join("\n");
+  const read = (file) => { assert.equal(file, "src/fixture.rs"); return contents; };
+  const exact = { source: "src/fixture.rs:2", included: "assets/token.json" };
+  const generated = { source: "src/fixture.rs:3-4", included: "OUT_DIR/*.ptx" };
+  assert.deepEqual(verifyIncludeSites("unused", [exact, generated], revision, read), []);
+  assert.match(verifyIncludeSites("unused", [{ ...exact, source: "src/fixture.rs:1" }], revision, read)[0], /matching call at line\(s\) 2/);
+  assert.match(verifyIncludeSites("unused", [{ ...exact, included: "other/token.json" }], revision, read)[0], /no matching call/);
+  assert.match(verifyIncludeSites("unused", [{ ...generated, source: "src/fixture.rs:3-5" }], revision, read)[0], /matching call at line\(s\) 3, 4/);
+});
