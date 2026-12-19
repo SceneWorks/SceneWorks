@@ -37781,6 +37781,74 @@
       }
     },
     {
+      "id": "regime:sd3_5_medium:candle:bf16:base:base:optimized:sd35-medium-candle-resident-staged-v1:imc-ee8c281ef631ae2096c7",
+      "modelQuantId": "sd3_5_medium:candle:bf16",
+      "modelId": "sd3_5_medium",
+      "modelFamily": "sd3",
+      "route": "sd3_5_medium",
+      "provider": "sd3_5_medium",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/sd3-5-medium-bf16-candle-optimized-evidence.json",
+        "sha256": "8c0ccba02ad90e1d6742128b2590cff2777bdffd373bd72b424d2129c458541d",
+        "recordId": "imc-ee8c281ef631ae2096c7",
+        "calibrationFingerprint": "sd35-medium-candle-resident-staged-v1",
+        "loaderClosureDigest": "360faa54e62290b89acc207657dfb2aa3ca2abb77a7f2b614cbee6e951e1c2cd"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 13579059200,
+        "denoise": 13547601920,
+        "decode": 5293211648
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 13579059200,
+        "denoise": 13547601920,
+        "decode": 5293211648
+      },
+      "overallAllocatorEnvelopeBytes": 13579059200,
+      "componentBytes": {
+        "conditioning": 19088002662,
+        "transformer": 8180572570,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 64,
+        "transformerBlocks": 24,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_medium:candle:bf16:base:base:resident:sd35-medium-candle-resident-staged-v1:imc-c7889d84b193b87c3764",
       "modelQuantId": "sd3_5_medium:candle:bf16",
       "modelId": "sd3_5_medium",
