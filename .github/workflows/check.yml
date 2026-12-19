@@ -10,12 +10,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d4b336d4bb3fdcbcfa088dbc03e5f48a0a01d5c4
+          ref: 796cea0b279319d4e4f2e53b69600ba9a3d0a989
           persist-credentials: false
       - name: Verify baseline revision
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD).Trim() -ne "d4b336d4bb3fdcbcfa088dbc03e5f48a0a01d5c4") { throw "baseline mismatch" }
+          if ((git rev-parse HEAD).Trim() -ne "796cea0b279319d4e4f2e53b69600ba9a3d0a989") { throw "baseline mismatch" }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "24.15.0"
