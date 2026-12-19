@@ -70,6 +70,14 @@ pub fn builtin_model_spec(id: &str) -> Option<&'static ModelSpec> {
     BUILTINS.get(id)
 }
 
+/// Whether a packed turnkey tier keeps its text encoder in dense BF16. Such a package supplies
+/// its transformer quantization through its weights, with no load-time quantization.
+pub fn dense_text_encoder_tier(mlx: Option<&Value>) -> bool {
+    mlx.and_then(|mlx| mlx.get("denseTextEncoderTier"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// All build-validated builtin specs in stable model-id order.
 pub fn builtin_model_specs() -> impl Iterator<Item = &'static ModelSpec> {
     BUILTINS.values()

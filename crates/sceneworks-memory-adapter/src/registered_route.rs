@@ -984,6 +984,11 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     };
 
     let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
+    let load_quant = quant.filter(|_| {
+        !sceneworks_core::registry::dense_text_encoder_tier(
+            model_spec.and_then(|spec| spec.product.fields.get("mlx")),
+        )
+    });
     #[allow(unused_mut)]
     let mut load_spec = build_load_spec(
         &target,
@@ -992,7 +997,7 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         &artifact,
         &selection,
         precision,
-        quant,
+        load_quant,
     );
     #[cfg(all(target_os = "macos", feature = "mlx"))]
     if target.model_id == sceneworks_core::image_request::ideogram46::ID

@@ -85,6 +85,21 @@ fn klein_preflight_does_not_mistake_registry_behavior_for_artifact_calibration()
                 },
             });
             let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            assert_eq!(
+                resolved.load_spec.precision,
+                gen_core::Precision::Bf16,
+                "{key}"
+            );
+            assert_eq!(resolved.load_spec.quantize, None, "{key}");
+            assert_eq!(
+                resolved.selection.tier.quant,
+                match tier {
+                    "q4" => Some(Quant::Q4),
+                    "q8" => Some(Quant::Q8),
+                    _ => None,
+                },
+                "{key}"
+            );
             assert!(
                 resolved
                     .memory_contract
