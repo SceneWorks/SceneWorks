@@ -111,7 +111,9 @@ pub fn run(facts: &Value) {
         }
         let mut base = payload.clone();
         base["model"] = json!("moss_image_base");
-        refused(&base, facts, "DMD requires the exact SFT parent", None);
+        let base = resolved("image", &base, facts);
+        assert_eq!(base["advanced"]["steps"], 8);
+        assert_eq!(base["advanced"]["mossImage"]["acceleration"], precision);
         for (key, value, reason) in [
             (
                 "steps",

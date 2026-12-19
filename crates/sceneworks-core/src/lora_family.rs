@@ -1267,7 +1267,36 @@ fn detect_unique_key_family(keys: &[String]) -> Option<String> {
     if keys.iter().any(|key| is_qwen_image_2_1_key(key)) {
         return Some(crate::model_family::QWEN_IMAGE_2_1.to_owned());
     }
+    if keys.iter().any(|key| is_moss_image_key(key)) {
+        return Some(crate::model_family::MOSS_IMAGE.to_owned());
+    }
     None
+}
+
+/// Whether `key` targets a MOSS-Image block projection: `layers.<n>.proj.<leaf>`, dotted under any
+/// prefix or flattened by a kohya trainer as `lora_unet_layers_<n>_proj_<leaf>`. MOSS alone groups
+/// a block's attention and feed-forward Linears under `proj`. Most published MOSS LoRAs carry no
+/// metadata that names the model, so these names are the only evidence.
+fn is_moss_image_key(key: &str) -> bool {
+    const LEAVES: [&str; 7] = ["q", "k", "v", "o", "qkv", "ffn_up_gate", "ffn_down"];
+    ['.', '_'].into_iter().any(|separator| {
+        let layers = format!("layers{separator}");
+        key.match_indices(layers.as_str()).any(|(at, matched)| {
+            let starts_segment = at == 0 || key[..at].ends_with(separator);
+            let Some((index, rest)) = key[at + matched.len()..].split_once(separator) else {
+                return false;
+            };
+            starts_segment
+                && !index.is_empty()
+                && index.bytes().all(|byte| byte.is_ascii_digit())
+                && rest
+                    .strip_prefix("proj")
+                    .and_then(|rest| rest.strip_prefix(separator))
+                    // The target ends at the dot before the factor name in both spellings.
+                    .and_then(|rest| rest.split_once('.'))
+                    .is_some_and(|(leaf, _)| LEAVES.contains(&leaf))
+        })
+    })
 }
 
 /// The MiniMax-H3 lineage's family from tensor keys alone (SW-7101, E26), or `None` when the keys
@@ -2463,6 +2492,7 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
         "ss_base_model_version",
         "modelspec.architecture",
         "modelspec.implementation",
+        "maltrainer_architecture",
     ];
     // Diffusers may carry the exact base in component metadata. Its default trainer leaves this
     // unset, so structurally identical 4.0/4.6 files still require explicit family selection.
@@ -8722,6 +8752,49 @@ mod moss_training_adapter_tests {
             "ss_base_model_version":"moss_image_base_v2_custom_merge",
             "ss_network_module":"maltrainer.models.moss_image.lora"}});
         assert_eq!(read_adapter_metadata(&foreign_base).moss_base_model, None);
+    }
+
+    /// The key layouts of published MOSS LoRAs that carry no metadata naming the model.
+    #[test]
+    fn unstamped_moss_loras_are_recognized_by_their_block_projections() {
+        for key in [
+            "diffusion_model.layers.0.proj.q.lora_A.weight",
+            "diffusion_model.layers.0.proj.ffn_up_gate.lora_down.weight",
+            "transformer.layers.41.proj.ffn_down.lora_B.weight",
+            "base_model.model.layers.3.proj.qkv.lora_A.weight",
+            "layers.7.proj.o.lora_A.weight",
+            "diffusion_model.layers.12.proj.qkv.lokr_w1",
+            "lora_unet_layers_5_proj_ffn_up_gate.lora_down.weight",
+            "lora_unet_layers_5_proj_q.alpha",
+        ] {
+            let mut header = serde_json::Map::new();
+            header.insert(
+                key.to_owned(),
+                json!({"dtype":"F32","shape":[16, 16],"data_offsets":[0, 1024]}),
+            );
+            assert_eq!(
+                detect_lora_family(&Value::Object(header)).as_deref(),
+                Some("moss-image"),
+                "{key}"
+            );
+        }
+        for key in [
+            "diffusion_model.layers.0.attention.o.lora_A.weight",
+            "diffusion_model.layers.0.proj.weight",
+            "transformer.layers.0.proj.to_q.lora_A.weight",
+            "visual.sublayers.0.proj.q.lora_A.weight",
+            "layers.x.proj.q.lora_A.weight",
+            "lora_unet_layers_5_proj_out.lora_down.weight",
+            "blocks.0.proj.q.lora_A.weight",
+        ] {
+            assert!(!is_moss_image_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn moss_extraction_stamps_name_the_family() {
+        let header = json!({"__metadata__":{"maltrainer_architecture":"moss_image_extracted"}});
+        assert_eq!(detect_lora_family(&header).as_deref(), Some("moss-image"));
     }
 
     #[test]

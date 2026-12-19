@@ -1598,7 +1598,7 @@
     {
       "id": "advanced.mossImage.acceleration",
       "shape": {
-        "oneOf": "off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32"
+        "oneOf": "off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32 | dmd2_bf16"
       },
       "default": {
         "literal": "\"off\""

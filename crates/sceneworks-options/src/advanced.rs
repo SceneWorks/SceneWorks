@@ -127,7 +127,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("chainedDenoisePasses.passes[]", "seed_policy", Object("ChainedDenoiseSeedPolicy"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.seed_policy").compat("Explicit seeds serialize as decimal strings for >2^53 u64 precision."),
     nested!("chainedDenoisePasses.passes[]", "target_streams", Strings, Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.target_streams"),
 
-    nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
+    nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32 | dmd2_bf16"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
         .effects(&[effect("DMD", "exclude", "advanced.sampler"),effect("DMD", "exclude", "advanced.scheduler"),effect("DMD", "exclude", "advanced.schedulerShift"),effect("DMD", "exclude", "advanced.mossImage.training_shift"),effect("DMD", "exclude", "image.negativePrompt"),effect("DMD", "override", "advanced.steps"),effect("DMD", "override", "advanced.guidanceScale")])
         .limits(&["MossImageResolved::resolve"])
         .ui("Acceleration", "select")

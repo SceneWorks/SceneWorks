@@ -2226,6 +2226,67 @@
       ]
     },
     {
+      "id": "moss-image-base-8-steps-dmd",
+      "models": [],
+      "appliesToModels": [
+        "moss_image_base"
+      ],
+      "name": "MOSS-Image Base optional 8-step DMD",
+      "version": "da05cb3b52899179e2bb5f7efe1058fefcbae21b",
+      "publisher": "lodestones / OpenMOSS-Team (base model)",
+      "license": "Apache-2.0 (model-card declaration)",
+      "homepage": "https://huggingface.co/lodestones/MOSS-Image-Base-8-steps-dmd",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Optional Base acceleration package, also used by imported Base fine-tunes: unmerged LoRA and FP32 replacement/dataspace tensors, or the published full-FP32 distilled transformer. Downloaded only when selected for installation; acceleration remains explicitly selected and defaults off. Its frozen README declares Apache-2.0; no standalone DMD LICENSE is published.",
+      "documents": [
+        {
+          "label": "Published license declaration and source",
+          "key": "moss-image-base-dmd-declaration"
+        },
+        {
+          "label": "Apache License 2.0 (declared standard)",
+          "key": "moss-image-base-apache"
+        },
+        {
+          "label": "Model and native source provenance",
+          "key": "moss-image-provenance"
+        }
+      ]
+    },
+    {
+      "id": "moss-image-base-dmd2",
+      "models": [],
+      "appliesToModels": [
+        "moss_image_base",
+        "moss_image_sft"
+      ],
+      "name": "MOSS-Image optional 8-step DMD2",
+      "version": "f36d91fc11a3135cf499504e57f2bc9a17a0c1dc",
+      "publisher": "data-archetype / OpenMOSS-Team (base model)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/data-archetype/moss_image_base_dmd2",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Optional, separately downloaded rank-256 distillation LoRA, applied unmerged to Base, SFT and their imported fine-tunes. Downloaded only when selected for installation; acceleration remains explicitly selected and defaults off.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "moss-image-dmd2-apache"
+        },
+        {
+          "label": "Model and native source provenance",
+          "key": "moss-image-provenance"
+        }
+      ]
+    },
+    {
       "id": "moss-image-sft-4-steps",
       "models": [],
       "appliesToModels": [

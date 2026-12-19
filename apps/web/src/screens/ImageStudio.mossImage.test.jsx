@@ -106,7 +106,7 @@ describe("MOSS Image Studio", () => {
  async function advanced() { await openSettingsTab("Sampling"); }
  // One settings tab is open at a time: open the tab that holds a control before reading it.
  const TAB={"Acceleration":"Model","Model":"Model","Variations":"Model","Upscale":"Upscale & finish"};
- for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","SLG scale","SLG start","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
+ for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","SLG scale","SLG start","SLG stop","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
  async function f(label) { await openSettingsTab(TAB[label]); return field(container,label); }
  async function toggleAcceleration() {
   const select = await f("Acceleration");
@@ -126,6 +126,33 @@ describe("MOSS Image Studio", () => {
   await toggleAcceleration(); expect((await f("Acceleration")).value).toBe("turbo8_bf16");
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id)); expect((await f("Acceleration"))).toBeUndefined();
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),TURBO.id)); expect((await f("Acceleration")).value).toBe("off");
+ });
+ it("gives an imported Base fine-tune every control Base has, with Euler / Simple and both 8-step LoRAs", async () => {
+  const purposes={moss_turbo8_bf16:{installState:"installed"},moss_dmd2_bf16:{installState:"installed"}};
+  // Imports keep the `moss-image` family spelling that engine routing matches.
+  const model={...BASE,id:"moss_serenity",name:"MOSS Serenity",family:"moss-image",policyModel:BASE.id,conditionalPurposes:purposes};
+  const ctx=await render(baseContext({imageModels:[model],models:[model]}));
+  await pick("Scheduler","simple");
+  expect(await f("Unconditional skip layers")).toBeTruthy();
+  const toggle=[...container.querySelectorAll("label")].find((node)=>node.textContent.trim().startsWith("Skip-layer guidance"));
+  expect(toggle).toBeTruthy();
+  expect([...(await f("Acceleration")).options].map((option)=>option.value)).toEqual(["off","turbo8_bf16","dmd2_bf16"]);
+  await pick("Acceleration","dmd2_bf16");
+  expect((await f("Sampler")).value).toBe("lcm");
+  expect((await f("Scheduler")).value).toBe("default");
+  expect((await f("Steps")).value).toBe("8");
+  await click(generateButton());
+  const own=ctx.createImageJob.mock.calls.at(-1)[0].advanced;
+  expect(own).toMatchObject({steps:8,sampler:"lcm",mossImage:{acceleration:"dmd2_bf16"}});
+  expect(own).not.toHaveProperty("scheduler");
+  await pick("Acceleration","turbo8_bf16");
+  expect((await f("Sampler")).value).toBe("euler");
+  await pick("Scheduler","simple");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});
+  await pick("Acceleration","off");
+  expect((await f("Sampler")).value).toBe("euler");
+  expect((await f("Scheduler")).value).toBe("simple");
  });
  it("submits ER-SDE/Simple and preserves choices across acceleration", async () => {
   const ctx = await render();
@@ -180,7 +207,7 @@ describe("MOSS Image Studio", () => {
   const ctx = await render();
   await toggleAcceleration();
   const sampler = await f("Sampler");
-  expect([...sampler.options].map((option) => [option.value, option.textContent])).toEqual([["euler", "Euler"], ["er_sde", "ER-SDE"], ["default", "Original 8-step · up to 2 MP"]]);
+  expect([...sampler.options].map((option) => [option.value, option.textContent])).toEqual([["euler", "Euler"], ["lcm", "LCM"], ["er_sde", "ER-SDE"], ["default", "Original 8-step · up to 2 MP"]]);
   expect(container.textContent).not.toContain("Above about 2 MP");
   await act(async () => setSelect(sampler, "default"));
   expect(container.textContent).toContain("Above about 2 MP");
@@ -393,6 +420,15 @@ describe("MOSS Image Studio", () => {
   expect(document.activeElement).toBe(input);expect(ctx.createImageJob).toHaveBeenCalledTimes(1);
   const sent=ctx.createImageJob.mock.calls[0][0].advanced.mossImage;
   expect(label==="SLG layers"?sent.slg.layers:sent.uncond_skip_layers).toEqual([]);
+ });
+ it("keeps a decimal in progress instead of turning it into 0",async()=>{
+  const options={acceleration:"off",slg:{layers:[22],scale:1,start:0,stop:1}};
+  const ctx=await render(baseContext({studioLaunch:{id:"slg-stop",view:"Image",recipe:{mode:"text_to_image",model:TURBO.id,prompt:"a cup",loras:[],normalizedSettings:{count:1},rawAdapterSettings:{mossImage:options}}}}));await advanced();
+  // Browsers report "" while the box holds ".".
+  const stop=await f("SLG stop");await act(async()=>setInput(stop,""));expect(stop.value).toBe("");
+  await act(async()=>setInput(stop,".5"));expect(stop.value).toBe(".5");
+  await act(async()=>setInput(await f("SLG scale"),"2"));
+  await click(generateButton());expect(ctx.createImageJob.mock.calls[0][0].advanced.mossImage.slg).toEqual({layers:[22],scale:2,start:0,stop:0.5});
  });
  it("persists acceleration choice across a studio remount",async()=>{
   await render();await pick("Sampler", "er_sde");await toggleAcceleration();await unmountRoot(root,container);({root,container}=mountRoot());await render();expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");

@@ -96,6 +96,89 @@
           "requiredFor": [
             "moss_image_edit"
           ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "lodestones/MOSS-Image-Base-8-steps-dmd",
+          "revision": "da05cb3b52899179e2bb5f7efe1058fefcbae21b",
+          "files": [
+            "lora.safetensors"
+          ],
+          "estimatedSizeBytes": 1189176800,
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the frozen DMD README metadata; no separate LICENSE file is published.",
+          "componentId": "moss-dmd-lora",
+          "requiredFor": [
+            "moss_dmd_unmerged_bf16",
+            "moss_turbo8_bf16",
+            "moss_turbo8_fp32"
+          ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "lodestones/MOSS-Image-Base-8-steps-dmd",
+          "revision": "da05cb3b52899179e2bb5f7efe1058fefcbae21b",
+          "files": [
+            "time_embedding.safetensors"
+          ],
+          "estimatedSizeBytes": 41017896,
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the frozen DMD README metadata; no separate LICENSE file is published.",
+          "componentId": "moss-dmd-time",
+          "requiredFor": [
+            "moss_dmd_unmerged_bf16"
+          ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "lodestones/MOSS-Image-Base-8-steps-dmd",
+          "revision": "da05cb3b52899179e2bb5f7efe1058fefcbae21b",
+          "files": [
+            "dataspace.safetensors"
+          ],
+          "estimatedSizeBytes": 65728,
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the frozen DMD README metadata; no separate LICENSE file is published.",
+          "componentId": "moss-dmd-dataspace",
+          "requiredFor": [
+            "moss_dmd_unmerged_bf16",
+            "moss_dmd_full_fp32"
+          ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "lodestones/MOSS-Image-Base-8-steps-dmd",
+          "revision": "da05cb3b52899179e2bb5f7efe1058fefcbae21b",
+          "files": [
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00004.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00004.safetensors",
+            "transformer/diffusion_pytorch_model-00003-of-00004.safetensors",
+            "transformer/diffusion_pytorch_model-00004-of-00004.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json"
+          ],
+          "estimatedSizeBytes": 20329321561,
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the frozen DMD README metadata; no separate LICENSE file is published.",
+          "componentId": "moss-dmd-transformer",
+          "requiredFor": [
+            "moss_dmd_full_fp32"
+          ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "data-archetype/moss_image_base_dmd2",
+          "revision": "f36d91fc11a3135cf499504e57f2bc9a17a0c1dc",
+          "files": [
+            "transformer_v2/adapter_model.safetensors"
+          ],
+          "estimatedSizeBytes": 1628110032,
+          "license": "Apache-2.0",
+          "licenseBasis": "Apache-2.0 LICENSE published in the frozen repository.",
+          "componentId": "moss-dmd2-lora",
+          "requiredFor": [
+            "moss_dmd2_bf16"
+          ]
         }
       ],
       "paths": {
@@ -109,10 +192,14 @@
         "resolution": "1024x1024",
         "steps": 50,
         "guidanceScale": 3,
+        "sampler": "euler",
+        "scheduler": "moss_training_grid",
         "schedulerShift": 5,
         "count": 1
       },
       "limits": {
+        "samplers": ["euler", "er_sde", "lcm"],
+        "schedulers": ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"],
         "resolutions": [
           "1024x1024",
           "1152x896",
@@ -142,7 +229,7 @@
       "ui": {
         "label": "MOSS-Image Base",
         "multiReference": true,
-        "description": "Native text-to-image with multilingual prose, tags and JSON/layout prompts; BF16 transformer/text encoder and FP32 sampler/VAE. 50-step author Euler by default. SFT 8-step acceleration is explicitly enabled and downloaded separately.",
+        "description": "Native text-to-image with multilingual prose, tags and JSON/layout prompts; BF16 transformer/text encoder and FP32 sampler/VAE. 50-step author Euler by default, with sampler and scheduler menus. Two optional 8-step LoRAs speed up Base and imported Base fine-tunes; each downloads separately.",
         "recommendedFor": [
           "text_to_image"
         ],
@@ -244,7 +331,7 @@
         "count": 1
       },
       "limits": {
-        "samplers": ["euler", "er_sde"],
+        "samplers": ["euler", "er_sde", "lcm"],
         "schedulers": ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"],
         "resolutions": [
           "1024x1024",
@@ -275,7 +362,7 @@
       "ui": {
         "label": "MOSS-Image SFT",
         "multiReference": true,
-        "description": "Native text-to-image up to 4MP with multilingual prose, tags and layout prompts. Euler/MOSS training grid remains the default; optional ER-SDE and Simple, Beta, Normal or SGM Uniform. Choose Off, 8-step DMD, or 4-step Euler acceleration with separate downloads.",
+        "description": "Native text-to-image up to 4MP with multilingual prose, tags and layout prompts. Euler/MOSS training grid remains the default; optional ER-SDE, LCM and Simple, Beta, Normal or SGM Uniform. Choose Off, 8-step DMD, 8-step DMD2, or 4-step Euler acceleration with separate downloads.",
         "recommendedFor": [
           "text_to_image"
         ],
@@ -409,6 +496,21 @@
             "moss_turbo4_fp32"
           ],
           "revision": "2ded95c37a029360245926fe72e475e30039bbfb"
+        },
+        {
+          "provider": "huggingface",
+          "repo": "data-archetype/moss_image_base_dmd2",
+          "revision": "f36d91fc11a3135cf499504e57f2bc9a17a0c1dc",
+          "files": [
+            "transformer_v2/adapter_model.safetensors"
+          ],
+          "estimatedSizeBytes": 1628110032,
+          "license": "Apache-2.0",
+          "licenseBasis": "Apache-2.0 LICENSE published in the frozen repository.",
+          "componentId": "moss-dmd2-lora",
+          "requiredFor": [
+            "moss_dmd2_bf16"
+          ]
         }
       ]
     },

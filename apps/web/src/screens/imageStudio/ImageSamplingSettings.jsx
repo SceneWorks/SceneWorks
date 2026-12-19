@@ -1,4 +1,4 @@
-import { mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { minStepsForModel } from "../../videoModelLimits.js";
@@ -10,6 +10,8 @@ import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
 import { IMAGE_CUSTOM_RENDERERS } from "./imageOptionRenderers.jsx";
 
+// In DMD2 mode "default" is the schedule the LoRA was distilled on.
+const MOSS_DMD2_SCHEDULER_LABELS = { ...SCHEDULER_LABELS, default: "DMD2 schedule (recommended)" };
 // In 8-step mode "default" is the distillation's original data-space sampler, not the model default.
 const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8-step · up to 2 MP" };
 
@@ -110,6 +112,7 @@ export function ImageSamplingSettings({
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
   const fourStep = mossDmd && mossFourStep(mossImage);
+  const dmd2 = mossDmd && mossDmd2(mossImage);
   const flowTurbo = mossDmd && mossFlowSampling(mossImage);
   const selectSampler = (value) => {
     if (eightStep) {
@@ -314,7 +317,7 @@ export function ImageSamplingSettings({
         onChange: selectScheduler,
         disabled: Boolean(mossEdit),
         options: resolvedSchedulerOptions,
-        optionLabels: SCHEDULER_LABELS,
+        optionLabels: dmd2 ? MOSS_DMD2_SCHEDULER_LABELS : SCHEDULER_LABELS,
       },
     },
     {

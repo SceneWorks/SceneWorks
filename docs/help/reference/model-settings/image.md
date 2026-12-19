@@ -61,10 +61,10 @@ Chooses the text encoder that reads your prompt. The model's own encoder is the 
 
 ### Acceleration
 
-Switches MOSS-Image from its normal render to a distilled **8-step** or **4-step** mode that finishes much faster. It appears only when the model offers an acceleration package, and the package must be downloaded once (**Download acceleration components**). While it is on, **Guidance**, **Schedule shift**, **Negative prompt** and the skip-layer controls are locked to the mode's settings; choose **Off** to get them back. **Acceleration precision** then picks standard precision (less memory) or full precision (more memory).
+Switches MOSS-Image from its normal render to a distilled **8-step**, **8-step DMD2** or **4-step** mode that finishes much faster. It appears only when the model offers an acceleration package, and the package must be downloaded once (**Download acceleration components**). While it is on, **Guidance**, **Schedule shift**, **Negative prompt** and the skip-layer controls are locked to the mode's settings; choose **Off** to get them back. **Acceleration precision** then picks standard precision (less memory) or full precision (more memory).
 
 - **Default:** `off`
-- **Choices:** `off`, `unmerged_bf16`, `full_fp32`, `turbo4_bf16`, `turbo4_fp32`, `turbo8_bf16`, `turbo8_fp32`
+- **Choices:** `off`, `unmerged_bf16`, `full_fp32`, `turbo4_bf16`, `turbo4_fp32`, `turbo8_bf16`, `turbo8_fp32`, `dmd2_bf16`
 - **Models:** 2 of 44: MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.mossImage.acceleration`
 

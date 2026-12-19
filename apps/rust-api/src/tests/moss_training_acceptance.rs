@@ -650,7 +650,7 @@ pub(super) fn selected_weight_files(
         .find(|entry| entry["id"] == provider)
         .and_then(Value::as_object)
         .ok_or("MOSS production model entry absent")?;
-    let modes = if parent == "base" || cross {
+    let modes = if cross {
         vec![MossImageAcceleration::Off]
     } else {
         vec![
@@ -1764,15 +1764,6 @@ pub(super) async fn generate_with_controls(
         .unwrap_or_else(|| json!([]));
     let payload = json!({"projectId":project,"model":case.base(),"prompt":PROMPT,"width":256,"height":256,"count":1,"seed":seed,"loras":loras,"advanced":advanced});
     let (status, job) = case.api(app, "POST", "/api/v1/image/jobs", payload).await?;
-    if case.parent == "base" && mode != "off" {
-        case.record["raw"]["images"][label] = json!({"httpStatus":status.as_u16(),"refusal":job});
-        case.persist()?;
-        require(
-            status == StatusCode::BAD_REQUEST && job.to_string().to_lowercase().contains("sft"),
-            format!("Base+DMD must refuse its exact parent, not missing weights: {job}"),
-        )?;
-        return Ok(job);
-    }
     require(
         status == StatusCode::CREATED,
         format!("image submission: {job}"),
@@ -2176,7 +2167,7 @@ async fn forecast_generation(
     project: &str,
 ) -> Result<Value> {
     let mut forecasts = serde_json::Map::new();
-    for mode in if case.parent == "sft" && !case.cross {
+    for mode in if !case.cross {
         vec!["off", "unmerged_bf16", "full_fp32"]
     } else {
         vec!["off"]
@@ -2273,7 +2264,7 @@ pub(super) fn preflight_verdict(
     let phases = generation_forecasts
         .as_object()
         .ok_or("actual selected generation header forecasts are missing")?;
-    for phase in if parent == "sft" && !cross {
+    for phase in if !cross {
         vec!["off", "unmerged_bf16", "full_fp32"]
     } else {
         vec!["off"]

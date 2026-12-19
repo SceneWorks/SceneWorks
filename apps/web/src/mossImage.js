@@ -1,3 +1,4 @@
+import { isMossImage } from "./mossImageIdentity.js";
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
@@ -9,7 +10,9 @@ export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, step
 export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
 export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
 export const mossFourStep = (options) => ["turbo4_bf16", "turbo4_fp32"].includes(options?.acceleration);
-export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options);
+// data-archetype's DMD2 LoRA: eight steps from its own sampler and schedule, which stay changeable.
+export const mossDmd2 = (options) => options?.acceleration === "dmd2_bf16";
+export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options) || mossDmd2(options);
 export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
 export function mossEightStepAcceleration(options, flow) {
   const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);
@@ -48,9 +51,26 @@ export function mossComponentPurpose(options, mode) {
 // it runs only when a saved recipe names it or the user picks it in the Sampler menu.
 export const mossAccelerationMode = "turbo8_bf16";
 export const mossFourStepMode = "turbo4_bf16";
+export const mossDmd2Mode = "dmd2_bf16";
+// The sampler each accelerated mode starts from; a "default" scheduler is the mode's own schedule.
+export const mossDmd2Sampling = { sampler: "lcm", scheduler: "default" };
+// DMD2 adds its own schedule to the model's scheduler menu, as "default".
+export function mossSamplingModel(model, options) {
+  const schedulers = model?.limits?.schedulers;
+  return isMossImage(model) && mossDmd2(options) && schedulers && !schedulers.includes("default")
+    ? { ...model, limits: { ...model.limits, schedulers: ["default", ...schedulers] } } : model;
+}
+// The acceleration menu: what the checkpoint's catalog entry declares a package for.
+export const mossAccelerationChoices = (model) => [
+  { value: mossAccelerationMode, label: "8-step", name: "8-step" },
+  { value: mossDmd2Mode, label: "8-step DMD2 (data-archetype)", name: "DMD2" },
+  { value: mossFourStepMode, label: "4-step", name: "4-step" },
+].filter(({ value }) => model?.conditionalPurposes?.[mossComponentPurpose({ acceleration: value })]);
+export const mossAccelerationChoice = (options) => mossDmd2(options) ? mossDmd2Mode
+  : mossFourStep(options) ? mossFourStepMode : mossAccelerated(options) ? mossAccelerationMode : "off";
 // Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
 // catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
-// carries that purpose. Only MOSS-Image SFT ships it; Base declares none, so the control is absent.
+// carries that purpose. Base, SFT and their imported fine-tunes declare it.
 export function mossAccelerationAvailable(model, mode) {
   const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
   return Boolean(purpose && model?.conditionalPurposes?.[purpose]);
