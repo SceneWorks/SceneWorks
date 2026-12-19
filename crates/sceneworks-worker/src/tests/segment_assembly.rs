@@ -274,6 +274,41 @@ mod segment_assembly_frames_tests {
         assert!(frames_json[2]["mask"].is_string());
     }
 
+    #[tokio::test]
+    async fn malformed_mask_and_failed_png_write_preserve_other_frame_coverage() {
+        let project = tempdir().expect("tempdir");
+        let (api, job) = api_and_job().await;
+        let frames = vec![frame(0.0, true), frame(0.5, true), frame(1.0, true)];
+        let frame_paths: Vec<PathBuf> = (0..frames.len())
+            .map(|i| project.path().join(format!("frame_{i}.png")))
+            .collect();
+        let mut frames_json = crate::person_track::frames_to_json(&frames);
+        // A directory where the third frame's PNG should be written forces a real save failure.
+        std::fs::create_dir_all(
+            project
+                .path()
+                .join("person-tracks/track_failed/masks/frame_000003.png"),
+        )
+        .unwrap();
+        let state = segment_assembly_frames(
+            &api,
+            project.path(),
+            &job,
+            "track_failed",
+            &frames,
+            &frame_paths,
+            &mut frames_json,
+            true,
+            |_clip| async { SegmentOutcome::Masks(vec![mask(50), vec![255], mask(50)]) },
+        )
+        .await
+        .expect("partial segmentation remains usable");
+        assert_eq!(state, "generated");
+        assert!(frames_json[0]["mask"].is_string());
+        assert!(frames_json[1]["mask"].is_null());
+        assert!(frames_json[2]["mask"].is_null());
+    }
+
     /// A backend cancel is terminal for the whole job (never a degrade); a backend failure degrades
     /// to box masks. Both mappings live once, in the shared orchestrator.
     #[tokio::test]
@@ -313,7 +348,7 @@ mod segment_assembly_frames_tests {
             &frame_paths,
             &mut json_b,
             true,
-            |_clip: SegmentClip| async { SegmentOutcome::Degraded },
+            |_clip: SegmentClip| async { SegmentOutcome::Degraded("backend failed".to_owned()) },
         )
         .await
         .expect("degraded is Ok");
