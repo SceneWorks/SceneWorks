@@ -88,7 +88,7 @@ import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
-import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+import { calibrationCatalogCells, identityRuntimeResidentBytes, isCanonicalAnchorOverlay, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 import { validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
 import { ENGINES_THAT_ALWAYS_STAGE } from "./memory-calibration-harness.mjs";
 import {
@@ -320,6 +320,8 @@ export function anchorCandidate(record, corpus) {
   if (record?.measurementKind !== undefined || record?.ownedProcessMemory !== undefined) return null;
   const target = record?.target;
   if (!target || typeof target !== "object") return null;
+  const identityResidentBytes = identityRuntimeResidentBytes(record);
+  if (target.overlay === "identity" && identityResidentBytes === null) return null;
   const modelId = target.modelId;
   const tier = target.tier;
   const backend = record.backend;
@@ -386,7 +388,8 @@ export function anchorCandidate(record, corpus) {
         : target.overlay,
     referenceCount: Number.isInteger(target.referenceCount)
       ? target.referenceCount
-      : 0,
+      : measured.get("referenceImages") ?? measured.get("referenceCount") ?? 0,
+    identityResidentBytes,
     loadShape,
     // All FOUR declared rungs, not just the two the video law reads: `staged` decides whether the
     // text encoder was still co-resident through conditioning and `attentionChunked` decides the
@@ -794,6 +797,15 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
       }
     }
   }
+  // H3 video has its own native joint A/V contract. The SGA feature inventory
+  // lists the attention primitive on MLX even though its memory strategy is
+  // structurally not applicable there. Candle implements the complete ladder.
+  if (resolvedMatrix?.manifest) {
+    for (const id of ["minimax_h3", "minimax_h3_ref"]) {
+      const candle = ensureLane(`${id}:candle`);
+      for (const rung of ["staged_residency", "bounded_decode", "bounded_attention", "bounded_transformer_residency"]) candle.add(rung);
+    }
+  }
   for (const candidates of byRegimeIdentity.values()) {
     for (const candidate of candidates) {
       if (candidate.regime !== "optimized") continue;
@@ -811,6 +823,29 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
   return new Map(
     [...byLane.entries()].map(([key, set]) => [key, [...set].sort(compareText)]),
   );
+}
+
+/** The native plan guard verifies the complete optimized composition for each
+ * quant and pipeline. Use it for canonical captures, retaining the lane-level
+ * capability inventory for historical records without a corresponding plan.
+ */
+export function implementedMeasuresForCandidate(candidate, plan, byLane) {
+  const { modelId, backend, tier, transformerVariant, decoder } = candidate;
+  const laneKey = `${modelId}:${backend}`;
+  if (modelId === "ltx_2_5" && (!transformerVariant || !decoder)) {
+    return byLane.get(laneKey) ?? [];
+  }
+  const key = `${modelId}:${tier}:${backend}` + (modelId === "ltx_2_5"
+    ? ltx25CalibrationSuffix(backend, transformerVariant, decoder) : "");
+  const optimized = plan.anchors[`${key}:optimized`];
+  if (optimized && optimized.provider === candidate.provider && optimized.mode === candidate.mode && isCanonicalAnchorOverlay(candidate)) {
+    return optimized.strategy.engagedRungs.filter(rung => rung !== "resident" &&
+      !(rung === "staged_residency" && ENGINES_THAT_ALWAYS_STAGE[backend]?.has(optimized.provider)))
+      .sort(compareText);
+  }
+  const resident = plan.anchors[`${key}:resident`] ?? plan.anchors[key];
+  if (resident?.residentOnly && resident.provider === candidate.provider && resident.mode === candidate.mode && isCanonicalAnchorOverlay(candidate)) return [];
+  return byLane.get(laneKey) ?? [];
 }
 
 /**
@@ -839,6 +874,13 @@ export function classifyAnchorRole({
   if (r.decodeTiled) engaged.add("bounded_decode");
   if (r.attentionChunked) engaged.add("bounded_attention");
   if (r.transformerWindowed) engaged.add("bounded_transformer_residency");
+  // A retained capture using a measure the current pipeline no longer implements
+  // cannot establish the current fully optimized endpoint. Always-staging engines
+  // record staging as part of their baseline composition.
+  const optimizedComposition = implementedMeasures.every(rung => engaged.has(rung)) &&
+    [...engaged].every(rung => implementedMeasures.includes(rung) ||
+      (rung === "staged_residency" && stagedResidencyUnconditional)) &&
+    (!stagedResidencyUnconditional || Boolean(r.staged));
 
   const isResident =
     regime === "optimized"
@@ -849,11 +891,11 @@ export function classifyAnchorRole({
 
   const isOptimized =
     regime === "optimized"
-      ? implementedMeasures.length === 0 || implementedMeasures.every((rung) => engaged.has(rung))
+      ? optimizedComposition
       : regime === "resident"
-        ? implementedMeasures.length === 0
+        ? implementedMeasures.length === 0 && optimizedComposition
         : implementedMeasures.length > 0
-          ? implementedMeasures.every((rung) => engaged.has(rung))
+          ? optimizedComposition
           : isResident;
 
   if (isResident && isOptimized) return "resident_and_optimized";
@@ -931,6 +973,8 @@ function anchorRow(
     mode: candidate.mode,
     overlay: candidate.overlay,
     referenceCount: candidate.referenceCount,
+    ...(candidate.identityResidentBytes !== null && candidate.identityResidentBytes !== undefined
+      ? { identityResidentBytes: candidate.identityResidentBytes } : {}),
     loadShape: candidate.loadShape,
     measuredRegime: {
       decodeTiled: candidate.measuredRegime.decodeTiled,
@@ -1270,6 +1314,14 @@ export function underivedReasonFor(candidate, alwaysStagingMlx = ENGINES_THAT_AL
  * universe that could drift from the published one.
  */
 export async function catalogCells(matrix) {
+  if (matrix.manifest && matrix.calibrationParents) {
+    return calibrationCatalogCells(matrix).filter(({ modelId }) => !["iris_3b_depth", "iris_3b_restore"].includes(modelId)).map(({ modelId, family, route, modality, backend, tier }) => ({
+      modelId, modelFamily: family, route, modality, backend, tier,
+    })).sort((left, right) => compareText(
+      cellKey(left.modelId, left.backend, left.tier),
+      cellKey(right.modelId, right.backend, right.tier),
+    ));
+  }
   const cells = [];
   for (const model of matrix.models) {
     for (const backend of model.backends) {
@@ -1675,7 +1727,7 @@ export function assertEveryDerivableCorpusIsPackaged(
       const candidate = anchorCandidate(record, corpus);
       if (candidate === null) continue;
       // SW-F363: a regime record anchors its regime row whatever its composition, so it lapses too.
-      if (candidate.regime === null && candidate.overlay !== null) continue;
+      if (candidate.regime === null && !isCanonicalAnchorOverlay(candidate)) continue;
       if (candidate.regime === null && !isDerivable(candidate, stagedExemptLanes)) continue;
       const key = cellKey(
         candidate.modelId,
@@ -2086,6 +2138,7 @@ export async function buildAnchorStore({
   allowUnstamped = false,
 } = {}) {
   const resolvedMatrix = matrix ?? (await loadMemoryCatalog({ root }));
+  const plan = JSON.parse(await readFile(path.join(root, "config/memory-calibration-plan.json"), "utf8"));
   const cells = await catalogCells(resolvedMatrix);
   const corpora = await loadCorpora(root);
   const manifestBody = await readFile(path.join(root, MANIFEST_PATH), "utf8");
@@ -2209,7 +2262,7 @@ export async function buildAnchorStore({
       // would let one provider's measurement answer for another's render, which is exactly what
       // the anchor's provider binding exists to prevent. The cell stays analytic-only, and the
       // overlay record is still cited there as envelope evidence rather than thrown away.
-      if (candidate.overlay !== null) continue;
+      if (!isCanonicalAnchorOverlay(candidate)) continue;
       const cell = catalogByCell.get(
         cellKey(candidate.modelId, candidate.backend, candidate.tier),
       );
@@ -2234,7 +2287,6 @@ export async function buildAnchorStore({
     const cell = catalogByCell.get(
       cellKey(chosen.modelId, chosen.backend, chosen.tier),
     );
-    const laneKey = `${chosen.modelId}:${chosen.backend}`;
     extracted.set(
       key,
       anchorRow(
@@ -2246,7 +2298,7 @@ export async function buildAnchorStore({
         {
           manifest,
           ltx25Inventory,
-          implementedMeasures: implementedByLane.get(laneKey) ?? [],
+          implementedMeasures: implementedMeasuresForCandidate(chosen, plan, implementedByLane),
           allowUnstamped,
         },
       ),
@@ -2257,13 +2309,12 @@ export async function buildAnchorStore({
   // captures into `regimeAnchors` whenever the model quant does not already carry that role via
   // `extracted` or an explicit `target.anchorRegime` capture.
   for (const candidate of completedRenders) {
-    if (candidate.regime !== null || candidate.overlay !== null) continue;
+    if (candidate.regime !== null || !isCanonicalAnchorOverlay(candidate)) continue;
     if (!catalogByCell.has(cellKey(candidate.modelId, candidate.backend, candidate.tier))) {
       continue;
     }
     const ik = identityKey(candidate);
-    const laneKey = `${candidate.modelId}:${candidate.backend}`;
-    const implementedMeasures = implementedByLane.get(laneKey) ?? [];
+    const implementedMeasures = implementedMeasuresForCandidate(candidate, plan, implementedByLane);
     const stagedUnconditional =
       candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider);
     const role = classifyAnchorRole({
@@ -2326,7 +2377,6 @@ export async function buildAnchorStore({
   const regimeAnchors = [...byRegimeIdentity.values()]
     .map((candidates) => {
       const chosen = selectRepresentative(candidates, stagedExemptLanes);
-      const laneKey = `${chosen.modelId}:${chosen.backend}`;
       return regimeAnchorRow(
         chosen,
         catalogByCell.get(cellKey(chosen.modelId, chosen.backend, chosen.tier)),
@@ -2335,7 +2385,7 @@ export async function buildAnchorStore({
         {
           manifest,
           ltx25Inventory,
-          implementedMeasures: implementedByLane.get(laneKey) ?? [],
+          implementedMeasures: implementedMeasuresForCandidate(chosen, plan, implementedByLane),
           allowUnstamped,
         },
       );

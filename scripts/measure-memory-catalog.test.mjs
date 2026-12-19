@@ -16,11 +16,74 @@ import {
   ROUTE_POLICY_PATH,
   SGA_CAPABILITY_PATHS,
   loadMemoryCatalog,
+  deriveTiers,
+  reconcileCalibrationPlan,
+  calibrationInventory,
+  calibrationEndpointKeys,
+  calibrationCatalogCells,
 } from "./lib/memory-catalog.mjs";
 import { routedLanes } from "./check-tier-integrity.mjs";
 import { adapterCapturableProviders } from "./stale-lane-report.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { validateFlux3AnchorPrerequisites } from "./lib/flux3-resource-contract.mjs";
+
+test("a current loader digest cannot mark an incomplete or different optimized composition as captured", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-endpoint-currency-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "config"), { recursive: true });
+  const key = "base:bf16:mlx:optimized";
+  const digest = "a".repeat(64);
+  const row = { provider: "base", mode: "text_to_image", overlay: "none", loadShape: "deferred_materialization", calibrationFingerprint: "identity", geometry: { width: 512, height: 512, batch: 1, frames: 1 }, strategy: { rung: "bounded_attention", engagedRungs: ["resident", "staged_residency", "bounded_attention"], parameters: { stageResidency: true, attentionChunkSize: 67108864 } } };
+  const anchor = { modelId: "base", tier: "bf16", backend: "mlx", regime: "optimized", anchorRole: "optimized", source: { path: "evidence.json", recordId: "record", loaderClosureDigest: digest } };
+  const evidence = { id: "record", backend: "mlx", calibrationFingerprint: row.calibrationFingerprint, loadShape: row.loadShape, target: { provider: row.provider, mode: row.mode, overlay: row.overlay, geometry: row.geometry }, strategy: row.strategy };
+  await writeFile(path.join(root, PLAN_PATH), JSON.stringify({ anchors: { [key]: row } }));
+  await writeFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), JSON.stringify({ models: { "base:mlx": { digest } } }));
+  await writeFile(path.join(root, "evidence.json"), JSON.stringify({ records: [evidence] }));
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({ regimeAnchors: [anchor] }));
+  assert.equal((await readRegimeAnchorCurrency(root)).get(key), true);
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({ regimeAnchors: [{ ...anchor, anchorRole: "interim" }] }));
+  assert.equal((await readRegimeAnchorCurrency(root)).get(key), false);
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({ regimeAnchors: [anchor] }));
+  await writeFile(path.join(root, "evidence.json"), JSON.stringify({ records: [{ ...evidence, strategy: { ...evidence.strategy, parameters: { stageResidency: true, attentionChunkSize: 134217728 } } }] }));
+  assert.equal((await readRegimeAnchorCurrency(root)).get(key), false);
+});
+
+test("calibration reconciliation detects omitted untiered and converted quants and checkpoint-only duplicate schedules", () => {
+  const base = { id: "base", family: "f", modality: "image", backends: ["mlx"], axes: { mlx: { tiers: ["default", "q4"] } }, resolvedRoutes: { mlx: "base" } };
+  const child = { ...base, id: "fine_tune", calibrationParent: { modelId: "base" } };
+  const catalog = { models: [base, child], manifest: { models: [base, child] }, specs: {}, calibrationParents: { fine_tune: child.calibrationParent } };
+  const valid = { anchors: { "base:default:mlx": {}, "base:q4:mlx": {} } };
+  assert.deepEqual(reconcileCalibrationPlan(catalog, valid).errors, []);
+  const omitted = reconcileCalibrationPlan(catalog, { anchors: { "base:q4:mlx": {} } });
+  assert.ok(omitted.errors.some((error) => error.key === "base:default:mlx" && error.status === "missing_plan_anchor"));
+  const missingClosure = reconcileCalibrationPlan({ ...catalog, anchorClosures: {}, providerClosures: {} }, valid);
+  assert.ok(missingClosure.errors.some((error) => error.key === "base:q4:mlx" && error.status === "lane_undeclared"));
+  assert.ok(missingClosure.errors.some((error) => error.key === "base:q4:mlx" && error.status === "provider_undeclared"));
+  const duplicate = reconcileCalibrationPlan(catalog, { anchors: { ...valid.anchors, "fine_tune:q4:mlx": {}, "base:q4:candle": {} } });
+  assert.ok(duplicate.errors.some((error) => error.status === "duplicate_calibration"));
+  assert.ok(duplicate.errors.some((error) => error.status === "unsupported_plan_cell"));
+  const ambiguous = reconcileCalibrationPlan({ ...catalog, models: [base, { ...child, calibrationParent: undefined }] }, valid);
+  assert.ok(ambiguous.errors.some((error) => error.status === "ambiguous_calibration_route"));
+  const unresolved = calibrationInventory(catalog, valid, { anchors: [], regimeAnchors: [] });
+  assert.ok(unresolved.models.find((model) => model.modelId === "fine_tune").cells.every((cell) => !cell.resident && !cell.optimized));
+  const endpointCatalog = { ...catalog, defaultStrategy: { lanes: { mlx: { rung: "resident" } } } };
+  assert.ok(reconcileCalibrationPlan(endpointCatalog, valid).errors.some(error => error.key === "base:q4:mlx" && error.status === "missing_optimized_endpoint"));
+  const complete = { anchors: {
+    "base:default:mlx": { residentOnly: true },
+    "base:q4:mlx": {},
+    "base:q4:mlx:optimized": { strategy: { rung: "bounded_attention" } },
+  } };
+  assert.deepEqual(reconcileCalibrationPlan(endpointCatalog, complete).errors, []);
+  assert.deepEqual(calibrationEndpointKeys(endpointCatalog, complete, "mlx"), ["base:default:mlx", "base:q4:mlx", "base:q4:mlx:optimized"]);
+  const noBaseline = { anchors: { ...complete.anchors, "base:q4:mlx": { strategy: { rung: "staged_residency" } } } };
+  assert.ok(reconcileCalibrationPlan(endpointCatalog, noBaseline).errors.some(error => error.key === "base:q4:mlx" && error.status === "missing_resident_endpoint"));
+  const historical = { anchors: { ...noBaseline.anchors, "base:q4:mlx:resident": { strategy: { rung: "resident" } }, "base:q4:mlx:resident_large": {}, "base:q4:mlx:lora": {} } };
+  assert.deepEqual(calibrationEndpointKeys(endpointCatalog, historical, "mlx"), ["base:default:mlx", "base:q4:mlx:optimized", "base:q4:mlx:resident"]);
+  const converted = { id: "new_anima", downloads: [{ repo: "example", platforms: ["macos"] }], mlx: { requiresConversion: true, converter: "anima_quant" } };
+  assert.deepEqual(deriveTiers(converted, "mlx", "new_anima"), ["bf16", "q4", "q8"]);
+  const coRequisite = { id: "video", downloads: [{ variant: "q4", platforms: ["windows"] }, { variant: "bf16", platforms: ["macos"] }, { coRequisite: true }] };
+  assert.deepEqual(deriveTiers(coRequisite, "candle", "video"), ["q4"]);
+});
 import {
   ROOT,
   ADAPTER_LIB_PATH,
@@ -39,6 +102,7 @@ import {
   providerFamily,
   anchorParts,
   anchorSlug,
+  provisionIdentityBundles,
   appendPackagedSource,
   rustfmtMaxWidth,
   writePackagedSource,
@@ -46,6 +110,9 @@ import {
   capturedInCampaign,
   classifyAnchor,
   provisionIdeogram46Campaign,
+  validateCampaignPlan,
+  applyArtifactPreflightFailures,
+  validateCanonicalCampaignPlan,
   requiredComponentsFor,
   artifactRootSuffix,
   incompleteTierWeights,
@@ -149,6 +216,7 @@ import {
   MAX_STAGED_FILE_BYTES,
   readExceededBounds,
   readTaskRouteCurrency,
+  readTaskRouteEvidence,
   PROVIDER_CLOSURE_CONFIG_PATH,
   anchorDownloadTargets,
   hfDownloadArgv,
@@ -296,6 +364,107 @@ import {
   plannedAnchorStrategy,
   validatePlan,
 } from "./memory-calibration-harness.mjs";
+
+test("campaign validates the exact runnable native plans before dispatch, including LTX variants", async () => {
+  const plan = await readPlan();
+  const klein = "flux2_klein_9b:q4:mlx:optimized";
+  const ltx = "ltx_2_5:bf16:mlx:dev:diffvae";
+  const root = path.join(tmpdir(), "ltx-tier-snapshot");
+  const rows = [
+    { key: klein, status: "runnable", env: { SCENEWORKS_ADAPTER_WEIGHTS_ROOT: "klein-root" } },
+    { key: ltx, status: "runnable", env: {}, ltx25SnapshotRoot: "bundle", ltx25TierSnapshotRoot: root },
+    { key: "unused", status: "weights_missing", env: {} },
+  ];
+  const cases = [];
+  const result = await validateCampaignPlan(rows, { adapter: "memory-mlx-adapter" }, plan,
+    async (_command, _args, { input, env }) => {
+      const request = JSON.parse(input);
+      assert.equal(request.action, "validate_plan");
+      cases.push(request.planned);
+      if (request.planned.target.modelId === "flux2_klein_9b") {
+        assert.equal(env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, "klein-root");
+        throw new Error("native plan fingerprint mismatch");
+      }
+      assert.equal(request.weightsRoot, path.join(root, "dev", "bf16"));
+      return { stdout: JSON.stringify({ valid: true }) };
+    });
+  assert.deepEqual(cases, [planAnchor(plan, klein), planAnchor(plan, ltx)]);
+  assert.equal(result.validated, 1);
+  assert.deepEqual(result.failures, [{ key: klein, reason: "native plan fingerprint mismatch" }]);
+});
+
+test("native catalog preflight visits all canonical Candle endpoints regardless of the selected campaign", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const workDir = path.join(tmpdir(), "catalog-plan-only");
+  const keys = calibrationEndpointKeys(catalog, plan, "candle");
+  const cases = [];
+  const result = await validateCanonicalCampaignPlan(catalog,
+    { backend: "candle", adapter: "memory-candle-adapter", workDir, anchors: ["anima_base:default:candle:resident"] },
+    plan, async (_command, _args, { input, env }) => {
+      const request = JSON.parse(input);
+      const { modelId, tier, transformerVariant } = request.planned.target;
+      assert.equal(request.action, "validate_plan");
+      cases.push(request.planned);
+      if (modelId === "ltx_2_5") assert.equal(request.weightsRoot, path.join(workDir, "unprovisioned", modelId, transformerVariant, tier));
+      if (modelId === "ideogram_4_6_dev" && tier === "fp8") {
+        assert.equal(env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_FP8_SNAPSHOT,
+          path.join(workDir, "unprovisioned", "IDEOGRAM_4_6_FP8_SNAPSHOT"));
+      }
+      return { stdout: JSON.stringify({ valid: true }) };
+    });
+  assert.deepEqual(cases, keys.map(key => planAnchor(plan, key)));
+  assert.deepEqual(result, { validated: keys.length, failures: [] });
+});
+
+test("MLX FLUX.1 BF16 plans use the deepest strategy available on the pinned sharded snapshots", async () => {
+  const plan = await readPlan();
+  for (const model of ["flux_dev", "flux_schnell", "pulid_flux_dev"]) {
+    const dense = planAnchor(plan, `${model}:bf16:mlx:optimized`);
+    assert.equal(dense.strategy.rung, "bounded_attention");
+    assert.equal(dense.strategy.parameters.transformerWindowSize, undefined);
+    for (const tier of ["q4", "q8"]) {
+      const packed = planAnchor(plan, `${model}:${tier}:mlx:optimized`);
+      assert.equal(packed.strategy.rung, "bounded_transformer_residency");
+      assert.equal(packed.strategy.parameters.transformerWindowSize, 1);
+    }
+  }
+});
+
+test("dedicated identity model endpoints count only their exact reference-bearing overlay", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const identity = { modelId: "pulid_flux_dev", provider: "pulid_flux", backend: "mlx", tier: "bf16",
+    mode: "character_image", overlay: "identity", referenceCount: 1, identityResidentBytes: 100 };
+  const resident = { ...identity, id: "resident", anchorRole: "resident" };
+  const optimized = { ...identity, id: "optimized", anchorRole: "optimized" };
+  const cell = store => calibrationInventory(catalog, plan, store).models
+    .find(model => model.modelId === identity.modelId).cells.find(cell => cell.key === "pulid_flux_dev:bf16:mlx");
+  const qualified = cell({ anchors: [resident], regimeAnchors: [optimized] });
+  assert.ok(qualified.resident && qualified.optimized);
+  const invalid = cell({ anchors: [resident], regimeAnchors: [{ ...optimized, referenceCount: 0 }] });
+  assert.ok(invalid.resident && !invalid.optimized);
+});
+
+test("artifact contract preflight validates both endpoint roles before capture", async () => {
+  const plan = await readPlan();
+  const optimized = ["flux_dev:bf16:mlx:optimized", "flux_dev:q4:mlx:optimized", "flux_dev:q8:mlx:optimized"];
+  const rows = [...optimized, "flux_dev:bf16:mlx"].map(key => ({ key, status: "runnable", env: {} }));
+  const result = await validateCampaignPlan(rows, { adapter: "memory-mlx-adapter" }, plan,
+    async (_command, _args, { input }) => {
+      const request = JSON.parse(input);
+      assert.equal(request.action, "validate_artifact_plan");
+      if (request.planned.target.tier === "bf16" && request.planned.target.anchorRegime === "optimized") throw new Error("installed artifact lacks the planned capability");
+      return { stdout: JSON.stringify({ valid: true, artifactContract: request.planned.target.tier === "q4" ? "validated" : "deferred" }) };
+    }, true);
+  assert.deepEqual(result, {
+    validated: 3, artifactValidated: 1,
+    failures: [{ key: optimized[0], reason: "installed artifact lacks the planned capability" }],
+  });
+  const preflightRows = applyArtifactPreflightFailures(rows, result.failures);
+  assert.deepEqual(preflightRows.filter(row => row.status === "runnable"), rows.slice(1));
+  assert.deepEqual(preflightRows[0], { ...rows[0], status: "artifact_preflight_refused", reason: result.failures[0].reason });
+});
 
 const execFileAsync = promisify(execFile);
 const REVISION = "0123456789abcdef0123456789abcdef01234567";
@@ -501,6 +670,56 @@ function tinySafetensors() {
   return Buffer.concat([prefix, header, Buffer.alloc(4)]);
 }
 
+test("identity campaign provisions the exact pinned loose files and shares the face snapshot", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-identity-provision-"));
+  const hub = path.join(root, "hub");
+  const workDir = path.join(root, "work");
+  await mkdir(workDir);
+  const names = ["SCENEWORKS_PULID_WEIGHTS", "SCENEWORKS_INSTANTID_WEIGHTS", "SCENEWORKS_INSTANTID_CONTROLNET"];
+  const previous = new Map(names.map(name => [name, process.env[name]]));
+  for (const name of names) delete process.env[name];
+  const calls = [];
+  try {
+    const rows = [{ modelId: "pulid_flux_dev" }, { modelId: "instantid_realvisxl" }];
+    const fetch = async (_cli, argv) => {
+      const repo = argv[1];
+      const revision = argv[argv.indexOf("--revision") + 1];
+      const file = argv[argv.indexOf("--include") + 1];
+      calls.push({ repo, revision, file });
+      const target = snapshotPath(hub, repo, revision, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, file.endsWith(".safetensors") ? tinySafetensors() : "{}");
+      return { ok: true };
+    };
+    const staged = await provisionIdentityBundles(rows, { workDir, downloadMissing: true }, [hub], fetch);
+    assert.deepEqual([...staged.failures], []);
+    assert.deepEqual(new Set(staged.bound), new Set(names));
+    assert.equal(calls.length, 8, "the shared face weights are fetched only once");
+    assert.ok(calls.every(call => /^[0-9a-f]{40}$/.test(call.revision)));
+    assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_PULID_WEIGHTS, "eva02_clip_l_336.safetensors")), tinySafetensors());
+    assert.deepEqual(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_WEIGHTS, "ip-adapter.safetensors")), tinySafetensors());
+    assert.equal(await readFile(path.join(process.env.SCENEWORKS_INSTANTID_CONTROLNET, "config.json"), "utf8"), "{}");
+    const backbone = path.join(root, "backbone");
+    const copied = path.join(root, "copied");
+    await mkdir(backbone);
+    await mkdir(copied);
+    await writeFile(path.join(backbone, "weight.safetensors"), tinySafetensors());
+    const identityName = "ip-adapter.safetensors";
+    await writeFile(path.join(copied, identityName), tinySafetensors());
+    const inventory = bundle => hashAnchorInventory({ tierRoot: backbone, sideComponentInventory: [{ label: "face", root: bundle, files: [identityName] }] });
+    const linked = await inventory(process.env.SCENEWORKS_INSTANTID_WEIGHTS);
+    assert.equal((await inventory(copied)).sha256, linked.sha256);
+    await writeFile(path.join(copied, identityName), Buffer.from("different"));
+    assert.notEqual((await inventory(copied)).sha256, linked.sha256);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("SenseNova preflight detects config-only and truncated weights before capture", async () => {
   const modelId = "sensenova_u1_8b_infographic_v3";
   const repo = PROVIDER_FAMILIES[modelId].repo;
@@ -540,6 +759,10 @@ test("anchor keys parse into their three parts and slug without separators", () 
   assert.throws(() => anchorParts("minimax_h3_image:q4:mlx:staged"), /not an anchor key/);
   assert.equal(recordAnchorKey("m", "q4", "mlx"), "m:q4:mlx");
   assert.equal(recordAnchorKey("m", "q4", "mlx", "lora"), "m:q4:mlx:lora");
+  assert.equal(recordAnchorKey("ltx_2_5", "q4", "mlx", "optimized", "dev", "conv"), "ltx_2_5:q4:mlx:optimized");
+  assert.equal(recordAnchorKey("ltx_2_5", "q4", "candle", "optimized", "dev", "diffvae"), "ltx_2_5:q4:candle:dev:diffvae:optimized");
+  assert.deepEqual(anchorParts("ltx_2_5:q4:candle:dev:diffvae:optimized"), { modelId: "ltx_2_5", tier: "q4", backend: "candle", regime: "optimized", transformerVariant: "dev", decoder: "diffvae" });
+  assert.throws(() => anchorParts("ltx_2_5:q4:mlx:dev:conv:optimized"), /not an anchor key/);
 });
 
 test("argument parsing requires the backend and the out-of-tree work dir, and --hf-cache repeats", () => {
@@ -851,16 +1074,26 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
   t.after(() => { for (const [k, value] of Object.entries(prior)) { if (value === undefined) delete process.env[k]; else process.env[k] = value; } });
   delete process.env.SCENEWORKS_DATA_DIR;
   delete process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT;
-  const models = [{ id: "flux3_klein", downloads: [{ provider: "huggingface", repo: FLUX3_REPOSITORY, revision: FLUX3_REVISION, variant: "bf16", files: [] }] }];
+  const models = (await readManifestModels()).filter(model => model.id === "flux3_klein");
   const classify = (backend, tier) => classifyAnchor(`flux3_klein:${tier}:${backend}`, { provider: "flux3_klein" }, { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
   const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "fixture-not-weights"); } };
+  const assertComponents = (row) => assert.deepEqual(
+    Object.fromEntries(Object.entries(row.env).filter(([key]) => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_"))),
+    {
+      SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: path.join(original, "text_encoder"),
+      SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER: path.join(original, "ae.safetensors"),
+    },
+  );
   assert.equal((await classify("mlx", "q4")).status, "weights_missing");
   await stage(original, ["config.json", "model.safetensors", "ae.safetensors", "text_encoder/config.json", "text_encoder/tokenizer.json", "text_encoder/tokenizer_config.json", "text_encoder/model.safetensors"]);
   for (const backend of ["candle", "mlx"]) {
-    assert.equal((await classify(backend, "bf16")).status, "runnable");
+    const dense = await classify(backend, "bf16");
+    assert.equal(dense.status, "runnable");
+    assertComponents(dense);
     const absent = await classify(backend, "q4");
     assert.equal(absent.status, "weights_missing");
-    assert.match(absent.reason, /SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT/);
+    assert.match(absent.reason, /native conversion is available/);
+    assert.equal(absent.nativeProvision.coordinate, `flux3_klein:q4:${backend}`);
   }
   process.env.SCENEWORKS_DATA_DIR = data;
   const derived = path.join(data, "models", "derived", "flux3_klein");
@@ -876,11 +1109,28 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
       assert.equal(row.status, "runnable", row.reason);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ROOT, root);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT, original);
+      assertComponents(row);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REPOSITORY, FLUX3_REPOSITORY);
       assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REVISION, FLUX3_REVISION);
       assert.equal(row.artifact.variant, tier);
       assert.ok(row.inventoryFiles.includes("flux3-conversion-receipt.json"));
     }
+  }
+  for (const tier of ["fp8r", "nvfp4"]) {
+    const root = path.join(original, "variants", tier);
+    await stage(root, ["config.json", "model.safetensors", "hf_quant_config.json", "manifest.json"]);
+    const repository = path.dirname(path.dirname(original));
+    const blobs = path.join(repository, "blobs");
+    await mkdir(blobs, { recursive: true });
+    const blob = path.join(blobs, `named-${tier}`);
+    await writeFile(blob, tinySafetensors());
+    await rm(path.join(root, "model.safetensors"));
+    await symlink(blob, path.join(root, "model.safetensors"), "file");
+    const row = await classify("candle", tier);
+    assert.equal(row.status, "runnable", row.reason);
+    assertComponents(row);
+    assert.equal(row.inventoryTrustedRoot, repository);
+    assert.ok((await hashAnchorInventory(row)).bytes > 0);
   }
   process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT = path.join(data, "explicit-missing");
   assert.equal((await classify("candle", "q4")).status, "weights_missing", "explicit root overrides the data-dir default");
@@ -910,6 +1160,41 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
   assert.match(partial.reason, /missing-shard/);
 });
 
+test("Anima's nested HF split snapshot inventories its own repository blobs", async (t) => {
+  const models = (await readManifestModels()).filter(model => model.id === "anima_base");
+  const download = models[0].downloads.find(row => row.repo === "circlestone-labs/Anima");
+  const hub = await fakeHub([[download.repo, download.revision, "split_files"]], { empty: true });
+  t.after(() => rm(hub, { recursive: true, force: true }));
+  const snapshot = snapshotPath(hub, download.repo, download.revision);
+  const root = path.join(snapshot, "split_files");
+  const repository = path.dirname(path.dirname(snapshot));
+  const blobs = path.join(repository, "blobs");
+  await mkdir(blobs, { recursive: true });
+  const files = PROVIDER_FAMILIES.anima_base.requiredTierFiles;
+  for (const [index, relative] of files.entries()) {
+    const blob = path.join(blobs, `blob-${index}`);
+    const target = path.join(root, relative);
+    await writeFile(blob, tinySafetensors());
+    await mkdir(path.dirname(target), { recursive: true });
+    await symlink(blob, target, "file");
+  }
+  const row = await classifyAnchor("anima_base:bf16:mlx", { provider: "anima_base" }, {
+    models, backend: "mlx", hubs: [hub], current: new Map(), captured: new Map(),
+  });
+  assert.equal(row.status, "runnable", row.reason);
+  assert.equal(row.inventoryTrustedRoot, repository);
+  const inventory = await hashAnchorInventory(row);
+  assert.equal(inventory.files, files.length);
+  assert.equal(inventory.bytes, tinySafetensors().length * files.length);
+
+  const outside = path.join(hub, "another-repository-blob");
+  await writeFile(outside, tinySafetensors());
+  const target = path.join(root, files[0]);
+  await rm(target);
+  await symlink(outside, target, "file");
+  await assert.rejects(hashAnchorInventory(row), /escaped its trusted root/);
+});
+
 test("FLUX3 base probes retain base identity and refuse unpinned conversions on both lanes", async (t) => {
   const data = await mkdtemp(path.join(tmpdir(), "flux3-base-unverified-"));
   t.after(() => rm(data, { recursive: true, force: true }));
@@ -925,7 +1210,7 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
   for (const backend of ["candle", "mlx"]) {
     const missing = await classify(backend, "bf16");
     assert.equal(missing.status, "weights_missing");
-    assert.match(missing.reason, /flux-3-image-klein-base.*403/);
+    assert.match(missing.reason, /flux-3-image-klein-base.*pinned original/);
     assert.ok(missing.roots.some(row => row.path === original));
   }
   await stage(original, ["config.json", "model.safetensors", "ae.safetensors", "text_encoder/config.json", "text_encoder/tokenizer.json", "text_encoder/tokenizer_config.json", "text_encoder/model.safetensors"]);
@@ -935,13 +1220,32 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REPOSITORY, FLUX3_BASE_REPOSITORY);
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_REVISION, FLUX3_BASE_REVISION);
     assert.equal(row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT, original);
+    assert.deepEqual(Object.keys(row.env).filter(key => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_")).sort(), [
+      "SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER",
+      "SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER",
+    ]);
     for (const tier of ["q4", "q8"]) {
       // A self-reported conversion receipt and plausible files cannot replace independent pins.
       const unverified = path.join(data, "models", "derived", "flux3_klein_base", tier, flux3Conversion(backend, tier));
       await stage(unverified, ["config.json", "model.safetensors", "flux3-conversion-receipt.json", "LICENSE.md", "NOTICE.md"]);
       const missing = await classify(backend, tier);
       assert.equal(missing.status, "weights_missing");
-      assert.match(missing.reason, /verified conversion output size and SHA-256 pins.*403/);
+      assert.match(missing.reason, /verified conversion output size and SHA-256 pins/);
+    }
+  }
+  const verifiedModels = (await readManifestModels()).filter(model => model.id === "flux3_klein_base");
+  for (const backend of ["candle", "mlx"]) {
+    for (const tier of ["q4", "q8"]) {
+      const coordinate = `flux3_klein_base:${tier}:${backend}`;
+      const root = path.join(data, "models", "derived", "flux3_klein_base", tier, flux3Conversion(backend, tier));
+      const row = await classifyAnchor(coordinate, { provider: "flux3_klein_base" }, {
+        models: verifiedModels, backend, hubs: [hub], current: new Map(), captured: new Map(), nativeRoots: new Map([[coordinate, root]]),
+      });
+      assert.equal(row.status, "runnable", row.reason);
+      assert.deepEqual(Object.fromEntries(Object.entries(row.env).filter(([key]) => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_"))), {
+        SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: path.join(original, "text_encoder"),
+        SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER: path.join(original, "ae.safetensors"),
+      });
     }
   }
   for (const tier of ["fp8r", "nvfp4"]) {
@@ -951,7 +1255,12 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
     assert.equal(torn.status, "weights_missing");
     assert.match(torn.reason, /manifest.json/);
     await stage(root, ["manifest.json"]);
-    assert.equal((await classify("candle", tier)).status, "runnable"); // Probe only.
+    const named = await classify("candle", tier);
+    assert.equal(named.status, "runnable"); // Probe only.
+    assert.deepEqual(Object.keys(named.env).filter(key => key.startsWith("SCENEWORKS_ADAPTER_COMPONENT_")).sort(), [
+      "SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER",
+      "SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER",
+    ]);
   }
 });
 
@@ -1602,6 +1911,10 @@ test("an InstantID cell whose staged identity stack is missing a file is weights
     assert.equal(half.status, "weights_missing", half.reason);
     assert.match(half.reason, new RegExp(INSTANTID_CONTROLNET_WEIGHT_FILE.replaceAll(".", "\\.")));
     await writeFile(path.join(controlnet, INSTANTID_CONTROLNET_WEIGHT_FILE), "weights");
+    const incomplete = await classifyAnchor("instantid_realvisxl:q4:mlx", planned, context);
+    assert.equal(incomplete.status, "weights_missing");
+    assert.match(incomplete.reason, /config\.json/);
+    await writeFile(path.join(controlnet, "config.json"), "{}");
     const row = await classifyAnchor("instantid_realvisxl:q4:mlx", planned, context);
     assert.equal(row.status, "runnable", row.reason);
     assert.equal(row.env.SCENEWORKS_INSTANTID_WEIGHTS, weights);
@@ -2006,6 +2319,9 @@ test("the flux.1 family: the two base providers bind their own artifacts, and Pu
         SCENEWORKS_ADAPTER_REVISION: REVISION,
         SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/flux1-dev-mlx", REVISION, "q4"),
         SCENEWORKS_PULID_WEIGHTS: bundle,
+        SCENEWORKS_ADAPTER_IDENTITY_ENCODER: path.join(bundle, "pulid_flux_v0.9.1.safetensors"),
+        SCENEWORKS_ADAPTER_IDENTITY_EVA: path.join(bundle, "eva02_clip_l_336.safetensors"),
+        SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR: bundle,
       });
     }
   } finally {
@@ -2628,6 +2944,41 @@ test("a CURRENT exceeded bound is a captured cell; a stale bound leaves the anch
   );
 });
 
+test("a planned exceeded bound retains currency through its logical case strategy identity", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-planned-bound-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "config"), { recursive: true });
+  const source = "docs/calibration/sw-f398/flux2-dev-bf16-mlx-exceeded-evidence.json";
+  const bundle = JSON.parse(await readFile(path.join(ROOT, source), "utf8"));
+  const record = bundle.exceededBounds[0];
+  const key = "flux2_dev:bf16:mlx";
+  const row = (await readPlan()).anchors[key];
+  assert.equal(record.strategy, undefined, "the real bound schema does not serialize a strategy");
+  const digest = "a".repeat(64);
+  await mkdir(path.dirname(path.join(root, source)), { recursive: true });
+  await writeFile(path.join(root, source), JSON.stringify(bundle));
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({
+    anchors: [],
+    exceededBounds: [{
+      modelId: "flux2_dev", tier: "bf16", backend: "mlx",
+      observedFootprintBytes: record.observedFootprintBytes,
+      source: { path: source, recordId: record.id, loaderClosureDigest: digest },
+    }],
+  }));
+  await writeFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), JSON.stringify({ models: { "flux2_dev:mlx": { digest } } }));
+  const currency = async (planned) => {
+    await writeFile(path.join(root, PLAN_PATH), JSON.stringify({ anchors: { [key]: planned } }));
+    return (await readExceededBounds(root)).get(key).current;
+  };
+  assert.equal(await currency(row), true, "a matching actual planned bound is current");
+  assert.equal(await currency({
+    ...row,
+    strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"], parameters: {} },
+  }), false, "changing the requested strategy makes the bound stale");
+  assert.equal(await currency({ ...row, geometry: { ...row.geometry, width: 256 } }), false,
+    "a larger-geometry bound cannot cover a smaller request");
+});
+
 // The same question against the REAL committed store, through the walk that schedules the captures:
 // a cell whose bound is current is never in the runnable set — with or without `--skip-current`,
 // because there is nothing left for a re-run to establish.
@@ -2660,11 +3011,15 @@ test("the committed exceeded bound keeps its own cell out of the runnable set of
 test("a task-route capture is current while its provider closure is the pinned one", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "catalog-task-route-"));
   const digest = "d".repeat(64);
-  const record = (closureDigest, backend = "mlx") => ({
-    backend,
-    target: { modelId: "iris_3b_depth", tier: "bf16", provider: "iris_3b_depth" },
-    repositories: { inference: { closureDigest } },
-  });
+  const templates = {
+    mlx: JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-evidence.json"), "utf8")).records[0],
+    candle: JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json"), "utf8")).records[0],
+  };
+  const record = (closureDigest, backend = "mlx") => {
+    const evidence = structuredClone(templates[backend]);
+    evidence.repositories.inference.closureDigest = closureDigest;
+    return evidence;
+  };
   const seed = async (records, { taskRoutes = ["iris_3b_depth"], bundle = "sc-1" } = {}) => {
     await mkdir(path.join(root, "config/manifests"), { recursive: true });
     await mkdir(path.join(root, "docs/calibration", bundle), { recursive: true });
@@ -2676,15 +3031,25 @@ test("a task-route capture is current while its provider closure is the pinned o
       path.join(root, PROVIDER_CLOSURE_CONFIG_PATH),
       JSON.stringify({ providers: { "mlx:iris_3b_depth": { digest } } }),
     );
+    await writeFile(path.join(root, PLAN_PATH), JSON.stringify({ anchors: Object.fromEntries(Object.entries(templates).map(([backend, evidence]) => [
+      `iris_3b_depth:bf16:${backend}`, { ...evidence.target, calibrationFingerprint: evidence.calibrationFingerprint,
+        loadShape: evidence.loadShape, strategy: evidence.strategy },
+    ])) }));
     await writeFile(path.join(root, "docs/calibration", bundle, "depth-evidence.json"), JSON.stringify({ records }));
   };
   await seed([record(digest)]);
   assert.deepEqual([...(await readTaskRouteCurrency(root))], [["iris_3b_depth:bf16:mlx", true]]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx").recordIds, [templates.mlx.id]);
   await seed([record("e".repeat(64))]);
   assert.equal(
     (await readTaskRouteCurrency(root)).get("iris_3b_depth:bf16:mlx"), false,
     "a capture under another provider closure is stale",
   );
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx").recordIds, [templates.mlx.id], "stale qualified evidence remains a retained measurement");
+  await seed([{ ...record(digest), status: "gated" }]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx"), { current: false, recordIds: [] });
+  await seed([{ ...record(digest), loadability: { ...templates.mlx.loadability, result: "failed" } }]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx"), { current: false, recordIds: [] });
   await seed([record(digest, "candle")]);
   assert.equal(
     (await readTaskRouteCurrency(root)).get("iris_3b_depth:bf16:candle"), false,
@@ -2698,6 +3063,21 @@ test("a task-route capture is current while its provider closure is the pinned o
   await seed([record(digest)], { taskRoutes: [] });
   assert.equal((await readTaskRouteCurrency(root)).size, 0);
   assert.equal((await readTaskRouteCurrency(await mkdtemp(path.join(tmpdir(), "catalog-empty-")))).size, 0);
+});
+
+test("qualified utility captures satisfy their canonical endpoint without a packaged image anchor", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const store = { anchors: [], regimeAnchors: [] };
+  const evidence = await readTaskRouteEvidence();
+  const inventory = calibrationInventory(catalog, plan, store, evidence);
+  const cell = inventory.models.find(model => model.modelId === "iris_3b_depth").cells.find(cell => cell.key === "iris_3b_depth:bf16:candle");
+  const id = JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json"), "utf8")).records[0].id;
+  assert.ok(cell.residentEvidence.includes(id), "qualified native task capture is retained evidence");
+  assert.equal(cell.resident, true);
+  const missing = calibrationEndpointKeys(catalog, plan, "candle", { missingOnly: true, store, taskRouteEvidence: evidence });
+  assert.ok(!missing.includes("iris_3b_depth:bf16:candle"));
+  assert.equal(missing.includes("iris_3b_depth:bf16:candle:optimized"), !cell.optimized);
 });
 
 // The same question against the committed tree, through the walk: every task-route cell the tree
@@ -2729,14 +3109,17 @@ test("a committed task-route capture lists current in a real --list", async () =
 // such cell. A plan root with one current and one stale cell states the rule itself.
 test("--list reports a current anchor as `current` whether or not --skip-current is passed", async () => {
   const { anchors, models } = downloadFixture();
+  const planned = { ...anchors["z_image_turbo:q4:mlx"], mode: "text_to_image", overlay: "none", loadShape: "eager_materialization", calibrationFingerprint: "fixture-fingerprint", geometry: { width: 512, height: 512, frames: 1, batch: 1 } };
+  anchors["z_image_turbo:q4:mlx"] = planned;
   const root = await fakePlanRoot(anchors, models);
   // The currency map is derived from `config/memory-anchors.json` + `config/anchor-loader-closures.json`:
   // one anchor minted under the loader closure the pin loads, one that is not. Neither is in this
   // campaign's captured set, so both reach the currency branch.
+  await writeFile(path.join(root, "current-evidence.json"), JSON.stringify({ records: [{ id: "current", calibrationFingerprint: planned.calibrationFingerprint, loadShape: planned.loadShape, target: { provider: planned.provider, mode: planned.mode, overlay: planned.overlay, geometry: planned.geometry }, strategy: { rung: "resident", engagedRungs: ["resident"], parameters: {} } }] }));
   const digest = "a".repeat(64);
   await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({
     anchors: [
-      { modelId: "z_image_turbo", tier: "q4", backend: "mlx", source: { loaderClosureDigest: digest } },
+      { modelId: "z_image_turbo", tier: "q4", backend: "mlx", source: { path: "current-evidence.json", recordId: "current", loaderClosureDigest: digest } },
       { modelId: "qwen_image", tier: "q4", backend: "mlx", source: { loaderClosureDigest: "b".repeat(64) } },
     ],
   }));
@@ -3097,16 +3480,18 @@ async function computeMeasurabilityGaps() {
     for (const row of run.rows) rows.set(row.key, row);
   }
   const gaps = [];
-  for (const cell of await shippedTieredCells()) {
-    const row = rows.get(cell.key);
-    const status = row?.status ?? (plan.anchors[cell.key] ? "unclassified" : "no_plan_anchor");
+  for (const cell of calibrationCatalogCells(await loadMemoryCatalog())) {
+    const source = cell.parentKey ?? cell.key;
+    const sourceKey = plan.anchors[source] ? source : `${source}:resident`;
+    const row = rows.get(sourceKey);
+    const status = row?.status ?? (plan.anchors[sourceKey] ? "unclassified" : "no_plan_anchor");
     // sc-22738: `exceeded_current` joins the two. The gap set counts cells the campaign cannot
     // REACH — a missing arm, an undeclared lane, an unbindable artifact — and a cell whose current
     // measured lower bound is already in the store is the opposite of unreached: it has evidence,
     // and re-running it could only re-establish the same inequality. A bound that stales puts the
     // cell straight back into `runnable`, so the gap set still sees it the moment it is capturable.
     if (!["runnable", "weights_missing", "exceeded_current"].includes(status)) {
-      gaps.push({ ...cell, status, provider: row?.provider ?? null, reason: row?.reason ?? `${PLAN_PATH} declares no anchor ${cell.key}` });
+      gaps.push({ ...cell, status, provider: row?.provider ?? null, reason: row?.reason ?? `${PLAN_PATH} declares no canonical anchor ${sourceKey}` });
     }
   }
   const sealed = await readWanMlxSealedProviders();
@@ -3129,8 +3514,8 @@ async function computeMeasurabilityGaps() {
       !pinned.includes(gap) &&
       pinnedIds.mlx !== null &&
       pinnedIds.candle !== null &&
-      !pinnedIds.mlx.has(gap.modelId) &&
-      !pinnedIds.candle.has(gap.modelId),
+      !pinnedIds.mlx.has(gap.provider ?? gap.route) &&
+      !pinnedIds.candle.has(gap.provider ?? gap.route),
   );
   return {
     gaps: gaps.filter((gap) => !pinned.includes(gap) && !unpinned.includes(gap)),
@@ -3528,10 +3913,12 @@ test("every sdxl-family cell carries a plan anchor and a loader-closure declarat
       ["instantid_realvisxl:mlx", ["bf16", "q4", "q8"]],
     ].sort()),
   );
+  const population = new Map(calibrationCatalogCells(await loadMemoryCatalog()).map(cell => [cell.key, cell]));
   for (const cell of cells) {
-    assert.ok(plan.anchors[cell.key], `${PLAN_PATH} declares no anchor ${cell.key}`);
+    const source = population.get(cell.key).parentKey ?? cell.key;
+    assert.ok(plan.anchors[source] || plan.anchors[`${source}:resident`], `${PLAN_PATH} declares no canonical anchor ${source}`);
     assert.ok(
-      closures.models[`${cell.modelId}:${cell.backend}`],
+      closures.models[`${source.split(":")[0]}:${cell.backend}`],
       `config/anchor-loader-closures.json declares no loader closure ${cell.modelId}:${cell.backend}`,
     );
   }
@@ -3599,14 +3986,14 @@ pub const SDXL_ROUTES: &[SdxlRoute] = &[
 
   // With nothing to compare against, the cell classifies as it otherwise would and SAYS so.
   const plan = await readPlan();
-  const key = "illustrious_xl_v1:q4:candle";
+  const key = "sdxl:q4:candle";
   const row = await classifyAnchor(key, plan.anchors[key], {
     models: await readManifestModels(),
     backend: "candle",
     hubs: [path.join(ROOT, "no", "such", "hub")],
     current: new Map(),
     captured: new Map(),
-    declaredLanes: new Set(["illustrious_xl_v1:candle"]),
+    declaredLanes: new Set(["sdxl:candle"]),
     declaredProviders: new Set(["candle:sdxl"]),
     sdxlRoutes: null,
   });
@@ -3986,7 +4373,6 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     }
   };
   let overridden = 0;
-  let candleExempt = 0;
   let declaredEvidence = 0;
   for (const [key, anchor] of Object.entries(plan.anchors)) {
     const { modelId, tier, backend, regime } = anchorParts(key);
@@ -3994,12 +4380,13 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     // `validatePlan` (memory-calibration-harness.mjs) and to the contract by the worker's
     // inference_runtime.rs walk, so this inherit-or-be-forced rule is not asked of it.
     if (regime) continue;
-    if (modelId === "ideogram_4_6_dev") {
-      // Dev's base row is the resident half of its mandatory endpoint pair.
+    if (plan.anchors[`${key}:optimized`] && plannedAnchorStrategy(anchor, backend).rung === "resident") {
+      // The base row is the resident half of an explicit endpoint pair.
       assert.deepEqual(plannedAnchorStrategy(anchor, backend), {
         rung: "resident", engagedRungs: ["resident"], parameters: {},
       });
       assert.ok(plan.anchors[`${key}:optimized`]);
+      overridden += Number(Boolean(anchor.strategy));
       continue;
     }
     const model = models.get(modelId);
@@ -4079,13 +4466,9 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     );
     assert.deepEqual([...effective.engagedRungs], expected.engagedRungs, `${key}: engaged rung set`);
     if (anchor.strategy) overridden += 1;
-    if (exempt && backend === "candle") candleExempt += 1;
   }
   assert.ok(overridden > 0, "the plan exercises the override at least once");
-  assert.ok(candleExempt > 0, "at least one candle row is exempted from the lane's default rung");
-  // …and the third source is genuinely load-bearing today, not dead code kept warm: the SCAIL-2
-  // candle rows have no dump surface and are legitimate only because the engine's own declaration
-  // is read. A count, not a list — a provider that grows a dump surface simply lowers it.
+  // Historical rows still using the lane default are independently checked against the engine.
   if (sdxlRoutesAvailable) {
     assert.ok(
       declaredEvidence > 0,
@@ -4634,25 +5017,20 @@ test("the minimax-h3 family is measurable on every shipped tier of every routed 
     "the denominator claims every (member, shipped tier, routed lane) cell of the family",
   );
   const plan = await readPlan();
-  assert.deepEqual(
-    Object.keys(plan.anchors)
-      .filter((key) => {
-        const parts = anchorParts(key);
-        return family.includes(parts.modelId) && !parts.regime;
-      })
-      .sort(),
-    expected,
-    "every (member, tier, lane) has exactly one bare plan anchor",
-  );
-  const rows = new Map();
-  for (const backend of ["mlx", "candle"]) {
-    const run = await planRun({ backend, anchors: null, campaign: "sc-catalog-test", hfCache: [], skipCurrent: false });
-    for (const row of run.rows) rows.set(row.key, row);
+  const catalog = await loadMemoryCatalog();
+  const cells = calibrationCatalogCells(catalog).filter(cell => family.includes(cell.modelId));
+  assert.deepEqual(cells.map(cell => cell.key).sort(), expected);
+  for (const cell of cells) {
+    if (cell.modelId === "minimax_h3_ref") {
+      assert.equal(cell.parentKey, cell.key.replace("minimax_h3_ref", "minimax_h3"));
+      assert.ok(!Object.keys(plan.anchors).some(key => key === cell.key || key.startsWith(`${cell.key}:`)));
+    }
+    const source = cell.parentKey ?? cell.key;
+    assert.ok(plan.anchors[source] || plan.anchors[`${source}:resident`]);
+    assert.ok(plan.anchors[`${source}:optimized`]);
   }
-  const gaps = expected
-    .filter((key) => !["runnable", "weights_missing"].includes(rows.get(key)?.status))
-    .map((key) => `${key} ${rows.get(key)?.status ?? "unclassified"} ${rows.get(key)?.reason ?? ""}`);
-  assert.deepEqual(gaps, [], "--list must classify every MiniMax-H3 cell as measurable");
+  const gaps = (await measurabilityGaps()).filter(gap => family.includes(gap.modelId));
+  assert.deepEqual(gaps, [], gapReport(gaps));
 });
 
 // sc-22737. The plan's fingerprints for the video families are the one claim a capture cannot
@@ -4705,8 +5083,8 @@ async function videoFamilyBareTiers() {
   }
   assert.equal(bare.ltx_2_3.length, 1, "exactly one MLX LTX-2.3 tier keeps the engine's retained bare key");
 
-  const minimax = rows(({ modelId, regime }) => ["minimax_h3", "minimax_h3_ref"].includes(modelId) && !regime);
-  assert.equal(minimax.length, 12, "two members x three tiers x two lanes");
+  const minimax = rows(({ modelId, regime }) => modelId === "minimax_h3" && (!regime || regime === "resident"));
+  assert.equal(minimax.length, 6, "one canonical model x three tiers x two lanes");
   for (const [key, row] of rows(({ modelId }) => ["minimax_h3", "minimax_h3_ref"].includes(modelId))) {
     const { modelId, tier, backend, regime } = anchorParts(key);
     assert.equal(row.provider, "minimax_h3", key);
@@ -4720,9 +5098,8 @@ async function videoFamilyBareTiers() {
     }
     // One loaded provider, one identity per (tier, lane): the reference entry's row carries the
     // base entry's key, never a partition-tokened one the contract cannot publish.
-    const sibling = plan.anchors[`${modelId === "minimax_h3" ? "minimax_h3_ref" : "minimax_h3"}:${tier}:${backend}`];
-    assert.ok(sibling, `${key} has its sibling entry planned`);
-    assert.equal(sibling.calibrationFingerprint, row.calibrationFingerprint, `${key}: the two entries share the loaded identity`);
+    assert.equal(modelId, "minimax_h3", `${key} is the canonical model`);
+    assert.equal(plan.anchors[`minimax_h3_ref:${tier}:${backend}`], undefined, "reference mode uses canonical evidence");
   }
   assert.equal(bare.minimax_h3.length, 1, "exactly one MLX MiniMax-H3 tier keeps the engine's retained bare key");
   return bare;
@@ -4922,7 +5299,7 @@ test("every planned sd3.5 fingerprint is one its lane's declaration can emit", a
       assert.equal(entry.calibrationFingerprint, `sd3-5-${slugs[modelId]}-${tier}-mlx-shared-ladder-v1`, key);
     }
   }
-  assert.equal(seen, 3 * 3 * 2, "every SD3.5 cell is priced by the plan");
+  assert.equal(seen, 2 * 3 * 2, "every canonical SD3.5 cell is priced by the plan");
 });
 
 // sc-22732 review item 4: NOTHING cross-checked the plan's turnkey fingerprints against the shipped
@@ -4954,11 +5331,11 @@ test("every planned turnkey-still fingerprint is one its lane's declaration can 
     ideogram_4_turbo: (tier) => `ideogram-4-turbo-${tier}-mlx-shared-ladder-v1`,
   };
   const withheld = [];
-  let seen = 0;
+  const seen = new Set();
   for (const [key, entry] of Object.entries(plan.anchors)) {
     const { modelId, tier, backend, regime } = anchorParts(key);
     if (!(modelId in mlxIdentity)) continue;
-    if (!regime) seen += 1;
+    seen.add(`${modelId}:${tier}:${backend}`);
     const model = models.find((candidate) => candidate.id === modelId);
     const declared = new Set(
       (model?.[backend]?.memoryStrategyContract?.implementations ?? [])
@@ -4992,7 +5369,7 @@ test("every planned turnkey-still fingerprint is one its lane's declaration can 
     );
     if (!regime) withheld.push(bareKey);
   }
-  assert.equal(seen, 3 * 3 * 2, "every turnkey still cell is priced by the plan");
+  assert.equal(seen.size, 3 * 3 * 2, "every turnkey still cell is priced by the plan");
   // Stated as data: the withheld set is exactly the three Kolors candle cells, so a lane that
   // silently loses its declarations cannot hide behind a broadly-worded withhold.
   assert.deepEqual(withheld.sort(), ["kolors:bf16:candle", "kolors:q4:candle", "kolors:q8:candle"]);
@@ -5121,6 +5498,9 @@ test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", a
         "snapshot, which is what bundled_ltx_gemma_dir resolves and what both arms snapshot-validate",
     );
     assert.equal(row.env.SCENEWORKS_LTX_ROOT, path.join(snapshot, "q4"), backend);
+    assert.equal(row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT, path.join(snapshot, "gemma"));
+    assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_GEMMA, undefined,
+      "the native LoadSpec binds Gemma as text_encoder, not an unknown component");
   }
 
   // And a host WITHOUT the sibling is `weights_missing` by name rather than runnable: the load
@@ -5208,7 +5588,7 @@ test("every shipped tiered model is measurable", async () => {
   const pinnedCandle = await pinnedEngineIds("candle");
   for (const gap of await unpinnedProviderGaps()) {
     assert.ok(
-      !pinnedMlx.has(gap.modelId) && !pinnedCandle.has(gap.modelId),
+      !pinnedMlx.has(gap.provider ?? gap.route) && !pinnedCandle.has(gap.provider ?? gap.route),
       `${gap.key}: excused a cell whose provider the pinned runtime DOES register`,
     );
     // …and it must be one of the two shapes an unregistered provider can produce: no plan anchor
@@ -5619,7 +5999,7 @@ const IDLE_APP_CENSUS = Object.freeze({
   residentFb: new Map([[55100, 0]]),
 });
 
-async function bracketedCapture(windows, activity = []) {
+async function bracketedCapture(windows, activity = [], admissionResults = []) {
   const checkout = await stubCheckout();
   const tierRoot = await mkdtemp(path.join(tmpdir(), "catalog-tier-"));
   await writeFile(path.join(tierRoot, "w.safetensors"), "weights");
@@ -5627,15 +6007,19 @@ async function bracketedCapture(windows, activity = []) {
   process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "t@t";
   const row = { key: "z_image_turbo:q4:mlx", physical: false, tierRoot, env: { SCENEWORKS_Z_IMAGE_ROOT: tierRoot } };
   const sampled = [];
+  let admissions = 0;
   const context = stubContext(checkout, {
     coTenantGpu: () => "1",
     // The settle wait has its own test; here each attempt's after window is one sample.
     settledCardBaseline: (gpu, _before, { sample, env }) => sample(gpu, { env }),
     monitorCoTenants: () => ({ stop: async () => activity.shift() ?? [] }),
-    admitCard: async () => ({ admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS }),
+    admitCard: async () => {
+      admissions += 1;
+      return admissionResults.shift() ?? { admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS };
+    },
     sampleCardBaseline: async () => { const min = windows[sampled.length]; sampled.push(min); return { samples: [min], min, max: min }; },
   });
-  return { result: await measureAnchor(row, context), context, sampled };
+  return { result: await measureAnchor(row, context), context, sampled, admissions };
 }
 
 // Codex P2 on #3538: a transient census failure (nvidia-smi timeout, unreadable output) used to throw
@@ -5780,6 +6164,15 @@ test("capture requirement: a resident_large cell is sized from its own resident 
   assert.equal(resident.remeasure, true);
 });
 
+test("capture requirement uses the actual LTX-2.5 pipeline and endpoint", () => {
+  const base = { modelId: "ltx_2_5", tier: "q8", backend: "candle", transformerVariant: "dev", decoder: "diffvae" };
+  const anchor = (extra, gib) => ({ ...base, ...extra, overallAllocatorEnvelopeBytes: gib * GiB });
+  const store = { anchors: [anchor({ anchorRole: "resident" }, 40), anchor({ decoder: "conv", anchorRole: "resident" }, 80)], regimeAnchors: [anchor({ regime: "optimized", anchorRole: "interim" }, 25), anchor({ regime: "optimized", anchorRole: "optimized", transformerVariant: "distilled" }, 5)] };
+  const key = "ltx_2_5:q8:candle:dev:diffvae";
+  assert.equal(captureRequirement({ key, strategy: { rung: "resident" } }, { store, models: [] }).bytes, 40 * GiB);
+  assert.equal(captureRequirement({ key: `${key}:optimized` }, { store, models: [] }).bytes, null);
+});
+
 test("fit admission: the reserve is the Candle lane's dedicated-VRAM slack, read as GiB", async () => {
   const rust = await readFile(path.join(ROOT, "crates/sceneworks-core/src/memory_anchor.rs"), "utf8");
   const gb = Number(/pub const DEDICATED_VRAM_ALLOCATOR_SLACK_GB: f64 = ([0-9.]+);/.exec(rust)[1]);
@@ -5888,11 +6281,23 @@ test("co-tenant bracket: activity during the capture discards the attempt even w
 });
 
 test("co-tenant bracket: a capture during which the co-tenant moved is discarded and retried, then committed", async () => {
-  const { result, context, sampled } = await bracketedCapture([31_000, 40_000, 40_000, 40_010]);
+  const { result, context, sampled, admissions } = await bracketedCapture([31_000, 40_000, 40_000, 40_010]);
   assert.equal(result.status, "committed", result.reason);
   assert.equal(sampled.length, 4, "two attempts, each bracketed before and after");
+  assert.equal(admissions, 2, "retry must pass fresh card admission");
   assert.equal(context.state.commits.length, 1);
   assert.match(await readFile(result.log, "utf8"), /attempt 1: .*MOVED: baseline moved \+9000 MiB[\s\S]*attempt 2: .* held/);
+});
+
+test("co-tenant bracket: retry refuses before capture while the new admission is busy", async () => {
+  const admitted = { admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS };
+  const refused = { ...admitted, admitted: false, reasons: ["co-tenant is computing"] };
+  const { result, context, sampled, admissions } = await bracketedCapture([31_000, 40_000], [], [admitted, refused]);
+  assert.equal(result.status, "capture_failed");
+  assert.match(result.reason, /co-tenant is computing/);
+  assert.equal(admissions, 2);
+  assert.equal(sampled.length, 2, "only the original attempt ran");
+  assert.equal(context.state.commits.length, 0);
 });
 
 test("co-tenant bracket: a card that moves in every attempt refuses the cell instead of committing a bad peak", async () => {
@@ -6575,7 +6980,7 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   }
   // The LANE is derived from the plan, never listed here: a video anchor is one whose planned
   // geometry renders more than one frame. Both video and image rows must exist for the check to
-  // mean anything: `minimax_h3` (a video entry) and `z_image_turbo` (a still one) land in the two
+  // mean anything: `minimax_h3` (a video entry) and `z_image` (a still one) land in the two
   // lanes, two budgets.
   const plan = await readPlan();
   const { rows } = await planRun({ backend: "mlx", anchors: null, campaign: "sc-catalog-test", hfCache: [], skipCurrent: false });
@@ -6589,7 +6994,7 @@ test("every probe carries a wall-clock budget: per lane by default, derived from
   assert.ok(video > 0 && video < rows.length, `${video} of ${rows.length} mlx rows are video anchors`);
   const byKey = new Map(rows.map((row) => [row.key, row]));
   assert.equal(byKey.get("minimax_h3:q8:mlx").videoLane, true);
-  assert.equal(byKey.get("z_image_turbo:q8:mlx").videoLane, false);
+  assert.equal(byKey.get("z_image:q8:mlx").videoLane, false);
 });
 
 test("the campaign can raise one lane's budget from the dispatch, with no source edit", async () => {
@@ -9078,7 +9483,7 @@ test("SW-F355 Round 1: classifyAnchor and ltx25ProviderEnvironment emit canonica
 
   const lightningRow = await classifyAnchor(
     "qwen_image_edit_2511_lightning:q4:mlx",
-    plan.anchors["qwen_image_edit_2511_lightning:q4:mlx"],
+    { ...plan.anchors["qwen_image_edit_2511:q4:mlx"], overlay: "lora", evidenceScope: "candidate" },
     { models, backend: "mlx", hubs: [qwenHub], current: new Map(), captured: new Map() },
   );
   assert.equal(lightningRow.status, "runnable", lightningRow.reason);

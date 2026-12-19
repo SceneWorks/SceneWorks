@@ -14,14 +14,15 @@ use std::path::{Path, PathBuf};
 use gen_core::{
     AcceptedControlKinds, AdapterKind, AdapterSpec, AudioParams, AudioTarget, AudioTrack,
     AudioTransformDescriptor, AudioTransformKind, AudioTransformRequest, ComponentPrecisionFloor,
-    Conditioning, ConditioningKind, ControlKind, GenerationRequest, Image, InputSizing, LoadShape,
-    LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
-    MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext, MemorySelection,
-    MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor, OffloadPolicy, Precision,
-    ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode, RouteRecord,
-    RouteStagedResidencyMode, StepSupport, TargetSize, TransformDescriptor, TransformRequest,
-    TransformerComponent, VideoMode, WeightsSource,
+    Conditioning, ConditioningKind, ControlKind, GenerationRequest, IdentityWeights, Image,
+    InputSizing, LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode,
+    MemoryNumericTier, MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext,
+    MemorySelection, MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor,
+    OffloadPolicy, Precision, ProviderRegistry, Quant, ReplacementMode, RouteCalibrationSource,
+    RouteMemoryDerivationMode, RouteRecord, StepSupport, TargetSize, TransformDescriptor,
+    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
 };
+use sceneworks_core::memory_calibration::AnchorRegime;
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
 
@@ -209,6 +210,7 @@ pub enum RouteDispatchKind {
     FeatureRoute,
     Transform,
     AudioTransform,
+    DepthEstimator,
     UtilityUnsupported,
 }
 
@@ -219,6 +221,7 @@ impl RouteDispatchKind {
             Self::FeatureRoute => "feature_route",
             Self::Transform => "transform",
             Self::AudioTransform => "audio_transform",
+            Self::DepthEstimator => "depth_estimator",
             Self::UtilityUnsupported => "utility_unsupported",
         }
     }
@@ -280,6 +283,9 @@ pub struct PlannedTarget {
     pub tier: String,
     pub mode: String,
     pub overlay: String,
+    pub anchor_regime: Option<AnchorRegime>,
+    pub transformer_variant: Option<String>,
+    pub decoder: Option<String>,
     pub geometry: PlannedGeometry,
     pub strategy_rung: MemoryStrategy,
     pub strategy_parameters: Map<String, Value>,
@@ -298,6 +304,8 @@ pub struct ResolvedArtifactSource {
     pub resolved_revision: String,
     pub text_encoder: Option<WeightsSource>,
     pub control: Option<WeightsSource>,
+    pub ip_adapter: Option<WeightsSource>,
+    pub identity: Option<IdentityWeights>,
     pub components: Vec<(String, WeightsSource)>,
     pub adapters: Vec<AdapterSpec>,
 }
@@ -357,6 +365,11 @@ pub enum ResolvedDispatch {
         route_id: &'static str,
         descriptor: AudioTransformDescriptor,
     },
+    DepthEstimator {
+        lane: RouteLane,
+        route_id: &'static str,
+        family: &'static str,
+    },
     UtilityUnsupported {
         lane: RouteLane,
         route_id: String,
@@ -371,6 +384,7 @@ impl ResolvedDispatch {
             Self::FeatureRoute { .. } => RouteDispatchKind::FeatureRoute,
             Self::Transform { .. } => RouteDispatchKind::Transform,
             Self::AudioTransform { .. } => RouteDispatchKind::AudioTransform,
+            Self::DepthEstimator { .. } => RouteDispatchKind::DepthEstimator,
             Self::UtilityUnsupported { .. } => RouteDispatchKind::UtilityUnsupported,
         }
     }
@@ -381,6 +395,7 @@ impl ResolvedDispatch {
             | Self::FeatureRoute { lane, .. }
             | Self::Transform { lane, .. }
             | Self::AudioTransform { lane, .. }
+            | Self::DepthEstimator { lane, .. }
             | Self::UtilityUnsupported { lane, .. } => *lane,
         }
     }
@@ -391,6 +406,7 @@ impl ResolvedDispatch {
             | Self::FeatureRoute { route_id, .. }
             | Self::Transform { route_id, .. }
             | Self::AudioTransform { route_id, .. } => route_id,
+            Self::DepthEstimator { route_id, .. } => route_id,
             Self::UtilityUnsupported { route_id, .. } => route_id,
         }
     }
@@ -399,9 +415,9 @@ impl ResolvedDispatch {
         match self {
             Self::Generator { route_id, .. } => Some(*route_id),
             Self::FeatureRoute { base_route_id, .. } => Some(*base_route_id),
-            Self::Transform { route_id, .. } | Self::AudioTransform { route_id, .. } => {
-                Some(*route_id)
-            }
+            Self::Transform { route_id, .. }
+            | Self::AudioTransform { route_id, .. }
+            | Self::DepthEstimator { route_id, .. } => Some(*route_id),
             Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -413,6 +429,7 @@ impl ResolvedDispatch {
             }
             Self::Transform { .. }
             | Self::AudioTransform { .. }
+            | Self::DepthEstimator { .. }
             | Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -424,6 +441,7 @@ impl ResolvedDispatch {
             }
             Self::Transform { descriptor, .. } => Some(descriptor.family),
             Self::AudioTransform { descriptor, .. } => Some(descriptor.family),
+            Self::DepthEstimator { family, .. } => Some(family),
             Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -435,6 +453,7 @@ pub enum SynthesizedRequest {
     Generation(Box<GenerationRequest>),
     Transform(TransformRequest),
     AudioTransform(AudioTransformRequest),
+    Depth(gen_core_iris::depth::DepthRequest),
 }
 
 /// Complete weights-free resolution of one planned adapter operation.
@@ -517,13 +536,29 @@ impl ResolvedRoutePlan<'_> {
         };
         let reserved_headroom_bytes = DEFAULT_HEADROOM_BYTES.min(total_bytes / 4);
         let predicted_peak_bytes = total_bytes.saturating_sub(reserved_headroom_bytes).max(1);
+        // The MLX encoder-based identity route follows the worker's standard image-to-image
+        // admission mode. Keep the catalog's character_image evidence key and the native
+        // control-conditioned identity route's distinct mode unchanged.
+        let native_mode = if self.target.mode == "character_image"
+            && self
+                .dispatch
+                .model_descriptor()
+                .is_some_and(|descriptor| descriptor.backend == "mlx")
+            && self.route_record.is_some_and(|route| {
+                let weights = &route.structure.weight_plan;
+                weights.requires_identity_overlay && !weights.requires_control_overlay
+            }) {
+            sceneworks_core::memory_contracts::mlx_image_request_mode(&self.target.mode).0
+        } else {
+            memory_mode_from_str(&self.target.mode)
+        };
         let mut context = MemoryRunContext {
             selection: self.selection,
             optimization_authority,
             calibration_abi,
             calibration_fingerprint,
             load_shape,
-            mode: memory_mode_from_str(&self.target.mode),
+            mode: native_mode,
             has_reference: reference_count > 0 || self.target.mode == "character_image",
             use_pid: false,
             has_phases: false,
@@ -581,7 +616,7 @@ pub const fn modality_name(modality: Modality) -> &'static str {
 
 pub fn parse_tier_precision_quant(tier: &str) -> Result<(Precision, Option<Quant>), String> {
     match tier {
-        "bf16" | "dense" | "f16" | "fp16" => Ok((Precision::Bf16, None)),
+        "default" | "bf16" | "dense" | "f16" | "fp16" => Ok((Precision::Bf16, None)),
         "f32" | "fp32" => Ok((Precision::Fp32, None)),
         "q4" | "int4" => Ok((Precision::Bf16, Some(Quant::Q4))),
         "q8" | "int8" => Ok((Precision::Bf16, Some(Quant::Q8))),
@@ -607,36 +642,9 @@ pub fn parse_offload_policy(value: &str) -> Result<OffloadPolicy, String> {
     }
 }
 
-pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
-    let Some(route) = route else {
-        return true;
-    };
-    if let Some(mem) = &route.structure.memory_contract {
-        if mem.resident_only {
-            return false;
-        }
-        return match mem.staged_residency {
-            RouteStagedResidencyMode::Unsupported
-            | RouteStagedResidencyMode::StructurallyNotApplicable(_) => false,
-            RouteStagedResidencyMode::FromResidencySurface
-            | RouteStagedResidencyMode::FromResidencySurfaceUnlessAdapters(_) => {
-                route.structure.residency.supports_sequential_offload
-                    || route
-                        .structure
-                        .residency
-                        .unconditionally_engages_staged_residency
-            }
-            RouteStagedResidencyMode::Unconditional
-            | RouteStagedResidencyMode::UnconditionalUnlessAdapters(_)
-            | RouteStagedResidencyMode::WhenSpecLoadShape(_)
-            | RouteStagedResidencyMode::WhenSequentialAndEagerWithControl => true,
-        };
-    }
-    if !route.structure.residency.lifetime_graph.is_empty() {
-        return route.structure.residency.supports_sequential_offload;
-    }
-    true
-}
+#[cfg(test)]
+use gen_core::RouteStagedResidencyMode;
+pub use sceneworks_core::memory_contracts::route_supports_sequential_offload;
 
 pub fn offload_policy_for_strategy(
     strategy: MemoryStrategy,
@@ -705,6 +713,21 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
     let tier = crate::target_str(target, "tier")?.to_owned();
     let mode = crate::target_str(target, "mode")?.to_owned();
     let overlay = crate::target_overlay(request)?;
+    let anchor_regime = target
+        .get("anchorRegime")
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map_err(|error| format!("planned.target.anchorRegime: {error}"))
+        })
+        .transpose()?;
+    let transformer_variant = target
+        .get("transformerVariant")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let decoder = target
+        .get("decoder")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let geometry_map = target
         .get("geometry")
         .and_then(Value::as_object)
@@ -766,6 +789,9 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
         tier,
         mode,
         overlay,
+        anchor_regime,
+        transformer_variant,
+        decoder,
         geometry: PlannedGeometry {
             width,
             height,
@@ -886,6 +912,52 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         env,
         env_keys,
     )?;
+    if target.model_id == "ltx_2_5" {
+        if let Some(variant) = target.transformer_variant.as_deref() {
+            if !matches!(variant, "dev" | "distilled")
+                || artifact
+                    .weights_path()
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|part| part.to_str())
+                    != Some(variant)
+            {
+                return Err(format!("LTX-2.5 calibration weights must belong to the selected {variant} transformer directory"));
+            }
+        }
+        let diffusion = artifact
+            .components
+            .iter()
+            .find(|(name, _)| name == "diffusion_video_vae");
+        match target.decoder.as_deref() {
+            Some("diffvae") => {
+                let expected = WeightsSource::File(
+                    artifact
+                        .weights_path()
+                        .join("vae_diffusion_decoder.safetensors"),
+                );
+                if let Some((_, source)) = diffusion {
+                    if source != &expected {
+                        return Err(
+                            "LTX-2.5 DiffVAE binding must point to the selected tier's decoder"
+                                .to_owned(),
+                        );
+                    }
+                } else {
+                    artifact
+                        .components
+                        .push(("diffusion_video_vae".to_owned(), expected));
+                }
+            }
+            Some("conv") if diffusion.is_some() => {
+                return Err(
+                    "LTX-2.5 ConvVAE calibration cannot bind the diffusion decoder".to_owned(),
+                )
+            }
+            Some("conv") | None => {}
+            Some(other) => return Err(format!("unsupported LTX-2.5 calibration decoder {other}")),
+        }
+    }
     if let Some(component) = ideogram_source {
         if !matches!(artifact.components.as_slice(), [(name, WeightsSource::Dir(_))] if name == component)
         {
@@ -938,6 +1010,11 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     };
 
     let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
+    let load_quant = quant.filter(|_| {
+        !sceneworks_core::registry::dense_text_encoder_tier(
+            model_spec.and_then(|spec| spec.product.fields.get("mlx")),
+        )
+    });
     #[allow(unused_mut)]
     let mut load_spec = build_load_spec(
         &target,
@@ -946,11 +1023,12 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         &artifact,
         &selection,
         precision,
-        quant,
+        load_quant,
     );
     #[cfg(all(target_os = "macos", feature = "mlx"))]
     if target.model_id == sceneworks_core::image_request::ideogram46::ID
         && target.provider == target.model_id
+        && request.get("action").and_then(Value::as_str) != Some("validate_plan")
         && artifact.weights_exist()
     {
         let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&load_spec)
@@ -984,6 +1062,23 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         ResolvedDispatch::AudioTransform { descriptor, .. } => Some(
             SynthesizedRequest::AudioTransform(build_audio_transform_request(&target, descriptor)?),
         ),
+        ResolvedDispatch::DepthEstimator { .. } => {
+            if target.mode != "depth"
+                || target.geometry.batch != 1
+                || target.geometry.frames != 1
+                || target.geometry.width == 0
+                || target.geometry.height == 0
+            {
+                return Err("depth calibration requires a single source image".to_owned());
+            }
+            Some(SynthesizedRequest::Depth(
+                gen_core_iris::depth::DepthRequest {
+                    image: synthetic_image(target.geometry.width, target.geometry.height),
+                    resolution: gen_core_iris::depth::DepthResolution::Native,
+                    ..Default::default()
+                },
+            ))
+        }
         ResolvedDispatch::UtilityUnsupported { .. } => None,
     };
 
@@ -1030,6 +1125,14 @@ fn classify_route_record(
             .any(|t| (t.descriptor)().id == route.route_id)
     {
         return (RouteDispatchKind::AudioTransform, None);
+    }
+    // Iris publishes its float32 depth API as a composed memory route. It cannot be represented
+    // by an RGB Transform or Generator, but uses the same registered memory contract.
+    if lane == RouteLane::Media
+        && route.route_id == gen_core_iris::DEPTH_MODEL_ID
+        && route.structure.memory_contract.is_some()
+    {
+        return (RouteDispatchKind::DepthEstimator, None);
     }
     (RouteDispatchKind::UtilityUnsupported, None)
 }
@@ -1102,6 +1205,11 @@ fn resolve_dispatch<'a>(
                     descriptor,
                 }
             }
+            RouteDispatchKind::DepthEstimator => ResolvedDispatch::DepthEstimator {
+                lane,
+                route_id: route.route_id,
+                family: route.family,
+            },
             RouteDispatchKind::UtilityUnsupported => ResolvedDispatch::UtilityUnsupported {
                 lane,
                 route_id: route.route_id.to_owned(),
@@ -1516,6 +1624,27 @@ fn resolve_artifact_source(
     ])
     .map(|path| path_to_weights_source(&path));
 
+    let identity_source = |field: &str, suffix: &str| {
+        first_nonempty([
+            request_string(request, &format!("/artifact/identity/{field}")),
+            env(&format!("SCENEWORKS_ADAPTER_IDENTITY_{suffix}")),
+        ])
+        .map(|path| path_to_weights_source(&path))
+    };
+    let identity = IdentityWeights {
+        encoder: identity_source("encoder", "ENCODER"),
+        eva: identity_source("eva", "EVA"),
+        face_dir: identity_source("faceDir", "FACE_DIR"),
+    };
+    let identity =
+        (identity.encoder.is_some() || identity.eva.is_some() || identity.face_dir.is_some())
+            .then_some(identity);
+    let ip_adapter = first_nonempty([
+        request_string(request, "/artifact/ipAdapterPath"),
+        env("SCENEWORKS_ADAPTER_IP_ADAPTER_PATH"),
+    ])
+    .map(|path| path_to_weights_source(&path));
+
     let mut components_map: BTreeMap<String, WeightsSource> = BTreeMap::new();
     if let Some(map) = request
         .get("components")
@@ -1538,17 +1667,24 @@ fn resolve_artifact_source(
         .map(|name| (*name).to_owned())
         .collect();
     if let Some(keys) = env_keys {
+        let component_name = |suffix: &str| {
+            required_components
+                .iter()
+                .find(|name| env_stem(name) == suffix)
+                .map(|name| (*name).to_owned())
+                .unwrap_or_else(|| suffix.to_ascii_lowercase())
+        };
         for key in keys {
             if let Some(suffix) = key.strip_prefix("SCENEWORKS_ADAPTER_COMPONENT_") {
                 if !suffix.is_empty() {
-                    candidate_components.insert(suffix.to_ascii_lowercase());
+                    candidate_components.insert(component_name(suffix));
                 }
             }
             for stem in &explicit_stems {
                 let prefix = format!("SCENEWORKS_{stem}_COMPONENT_");
                 if let Some(suffix) = key.strip_prefix(&prefix) {
                     if !suffix.is_empty() {
-                        candidate_components.insert(suffix.to_ascii_lowercase());
+                        candidate_components.insert(component_name(suffix));
                     }
                 }
             }
@@ -1658,6 +1794,8 @@ fn resolve_artifact_source(
         resolved_revision,
         text_encoder,
         control,
+        ip_adapter,
+        identity,
         components,
         adapters,
     })
@@ -1689,6 +1827,8 @@ fn build_load_spec(
     if let Some(control) = &artifact.control {
         spec.control = Some(control.clone());
     }
+    spec.ip_adapter = artifact.ip_adapter.clone();
+    spec.identity = artifact.identity.clone();
     for (name, source) in &artifact.components {
         spec = spec.with_component(name.clone(), source.clone());
     }
@@ -1735,7 +1875,16 @@ fn resolve_memory_contract(
             base_route_id,
             ..
         } => vec![*route_id, *base_route_id],
+        ResolvedDispatch::Transform { route_id, .. }
+        | ResolvedDispatch::DepthEstimator { route_id, .. }
+            if registry
+                .route_record(route_id)
+                .is_some_and(|route| route.structure.memory_contract.is_some()) =>
+        {
+            vec![*route_id]
+        }
         ResolvedDispatch::Transform { .. }
+        | ResolvedDispatch::DepthEstimator { .. }
         | ResolvedDispatch::AudioTransform { .. }
         | ResolvedDispatch::UtilityUnsupported { .. } => return Ok(None),
     };
@@ -1746,11 +1895,26 @@ fn resolve_memory_contract(
         // `structure.memory_contract` yet.
         match registry.weights_free_memory_contract(id, spec) {
             Ok(Some(mut contract)) => {
-                if catalog.backend == "mlx" && id == sceneworks_core::image_request::ideogram46::ID
+                if let Some(memory) = registry
+                    .route_record(id)
+                    .and_then(|route| route.structure.memory_contract.as_ref())
                 {
-                    // Dev's weights-free identity describes registry behavior. The loaded
-                    // generator checks the production calibration after authenticating its files.
-                    contract.calibration = None;
+                    let declaration = memory.calibration;
+                    if declaration.weights_free != RouteCalibrationSource::None
+                        && declaration.weights_free != declaration.production_default
+                    {
+                        // The registry behavior identity may differ from the production identity.
+                        // A fixed production default is known before load. For an artifact-defined
+                        // identity, defer equality to the loaded provider's contract.
+                        match declaration.production_default {
+                            RouteCalibrationSource::Fixed(fingerprint) => {
+                                if let Some(calibration) = &mut contract.calibration {
+                                    calibration.fingerprint = fingerprint.to_owned();
+                                }
+                            }
+                            _ => contract.calibration = None,
+                        }
+                    }
                 }
                 return Ok(Some(contract));
             }
@@ -2058,6 +2222,10 @@ fn build_generation_request(
             .flatten(),
         ..Default::default()
     };
+    if target.model_id == "ltx_2_5" && target.transformer_variant.as_deref() == Some("dev") {
+        req.steps = Some(30);
+        req.guidance = None;
+    }
 
     let accepts = |kind: ConditioningKind| caps.conditioning.contains(&kind);
     let default_strength = route.and_then(|r| r.defaults.strength);
@@ -2114,7 +2282,7 @@ fn build_generation_request(
         descriptor,
         accepts,
         default_strength,
-    );
+    )?;
 
     Ok(req)
 }
@@ -2170,6 +2338,48 @@ fn attach_animation_carrier(req: &mut GenerationRequest, width: u32, height: u32
     });
 }
 
+/// Wan's replacement carrier is distinct from SCAIL's animation carrier: the
+/// clip is first, then references without per-image strengths, and the ordered
+/// pixels bind a synthetic calibration fixture's replacement identity.
+fn attach_wan_replacement_carrier(
+    req: &mut GenerationRequest,
+    width: u32,
+    height: u32,
+    frames: u32,
+) {
+    use sha2::{Digest, Sha256};
+    let clip: Vec<_> = (0..frames)
+        .map(|index| synthetic_animation_plane(width, height, 100 + index))
+        .collect();
+    let masks: Vec<_> = (0..frames)
+        .map(|index| synthetic_animation_plane(width, height, 5_000 + index))
+        .collect();
+    let reference = synthetic_animation_plane(width, height, 2);
+    let mut digest = Sha256::new();
+    digest.update(b"sceneworks-calibration-wan-replacement-v1");
+    digest.update(width.to_le_bytes());
+    digest.update(height.to_le_bytes());
+    digest.update(frames.to_le_bytes());
+    for plane in clip.iter().chain(&masks).chain(std::iter::once(&reference)) {
+        digest.update(&plane.pixels);
+    }
+    req.video_mode = Some(VideoMode::from_name(&format!(
+        "replace_person@{:x}",
+        digest.finalize()
+    )));
+    req.conditioning.push(Conditioning::ControlClip {
+        frames: clip,
+        mask: masks,
+        masking_strength: 1.0,
+        start_frame: 0,
+        mode: ReplacementMode::default(),
+    });
+    req.conditioning.push(Conditioning::Reference {
+        image: reference,
+        strength: None,
+    });
+}
+
 fn attach_mode_conditioning(
     req: &mut GenerationRequest,
     target: &PlannedTarget,
@@ -2177,13 +2387,32 @@ fn attach_mode_conditioning(
     descriptor: &ModelDescriptor,
     accepts: impl Fn(ConditioningKind) -> bool,
     default_strength: Option<f32>,
-) {
+) -> Result<(), String> {
     let w = target.geometry.width.max(64);
     let h = target.geometry.height.max(64);
 
     match target.mode.as_str() {
         "image_to_image" | "edit_image" | "edit" | "upscale" | "character_image" => {
-            let image = synthetic_image(w, h);
+            let image = if target.mode == "character_image"
+                && matches!(target.provider.as_str(), "pulid_flux" | "instantid")
+            {
+                // Both native identity branches detect a face before computing
+                // conditioning. A generated RGB pattern can never exercise that
+                // route. Reuse the repository's existing PuLID portrait fixture.
+                let rgb = image::load_from_memory(include_bytes!(
+                    "../../../tests/fixtures/describer-compare/pulid-flux-portrait.png"
+                ))
+                .map_err(|error| format!("decode identity calibration portrait: {error}"))?
+                .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
+                .to_rgb8();
+                Image {
+                    width: w,
+                    height: h,
+                    pixels: rgb.into_raw(),
+                }
+            } else {
+                synthetic_image(w, h)
+            };
             let strength = if target.provider == "ideogram_4_6_dev" {
                 None
             } else {
@@ -2290,6 +2519,11 @@ fn attach_mode_conditioning(
         "animation" => {
             attach_animation_carrier(req, w, h, target.geometry.frames.max(1));
         }
+        "replace_person"
+            if matches!(target.provider.as_str(), "wan_vace" | "wan2_2_vace_fun_14b") =>
+        {
+            attach_wan_replacement_carrier(req, w, h, target.geometry.frames.max(1));
+        }
         "video_to_video" | "extend_clip" | "video_bridge" | "animate_character"
         | "replace_person" => {
             if matches!(target.mode.as_str(), "animate_character" | "replace_person")
@@ -2345,6 +2579,7 @@ fn attach_mode_conditioning(
             scale: default_strength,
         });
     }
+    Ok(())
 }
 
 fn build_transform_request(
@@ -2568,6 +2803,163 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn artifact_preflight_exercises_registered_admission_without_loading_weights() {
+        use crate::generic_runner::{
+            validate_registered_artifact_plan, BackendAdapterHooks, CaptureTelemetrySession,
+        };
+
+        fn record() -> RouteRecord {
+            let mut memory_contract =
+                base_memory_contract_spec(true, RouteStagedResidencyMode::Unsupported);
+            // Some routes publish only a registry behavior here, even with installed weights.
+            // Their registered contract callback seals the production artifact identity.
+            memory_contract.calibration.weights_free =
+                RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
+            memory_contract.calibration.production_default =
+                RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
+            RouteRecord {
+                route_id: "preflight_resident_fixture",
+                family: "preflight_fixture",
+                backend: "mlx",
+                modality: Modality::Image,
+                mac_only: false,
+                structure: RouteStructure {
+                    memory_contract: Some(memory_contract),
+                    ..Default::default()
+                },
+                limits: gen_core::ProductLimits {
+                    min_size: 64,
+                    max_size: 1024,
+                    ..Default::default()
+                },
+                seed_and_batch: SeedAndBatchSemantics::default(),
+                defaults: RouteDefaults::default(),
+                bindings: RouteBindings::generator(descriptor, dummy_load),
+            }
+        }
+        fn descriptor() -> ModelDescriptor {
+            record().compute_descriptor()
+        }
+        fn contract(spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
+            let mut contract = record().memory_contract_for_route(spec)?;
+            contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+                "unit-fp-v1",
+                spec.load_shape,
+            ));
+            Ok(contract)
+        }
+        fn safety_check(
+            spec: &LoadSpec,
+            contract: &MemoryProviderContract,
+            context: &MemoryRunContext,
+        ) -> MemorySafetyDecision {
+            if spec.resolved_route.as_deref() != Some("preflight_resident_fixture")
+                || context.evidence_revision != "native-fixture-revision"
+                || contract
+                    .calibration
+                    .as_ref()
+                    .map(|id| id.fingerprint.as_str())
+                    != Some("unit-fp-v1")
+            {
+                return MemorySafetyDecision::Reject {
+                    reason: "wrong native request receipt".into(),
+                };
+            }
+            MemorySafetyDecision::Accept
+        }
+        struct Hooks(bool);
+        impl BackendAdapterHooks for Hooks {
+            fn backend_name(&self) -> &'static str {
+                "mlx"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "fixture"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                panic!("unexpected probe")
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                panic!("artifact admission must not start a capture")
+            }
+            fn project_loaded_memory_context(
+                &self,
+                _: &str,
+                _: &LoadSpec,
+                _: Option<&gen_core::MemoryStructuralResidentEvidence>,
+                _: &mut GenerationRequest,
+                context: &mut MemoryRunContext,
+            ) -> Result<(), String> {
+                if self.0 {
+                    context.evidence_revision = "native-fixture-revision".into();
+                }
+                Ok(())
+            }
+        }
+        let media = ProviderRegistryBuilder::new()
+            .register_route(record())
+            .register_memory_strategy(gen_core::MemoryRegistration {
+                provider_id: "preflight_resident_fixture",
+                contract,
+                safety_check,
+            })
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let weights = tempfile::tempdir().unwrap();
+        let mut request = test_plan_request(
+            "preflight_resident_fixture",
+            "preflight_resident_fixture",
+            "bf16",
+            "resident",
+            json!({}),
+        );
+        request["weightsRoot"] = json!(weights.path());
+        assert_eq!(
+            validate_registered_artifact_plan(&Hooks(true), &catalog, &request).unwrap(),
+            json!({ "valid": true, "artifactContract": "validated" })
+        );
+        assert!(
+            validate_registered_artifact_plan(&Hooks(false), &catalog, &request)
+                .unwrap_err()
+                .contains("wrong native request receipt")
+        );
+        request["planned"]["calibrationFingerprint"] = json!("stale-fp-v1");
+        assert!(
+            validate_registered_artifact_plan(&Hooks(true), &catalog, &request)
+                .unwrap_err()
+                .contains("plan/provider calibration mismatch")
+        );
+    }
+
+    #[test]
+    fn wan_replacement_fixture_binds_exact_ordered_control_clip_and_reference() {
+        let mut request = GenerationRequest::default();
+        attach_wan_replacement_carrier(&mut request, 832, 480, 45);
+        let mode = request.video_mode.as_deref().unwrap();
+        assert_eq!(mode.strip_prefix("replace_person@").unwrap().len(), 64);
+        assert!(
+            matches!(request.conditioning.as_slice(), [Conditioning::ControlClip { frames, mask, .. }, Conditioning::Reference { strength: None, .. }] if frames.len() == 45 && mask.len() == 45)
+        );
+        let clip = request.control_clip().unwrap();
+        assert!(clip
+            .frames
+            .iter()
+            .chain(clip.mask)
+            .all(|plane| plane.width == 832 && plane.height == 480));
     }
 
     #[test]
@@ -3050,6 +3442,9 @@ mod tests {
                 tier: "bf16".to_owned(),
                 mode: "upscale".to_owned(),
                 overlay: "none".to_owned(),
+                anchor_regime: None,
+                transformer_variant: None,
+                decoder: None,
                 geometry: PlannedGeometry {
                     width,
                     height,
@@ -3211,6 +3606,13 @@ mod tests {
             "resident",
             json!({}),
         );
+        let identity_dir = tempfile::tempdir().unwrap();
+        let encoder = identity_dir.path().join("encoder.safetensors");
+        let eva = identity_dir.path().join("eva.safetensors");
+        let ip_adapter = identity_dir.path().join("ip-adapter.safetensors");
+        for file in [&encoder, &eva, &ip_adapter] {
+            std::fs::write(file, b"fixture").unwrap();
+        }
         let env_map: BTreeMap<&str, &str> = BTreeMap::from([
             ("SCENEWORKS_CUSTOM_FAM_ROOT", "/weights/family-fallback"),
             (
@@ -3229,6 +3631,20 @@ mod tests {
                 "SCENEWORKS_MY_CUSTOM_MODEL_COMPONENT_AUX_NET",
                 "/weights/model-aux",
             ),
+            (
+                "SCENEWORKS_ADAPTER_IDENTITY_ENCODER",
+                encoder.to_str().unwrap(),
+            ),
+            ("SCENEWORKS_ADAPTER_IDENTITY_EVA", eva.to_str().unwrap()),
+            (
+                "SCENEWORKS_ADAPTER_IDENTITY_FACE_DIR",
+                identity_dir.path().to_str().unwrap(),
+            ),
+            (
+                "SCENEWORKS_ADAPTER_IP_ADAPTER_PATH",
+                ip_adapter.to_str().unwrap(),
+            ),
+            ("SCENEWORKS_ADAPTER_CONTROL_PATH", "/weights/controlnet"),
         ]);
         let keys: Vec<String> = env_map.keys().map(|k| (*k).to_owned()).collect();
         let plan = resolve_planned_route_with_env_keys(
@@ -3255,6 +3671,21 @@ mod tests {
         assert_eq!(
             plan.load_spec.components.get("aux_net"),
             Some(&WeightsSource::Dir(PathBuf::from("/weights/model-aux")))
+        );
+        let identity = plan.load_spec.identity.as_ref().unwrap();
+        assert_eq!(identity.encoder, Some(WeightsSource::File(encoder.clone())));
+        assert_eq!(identity.eva, Some(WeightsSource::File(eva.clone())));
+        assert_eq!(
+            identity.face_dir,
+            Some(WeightsSource::Dir(identity_dir.path().to_owned()))
+        );
+        assert_eq!(
+            plan.load_spec.ip_adapter,
+            Some(WeightsSource::File(ip_adapter.clone()))
+        );
+        assert_eq!(
+            plan.load_spec.control,
+            Some(WeightsSource::Dir(PathBuf::from("/weights/controlnet")))
         );
 
         // Request components override env vars.
@@ -3385,6 +3816,30 @@ mod tests {
             WeightsSource::Dir(PathBuf::from("/weights/ltx25/dev/q4"))
         );
         assert_eq!(ltx_plan.artifact.repository, "SceneWorks/ltx-2.5-mlx");
+
+        let mut diffusion_req = ltx_req.clone();
+        diffusion_req["planned"]["target"]["transformerVariant"] = json!("dev");
+        diffusion_req["planned"]["target"]["decoder"] = json!("diffvae");
+        let diffusion = resolve_planned_route_with_env(&mlx_catalog, &diffusion_req, &|name| {
+            ltx_env.get(name).map(|v| (*v).to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            diffusion.load_spec.components.get("diffusion_video_vae"),
+            Some(&WeightsSource::File(
+                "/weights/ltx25/dev/q4/vae_diffusion_decoder.safetensors".into()
+            ))
+        );
+        assert!(
+            matches!(&diffusion.request, Some(SynthesizedRequest::Generation(request)) if request.steps == Some(30) && request.guidance.is_none())
+        );
+        diffusion_req["planned"]["target"]["transformerVariant"] = json!("distilled");
+        assert!(
+            resolve_planned_route_with_env(&mlx_catalog, &diffusion_req, &|name| ltx_env
+                .get(name)
+                .map(|v| (*v).to_owned()))
+            .is_err()
+        );
 
         // 2. Compact-digit + backend-qualified legacy stems for Wan 2.2 on MLX and Candle.
         let wan_mlx_req =

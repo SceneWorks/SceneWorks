@@ -132,6 +132,7 @@ test("the set of manifest keys that carry a repo id is pinned", async () => {
     "gemmaRepo",
     "repo",
     "repository",
+    "requiredAdapterRepository",
     "textEncoderRepo",
   ]);
   // Keys that merely LOOK repo-shaped (paths, filenames) must stay out of REPO_KEY.

@@ -951,7 +951,7 @@ test("an engineId the anchor plan does not measure that model under is refused",
   const plan = calibrationPlanAnchors();
   // Ground truth, so the cases below are about the rule rather than about a stale plan.
   assert.equal(plan["krea_2_turbo:q4:mlx"].provider, "krea_2_turbo");
-  assert.equal(plan["z_image_edit:q4:mlx"].provider, "z_image_turbo");
+  assert.equal(plan["qwen_image_edit_2511:q4:mlx"].provider, "qwen_image_edit");
 
   assert.throws(
     () => assertEngineIdMatchesPlan({ model: "krea_2_turbo:mlx", engineId: "z_image_turbo", planAnchors: plan }),
@@ -959,11 +959,11 @@ test("an engineId the anchor plan does not measure that model under is refused",
   );
   // A missing alias on a model the plan measures under someone else's id is the same defect.
   assert.throws(
-    () => assertEngineIdMatchesPlan({ model: "z_image_edit:mlx", planAnchors: plan }),
-    /declares no engineId.*provider\(s\) "z_image_turbo"/s,
+    () => assertEngineIdMatchesPlan({ model: "qwen_image_edit_2511:mlx", planAnchors: plan }),
+    /declares no engineId.*provider\(s\) "qwen_image_edit"/s,
   );
   // The two shipped shapes pass, and a lane the plan carries no row for has nothing to check.
-  assertEngineIdMatchesPlan({ model: "z_image_edit:mlx", engineId: "z_image_turbo", planAnchors: plan });
+  assertEngineIdMatchesPlan({ model: "qwen_image_edit_2511:mlx", engineId: "qwen_image_edit", planAnchors: plan });
   assertEngineIdMatchesPlan({ model: "krea_2_turbo:mlx", planAnchors: plan });
   // sc-22737: this case used to name a SHIPPED lane the plan carried no row for (`ltx_2_3:mlx`,
   // then `sdxl:candle`), and each time a story planned that lane the rule correctly began refusing

@@ -593,7 +593,13 @@ pub(super) fn mlx_image_anchor_derived_peak(
         },
         crate::video_admission::anchor_component_bytes(contract.asset_facts),
     )?;
-    Some((derived.peak_bytes(), anchor.id.clone()))
+    let extra_overlay = anchor.identity_resident_bytes.map_or(0, |measured| {
+        contract.asset_facts.overlay_bytes.saturating_sub(measured)
+    });
+    Some((
+        derived.peak_bytes().saturating_add(extra_overlay),
+        anchor.id.clone(),
+    ))
 }
 
 /// The measured image anchor this request may borrow from, or `None` — the identity, overlay,
@@ -617,26 +623,47 @@ pub(super) fn mlx_image_anchor_match(
 ) -> Option<&'static sceneworks_core::memory_anchor::MemoryAnchor> {
     use sceneworks_core::memory_anchor::{AnchorBackend, AnchorLoadShape};
 
-    if overlay.is_some()
-        || geometry.reference_count != 0
+    let identity = sceneworks_core::memory_calibration::is_native_identity_target(
+        &plan.model_id,
+        plan.engine_id,
+        mode_key,
+        overlay.unwrap_or("none"),
+    ) && geometry.reference_count == 1;
+    if (!identity && (overlay.is_some() || geometry.reference_count != 0))
         || geometry.frames != 1
         || geometry.batch > 1
     {
         return None;
     }
     let store = mlx_image_anchor_store()?;
-    let anchor =
-        store.image_anchor_for(&plan.model_id, AnchorBackend::Mlx, plan_tier_key(plan.tier))?;
+    let anchor = if identity {
+        let pair =
+            store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                &plan.model_id,
+                AnchorBackend::Mlx,
+                plan_tier_key(plan.tier),
+            ));
+        pair.optimized?;
+        pair.resident?
+    } else {
+        store.image_anchor_for(&plan.model_id, AnchorBackend::Mlx, plan_tier_key(plan.tier))?
+    };
     let anchor_load_shape = match anchor.load_shape {
         AnchorLoadShape::EagerMaterialization => gen_core::LoadShape::EagerMaterialization,
         AnchorLoadShape::DeferredMaterialization => gen_core::LoadShape::DeferredMaterialization,
     };
+    let matching_overlay = if identity {
+        anchor.overlay.as_deref() == Some("identity")
+            && anchor.reference_count == 1
+            && anchor.identity_resident_bytes.is_some()
+    } else {
+        anchor.overlay.is_none() && anchor.reference_count == 0
+    };
     if anchor.route != plan.engine_id
         || anchor.provider != contract.provider_id
         || anchor.mode != mode_key
-        || anchor.overlay.is_some()
-        || anchor.reference_count != 0
-        || anchor.underived_reason.is_some()
+        || !matching_overlay
+        || (!identity && anchor.underived_reason.is_some())
         || anchor_load_shape != contract.load_shape
     {
         return None;

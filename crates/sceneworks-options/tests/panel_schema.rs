@@ -2,6 +2,18 @@ use sceneworks_options::{panel_schema, registry};
 use serde_json::Value;
 
 #[test]
+fn pulid_legacy_cfg_start_is_accepted_but_hidden() {
+    let option = sceneworks_options::by_wire("advanced", "timestepToStartCfg").unwrap();
+    assert!(
+        option.user_settable,
+        "saved requests retain their typed field"
+    );
+    assert!(!panel_schema::schema()
+        .all_options()
+        .any(|entry| entry.id == option.id));
+}
+
+#[test]
 fn browser_panel_schema_is_generated_from_the_native_registry() {
     let browser: Value = serde_json::from_str(include_str!(
         "../../../apps/web/src/optionPanels/optionPanelSchema.json"

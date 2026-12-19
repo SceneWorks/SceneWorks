@@ -2165,10 +2165,14 @@ fn image_to_chw01_candle(img: &Image, min_pixels: i64, max_pixels: i64) -> Worke
         min_pixels,
         max_pixels,
     );
-    let rgb =
-        image::RgbImage::from_raw(img.width, img.height, img.pixels.clone()).ok_or_else(|| {
-            WorkerError::InvalidPayload("reference image buffer size mismatch".to_owned())
-        })?;
+    let rgb = image::ImageBuffer::<image::Rgb<u8>, &[u8]>::from_raw(
+        img.width,
+        img.height,
+        img.pixels.as_slice(),
+    )
+    .ok_or_else(|| {
+        WorkerError::InvalidPayload("reference image buffer size mismatch".to_owned())
+    })?;
     let resized = image::imageops::resize(
         &rgb,
         out_w as u32,
@@ -2317,6 +2321,32 @@ mod tests {
             matches!(failed, WorkerError::Engine(ref m) if m == "SenseNova interleave failed: boom"),
             "non-cancel engine errors must stay Engine(context: error), got {failed:?}"
         );
+    }
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    fn candle_rgb_view_preserves_chw_values_and_validates_the_buffer() {
+        let mut img = Image {
+            width: 32,
+            height: 32,
+            pixels: [0u8, 127, 255].repeat(32 * 32),
+        };
+        let original = img.pixels.clone();
+        let tensor = image_to_chw01_candle(&img, 32 * 32, 32 * 32).unwrap();
+        assert_eq!(tensor.dims(), &[3, 32, 32]);
+        let values = tensor.to_vec3::<f32>().unwrap();
+        assert!(values[0].iter().flatten().all(|value| *value == 0.0));
+        assert!(values[1]
+            .iter()
+            .flatten()
+            .all(|value| (*value - 127.0 / 255.0).abs() < 1e-6));
+        assert!(values[2].iter().flatten().all(|value| *value == 1.0));
+        assert_eq!(img.pixels, original);
+        img.pixels.pop();
+        assert!(matches!(
+            image_to_chw01_candle(&img, 32 * 32, 32 * 32),
+            Err(WorkerError::InvalidPayload(_))
+        ));
     }
 
     #[test]

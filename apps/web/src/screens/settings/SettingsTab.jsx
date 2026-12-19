@@ -28,6 +28,7 @@ export function SettingsTab({
   embedWorkflow,
   gpu,
   modelLibraryFromEnvironment,
+  modelLibraryFilesystemNotice,
   modelLibraryNotice,
   modelLibraryPath,
   newHost,
@@ -118,6 +119,9 @@ export function SettingsTab({
                     point SceneWorks at it here. Needs a restart.
                   </div>
                   <div className="settings-path">{modelLibraryPath ?? "…"}</div>
+                  {modelLibraryFilesystemNotice ? (
+                    <p className="settings-row-sub" role="status">{modelLibraryFilesystemNotice}</p>
+                  ) : null}
                   {modelLibraryFromEnvironment ? (
                     <div className="settings-row-sub">
                       Set by the <code>HF_HOME</code> environment variable, which overrides

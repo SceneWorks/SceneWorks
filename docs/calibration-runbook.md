@@ -264,12 +264,12 @@ every routed lane. Two engine-side facts keep some of them from being CAPTURABLE
 (`tokenizer_clip_l`, `tokenizer_clip_bigg`, `vae_fp16_fix`) are REQUIRED by `candle-gen-sdxl` at
 exact upstream revisions, and the catalog binds them from each model's own manifest corequisites as
 `SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_L` / `_TOKENIZER_CLIP_BIGG` / `_VAE_FP16_FIX`. InstantID
-additionally needs its identity stack, which the worker fetches on FIRST USE rather than declaring
-as a manifest download — so there is nothing for the harness to resolve and the operator stages it,
-exactly as `image_jobs/instantid.rs` reads it: `SCENEWORKS_INSTANTID_WEIGHTS` (a directory holding
+additionally needs its identity stack, which the worker fetches on first use. The campaign stages
+these pinned files from the hub cache, or downloads them when `--download-missing` is set. An operator
+may also supply the directories used by `image_jobs/instantid.rs`: `SCENEWORKS_INSTANTID_WEIGHTS` (a directory holding
 `ip-adapter.safetensors`, `scrfd_10g.safetensors`, `arcface_iresnet100.safetensors`) and
-`SCENEWORKS_INSTANTID_CONTROLNET` (the IdentityNet `ControlNetModel` directory). `--list` reports an
-unset or absent one as `weights_missing` naming the variable.
+`SCENEWORKS_INSTANTID_CONTROLNET` (the IdentityNet `ControlNetModel` directory). `--list` reports incomplete pinned sources or an incomplete explicitly supplied bundle as
+`weights_missing`.
 
 Since sc-18212 the stale-lane report answers this gate for you: its `CAPTURE` column and
 "DECLARED/PLANNED BUT UNCAPTURABLE" section are derived by parsing these dispatch matches
@@ -1319,6 +1319,7 @@ first five:
 | `runtime_budget_exceeded` | the probe ran out of its WALL-CLOCK budget and was stopped (below), **having measured nothing** — so no bound is recorded and the cell classifies `runnable` again. Its own outcome since sc-22738's run 34356681566, not folded in with `capture_failed`; still a walk failure (exit 2). The reason names the budget in its own seconds, the backstop's later deadline as itself, this backend's longest completed capture and the cell it was read from, and the `--probe-budget-minutes <lane>=N` re-run that raises this lane alone | clean |
 | `capture_failed` | the capture died for a reason that is NEITHER a footprint stop, a wall-clock stop, a wired-limit refusal nor a pinned-artifact refusal (or is a ceiling the row cannot bind an artifact for), **or** it is the second consecutive Metal refusal, which halts the walk | clean |
 | `check_failed` | the bundle failed `harness check` | clean |
+| `artifact_preflight_refused` | installed-artifact plan validation failed before capture. The row is excluded from the walk, other independently validated rows can proceed, and the campaign exits 2 | clean |
 | `ingest_failed` | a post-capture step failed; the tree was rolled back to HEAD | clean |
 
 A cell can also end before it starts. `--list` classifies an anchor whose store already carries a
@@ -1898,8 +1899,8 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   download rows for that model, tier and platform. `--revision` is **always** the pinned revision —
   never `main`, which pinning a manifest download removes from the mirror anyway — so a repository
   the manifest ships unpinned (the upstream Wan 2.2 Diffusers checkpoints) is reported as not
-  fetchable instead of being resolved off a branch. So are the hand-staged roots (PuLID's identity
-  bundle, the InstantID stack): they are operator env vars, not hub repositories.
+  fetchable instead of being resolved off a branch. The identity bundles use their own pinned hub
+  sources, or explicitly supplied operator directories when present.
 - **Destination: the FIRST `--hf-cache` root**, i.e. the first line of `hf_cache_roots` above —
   `E:\huggingface\hub` on the CUDA box, `/Volumes/Models/huggingface/hub` on a Mac. Standard hub
   layout (`models--<org>--<name>/snapshots/<rev>/…`, with `refs/` exactly as the CLI writes them),
@@ -1949,14 +1950,11 @@ gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
   it is the one the argparse CLI keeps. `scripts/hash-artifact-inventory.mjs` ignores dotfiles for
   the same reason — a receipt must not depend on how the operator obtained the snapshot.
 
-**The three identity stacks `--download-missing` cannot fetch, and how to stage them on the CUDA
-box (sc-22738).** `instantid_realvisxl` and `pulid_flux` load identity stacks the worker fetches on
-FIRST USE rather than declaring as manifest downloads, so there is no repository for the walk to
-resolve and `--list` reports them by variable name. Run 34356681566 planned all four of those cells
-`weights_missing` for exactly that reason. There is **no staging script** — the files are three
-loose bundles, listed with their upstream repositories in the *Adapter environment for the SDXL
-family* note above and in the `SCENEWORKS_PULID_WEIGHTS` block of the adapter-environment listing.
-Stage them anywhere on the box and name the directories at dispatch:
+**Identity bundle provisioning.** The campaign automatically stages the pinned InstantID face,
+IdentityNet and PuLID bundles in private campaign storage from the hub cache. With
+`--download-missing`, it fetches absent files at their exact source revisions. A missing or
+incomplete bundle is reported by name. To use operator-staged bundles, supply their directories at
+dispatch:
 
 ```bash
 gh workflow run memory-catalog-campaign.yml -R SceneWorks/SceneWorks \
@@ -2007,7 +2005,7 @@ copy its `docs/calibration/...` tree into the checkout before ingest. Both `chec
 the provider log, exact request, and selected/reference output bytes for every `physical_mlx` session;
 a missing or altered file fails closed.
 
-**`mlx:z_image_turbo`** — `run_five_rung_reference` on the **same** workflow (macos-mlx.yml:150-163,
+**`mlx:z_image`** — `run_five_rung_reference` on the **same** workflow (macos-mlx.yml:150-163,
 832-868):
 
 ```bash
@@ -2015,11 +2013,11 @@ gh workflow run macos-mlx.yml --ref main \
   -f run_five_rung_reference=true \
   -f provision_z_image_snapshot=false \
   -f inference_revision=<exact adapter INFERENCE_PIN> \
-  -f z_image_repository=SceneWorks/z-image-turbo-mlx \
+  -f z_image_repository=SceneWorks/z-image-mlx \
   -f z_image_revision=<exact 40-hex artifact revision>
 ```
 
-No tier input — the anchor is fixed at `z_image_turbo:q4:mlx`. It captures that one anchor,
+No tier input — the anchor is fixed at `z_image:q4:mlx`. It captures that one anchor,
 schema-checks it, and uploads `sc-16059-mlx-anchor-{run_id}` containing the bundle.
 
 **`candle:krea_2_turbo`** — `run_five_rung_reference` on `windows-candle.yml` (:134-163, 460-476):

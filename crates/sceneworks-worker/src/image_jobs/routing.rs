@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 use super::artifact_resolution::resolve_weights_dir;
 #[cfg(all(test, native_lane))]
 use super::checkpoint_plan::prepare_checkpoint_plan_sources;
@@ -284,9 +283,8 @@ fn imported_generate_request_supported_with_shape(
 }
 
 #[cfg(target_os = "macos")]
-fn mlx_available(request: &ImageRequest, settings: &Settings) -> bool {
-    mlx_model(&request.model).is_some()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+fn mlx_available(request: &ImageRequest, weights_available: impl FnOnce() -> bool) -> bool {
+    mlx_model(&request.model).is_some() && weights_available()
 }
 
 #[cfg(target_os = "macos")]
@@ -480,6 +478,12 @@ fn resolve_image_route_with_imported_availability(
     imported_available: bool,
     sdxl_imported_available: bool,
 ) -> Option<ImageRoute> {
+    let weights_available = || {
+        execution.map_or_else(
+            || matches!(resolve_weights_dir(request, settings), Ok(Some(_))),
+            |value| value.base_weights_available(settings),
+        )
+    };
     if execution.map_or_else(
         || flux1_ipadapter_pose_combination(request),
         flux1_ipadapter_pose_combination_resolved,
@@ -532,11 +536,11 @@ fn resolve_image_route_with_imported_availability(
         // best-effort pose tier below (`flux2_edit_available` needs a reference; a flux2_dev pose
         // job is the real ControlNet path, with the reference an opt-in img2img-init).
         Some(ImageRoute::Flux2DevControl)
-    } else if flux2_edit_available(request, settings) {
+    } else if flux2_edit_available(request, weights_available) {
         Some(ImageRoute::Flux2Edit)
-    } else if qwen_edit_available(request, settings) {
+    } else if qwen_edit_available(request, weights_available) {
         Some(ImageRoute::QwenEdit)
-    } else if krea_multiphase_available(request, settings) {
+    } else if krea_multiphase_available(request, weights_available) {
         // Krea 2 Raw t2i + an explicit `advanced.phases` list (epic 13879 S4, sc-13884) → the
         // multi-phase denoise lane. Placed FIRST among the `krea_2_raw` lanes so an explicit phase list
         // takes precedence over the S3 whole-job turbo-on-Raw regime (`krea_turbo_on_raw_available`
@@ -545,7 +549,7 @@ fn resolve_image_route_with_imported_availability(
         // the lane itself rejects edit/pose/reference/PiD shapes loudly (multi-phase renders from noise),
         // so claiming a conflicting shape here surfaces a clear error rather than diverting it silently.
         Some(ImageRoute::KreaMultiPhase)
-    } else if krea_edit_available(request, settings) {
+    } else if krea_edit_available(request, weights_available) {
         // Krea 2 Raw Kontext-style edit (mode edit_image + a source) → the `krea_2_edit` engine
         // (epic 10871). Wins over the generic MLX arm below — `krea_2_raw` is in MODEL_TABLE, so
         // `mlx_available` would otherwise render it as plain t2i and silently drop the source.
@@ -584,7 +588,7 @@ fn resolve_image_route_with_imported_availability(
         Some(ImageRoute::KreaImported)
     } else if sdxl_imported_available {
         Some(ImageRoute::SdxlImported)
-    } else if instantid_available(request, settings) {
+    } else if instantid_available(request, settings, execution) {
         Some(ImageRoute::InstantId)
     } else if execution.map_or_else(
         || sdxl_control_candidate(request),
@@ -594,18 +598,18 @@ fn resolve_image_route_with_imported_availability(
         // IP-Adapter, and generic route. The handler validates conflicts and malformed carriers,
         // so a pose can never be silently discarded by a sibling conditioned path.
         Some(ImageRoute::SdxlControl)
-    } else if pulid_flux_available(request, settings) {
+    } else if pulid_flux_available(request, settings, execution) {
         Some(ImageRoute::PulidFlux)
-    } else if sdxl_advanced_available(request, settings) {
+    } else if sdxl_advanced_available(request, weights_available) {
         Some(ImageRoute::SdxlAdvanced)
-    } else if sensenova_edit_available(request, settings) {
+    } else if sensenova_edit_available(request, weights_available) {
         Some(ImageRoute::SensenovaEdit)
     } else if request.mode != "edit_image"
         && execution.map_or_else(
             || !pose_entries(request).is_empty(),
             |value| value.pose_source_count() > 0,
         )
-        && (wired_pose_family(&request.model, "mlx") || mlx_available(request, settings))
+        && (wired_pose_family(&request.model, "mlx") || mlx_available(request, weights_available))
     {
         // A strict-pose job that fell past every `…_control_available` lane above (and the edit / identity
         // lanes) must be REJECTED, not silently rendered as plain txt2img with the poses dropped —
@@ -625,7 +629,7 @@ fn resolve_image_route_with_imported_availability(
         } else {
             Some(ImageRoute::PoseReject)
         }
-    } else if mlx_available(request, settings) {
+    } else if mlx_available(request, weights_available) {
         Some(ImageRoute::Mlx)
     } else {
         None
@@ -1602,7 +1606,7 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         flux1_ipadapter_pose_combination_resolved,
     ) {
         Some(CandleImageRoute::FluxIpAdapterPoseReject)
-    } else if instantid_available(request, settings) {
+    } else if instantid_available(request, settings, execution) {
         Some(CandleImageRoute::InstantId)
     } else if execution.map_or_else(
         || sdxl_control_candidate(request),
@@ -1741,7 +1745,12 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // `Krea2Control` lane, diverted before the registry txt2img arm (which would render it as plain
         // txt2img and drop the poses). Mirrors `jobs_store::krea_control_candle_eligible`.
         Some(CandleImageRoute::KreaControl)
-    } else if krea_multiphase_available(request, settings) {
+    } else if krea_multiphase_available(request, || {
+        execution.map_or_else(
+            || matches!(resolve_weights_dir(request, settings), Ok(Some(_))),
+            |value| value.base_weights_available(settings),
+        )
+    }) {
         // Krea 2 Raw t2i + an explicit `advanced.phases` list (epic 13879 S4, sc-13884; candle sc-13887)
         // → the multi-phase denoise lane (`generate_krea_multiphase_stream`, SHARED with MLX). Placed
         // FIRST among the `krea_2_raw` t2i lanes so an explicit phase list takes precedence over the S3

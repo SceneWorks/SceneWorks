@@ -36,11 +36,10 @@ import { promisify } from "node:util";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import {
-  ANCHOR_PLAN_PATH,
   HARNESS_VERSION,
   canonicalJson,
   logicalCaseId,
-  planAnchor,
+  planProofAnchor,
   projectPhaseMetricsToSchemaV5,
   recordId,
   validateRecord,
@@ -81,6 +80,35 @@ export const PROOF_STORY = "SW-7071";
 export const PROOF_DECISION = "DEC-18";
 export const PROOF_SCHEMA_VERSION = 1;
 export const DEFAULT_PROOF_ROUTE_ID = MEMORY_ADAPTER_EQUIVALENCE_ROUTE_IDS[0];
+
+// SW-7071 compares the same frozen Z-Image Turbo request on both adapters.
+// This is an explicit implementation-equivalence proof. Its geometry and
+// composition must survive changes to the canonical base-model calibration schedule.
+const PROOF_ANCHOR_PLAN = {
+  schemaVersion: 1,
+  anchors: {
+    "z_image_turbo:q4:candle": {
+      provider: "z_image_turbo", mode: "text_to_image", overlay: "none",
+      geometry: { width: 1024, height: 1024, batch: 1, frames: 1 },
+      evidenceScope: "authoritative", loadShape: "deferred_materialization",
+      calibrationFingerprint: "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      fixture: "fresh-five-rung-z-image-turbo-q4-1024-seed16402-step2",
+      strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] },
+    },
+    "z_image_turbo:q4:mlx": {
+      provider: "z_image_turbo", mode: "text_to_image", overlay: "none",
+      geometry: { width: 768, height: 768, batch: 1, frames: 1 },
+      evidenceScope: "authoritative", loadShape: "eager_materialization",
+      calibrationFingerprint: "z-image-mlx-independent-materialization-v4",
+      fixture: "fresh-five-rung-z-image-q4-768-seed16402-step2",
+      strategy: { rung: "resident", engagedRungs: ["resident"] },
+    },
+  },
+};
+
+export function proofPlanAnchor(anchorKey) {
+  return planProofAnchor(PROOF_ANCHOR_PLAN, anchorKey);
+}
 
 export const CUDA_VRAM_SETTLE_SAMPLES = 5;
 export const CUDA_VRAM_SETTLE_INTERVAL_MS = 200;
@@ -1287,25 +1315,15 @@ export async function waitForCudaVramSettle({
 
 // ---- planning & staging -------------------------------------------------------------------------
 export async function resolveProofPlan(cfg, { platform = process.platform, fs = { stat, readdir } } = {}) {
-  const [baseCatalog, headCatalog, baseEvidence, headEvidence, basePlanRaw, headPlanRaw] = await Promise.all([
+  const [baseCatalog, headCatalog, baseEvidence, headEvidence] = await Promise.all([
     readCatalog(cfg.baseDir),
     readCatalog(cfg.headDir),
     readPatternEvidence(cfg.baseDir),
     readPatternEvidence(cfg.headDir),
-    readFile(path.join(cfg.baseDir, ANCHOR_PLAN_PATH), "utf8"),
-    readFile(path.join(cfg.headDir, ANCHOR_PLAN_PATH), "utf8"),
   ]);
   const { route, adapterBackend } = cfg;
   const anchorKey = `${route.modelId}:${route.tier}:${adapterBackend}`;
-  const basePlan = JSON.parse(basePlanRaw);
-  const headPlan = JSON.parse(headPlanRaw);
-  const plannedBase = planAnchor(basePlan, anchorKey);
-  const plannedHead = planAnchor(headPlan, anchorKey);
-  assert.deepEqual(
-    plannedBase,
-    plannedHead,
-    `anchor plan entry ${anchorKey} diverged between base and head`,
-  );
+  const plannedHead = proofPlanAnchor(anchorKey);
 
   const baseModel = baseCatalog.find((entry) => entry.id === route.modelId);
   const headModel = headCatalog.find((entry) => entry.id === route.modelId);

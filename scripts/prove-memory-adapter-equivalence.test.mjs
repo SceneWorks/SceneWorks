@@ -10,7 +10,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fileSha256 } from "./lib/file-sha256.mjs";
-import { ANCHOR_PLAN_PATH, planAnchor } from "./memory-calibration-harness.mjs";
 import {
   CUDA_VRAM_SETTLE_INTERVAL_MS,
   CUDA_VRAM_SETTLE_MAX_DRIFT_MIB,
@@ -30,6 +29,7 @@ import {
   compareRunFragments,
   executePairedProof,
   main,
+  proofPlanAnchor,
   renderEquivalenceSummary,
   resolveCudaTargetGpu,
   resolveEquivalenceConfig,
@@ -379,11 +379,10 @@ test("compareProbeResponses verifies hardware parity and typed head registeredRo
 });
 
 test("compareRunFragments validates contracts, admission scenarios, quality, and DEC-7 memory tolerances", async () => {
-  const planFile = JSON.parse(await readFile(path.join(ROOT, ANCHOR_PLAN_PATH), "utf8"));
 
   // MLX: baseline `complete` vs candidate `runtime_complete` -> PASS
   const mlxCfg = resolveEquivalenceConfig(mlxEnv(), { platform: "darwin", home: "/Users/runner" });
-  const mlxPlanned = planAnchor(planFile, "z_image_turbo:q4:mlx");
+  const mlxPlanned = proofPlanAnchor("z_image_turbo:q4:mlx");
   const mlxHw = sampleHardware("mlx");
   const mlxArtifact = {
     repository: "SceneWorks/z-image-turbo-mlx",
@@ -433,7 +432,7 @@ test("compareRunFragments validates contracts, admission scenarios, quality, and
     }),
     { platform: "win32" },
   );
-  const cudaPlanned = planAnchor(planFile, "z_image_turbo:q4:candle");
+  const cudaPlanned = proofPlanAnchor("z_image_turbo:q4:candle");
   const cudaHw = sampleHardware("cuda");
   const cudaContract = buildComparisonContract({
     cfg: cudaCfg,
@@ -501,7 +500,7 @@ test("compareRefusalResults passes when both sides refuse cleanly and fails if e
   assert.match(badHeadZero.failures[0], /head did not refuse cleanly/);
 });
 
-test("resolveProofPlan and stageProofModel bind real checked-in catalog, plan, and pattern evidence", async () => {
+test("resolveProofPlan and stageProofModel bind the real catalog, frozen proof plan, and pattern evidence", async () => {
   for (const [workflowBackend, platform, hubs] of [
     ["mlx", "darwin", ["/nonexistent-hub"]],
     ["cuda", "win32", ["E:\\nonexistent-hub"]],
@@ -616,8 +615,7 @@ test("end-to-end mocked paired proof writes frozen contract before render, verif
   await mkdir(path.join(scratch, "bin", "base"), { recursive: true });
   await mkdir(path.join(scratch, "bin", "head"), { recursive: true });
 
-  const planFile = JSON.parse(await readFile(path.join(ROOT, ANCHOR_PLAN_PATH), "utf8"));
-  const planned = planAnchor(planFile, "z_image_turbo:q4:mlx");
+  const planned = proofPlanAnchor("z_image_turbo:q4:mlx");
   const contractFile = path.join(work, "evidence", "comparison-contract.json");
   const writeStub = async (side, status, activeBytes) => {
     const binPath = path.join(scratch, "bin", side, "memory-mlx-adapter");
@@ -1018,8 +1016,7 @@ test("executePairedProof on cuda samples pre-base baseline, waits for VRAM settl
     await writeFile(file, "stub-weight-bytes", "utf8");
   }
 
-  const planFile = JSON.parse(await readFile(path.join(ROOT, ANCHOR_PLAN_PATH), "utf8"));
-  const planned = planAnchor(planFile, "z_image_turbo:q4:candle");
+  const planned = proofPlanAnchor("z_image_turbo:q4:candle");
   const trace = [];
   const traceFile = path.join(dir, "trace.log");
 

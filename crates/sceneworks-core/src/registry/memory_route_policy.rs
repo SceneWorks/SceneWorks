@@ -3,13 +3,33 @@
 //! source for its declaration-owned provider/tier/mode/load-profile selectors.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryRoutePolicyDocument {
     pub schema_version: u32,
     pub declared_routes: Vec<DeclaredMemoryRoute>,
+    /// Checkpoints/modes that derive memory from a canonical calibration model. The
+    /// product's route and artifact identity remain unchanged.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub calibration_parents: BTreeMap<String, CalibrationParent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub distinct_calibration_routes: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CalibrationParent {
+    pub model_id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tier_map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_adapter_repository: Option<String>,
+    /// Pinned adapter payload bytes when the native recipe fetches the
+    /// component independently of the catalog download manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_adapter_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -33,6 +53,30 @@ pub fn parse(raw: &str) -> Result<MemoryRoutePolicyDocument, String> {
         serde_json::from_str(raw).map_err(|error| error.to_string())?;
     if document.schema_version != 1 || document.declared_routes.is_empty() {
         return Err("memory route policy requires schemaVersion 1 and nonempty routes".into());
+    }
+    for (child, parent) in &document.calibration_parents {
+        if child.is_empty()
+            || parent.model_id.is_empty()
+            || child == &parent.model_id
+            || document.calibration_parents.contains_key(&parent.model_id)
+        {
+            return Err(format!(
+                "{child} must have a direct canonical calibration parent"
+            ));
+        }
+        if parent.tier_map.iter().any(|(from, to)| {
+            !CALIBRATION_TIERS.contains(&from.as_str()) || !CALIBRATION_TIERS.contains(&to.as_str())
+        }) {
+            return Err(format!("{child} has an invalid calibration parent tier"));
+        }
+    }
+    for (model, reason) in &document.distinct_calibration_routes {
+        if model.is_empty()
+            || reason.trim().is_empty()
+            || document.calibration_parents.contains_key(model)
+        {
+            return Err(format!("invalid distinct calibration route for {model}"));
+        }
     }
     let mut coordinates = BTreeSet::new();
     for rule in &document.declared_routes {
@@ -101,6 +145,18 @@ pub fn parse(raw: &str) -> Result<MemoryRoutePolicyDocument, String> {
 }
 
 const TIERS: &[&str] = &["bf16", "q4", "q8", "nvfp4"];
+const CALIBRATION_TIERS: &[&str] = &[
+    "default",
+    "bf16",
+    "q4",
+    "q8",
+    "nvfp4",
+    "fp8r",
+    "fp8",
+    "nf4",
+    "int8-convrot",
+    "w4a8",
+];
 const MODES: &[&str] = &[
     "text_to_image",
     "style_variations",

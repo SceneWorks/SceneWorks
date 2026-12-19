@@ -88,25 +88,29 @@ const FLUX1_CONTROL_ADAPTER_LABEL: &str = "mlx_flux";
 /// entry is the structural hint carrier for every kind (pose renders a skeleton; canny/depth pair the
 /// pose with `advanced.controlMode` + an input image — the pose set still drives the per-image loop).
 pub(super) fn flux1_dev_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    flux1_dev_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    flux1_dev_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn flux1_dev_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    flux1_dev_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    flux1_dev_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn flux1_dev_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     mlx_flux_strict_control_engine_id(&request.model) == Some(FLUX1_DEV_CONTROL_ENGINE_ID)
         && request.mode != "edit_image"
         && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// The (repo, filename) of the FLUX.1-dev control weights — `advanced.controlWeights.{repo,filename}`
@@ -383,7 +387,8 @@ pub(super) async fn generate_flux1_dev_control_stream(
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
 
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.1-dev weights not found".to_owned()))?;
     let control_weights = ensure_flux1_control_weights(api, settings, job, request).await?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));

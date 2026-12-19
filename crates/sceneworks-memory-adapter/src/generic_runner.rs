@@ -232,6 +232,26 @@ pub trait BackendAdapterHooks {
     fn prepare_load_spec(&self, _route_id: &str, _spec: &mut LoadSpec) -> Result<(), String> {
         Ok(())
     }
+    /// Some native providers admit the request before materializing weights.
+    /// Supply the same planned context at the normal measured load boundary.
+    fn load_generator(
+        &self,
+        registry: &gen_core::ProviderRegistry,
+        route_id: &str,
+        spec: &LoadSpec,
+        _context: MemoryRunContext,
+    ) -> Result<Box<dyn Generator>, String> {
+        registry
+            .load(route_id, spec)
+            .map_err(|error| error.to_string())
+    }
+    /// The Iris depth route is a native composed utility with a float32 output contract.
+    fn load_depth_estimator(
+        &self,
+        _spec: &LoadSpec,
+    ) -> Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>, String> {
+        Err("registered depth estimator is unavailable on this adapter".to_owned())
+    }
     /// Optional backend hook to project a loaded provider's sealed `MemoryRunContext` (overlay +
     /// `evidence_revision`) and derive explicit `request.memory` before `memory_strategy_safety_check`
     /// and `prepare_memory_execution` (e.g. Wan 2.2 A14B and SCAIL-2 14B).
@@ -540,17 +560,17 @@ enum ContractValidationStage {
     /// Weights-free preflight before touching disk or loading model weights.
     ///
     /// Providers whose real production calibration fingerprint is sealed from weight headers
-    /// intentionally mint a `-weights-free-conformance-` sentinel on their weights-free contract
-    /// (sc-22736: Wan 2.2 A14B, SCAIL2 14B, SANA, SenseNova). That sentinel is disjoint from
-    /// every production fingerprint by design, so preflight defers fingerprint equality to the
+    /// publish a weights-free conformance or registry behavior identity. Those namespaces are
+    /// disjoint from production fingerprints, so preflight defers fingerprint equality to the
     /// post-load `Loaded` check while still validating strategy selection parameters up front.
     WeightsFreePreflight,
     /// Post-load validation against the loaded provider's real contract before running inference.
     Loaded,
 }
 
-fn is_weights_free_conformance_fingerprint(fingerprint: &str) -> bool {
+fn is_weights_free_fingerprint(fingerprint: &str) -> bool {
     fingerprint.contains("-weights-free-conformance-")
+        || fingerprint.contains("-registry-behavior-")
 }
 
 fn validate_contract_fields(
@@ -563,8 +583,7 @@ fn validate_contract_fields(
         return Ok(());
     };
     if let Some(calibration) = &contract.calibration {
-        let is_conformance_sentinel =
-            is_weights_free_conformance_fingerprint(&calibration.fingerprint);
+        let is_conformance_sentinel = is_weights_free_fingerprint(&calibration.fingerprint);
         let defer_to_post_load =
             stage == ContractValidationStage::WeightsFreePreflight && is_conformance_sentinel;
         if !defer_to_post_load
@@ -579,8 +598,12 @@ fn validate_contract_fields(
         }
     }
     if let Err(reason) = contract.validate_selection(selection) {
+        let boundary = match stage {
+            ContractValidationStage::WeightsFreePreflight => "before load",
+            ContractValidationStage::Loaded => "against the production contract",
+        };
         return Err(PreflightContractRejection::ParameterRejection(format!(
-            "pinned provider rejected planned parameters before load: {reason}"
+            "pinned provider rejected planned parameters {boundary}: {reason}"
         )));
     }
     Ok(())
@@ -593,12 +616,198 @@ fn validate_plan_against_contract(
     contract: Option<&MemoryProviderContract>,
     stage: ContractValidationStage,
 ) -> Result<(), PreflightContractRejection> {
+    if stage == ContractValidationStage::Loaded
+        && plan
+            .memory_contract
+            .as_ref()
+            .and_then(|contract| contract.calibration.as_ref())
+            .is_some_and(|calibration| is_weights_free_fingerprint(&calibration.fingerprint))
+        && contract
+            .and_then(|contract| contract.calibration.as_ref())
+            .is_none()
+    {
+        return Err(PreflightContractRejection::FingerprintMismatch(format!(
+            "loaded provider {} did not publish its production calibration identity",
+            plan.target.provider
+        )));
+    }
     validate_contract_fields(
         &plan.target.calibration_fingerprint,
         &plan.selection,
         contract,
         stage,
+    )?;
+    if stage == ContractValidationStage::Loaded
+        && plan.target.anchor_regime
+            == Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized)
+    {
+        let contract = contract.ok_or_else(|| {
+            PreflightContractRejection::ParameterRejection(
+                "an optimized anchor requires the provider's production memory contract".into(),
+            )
+        })?;
+        let implemented: Vec<_> = MemoryStrategy::ALL
+            .into_iter()
+            .filter(|strategy| {
+                matches!(
+                    contract.capability(*strategy).map(|cap| &cap.support),
+                    Some(gen_core::MemoryStrategySupport::Implemented)
+                )
+            })
+            .collect();
+        let engaged = contract.engaged_composition_for_selection(&plan.selection);
+        if engaged != implemented {
+            return Err(PreflightContractRejection::ParameterRejection(format!(
+                "optimized anchor for {} engages {engaged:?}, but its production contract implements {implemented:?}",
+                contract.provider_id,
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validate the campaign's exact route, strategy and static calibration identity before any GPU
+/// work or payload hashing. Artifact-dependent identities are checked again on the loaded provider.
+pub fn validate_registered_plan(
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+) -> Result<Value, String> {
+    let env_keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .collect();
+    let env = |name: &str| std::env::var(name).ok();
+    validate_registered_plan_with_env(catalog, request, &env, Some(&env_keys))
+}
+
+pub fn validate_registered_plan_with_env(
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
+) -> Result<Value, String> {
+    let plan = resolve_planned_route_with_env_keys(catalog, request, env, env_keys)?;
+    if let ResolvedDispatch::UtilityUnsupported { reason, .. } = &plan.dispatch {
+        return Err(reason.clone());
+    }
+    attested_strategy(request, &plan.selection, plan.memory_contract.as_ref())?;
+    validate_plan_against_contract(
+        &plan,
+        plan.memory_contract.as_ref(),
+        ContractValidationStage::WeightsFreePreflight,
     )
+    .map_err(PreflightContractRejection::into_reason)?;
+    Ok(json!({ "valid": true }))
+}
+
+fn resolve_production_memory_contract(
+    registry: &gen_core::ProviderRegistry,
+    route_id: &str,
+    spec: &LoadSpec,
+) -> Result<Option<MemoryProviderContract>, String> {
+    let route_contract = registry
+        .memory_contract_for_route(route_id, spec)
+        .map_err(|error| format!("resolve {route_id} artifact contract: {error}"))?;
+    // Some structural contracts retain a registry-only identity even with weights installed.
+    // In that case use the registered safety check's matching artifact contract.
+    match route_contract {
+        Some(contract)
+            if !contract
+                .calibration
+                .as_ref()
+                .is_some_and(|identity| is_weights_free_fingerprint(&identity.fingerprint)) =>
+        {
+            Ok(Some(contract))
+        }
+        _ => registry
+            .memory_strategy_contract(route_id, spec)
+            .map_err(|error| format!("resolve {route_id} registered artifact contract: {error}")),
+    }
+}
+
+/// Validate the exact installed artifact and its registered admission check before dispatching a
+/// capture. Static plan conformance alone cannot exercise file-dependent load rules, native
+/// request receipts, or the selected artifact's memory contract. The loaded check remains mandatory.
+pub fn validate_registered_artifact_plan(
+    hooks: &dyn BackendAdapterHooks,
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+) -> Result<Value, String> {
+    let env_keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .collect();
+    let env = |name: &str| std::env::var(name).ok();
+    let plan = resolve_planned_route_with_env_keys(catalog, request, &env, Some(&env_keys))?;
+    let registry = catalog
+        .registry(plan.dispatch.lane())
+        .ok_or_else(|| format!("catalog missing {:?} lane", plan.dispatch.lane()))?;
+    let Some(route) = registry.route_record(plan.dispatch.route_id()) else {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    };
+    let registration = registry
+        .memory_strategy_registrations()
+        .find(|registration| registration.provider_id == route.route_id);
+    if route.structure.memory_contract.is_none() && registration.is_none() {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    }
+    if !plan.artifact.weights_exist() {
+        return Err(format!("{} artifact is missing", plan.target.model_id));
+    }
+    let mut spec = plan.load_spec.clone();
+    if let Some(load_route) = plan.dispatch.load_route_id() {
+        hooks.prepare_load_spec(load_route, &mut spec)?;
+    }
+    let contract = resolve_production_memory_contract(registry, route.route_id, &spec)?
+        .ok_or_else(|| {
+            format!(
+                "{} omitted its production artifact contract",
+                route.route_id
+            )
+        })?;
+    validate_plan_against_contract(&plan, Some(&contract), ContractValidationStage::Loaded)
+        .map_err(PreflightContractRejection::into_reason)?;
+    attested_strategy(request, &plan.selection, Some(&contract))?;
+    let mut context = plan.build_memory_run_context(
+        hardware_memory_bytes(request),
+        MemoryCacheState::Cold,
+        Some(&contract),
+    );
+    if let Some(SynthesizedRequest::Generation(req)) = &plan.request {
+        let mut generation = (**req).clone();
+        if registry.has_video_plan(route.route_id) {
+            registry
+                .compile_video_plan(route.route_id, &spec, &generation)
+                .map_err(|error| {
+                    format!("compile {} artifact video plan: {error}", route.route_id)
+                })?;
+        } else if registry.render_plan_registration(route.route_id).is_some() {
+            registry
+                .compile_render_plan(route.route_id, &spec, &generation)
+                .map_err(|error| {
+                    format!("compile {} artifact render plan: {error}", route.route_id)
+                })?;
+        }
+        project_registered_generation_context(
+            hooks,
+            &plan,
+            route.route_id,
+            &spec,
+            None,
+            &mut generation,
+            &mut context,
+        )?;
+    }
+    let Some(registration) = registration else {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    };
+    if let MemorySafetyDecision::Reject { reason } =
+        (registration.safety_check)(&spec, &contract, &context)
+    {
+        return Err(format!(
+            "{} artifact admission refused: {reason}",
+            route.route_id
+        ));
+    }
+    Ok(json!({ "valid": true, "artifactContract": "validated" }))
 }
 
 #[derive(Clone, Debug)]
@@ -1225,7 +1434,13 @@ fn run_registered_batch_with_env_keys(
         .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
     let mut telemetry = hooks.open_telemetry_session(&per_rung_requests[0])?;
     telemetry.begin_load_window()?;
-    let generator = match registry.load(load_id, &batch_load_spec) {
+    let initial_context = first_plan.build_memory_run_context(
+        hardware_memory_bytes(&per_rung_requests[0]),
+        MemoryCacheState::Cold,
+        first_plan.memory_contract.as_ref(),
+    );
+    let generator = match hooks.load_generator(registry, load_id, &batch_load_spec, initial_context)
+    {
         Ok(generator) => generator,
         Err(error) => {
             let _ = telemetry.end_load_window();
@@ -1402,13 +1617,19 @@ fn execute_loaded_plan(
                 None
             };
             telemetry.begin_load_window()?;
-            let generator = match registry.load(route_id, &load_spec) {
-                Ok(generator) => generator,
-                Err(error) => {
-                    let _ = telemetry.end_load_window();
-                    return Err(format!("load registered generator {route_id:?}: {error}"));
-                }
-            };
+            let initial_context = plan.build_memory_run_context(
+                hardware_memory_bytes(request),
+                MemoryCacheState::Cold,
+                plan.memory_contract.as_ref(),
+            );
+            let generator =
+                match hooks.load_generator(registry, route_id, &load_spec, initial_context) {
+                    Ok(generator) => generator,
+                    Err(error) => {
+                        let _ = telemetry.end_load_window();
+                        return Err(format!("load registered generator {route_id:?}: {error}"));
+                    }
+                };
             let load_sample = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,
@@ -1488,7 +1709,31 @@ fn execute_loaded_plan(
             let load_sample = telemetry.end_load_window()?;
             execute_loaded_transform(
                 hooks,
+                registry,
                 transform.as_ref(),
+                request,
+                plan,
+                telemetry,
+                load_sample,
+            )
+        }
+        ResolvedDispatch::DepthEstimator { .. } => {
+            if permit_input.is_some() {
+                return Err("BLOCKED: native-boundary: single-use resource permits apply to Generator routes only".to_owned());
+            }
+            telemetry.begin_load_window()?;
+            let estimator = match hooks.load_depth_estimator(&plan.load_spec) {
+                Ok(estimator) => estimator,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!("load registered depth estimator: {error}"));
+                }
+            };
+            let load_sample = telemetry.end_load_window()?;
+            execute_loaded_depth(
+                hooks,
+                registry,
+                estimator.as_ref(),
                 request,
                 plan,
                 telemetry,
@@ -1554,6 +1799,48 @@ fn run_generator_admission_probes(
     cold_context: &MemoryRunContext,
     predicted_overall: u64,
 ) -> AdmissionProbeResults {
+    run_admission_probes(
+        |context| generator.memory_strategy_safety_check(context),
+        cold_context,
+        predicted_overall,
+    )
+}
+
+fn run_downstream_admission_probes(
+    registry: &gen_core::ProviderRegistry,
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    contract: Option<&MemoryProviderContract>,
+    predicted_peaks: &Value,
+) -> AdmissionProbeResults {
+    // Composed utilities publish their native safety checks in the same registry as generators.
+    // Discover them from the exact route, so adding a utility does not require an adapter arm.
+    let Some((contract, registration)) = contract.zip(
+        registry
+            .memory_strategy_registrations()
+            .find(|registration| registration.provider_id == plan.dispatch.route_id()),
+    ) else {
+        return AdmissionProbeResults::not_run(
+            "registered downstream route has no native admission surface",
+        );
+    };
+    let context = plan.build_memory_run_context(
+        hardware_memory_bytes(request),
+        MemoryCacheState::Cold,
+        Some(contract),
+    );
+    run_admission_probes(
+        |context| (registration.safety_check)(&plan.load_spec, contract, context),
+        &context,
+        predicted_peaks["overall"].as_u64().unwrap_or(MIB),
+    )
+}
+
+fn run_admission_probes(
+    safety_check: impl Fn(&MemoryRunContext) -> MemorySafetyDecision,
+    cold_context: &MemoryRunContext,
+    predicted_overall: u64,
+) -> AdmissionProbeResults {
     let predicted = predicted_overall.max(1);
 
     let mut exact_ctx = cold_context.clone();
@@ -1565,7 +1852,7 @@ fn run_generator_admission_probes(
     };
     exact_ctx.predicted_peak_bytes = predicted;
     let effective = exact_ctx.budget.effective_bytes();
-    let exact_fit = match generator.memory_strategy_safety_check(&exact_ctx) {
+    let exact_fit = match safety_check(&exact_ctx) {
         MemorySafetyDecision::Accept => json!({
             "name": "exact_fit",
             "result": "passed",
@@ -1590,7 +1877,7 @@ fn run_generator_admission_probes(
         reserved_headroom_bytes: 0,
     };
     unknown_ctx.predicted_peak_bytes = predicted;
-    let unknown_budget = match generator.memory_strategy_safety_check(&unknown_ctx) {
+    let unknown_budget = match safety_check(&unknown_ctx) {
         MemorySafetyDecision::Reject { .. } => json!({
             "name": "unknown_budget",
             "result": "passed",
@@ -1605,7 +1892,7 @@ fn run_generator_admission_probes(
 
     let mut stale_ctx = exact_ctx;
     stale_ctx.calibration_fingerprint = format!("{}-stale", cold_context.calibration_fingerprint);
-    let stale_evidence = match generator.memory_strategy_safety_check(&stale_ctx) {
+    let stale_evidence = match safety_check(&stale_ctx) {
         MemorySafetyDecision::Reject { .. } => json!({
             "name": "stale_evidence",
             "result": "passed",
@@ -1625,6 +1912,28 @@ fn run_generator_admission_probes(
     }
 }
 
+/// Prepare the same request identity for installed-artifact admission and the loaded generator.
+fn project_registered_generation_context(
+    hooks: &dyn BackendAdapterHooks,
+    plan: &ResolvedRoutePlan<'_>,
+    route_id: &str,
+    spec: &LoadSpec,
+    structural_evidence: Option<&gen_core::MemoryStructuralResidentEvidence>,
+    request: &mut GenerationRequest,
+    context: &mut MemoryRunContext,
+) -> Result<(), String> {
+    if plan.target.provider == sceneworks_core::image_request::ideogram46::ID
+        && plan.target.model_id == plan.target.provider
+    {
+        let geometry = ideogram46_request_geometry(request)?;
+        (context.geometry.width, context.geometry.height) = geometry.canvas;
+        context.geometry.reference_count = geometry.references.len() as u32;
+        context.has_reference = !geometry.references.is_empty();
+        context.reference_resources = geometry.reference_resources();
+    }
+    hooks.project_loaded_memory_context(route_id, spec, structural_evidence, request, context)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_loaded_generator(
     hooks: &dyn BackendAdapterHooks,
@@ -1641,16 +1950,29 @@ fn execute_loaded_generator(
     permit_input: Option<Value>,
     permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let loaded_contract = generator
-        .memory_strategy_contract()
-        .cloned()
-        .or_else(|| {
-            registry
-                .memory_contract_for_route(plan_route_id, loaded_spec)
+    let requires_production_contract = plan.target.anchor_regime
+        == Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized)
+        || sceneworks_core::memory_calibration::is_native_identity_target(
+            &plan.target.model_id,
+            &plan.target.provider,
+            &plan.target.mode,
+            &plan.target.overlay,
+        );
+    let loaded_contract = if let Some(contract) = generator.memory_strategy_contract() {
+        Some(contract.clone())
+    } else {
+        let production = resolve_production_memory_contract(registry, plan_route_id, loaded_spec);
+        if requires_production_contract {
+            Some(production?.ok_or_else(|| {
+                format!("{plan_route_id} omitted its required production memory contract")
+            })?)
+        } else {
+            production
                 .ok()
                 .flatten()
-        })
-        .or_else(|| plan.memory_contract.clone());
+                .or_else(|| plan.memory_contract.clone())
+        }
+    };
 
     // Re-validate calibration fingerprint & selection against the loaded provider contract
     // BEFORE opening telemetry or calling `Generator::generate*`.
@@ -1694,21 +2016,13 @@ fn execute_loaded_generator(
         };
 
     let total_bytes = hardware_memory_bytes(request);
-    let dev_geometry = (plan.target.provider == sceneworks_core::image_request::ideogram46::ID
-        && plan.target.model_id == plan.target.provider)
-        .then(|| ideogram46_request_geometry(&base_request))
-        .transpose()?;
     let memory_context =
         |cache_state, req: &mut GenerationRequest| -> Result<MemoryRunContext, String> {
             let mut context =
                 plan.build_memory_run_context(total_bytes, cache_state, loaded_contract.as_ref());
-            if let Some(geometry) = &dev_geometry {
-                (context.geometry.width, context.geometry.height) = geometry.canvas;
-                context.geometry.reference_count = geometry.references.len() as u32;
-                context.has_reference = !geometry.references.is_empty();
-                context.reference_resources = geometry.reference_resources();
-            }
-            hooks.project_loaded_memory_context(
+            project_registered_generation_context(
+                hooks,
+                plan,
                 plan_route_id,
                 loaded_spec,
                 generator.structural_resident_evidence(),
@@ -1826,6 +2140,15 @@ fn execute_loaded_generator(
     let (quality, warm_repeat_scenario) =
         evaluate_generator_quality(policy, &measured, warm_outputs.first())?;
 
+    let identity_resident_bytes = native_identity_capture_bytes(
+        request,
+        plan,
+        registry,
+        loaded_spec,
+        &executed_request,
+        generator,
+        loaded_contract.as_ref(),
+    );
     let mut fragment = assemble_runtime_complete_fragment(
         hooks,
         request,
@@ -1838,6 +2161,7 @@ fn execute_loaded_generator(
         admission,
         quality,
         warm_repeat_scenario,
+        identity_resident_bytes,
     )?;
     if plan.target.provider == sceneworks_core::image_request::ideogram46::ID
         && plan.target.model_id == plan.target.provider
@@ -2197,24 +2521,66 @@ fn run_one_generator_pass(
     }
 }
 
+fn loaded_downstream_contract(
+    registry: &gen_core::ProviderRegistry,
+    plan: &ResolvedRoutePlan<'_>,
+) -> Result<Option<MemoryProviderContract>, String> {
+    if plan.memory_contract.is_none() {
+        return Ok(None);
+    }
+    let contract =
+        resolve_production_memory_contract(registry, plan.dispatch.route_id(), &plan.load_spec)?
+            .ok_or_else(|| {
+                format!(
+                    "{} lacks its production memory contract",
+                    plan.dispatch.route_id()
+                )
+            })?;
+    if contract.calibration.is_none() {
+        return Err(format!(
+            "{} lacks its production calibration identity",
+            plan.dispatch.route_id()
+        ));
+    }
+    validate_plan_against_contract(plan, Some(&contract), ContractValidationStage::Loaded)
+        .map_err(PreflightContractRejection::into_reason)?;
+    Ok(Some(contract))
+}
+
 fn execute_loaded_transform(
     hooks: &dyn BackendAdapterHooks,
+    registry: &gen_core::ProviderRegistry,
     transform: &dyn Transform,
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
     load_sample: Option<PhaseMemorySample>,
 ) -> Result<Value, String> {
-    let req = match &plan.request {
+    let mut req = match &plan.request {
         Some(SynthesizedRequest::Transform(req)) => req.clone(),
         _ => return Err("internal error: missing synthesized TransformRequest".to_owned()),
     };
+    let contract = loaded_downstream_contract(registry, plan)?;
+    if let Some(contract) = &contract {
+        req.memory = contract.generation_memory(&plan.selection);
+    }
     transform
         .validate(&req)
         .map_err(|error| format!("validate transform request: {error}"))?;
 
     let policy = crate::capture_policy(request)?;
     telemetry.begin_phase_window()?;
+    if contract
+        .as_ref()
+        .is_some_and(|contract| contract.lifecycle.phases.is_empty())
+    {
+        // Encoder-free downstream routes start their model forward at apply(), before the first
+        // provider progress callback. Open the denoise sampling phase at that actual boundary.
+        telemetry.on_progress(Progress::Step {
+            current: 1,
+            total: 1,
+        });
+    }
     let measured = transform
         .apply_with_execution_report(&req, &mut |progress| telemetry.on_progress(progress))
         .map_err(|error| format!("apply transform: {error}"))?;
@@ -2237,26 +2603,166 @@ fn execute_loaded_transform(
 
     let (quality, warm_repeat_scenario) =
         evaluate_image_pair_quality(policy, &measured.image, warm_image.as_ref())?;
-    let strategy_json = attested_strategy(request, &plan.selection, None)?;
+    let strategy_json = attested_strategy(request, &plan.selection, contract.as_ref())?;
+    let load_shape = contract
+        .as_ref()
+        .map_or(plan.target.load_shape, |contract| contract.load_shape);
     let basis =
         PredictedPeakBasis::for_route(hooks.backend_name(), None, plan.target.geometry.frames);
     let predicted_peaks = observed.predicted_ceiling_json(basis);
-    let admission = AdmissionProbeResults::not_run(
-        "registered transform routes have no Generator::memory_strategy_safety_check admission surface",
+    let admission = run_downstream_admission_probes(
+        registry,
+        request,
+        plan,
+        contract.as_ref(),
+        &predicted_peaks,
     );
     assemble_runtime_complete_fragment(
         hooks,
         request,
         plan,
         strategy_json,
-        plan.target.load_shape,
+        load_shape,
         observed,
         None,
         predicted_peaks,
         admission,
         quality,
         warm_repeat_scenario,
+        None,
     )
+}
+
+fn execute_loaded_depth(
+    hooks: &dyn BackendAdapterHooks,
+    registry: &gen_core::ProviderRegistry,
+    estimator: &dyn gen_core_iris::depth::IrisDepthEstimator,
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    telemetry: &mut dyn CaptureTelemetrySession,
+    load_sample: Option<PhaseMemorySample>,
+) -> Result<Value, String> {
+    use gen_core_iris::depth::validate_depth_request;
+    if estimator.backend() != hooks.backend_name() {
+        return Err("loaded depth estimator backend does not match the capture adapter".to_owned());
+    }
+    let mut req = match &plan.request {
+        Some(SynthesizedRequest::Depth(req)) => req.clone(),
+        _ => return Err("internal error: missing synthesized DepthRequest".to_owned()),
+    };
+    let contract = loaded_downstream_contract(registry, plan)?.ok_or_else(|| {
+        "depth estimator requires its registered production memory contract".to_owned()
+    })?;
+    req.memory = contract.generation_memory(&plan.selection);
+    validate_depth_request(&req).map_err(|error| error.to_string())?;
+    let policy = crate::capture_policy(request)?;
+    telemetry.begin_phase_window()?;
+    // The native depth utility has a single model forward, with no prompt encoder or decoder.
+    telemetry.on_progress(Progress::Step {
+        current: 1,
+        total: 1,
+    });
+    let measured = estimator
+        .estimate(&req, &mut |progress| telemetry.on_progress(progress))
+        .map_err(|error| format!("estimate depth: {error}"))?;
+    hooks.after_render_notes();
+    let mut observed = telemetry.finish_phase_window()?;
+    if let Some(load) = load_sample {
+        observed.overall = observed.overall.merge_peak(load);
+    }
+    validate_depth_map(&measured.map, req.image.width, req.image.height)?;
+    let mut errors = (0.0_f64, 0.0_f64, 0.0_f64);
+    for _ in 0..policy.warm_passes {
+        let warm = estimator
+            .estimate(&req, &mut |_| {})
+            .map_err(|error| format!("warm depth pass: {error}"))?;
+        hooks.after_render_notes();
+        let (max, mean, rms) = compare_depth_maps(&measured.map, &warm.map)?;
+        errors = (errors.0.max(max), errors.1.max(mean), errors.2.max(rms));
+    }
+    let (quality, warm_repeat_scenario) = depth_repeat_quality(policy, errors)?;
+    let strategy_json = attested_strategy(request, &plan.selection, Some(&contract))?;
+    let basis = PredictedPeakBasis::for_route(hooks.backend_name(), Some(Modality::Image), 1);
+    let predicted_peaks = observed.predicted_ceiling_json(basis);
+    let admission =
+        run_downstream_admission_probes(registry, request, plan, Some(&contract), &predicted_peaks);
+    assemble_runtime_complete_fragment(
+        hooks,
+        request,
+        plan,
+        strategy_json,
+        contract.load_shape,
+        observed,
+        None,
+        predicted_peaks,
+        admission,
+        quality,
+        warm_repeat_scenario,
+        None,
+    )
+}
+
+fn validate_depth_map(
+    map: &gen_core_iris::depth::DepthMap,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    if width == 0
+        || height == 0
+        || map.width != width
+        || map.height != height
+        || map.values.len() != (width as usize).saturating_mul(height as usize)
+        || map.values.iter().any(|value| !value.is_finite())
+    {
+        return Err(
+            "invalid depth output shape or non-finite relative-log-depth samples".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn compare_depth_maps(
+    reference: &gen_core_iris::depth::DepthMap,
+    candidate: &gen_core_iris::depth::DepthMap,
+) -> Result<(f64, f64, f64), String> {
+    validate_depth_map(reference, reference.width, reference.height)?;
+    validate_depth_map(candidate, reference.width, reference.height)?;
+    let mut maximum = 0.0_f64;
+    let mut sum = 0.0;
+    let mut squared = 0.0;
+    for (a, b) in reference.values.iter().zip(&candidate.values) {
+        let error = (f64::from(*a) - f64::from(*b)).abs();
+        maximum = maximum.max(error);
+        sum += error;
+        squared += error * error;
+    }
+    let n = reference.values.len() as f64;
+    Ok((maximum, sum / n, (squared / n).sqrt()))
+}
+
+fn depth_repeat_quality(
+    policy: crate::CapturePolicy,
+    errors: (f64, f64, f64),
+) -> Result<(Value, Value), String> {
+    // These are absolute tolerances in the estimator's raw relative-log-depth units; compare
+    // every returned float32 sample, without applying its display colormap or normalization.
+    let contract = "registered depth route raw relative-log-depth comparison against warm repeats";
+    let thresholds = (0.012, 0.004, 0.006);
+    if policy.warm_passes == 0 {
+        return Ok((
+            policy.not_run_quality(contract, thresholds)?,
+            policy.not_run_warm_repeat_scenario()?,
+        ));
+    }
+    let passed = errors.0 <= thresholds.0 && errors.1 <= thresholds.1 && errors.2 <= thresholds.2;
+    let result = if passed { "passed" } else { "failed" };
+    Ok((
+        json!({ "contract": contract, "identicalInputs": true, "warmPasses": policy.warm_passes,
+        "result": result, "maximumError": errors.0, "meanError": errors.1, "rootMeanSquareError": errors.2,
+        "maximumErrorThreshold": thresholds.0, "meanErrorThreshold": thresholds.1,
+        "rootMeanSquareErrorThreshold": thresholds.2 }),
+        json!({ "name": "warm_repeat", "result": result, "reason": "raw relative-log-depth repeat comparison" }),
+    ))
 }
 
 fn execute_loaded_audio_transform(
@@ -2317,6 +2823,7 @@ fn execute_loaded_audio_transform(
         admission,
         quality,
         warm_repeat,
+        None,
     )
 }
 
@@ -2491,6 +2998,55 @@ pub fn compare_rgb_images(left: &Image, right: &Image) -> Result<(f64, f64, f64)
 }
 
 #[allow(clippy::too_many_arguments)]
+fn native_identity_capture_bytes(
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    registry: &gen_core::ProviderRegistry,
+    loaded_spec: &LoadSpec,
+    executed_request: &GenerationRequest,
+    generator: &dyn Generator,
+    contract: Option<&MemoryProviderContract>,
+) -> Option<u64> {
+    let target = &plan.target;
+    if !sceneworks_core::memory_calibration::is_native_identity_target(
+        &target.model_id,
+        &target.provider,
+        &target.mode,
+        &target.overlay,
+    ) || plan.dispatch.route_id() != target.provider
+        || generator.descriptor().id != target.provider
+        || request
+            .pointer("/planned/target/referenceCount")
+            .and_then(Value::as_u64)
+            != Some(1)
+        || executed_request.image_reference_count() != 1
+        || !loaded_spec.adapters.is_empty()
+    {
+        return None;
+    }
+    let identity = loaded_spec.identity.as_ref()?;
+    let declaration = &registry
+        .route_record(plan.dispatch.route_id())?
+        .structure
+        .weight_plan;
+    // Both dedicated identity routes require face weights. Their registered load declaration
+    // distinguishes the control/IP-adapter bundle from the encoder/EVA bundle.
+    let complete_bundle = declaration.requires_identity_overlay
+        && identity.face_dir.is_some()
+        && if declaration.requires_control_overlay {
+            loaded_spec.ip_adapter.is_some() && loaded_spec.control.is_some()
+        } else {
+            identity.encoder.is_some() && identity.eva.is_some()
+        };
+    let contract = contract?;
+    if contract.provider_id != target.provider {
+        return None;
+    }
+    let bytes = contract.asset_facts.overlay_bytes;
+    (complete_bundle && bytes > 0).then_some(bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assemble_runtime_complete_fragment(
     hooks: &dyn BackendAdapterHooks,
     request: &Value,
@@ -2503,6 +3059,7 @@ fn assemble_runtime_complete_fragment(
     admission: AdmissionProbeResults,
     quality: Value,
     warm_repeat_scenario: Value,
+    identity_resident_bytes: Option<u64>,
 ) -> Result<Value, String> {
     let execution_path = plan.execution_path();
     let lifecycle_note =
@@ -2516,8 +3073,9 @@ fn assemble_runtime_complete_fragment(
         warm_repeat_scenario.get("result").and_then(Value::as_str),
         Some("passed" | "not_run")
     );
+    let valid_overlay = plan.target.overlay == "none" || identity_resident_bytes.is_some();
     let is_runtime_complete =
-        plan.target.overlay == "none" && quality_ok && warm_repeat_ok && admission.all_passed();
+        valid_overlay && quality_ok && warm_repeat_ok && admission.all_passed();
 
     let status = if is_runtime_complete {
         "runtime_complete"
@@ -2538,9 +3096,9 @@ fn assemble_runtime_complete_fragment(
 
     let mut notes = vec![lifecycle_note.to_owned()];
     if !is_runtime_complete {
-        if plan.target.overlay != "none" {
+        if !valid_overlay {
             notes.push(format!(
-                "gated: declared overlay {:?} is not eligible for base-only runtime_complete status",
+                "gated: declared overlay {:?} lacks qualified native execution evidence",
                 plan.target.overlay
             ));
         }
@@ -2653,6 +3211,16 @@ fn assemble_runtime_complete_fragment(
     });
     if let Some(owned) = owned_accounting {
         native_boundary::apply_typed_process_accounting(&mut fragment, owned)?;
+    }
+    if let Some(bytes) = identity_resident_bytes {
+        let measurements = fragment["diagnostics"]["measurements"]
+            .as_array_mut()
+            .ok_or_else(|| "identity capture omitted diagnostics.measurements".to_owned())?;
+        measurements.extend([
+            json!({ "name": "nativeIdentityExecuted", "unit": "count", "value": 1 }),
+            json!({ "name": "referenceImages", "unit": "count", "value": 1 }),
+            json!({ "name": "identityResidentBytes", "unit": "bytes", "value": bytes }),
+        ]);
     }
     if plan.target.overlay == "none" {
         crate::settle_plain_overlay_scenario(request, &mut fragment, &execution_path)?;
@@ -2839,6 +3407,35 @@ mod tests {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn depth_repeat_checks_every_raw_value_and_rejects_invalid_maps() {
+        use gen_core_iris::depth::DepthMap;
+        let reference = DepthMap {
+            width: 2,
+            height: 1,
+            values: vec![-1.3, 2.5],
+        };
+        let policy = crate::CapturePolicy::for_lane(crate::CaptureLane::Image);
+        let equal = compare_depth_maps(&reference, &reference).unwrap();
+        assert_eq!(equal, (0.0, 0.0, 0.0));
+        assert_eq!(
+            depth_repeat_quality(policy, equal).unwrap().0["result"],
+            "passed"
+        );
+        let mut changed = reference.clone();
+        changed.values[1] += 0.1;
+        let errors = compare_depth_maps(&reference, &changed).unwrap();
+        assert!(errors.0 > 0.09);
+        assert_eq!(
+            depth_repeat_quality(policy, errors).unwrap().0["result"],
+            "failed"
+        );
+        changed.values[1] = f32::NAN;
+        assert!(compare_depth_maps(&reference, &changed).is_err());
+        changed.values.pop();
+        assert!(compare_depth_maps(&reference, &changed).is_err());
+    }
 
     #[test]
     fn ideogram_capture_geometry_preserves_ordered_reference_resources() {
@@ -4138,6 +4735,58 @@ mod tests {
             "image/Candle ceiling must derive from 30 GiB allocator_bytes, got {}",
             allocator_bound["overall"]
         );
+    }
+
+    #[test]
+    fn optimized_anchor_must_engage_the_complete_installed_contract() {
+        let (media, audio) = build_mock_registries();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: Some(&audio),
+        };
+        let weights = tempfile::tempdir().unwrap();
+        let mut request = mock_request("mock_image_gen", "text_to_image", weights.path());
+        request["planned"]["target"]["anchorRegime"] = json!("optimized");
+        let mut plan =
+            resolve_planned_route_with_env_keys(&catalog, &request, &|_| None, None).unwrap();
+        let mut contract = MemoryProviderContract::compatibility_default(
+            "mock_image_gen",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        contract
+            .strategies
+            .iter_mut()
+            .find(|cap| cap.strategy == MemoryStrategy::StagedResidency)
+            .unwrap()
+            .support = MemoryStrategySupport::Implemented;
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::WeightsFreePreflight
+        )
+        .is_ok());
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::Loaded
+        )
+        .unwrap_err()
+        .into_reason()
+        .contains("production contract implements"));
+        plan.selection.strategy = MemoryStrategy::StagedResidency;
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::Loaded
+        )
+        .is_ok());
     }
 
     #[test]
@@ -5547,6 +6196,30 @@ mod tests {
         assert!(matches!(
             sentinel_err,
             PreflightContractRejection::FingerprintMismatch(_)
+        ));
+
+        // Kolors publishes registry behavior at the declaration surface and a physical-tier
+        // identity only after opening the artifact. Apply the same preflight/load boundary.
+        let registry_fp = "kolors-candle-registry-behavior-v1-kolors";
+        wf_contract.calibration = Some(MemoryCalibrationIdentity::new(
+            registry_fp,
+            LoadShape::EagerMaterialization,
+        ));
+        validate_contract_fields(
+            "kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1",
+            &selection,
+            Some(&wf_contract),
+            ContractValidationStage::WeightsFreePreflight,
+        )
+        .expect("registry behavior must defer fingerprint equality to post-load");
+        assert!(matches!(
+            validate_contract_fields(
+                registry_fp,
+                &selection,
+                Some(&wf_contract),
+                ContractValidationStage::Loaded,
+            ),
+            Err(PreflightContractRejection::FingerprintMismatch(_))
         ));
 
         // Non-conformance fingerprints remain strictly checked during weights-free preflight.

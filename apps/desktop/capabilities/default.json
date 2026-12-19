@@ -17,6 +17,7 @@
     "allow-get-session-logs",
     "allow-get-app-settings",
     "allow-get-storage-setup",
+    "allow-get-model-library-filesystem-notice",
     "allow-save-storage-setup",
     "allow-complete-setup",
     "allow-reset-setup",

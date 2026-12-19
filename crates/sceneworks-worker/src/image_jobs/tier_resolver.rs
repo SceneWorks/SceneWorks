@@ -40,12 +40,7 @@ pub(super) fn uses_standard_tier_layout(request: &ImageRequest) -> bool {
 /// carve-out declares the flag and carries a measured exception row in `config/tier-integrity.jsonc`.
 #[cfg(native_lane)]
 pub(super) fn is_dense_te_tier(request: &ImageRequest) -> bool {
-    request
-        .model_manifest_entry
-        .get("mlx")
-        .and_then(|mlx| mlx.get("denseTextEncoderTier"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    sceneworks_core::registry::dense_text_encoder_tier(request.model_manifest_entry.get("mlx"))
 }
 
 /// Quality rank of a generation quant tier: higher = more faithful (`bf16` = 3, `q8` = 2, `q4` = 1,
@@ -252,10 +247,7 @@ pub(super) fn preferred_tier(bits: Option<i64>, floor: Option<&str>, nvfp4: bool
     }
     crate::payload::tier_for_bits(
         bits,
-        match floor {
-            Some(f) if tier_quality_rank(f) > tier_quality_rank("q8") => tier_static_name(f),
-            _ => "q8",
-        },
+        sceneworks_core::image_request::default_mlx_image_tier(floor),
     )
 }
 
@@ -640,24 +632,15 @@ pub(super) fn control_raw_settings(
     engine: Option<&str>,
 ) -> sceneworks_core::contracts::JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".into(), Value::Bool(true));
-    raw.insert("repo".into(), Value::String(repo.into()));
-    raw.insert("numInferenceSteps".into(), serde_json::json!(steps));
+    let (guidance, quantize) = match backend {
+        #[cfg(target_os = "macos")]
+        ControlBackend::Mlx(bits) => (Some(guidance), Some(bits)),
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        ControlBackend::Candle => (guidance.map(Some), None),
+    };
+    super::sampling::insert_native_sampling(&mut raw, repo, steps, guidance, quantize);
     raw.insert("controlScale".into(), serde_json::json!(scale));
     raw.insert("poseCount".into(), serde_json::json!(poses));
-    match backend {
-        #[cfg(target_os = "macos")]
-        ControlBackend::Mlx(bits) => {
-            raw.insert("mlxQuantize".into(), serde_json::json!(bits));
-            raw.insert("guidanceScale".into(), serde_json::json!(guidance));
-        }
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        ControlBackend::Candle => {
-            if let Some(guidance) = guidance {
-                raw.insert("guidanceScale".into(), serde_json::json!(guidance));
-            }
-        }
-    }
     if let Some(engine) = engine {
         raw.insert("controlEngine".into(), Value::String(engine.into()));
     }

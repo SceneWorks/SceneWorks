@@ -64,8 +64,8 @@ impl RefModLibrary {
     }
 
     /// The catalog entries as stored.
-    pub async fn entries(&self, state: &AppState) -> Result<Vec<Value>, ApiError> {
-        load_manifest_entries(state, &self.manifest_path, REFMOD_MANIFEST_FIELD).await
+    pub async fn entries(&self, state: &AppState) -> Result<Arc<Vec<Value>>, ApiError> {
+        load_manifest_snapshot(state, &self.manifest_path, REFMOD_MANIFEST_FIELD).await
     }
 
     /// Stamp the library onto an entry (`scope`, `projectId`), so every reader knows where it lives.

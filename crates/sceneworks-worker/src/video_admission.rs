@@ -2693,11 +2693,13 @@ fn admit_video_generation_with_curves_and_profiles(
     }
     let resolved_minimum = resolve_video_request_minimum(&request);
     let contract = generator.memory_strategy_contract();
-    let native_cuda = request.lane == VideoLane::Candle
-        && contract
-            .and_then(|contract| contract.phase_facts.as_ref())
-            .and_then(|facts| facts.native_quant.as_ref())
-            .is_some();
+    let has_native_facts = contract
+        .and_then(|contract| contract.phase_facts.as_ref())
+        .and_then(|facts| facts.native_quant.as_ref())
+        .is_some();
+    let native_cuda = request.lane == VideoLane::Candle && has_native_facts;
+    let provider_routed = request.native_quant_request.is_some() && has_native_facts;
+    let native_priced = native_cuda || provider_routed;
     if require_request_evidence && !packaged_video_evidence_covers_request(generator, &request) {
         // sc-22512 (epic 22505, E8): missing evidence abstains — absence never blocks, it only
         // withholds a sharper estimate, and runtime catching (E6) is the failure posture if the
@@ -2714,7 +2716,7 @@ fn admit_video_generation_with_curves_and_profiles(
                     let resident_need_bytes = contract
                         .total_resident_bytes()
                         .saturating_add(request.headroom_bytes);
-                    if !native_cuda
+                    if !native_priced
                         && request.allows_minimum_fallback()
                         && (total_budget_bytes < min.minimum_bytes
                             || total_budget_bytes < resident_need_bytes)
@@ -2801,11 +2803,6 @@ fn admit_video_generation_with_curves_and_profiles(
     selector.planned = request
         .planned
         .map(|planned| (planned.reservation, runtime.load_policy));
-    let provider_routed = request.native_quant_request.is_some()
-        && contract
-            .phase_facts
-            .as_ref()
-            .is_some_and(|facts| facts.native_quant.is_some());
     let verdict = if provider_routed
         || sceneworks_core::video_request::video_admission_surface(request.model_id, request.lane)
             .routed
@@ -2835,7 +2832,7 @@ fn admit_video_generation_with_curves_and_profiles(
                 let resident_need_bytes = contract
                     .total_resident_bytes()
                     .saturating_add(request.headroom_bytes);
-                if !native_cuda
+                if !native_priced
                     && request.allows_minimum_fallback()
                     && (total_budget_bytes < min.minimum_bytes
                         || total_budget_bytes < resident_need_bytes)
@@ -2873,7 +2870,7 @@ fn admit_video_generation_with_curves_and_profiles(
             // cell's optimized composition, switch to the optimized composition (and carry the
             // Run-phase warning).
             if let Some(ref min) = resolved_minimum {
-                if !budget_covers_minimum && request.allows_minimum_fallback() {
+                if !native_priced && !budget_covers_minimum && request.allows_minimum_fallback() {
                     let should_switch = optimized_video_selection(contract, request.tier)
                         .is_some_and(|opt| {
                             selection_optimization_key(&selected.selection)
@@ -3036,11 +3033,11 @@ fn admit_video_generation_with_curves_and_profiles(
             geometry,
         } => {
             // SW-7420 (MMA-4 / D4 / E5 / E6): when a minimum exists and the live budget covers it
-            // (and the request is not exact-replay pinned), admission never refuses for memory at
-            // any phase; instead, select the optimized composition so the job runs within the
-            // minimum.
+            // (and the request is not exact-replay pinned), admission can select the optimized
+            // composition within the minimum. Native source allocation and request facts remain
+            // authoritative for H3; a catalog minimum cannot override their refusal.
             if let Some(ref min) = resolved_minimum {
-                if budget_covers_minimum && request.allows_minimum_fallback() {
+                if !native_priced && budget_covers_minimum && request.allows_minimum_fallback() {
                     tracing::info!(
                         event = "video_memory_admitted_at_minimum",
                         route = request.route,
@@ -3119,7 +3116,8 @@ fn admit_video_generation_with_curves_and_profiles(
                 );
                 if let Some(ref min) = resolved_minimum {
                     record_video_minimum_guard_context(min, Some(runtime), Some(contract));
-                    if request.allows_minimum_fallback()
+                    if !native_priced
+                        && request.allows_minimum_fallback()
                         && optimized_video_selection(contract, request.tier)
                             .is_some_and(|sel| sel.strategy.is_optimized())
                     {

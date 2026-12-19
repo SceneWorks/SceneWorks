@@ -876,9 +876,8 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
     let plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../config/memory-calibration-plan.json"))
             .expect("memory calibration plan parses");
-    // sc-22514: the plan is an ANCHOR plan — an object keyed `<modelId>:<tier>:<backend>` with
-    // exactly one entry per cell — so the tier and the lane come out of the KEY and everything
-    // else out of the entry.
+    // The plan key identifies the model quant, backend, optional pipeline axes and endpoint.
+    // The entry supplies the exact geometry, artifact axes and strategy to validate.
     let anchors = plan["anchors"].as_object().expect("plan anchors object");
     let registry = media();
     // sc-22738: the lane default is READ, never respelled. `memory-calibration-harness.mjs`'s
@@ -930,7 +929,6 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
     let mut engine_staged = 0_usize;
     let mut checked = 0_usize;
     let mut overridden = 0_usize;
-    let mut forced = 0_usize;
 
     let mut optimized_rows = 0_usize;
     for (key, row) in anchors.iter() {
@@ -939,6 +937,12 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         let (tier, backend, regime) = match coordinates.as_slice() {
             [_model_id, tier, backend] => (*tier, *backend, None),
             [_model_id, tier, backend, regime @ ("resident" | "resident_large" | "optimized" | "lora")] => {
+                (*tier, *backend, Some(*regime))
+            }
+            ["ltx_2_5", tier, backend, "dev" | "distilled", "conv" | "diffvae"] => {
+                (*tier, *backend, None)
+            }
+            ["ltx_2_5", tier, backend, "dev" | "distilled", "conv" | "diffvae", regime @ ("resident" | "optimized")] => {
                 (*tier, *backend, Some(*regime))
             }
             _ => panic!("anchor key {key} must be <modelId>:<tier>:<backend>[:<regime>]"),
@@ -959,11 +963,10 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
 
         let override_rung = row["strategy"]["rung"].as_str();
         let planned_rung = override_rung.unwrap_or(lane_default_rung);
-        let supports_sequential_offload = registry
-            .generators()
-            .map(|registration| (registration.descriptor)())
-            .find(|descriptor| descriptor.id == provider)
-            .is_some_and(|descriptor| descriptor.capabilities.supports_sequential_offload);
+        let supports_sequential_offload =
+            sceneworks_core::memory_contracts::route_supports_sequential_offload(
+                registry.route_record(provider),
+            );
 
         let mut base_spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
             .with_load_shape(load_shape);
@@ -972,7 +975,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             "q8" => Some(gen_core::Quant::Q8),
             "fp8r" => Some(gen_core::Quant::Fp8Rowwise),
             "nvfp4" => Some(gen_core::Quant::Nvfp4),
-            "bf16" => None,
+            "bf16" | "default" => None,
             "fp8" | "nf4" | "int8-convrot"
                 if provider == "ideogram_4_6_dev" && lane == "candle" =>
             {
@@ -982,6 +985,27 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         };
         if let Some(quant) = quant {
             base_spec = base_spec.with_quant(quant);
+        }
+        if coordinates[0] == "ltx_2_5" {
+            if row["transformerVariant"] == "dev" {
+                base_spec.adapters.push(gen_core::AdapterSpec::new(
+                    std::path::PathBuf::from("fixture-dev-refinement-lora.safetensors"),
+                    1.0,
+                    gen_core::AdapterKind::Lora,
+                ));
+            }
+            if row["decoder"] == "diffvae" {
+                base_spec = base_spec.with_component(
+                    "diffusion_video_vae",
+                    WeightsSource::File("fixture-diffusion-vae.safetensors".into()),
+                );
+            }
+        }
+        if provider == "moss_image_base" {
+            base_spec = base_spec.with_component(
+                "moss-shared-snapshot",
+                WeightsSource::Dir(std::path::PathBuf::from("fixture-moss-shared")),
+            );
         }
         if provider == "ideogram_4_6_dev" {
             let components: &[&str] = match tier {
@@ -1016,23 +1040,28 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                     gen_core::AdapterKind::Lora,
                 )]);
             }
-            // sc-22726: production represents the PuLID identity overlay as the typed
-            // `LoadSpec::identity` seam — the adapter checkpoint, the EVA tower, and the
-            // directory the three face models are read out of by name
-            // (`image_jobs/pulid.rs::pulid_identity_weights`). All three slots are required by
-            // the loader, so a fixture must fill all three or the contract builder refuses.
+            // Use the registered identity route's exact load shape. Both dedicated routes
+            // require face weights; the declared control route also requires its IP adapter,
+            // whereas the encoder-based route binds the identity encoder and EVA tower.
             "identity" => {
+                let control_identity = registry
+                    .route_record(provider)
+                    .is_some_and(|route| route.structure.weight_plan.requires_control_overlay);
                 base_spec.identity = Some(gen_core::IdentityWeights {
-                    encoder: Some(WeightsSource::File(std::path::PathBuf::from(
-                        "fixture-identity-encoder",
-                    ))),
-                    eva: Some(WeightsSource::File(std::path::PathBuf::from(
-                        "fixture-identity-eva",
-                    ))),
+                    encoder: (!control_identity).then(|| {
+                        WeightsSource::File(std::path::PathBuf::from("fixture-identity-encoder"))
+                    }),
+                    eva: (!control_identity).then(|| {
+                        WeightsSource::File(std::path::PathBuf::from("fixture-identity-eva"))
+                    }),
                     face_dir: Some(WeightsSource::Dir(std::path::PathBuf::from(
                         "fixture-identity-face",
                     ))),
                 });
+                if control_identity {
+                    base_spec.control = Some(WeightsSource::File("fixture-control".into()));
+                    base_spec.ip_adapter = Some(WeightsSource::File("fixture-ip-adapter".into()));
+                }
             }
             other => panic!(
                 "planned {lane} lane {provider}/{mode} names unmapped overlay {other}; teach the \
@@ -1040,36 +1069,18 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             ),
         }
 
-        // sc-22729: InstantID registers no memory-strategy registration in the shared registry
-        // yet; its adapter drives `InstantId::load_with_memory_context` from resolved paths rather
-        // than a weights-free fixture `LoadSpec`. Skipping silently would let a genuinely
-        // registered provider take the same exit and lose its coverage, so the absence is ASSERTED
-        // here rather than assumed, and the lane is not counted toward `checked`.
-        // (Candle PuLID-FLUX now publishes a registered memory-strategy contract under ENG-7 /
-        // SW-6982 and is verified by the normal weights-free path below.)
-        const BESPOKE_PROVIDERS: [(&str, &str); 2] =
-            [("mlx", "instantid"), ("candle", "instantid")];
-        if BESPOKE_PROVIDERS.contains(&(lane, provider)) {
-            assert!(
-                registry
-                    .memory_strategy_registrations()
-                    .all(|registration| registration.provider_id != provider),
-                "planned {lane} lane {provider}/{mode} IS registered in the shipped runtime \
-                 registry, so it must resolve a weights-free contract like every other lane \
-                 instead of taking the bespoke exit"
-            );
-            continue;
-        }
-
+        // InstantID's request-scoped native loader is resolved from its declared
+        // RouteRecord contract. Validate it alongside registered providers.
         let registration = registry
             .memory_strategy_registrations()
-            .find(|registration| registration.provider_id == provider)
-            .unwrap_or_else(|| {
-                panic!(
-                    "planned {lane} lane {provider}/{mode} has no memory-strategy registration in \
-                     the shipped runtime registry"
-                )
-            });
+            .find(|registration| registration.provider_id == provider);
+        assert!(
+            registration.is_some()
+                || registry
+                    .route_record(provider)
+                    .is_some_and(|route| route.structure.memory_contract.is_some()),
+            "planned {lane} lane {provider}/{mode} has no native memory contract"
+        );
         // Mirror `sceneworks-memory-adapter::registered_route::offload_policy_for_strategy`:
         // routes declaring `RouteStagedResidencyMode::FromResidencySurface` (e.g. LTX-2.5 / LTX-2.3
         // Candle after SW-F398) expose staged residency when loaded with `OffloadPolicy::Sequential`.
@@ -1080,27 +1091,44 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             }
             spec
         };
-        let derive_contract = |spec: &LoadSpec| {
+        let try_derive_contract = |spec: &LoadSpec| {
             // SW-7013 / ENG-13: derive weights-free contracts straight from RouteRecord metadata
             // (`structure.memory_contract`), keeping a production registration check when absent.
             registry
                 .weights_free_memory_contract(provider, spec)
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "planned {lane} lane {provider}/{mode} failed weights-free contract derivation: \
-                         {error}"
-                    )
-                })
-                .unwrap_or_else(|| {
-                    (registration.contract)(spec).unwrap_or_else(|error| {
-                        panic!(
-                            "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
-                             contract: {error}"
-                        )
-                    })
+                .and_then(|contract| match contract {
+                    Some(contract) => Ok(contract),
+                    None => (registration
+                        .expect("provider with no declarative contract must register one")
+                        .contract)(spec),
                 })
         };
+        let derive_contract = |spec: &LoadSpec| {
+            try_derive_contract(spec).unwrap_or_else(|error| {
+                panic!("planned {lane} lane {provider}/{mode} cannot build a weights-free memory contract: {error}")
+            })
+        };
         let contract = derive_contract(&spec_for_rung(planned_rung));
+
+        if row["residentOnly"].as_bool() == Some(true) {
+            assert_eq!(planned_rung, "resident", "{key}: resident-only baseline");
+            // Check both materialization shapes and the provider's sequential policy.
+            // A resident-only declaration expires as soon as any optimization is implemented.
+            for shape in [
+                gen_core::LoadShape::EagerMaterialization,
+                gen_core::LoadShape::DeferredMaterialization,
+            ] {
+                for rung in ["resident", "optimized"] {
+                    let spec = spec_for_rung(rung).with_load_shape(shape);
+                    if let Ok(surface) = try_derive_contract(&spec) {
+                        assert!(!MemoryStrategy::ALL.into_iter().any(|strategy| strategy.is_optimized() && matches!(
+                            surface.capability(strategy).map(|capability| &capability.support),
+                            Some(gen_core::MemoryStrategySupport::Implemented),
+                        )), "{key}: native contract implements an optimization; declare its optimized endpoint");
+                    }
+                }
+            }
+        }
 
         assert_eq!(
             contract.provider_id, provider,
@@ -1202,17 +1230,60 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             if regime == "optimized" {
                 let engaged = contract
                     .engaged_composition_for_selection(&selection_for(as_strategy(planned_rung)));
+                // A weights-free streamable route can expose a transformer window that its
+                // actual snapshot cannot materialize (e.g. sharded BF16 FLUX.1). Only the
+                // provider's declared artifact-dependent block stack may defer this comparison.
+                // The adapter requires full engagement against the production contract both
+                // before dispatch and after load, including that window when it is implemented.
+                let defer_artifact_window = !engaged.contains(&MemoryStrategy::BoundedTransformerResidency)
+                    && registry.route_record(provider).is_some_and(|route| {
+                        route.bindings.memory.runtime_facts.is_some()
+                            && route.structure.memory_contract.as_ref().is_some_and(|memory| matches!(
+                                memory.block_stack,
+                                gen_core::RouteBlockStackMemorySpec::Streamable { .. }
+                                    | gen_core::RouteBlockStackMemorySpec::StreamableWhenMarkerFile { .. }
+                            ))
+                    });
+                let must_engage = |strategy: MemoryStrategy| {
+                    strategy != MemoryStrategy::BoundedTransformerResidency
+                        || !defer_artifact_window
+                };
                 let implemented: Vec<MemoryStrategy> = MemoryStrategy::ALL
                     .into_iter()
                     .filter(|rung| {
-                        matches!(
-                            contract
-                                .capability(*rung)
-                                .map(|capability| &capability.support),
-                            Some(gen_core::MemoryStrategySupport::Implemented)
-                        )
+                        must_engage(*rung)
+                            && matches!(
+                                contract
+                                    .capability(*rung)
+                                    .map(|capability| &capability.support),
+                                Some(gen_core::MemoryStrategySupport::Implemented)
+                            )
                     })
                     .collect();
+                // An eager load can hide a valid block-window strategy. Check every
+                // supported materialization shape with the same native offload policy
+                // that the capture adapter will use.
+                for shape in [
+                    gen_core::LoadShape::EagerMaterialization,
+                    gen_core::LoadShape::DeferredMaterialization,
+                ] {
+                    if let Ok(alternate) =
+                        try_derive_contract(&spec_for_rung(planned_rung).with_load_shape(shape))
+                    {
+                        for strategy in MemoryStrategy::ALL {
+                            if must_engage(strategy)
+                                && matches!(
+                                    alternate
+                                        .capability(strategy)
+                                        .map(|capability| &capability.support),
+                                    Some(gen_core::MemoryStrategySupport::Implemented)
+                                )
+                            {
+                                assert!(implemented.contains(&strategy), "{key}: {shape:?} implements {strategy:?}; select a fully optimized load shape");
+                            }
+                        }
+                    }
+                }
                 assert_eq!(
                     engaged, implemented,
                     "{key}: an optimized anchor engages every rung the {provider} contract \
@@ -1233,16 +1304,17 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             checked += 1;
             continue;
         }
-        // Ideogram 4.6 Dev explicitly measures the resident and fully optimized compositions.
-        // The optimized row has its own contract check above.
-        if provider == sceneworks_core::image_request::ideogram46::ID {
+        // A resident base paired with an explicit optimized row is a two-endpoint
+        // campaign, including lanes whose historical default was an intermediate.
+        // The optimized row has its contract check above.
+        if planned_rung == "resident" && anchors.contains_key(&format!("{key}:optimized")) {
             assert_eq!(
                 planned_rung, "resident",
-                "{key}: the Dev base measures resident"
+                "{key}: the base measures resident"
             );
             assert!(
                 anchors.contains_key(&format!("{key}:optimized")),
-                "{key}: the Dev base requires its paired optimized endpoint"
+                "{key}: the base requires its paired optimized endpoint"
             );
             checked += 1;
             overridden += usize::from(override_rung.is_some());
@@ -1273,7 +1345,6 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                  but the {provider} contract would have executed the default — an override must be \
                  forced by the contract, not chosen"
             );
-            forced += 1;
         }
         checked += 1;
     }
@@ -1282,20 +1353,6 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         checked > 0,
         "the shipped plan must contain at least one {lane} anchor"
     );
-    // The mechanism is exercised, not merely tolerated: the candle lane carries at least one
-    // contract-forced override (SenseNova's six and SCAIL-2's three today); on MLX the default is
-    // already `resident`, so any override there is a no-op and nothing is forced.
-    if lane == "candle" {
-        assert!(
-            forced > 0,
-            "candle: the plan must carry at least one contract-forced rung override"
-        );
-    } else {
-        assert_eq!(
-            forced, 0,
-            "{lane}: no override can move off a resident default"
-        );
-    }
     assert!(
         overridden > 0,
         "{lane}: the plan exercises the strategy override at least once"

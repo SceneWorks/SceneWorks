@@ -27,10 +27,10 @@ pub(super) fn law_geometry(
     manifest: &JsonObject<String, Value>,
     geometry: MemoryGeometry,
 ) -> MemoryGeometry {
-    if crate::image_jobs::declared_activation_gb_per_megapixel(manifest).is_none() {
+    if sceneworks_core::admission::declared_activation_gb_per_megapixel(manifest).is_none() {
         return geometry;
     }
-    let floor_pixels = crate::image_jobs::DECLARED_ACTIVATION_FLOOR_PIXELS;
+    let floor_pixels = sceneworks_core::admission::DECLARED_ACTIVATION_FLOOR_PIXELS;
     let pixels = u64::from(geometry.width) * u64::from(geometry.height);
     let (width, height) = if pixels > floor_pixels {
         let edge = u32::try_from(floor_pixels.isqrt())
@@ -247,6 +247,13 @@ pub(super) fn synthesize_estimate_floors(
     } else {
         None
     };
+    let declared_area_floor = sceneworks_core::admission::declared_staged_area_floor_bytes(
+        anchors.store,
+        model_id,
+        manifest,
+        tier_key,
+        runtime_overlay_bytes,
+    );
     let mut synthesized = Vec::new();
     // Scratch-bounding rungs remain independently usable with resident weights. SDXL additionally
     // offers their explicit staged composition, so the selector can reach the measured fully
@@ -347,11 +354,18 @@ pub(super) fn synthesize_estimate_floors(
                 denoise: phases.denoise,
                 decode: phases.decode,
             };
-            Some((phases, anchor.id.as_str()))
+            Some((
+                phases,
+                anchor.id.as_str(),
+                anchor.identity_resident_bytes.unwrap_or(0),
+            ))
         });
         let (predicted_peak_bytes, basis, phase_peaks) = match derived {
-            Some((phases, anchor_id)) => {
-                let bytes = phases.peak_bytes().saturating_add(runtime_overlay_bytes);
+            Some((phases, anchor_id, measured_identity_bytes)) => {
+                // Dedicated identity anchors already price their fixed identity stack.
+                let bytes = phases
+                    .peak_bytes()
+                    .saturating_add(runtime_overlay_bytes.saturating_sub(measured_identity_bytes));
                 tracing::info!(
                     route = engine_id,
                     backend = "candle",
@@ -419,6 +433,20 @@ pub(super) fn synthesize_estimate_floors(
                     phase_peaks,
                 )
             }
+        };
+        let (predicted_peak_bytes, basis, phase_peaks) = if let Some(floor) = declared_area_floor {
+            let padded_floor = floor.saturating_add(headroom_bytes);
+            if predicted_peak_bytes < padded_floor {
+                (
+                    padded_floor,
+                    crate::memory_strategy::CandidateBasis::EstimateFloor,
+                    None,
+                )
+            } else {
+                (predicted_peak_bytes, basis, phase_peaks)
+            }
+        } else {
+            (predicted_peak_bytes, basis, phase_peaks)
         };
         synthesized.push(EstimateCandidate {
             selection,
@@ -725,6 +753,7 @@ pub(crate) fn floor_pseudo_anchor(
         mode: String::new(),
         overlay: None,
         reference_count: 0,
+        identity_resident_bytes: None,
         load_shape: AnchorLoadShape::EagerMaterialization,
         measured_regime: AnchorMeasuredRegime {
             decode_tiled: false,
@@ -781,13 +810,18 @@ pub(super) fn candle_image_anchor<'a>(
     model_id: &str,
     contract: &gen_core::MemoryProviderContract,
     tier_key: &str,
-    _mode: &RequestModeBinding,
+    mode: &RequestModeBinding,
     overlay: Option<&str>,
     geometry: MemoryGeometry,
 ) -> Option<&'a sceneworks_core::memory_anchor::MemoryAnchor> {
-    // Overlay-bearing and multi-batch requests stay on their own pricing path here; job mode and
-    // reference conditioning derive from the model quant's reference-free anchor (SW-7418, E2).
-    if overlay.is_some() || geometry.batch != 1 {
+    // Dedicated identity routes have their own measured reference-bearing model quant.
+    let identity = sceneworks_core::memory_calibration::is_native_identity_target(
+        model_id,
+        engine_id,
+        &mode.calibration_key,
+        overlay.unwrap_or("none"),
+    ) && geometry.reference_count == 1;
+    if (overlay.is_some() && !identity) || geometry.batch != 1 {
         return None;
     }
     // NO MODEL SCOPE (sc-22666, epic 22657 E5). A `CANDLE_ANCHOR_COEFFICIENT_MODELS` allow-list
@@ -802,16 +836,28 @@ pub(super) fn candle_image_anchor<'a>(
     //
     // The identity conjuncts below (route, provider, overlay-free/reference-free anchor,
     // materialization shape) bind to the model quant; job mode is derived, not refused (SW-7418).
-    let anchor = anchors.store?.image_anchor_for(
-        model_id,
-        sceneworks_core::memory_anchor::AnchorBackend::Candle,
-        tier_key,
-    )?;
+    let store = anchors.store?;
+    let anchor = if identity {
+        let pair =
+            store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                model_id,
+                sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                tier_key,
+            ));
+        pair.optimized?;
+        pair.resident?
+    } else {
+        store.image_anchor_for(
+            model_id,
+            sceneworks_core::memory_anchor::AnchorBackend::Candle,
+            tier_key,
+        )?
+    };
     // An anchor the extractor marked underived validates its own measured point but is not
     // published as a derivation basis (the memory matrix prints the cell `Anchored/underived`);
     // the worker agrees with the matrix and does not price from it. Lifting that per model is
     // sc-22666's packaging call, not this lane's.
-    if anchor.underived_reason.is_some() {
+    if anchor.underived_reason.is_some() && !identity {
         return None;
     }
     // `model_family` is deliberately NOT a conjunct (sc-22509 review): the source calibration
@@ -822,11 +868,15 @@ pub(super) fn candle_image_anchor<'a>(
     // The ANCHOR side of the overlay/reference guard, mirroring `vram_gate::krea_store_anchor` and
     // `video_admission::anchor_currency_matches`: an overlay-measured or reference-bearing anchor
     // row must not be borrowed for a base/cross-mode derivation.
-    if anchor.route != engine_id
-        || anchor.provider != contract.provider_id
-        || anchor.overlay.is_some()
-        || anchor.reference_count != 0
-    {
+    let matching_overlay = if identity {
+        anchor.overlay.as_deref() == Some("identity")
+            && anchor.reference_count == 1
+            && anchor.mode == mode.calibration_key
+            && anchor.identity_resident_bytes.is_some()
+    } else {
+        anchor.overlay.is_none() && anchor.reference_count == 0
+    };
+    if anchor.route != engine_id || anchor.provider != contract.provider_id || !matching_overlay {
         return None;
     }
     // Materialization shape decides whether the text encoder is still resident, so an anchor

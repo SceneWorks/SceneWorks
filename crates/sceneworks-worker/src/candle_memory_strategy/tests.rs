@@ -3497,6 +3497,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
+        identity_resident_bytes: None,
         load_shape: AnchorLoadShape::DeferredMaterialization,
         measured_regime: AnchorMeasuredRegime {
             decode_tiled: false,
@@ -5198,6 +5199,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
+        identity_resident_bytes: None,
         load_shape: AnchorLoadShape::EagerMaterialization,
         measured_regime: AnchorMeasuredRegime {
             decode_tiled: false,

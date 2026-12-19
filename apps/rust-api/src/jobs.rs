@@ -7249,46 +7249,65 @@ mod submit_minimum_warning_tests {
     fn mma3_ac2_submit_imported_sdxl_checkpoint_uses_import_record_bytes_without_file_reads() {
         let store =
             sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
-        let base_sdxl = sceneworks_core::admission::compute_image_cell_minimum(
-            &sceneworks_core::admission::ImageCellMinimumRequest {
-                model_id: "sdxl",
-                imported_family: None,
-                imported_weight_bytes: None,
-                imported_transformer_only: false,
-                backend: "candle",
-                tier: "bf16",
-                width: 1024,
-                height: 1024,
-                batch: 1,
-                reference_count: 0,
-                overlay_bytes: 0,
-                mode: "image_generation",
-                exact_replay_pinned: false,
-                unpriced_overlay: false,
-            },
-            store,
-        )
-        .resolved()
-        .expect("sdxl candle bf16 minimum")
-        .clone();
+        let base_request = sceneworks_core::admission::ImageCellMinimumRequest {
+            model_id: "sdxl",
+            imported_family: None,
+            imported_weight_bytes: None,
+            imported_transformer_only: false,
+            backend: "candle",
+            tier: "bf16",
+            width: 1024,
+            height: 1024,
+            batch: 1,
+            reference_count: 0,
+            overlay_bytes: 0,
+            mode: "image_generation",
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        };
+        let base_sdxl =
+            sceneworks_core::admission::compute_image_cell_minimum(&base_request, store)
+                .resolved()
+                .expect("sdxl candle bf16 minimum")
+                .clone();
         let sdxl_anchors =
             store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
                 "sdxl",
                 sceneworks_core::memory_anchor::AnchorBackend::Candle,
                 "bf16",
             ));
-        let sdxl_anchor = sdxl_anchors
-            .optimized
-            .or(sdxl_anchors.interim_source)
-            .or(sdxl_anchors.resident)
-            .expect("sdxl anchor");
+        let sdxl_anchor = [
+            sdxl_anchors.optimized,
+            sdxl_anchors.interim_source,
+            sdxl_anchors.resident,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|anchor| Some(anchor.id.as_str()) == base_sdxl.source_anchor_id.as_deref())
+        .expect("selected SDXL anchor");
         let extra_bytes = GIB;
         let import_bytes = sdxl_anchor
             .component_bytes
             .expect("sdxl anchor component bytes")
             .total()
             + extra_bytes;
-        let expected_min = base_sdxl.minimum_bytes + extra_bytes;
+        // The core prices imported weights in the phases in which they are resident.
+        // For staged/windowed SDXL, the whole checkpoint delta need not be live at once.
+        let expected = sceneworks_core::admission::compute_image_cell_minimum(
+            &sceneworks_core::admission::ImageCellMinimumRequest {
+                model_id: "imported_sdxl_juggernaut",
+                imported_family: Some("sdxl"),
+                imported_weight_bytes: Some(import_bytes),
+                ..base_request
+            },
+            store,
+        )
+        .resolved()
+        .expect("imported sdxl candle bf16 minimum")
+        .clone();
+        let expected_min = expected.minimum_bytes;
+        assert!(expected_min > base_sdxl.minimum_bytes);
+        assert!(expected_min <= base_sdxl.minimum_bytes + extra_bytes);
 
         let payload = json!({
             "model": "imported_sdxl_juggernaut",

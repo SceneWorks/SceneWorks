@@ -1,5 +1,5 @@
 Rust dependency notices
-Cargo.lock SHA256: 3b99327f206b91605c706c3a3b39f68126767468b993878f836bfefcdefc576a
+Cargo.lock SHA256: 94a97929dd8746bb8c44ee94b60044b045f06b519357dd44744b614f1e7d5571
 Conservative union of locked non-development runtime and build dependencies of shipped native and WebAssembly roots. Target-specific entries may not be present in every build.
 873 packages; 500 distinct notice texts.
 

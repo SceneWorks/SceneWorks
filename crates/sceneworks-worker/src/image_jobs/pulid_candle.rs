@@ -314,6 +314,7 @@ fn pulid_candle_raw_settings(
     raw.insert("numInferenceSteps".to_owned(), json!(steps));
     raw.insert("guidanceScale".to_owned(), json!(guidance));
     raw.insert("idWeight".to_owned(), json!(id_weight));
+    raw.insert("timestepToStartCfgApplied".to_owned(), Value::Bool(false));
     raw.insert(
         "pulidFluxEngine".to_owned(),
         Value::String(PULID_CANDLE_ENGINE.to_owned()),
@@ -586,6 +587,23 @@ pub(super) async fn generate_candle_pulid_stream(
                 request, width, height, 1,
             ));
     let exact_replay_pin = request.exact_replay_memory_pin();
+    // Native identity residency is included in the dedicated PuLID anchor. The runtime
+    // contract also includes it in overlay_bytes, so only charge the uncovered part here.
+    let measured_identity_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .and_then(|store| {
+            use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
+            let anchors = store.anchors_for_model_quant(&ModelQuantKey::image(
+                &request.model,
+                AnchorBackend::Candle,
+                tier,
+            ));
+            anchors
+                .optimized
+                .or(anchors.interim_source)
+                .or(anchors.resident)
+                .and_then(|anchor| anchor.identity_resident_bytes)
+        })
+        .unwrap_or(0);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,
@@ -595,7 +613,9 @@ pub(super) async fn generate_candle_pulid_stream(
         height,
         1,
         1,
-        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
+        runtime_overlay_bytes
+            .saturating_sub(measured_identity_bytes)
+            .saturating_add(pag_workspace_bytes),
         "character_image",
         exact_replay_pin.is_some(),
     );
@@ -888,6 +908,17 @@ pub(super) async fn generate_candle_pulid_stream(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_cfg_start_is_recorded_as_inactive_on_candle() {
+        let payload = json!({"projectId":"p", "model":PULID_CANDLE_MODEL,
+            "mode":"character_image", "referenceAssetId":"face", "advanced":{"timestepToStartCfg":7}});
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
+        let raw = pulid_candle_raw_settings(&request, PULID_CANDLE_FLUX_REPO, 30, 4.0, 1.0);
+        assert_eq!(raw["timestepToStartCfg"], json!(7));
+        assert_eq!(raw["timestepToStartCfgApplied"], json!(false));
+    }
 
     #[test]
     fn conditional_base_prefers_external_model_path_then_the_selected_tier() {
