@@ -26,8 +26,8 @@ use runtime_macos::gen_core::{
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
-    run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
-    PhaseMemorySample,
+    run_registered_route, validate_registered_plan, BackendAdapterHooks, CaptureTelemetrySession,
+    ObservedPhaseMemory, PhaseMemorySample,
 };
 use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
@@ -268,6 +268,13 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
 
     fn adapter_name(&self) -> &'static str {
         "memory-mlx-adapter"
+    }
+
+    fn load_depth_estimator(
+        &self,
+        spec: &LoadSpec,
+    ) -> Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>, String> {
+        runtime_macos::utilities::iris_depth::load(spec).map_err(|error| error.to_string())
     }
 
     fn probe_hardware(&self) -> Result<Value, String> {
@@ -587,6 +594,8 @@ fn main() {
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),
+        "validate_plan" => build_catalog()
+            .and_then(|catalog| validate_registered_plan(&catalog_ref(&catalog), &request)),
         action @ ("canary"
         | "product_envelope_canary"
         | "campaign_entry"

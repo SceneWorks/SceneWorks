@@ -20,6 +20,7 @@ sha2 = { workspace = true }
 sceneworks-core = { path = "../sceneworks-core" }
 sceneworks-gen-core-memory-wan = { git = "https://github.com/SceneWorks/inference", rev = "8ac4afbce364d2c06a6175f5511a18b96e00685e" }
 sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "8ac4afbce364d2c06a6175f5511a18b96e00685e" }
+sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "8ac4afbce364d2c06a6175f5511a18b96e00685e" }
 sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "8ac4afbce364d2c06a6175f5511a18b96e00685e" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

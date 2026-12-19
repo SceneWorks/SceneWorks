@@ -6,6 +6,7 @@ use super::*;
 use runtime_macos::gen_core::{LoadShape, Modality, OffloadPolicy, Quant};
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
+    validate_registered_plan_with_env,
 };
 use sceneworks_memory_adapter::registered_route::{
     resolve_planned_route_with_env, RouteDispatchKind, SynthesizedRequest,
@@ -60,6 +61,95 @@ fn synthetic_plan_request(
 
 fn empty_env(_: &str) -> Option<String> {
     None
+}
+
+#[test]
+fn klein_preflight_does_not_mistake_registry_behavior_for_artifact_calibration() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for model in ["flux2_klein_9b", "flux2_klein_9b_kv"] {
+        for tier in ["bf16", "q4", "q8"] {
+            let key = format!("{model}:{tier}:mlx:optimized");
+            let row = &plan["anchors"][&key];
+            let request = json!({
+                "action": "validate_plan",
+                "planned": {
+                    "backend": "mlx", "loadShape": row["loadShape"],
+                    "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                    "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                        "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                    "strategy": row["strategy"],
+                },
+            });
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            assert!(
+                resolved
+                    .memory_contract
+                    .as_ref()
+                    .unwrap()
+                    .calibration
+                    .is_none(),
+                "{key}"
+            );
+            let validated = validate_registered_plan_with_env(&view, &request, &empty_env, None)
+                .unwrap_or_else(|error| panic!("{key}: {error}"));
+            assert_eq!(validated["valid"], true, "{key}");
+        }
+    }
+}
+
+#[test]
+fn production_default_and_downstream_contracts_validate_actual_plans() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for key in [
+        "ltx_2_5:bf16:mlx:dev:diffvae:optimized",
+        "iris_3b_depth:bf16:mlx:optimized",
+        "iris_3b_restore:bf16:mlx:optimized",
+    ] {
+        let row = &plan["anchors"][key];
+        let model = key.split(':').next().unwrap();
+        let mut request = json!({
+            "action": "validate_plan",
+            "planned": {
+                "backend": "mlx", "loadShape": row["loadShape"], "fixture": row["fixture"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "target": { "modelId": model, "tier": "bf16", "provider": row["provider"],
+                    "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                "strategy": row["strategy"],
+            },
+        });
+        if model == "ltx_2_5" {
+            request["weightsRoot"] = json!("/nonexistent/dev/bf16");
+            request["planned"]["target"]["transformerVariant"] = row["transformerVariant"].clone();
+            request["planned"]["target"]["decoder"] = row["decoder"].clone();
+        }
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let contract = resolved.memory_contract.as_ref().unwrap();
+        assert_eq!(
+            validate_registered_plan_with_env(&view, &request, &empty_env, None).unwrap()["valid"],
+            true,
+            "{key}"
+        );
+        if model == "ltx_2_5" {
+            assert_eq!(
+                contract.calibration.as_ref().unwrap().fingerprint,
+                row["calibrationFingerprint"].as_str().unwrap()
+            );
+            request["planned"]["calibrationFingerprint"] = json!("stale-fingerprint");
+            assert!(validate_registered_plan_with_env(&view, &request, &empty_env, None).is_err());
+        } else {
+            let memory = contract.generation_memory(&resolved.selection).unwrap();
+            assert!(memory.chunk_attention && memory.stream_transformer_blocks);
+            assert!(!memory.stage_residency && !memory.tile_vae_decode);
+        }
+    }
 }
 
 #[test]
@@ -126,6 +216,11 @@ fn every_registered_mlx_catalog_route_resolves_generically_without_family_arms()
         ) {
             saw_transform = true;
         }
+        let mode = if summary.dispatch_kind == RouteDispatchKind::DepthEstimator {
+            "depth"
+        } else {
+            mode
+        };
         let req = synthetic_plan_request(
             &summary.route_id,
             &summary.route_id,
@@ -167,6 +262,12 @@ fn every_registered_mlx_catalog_route_resolves_generically_without_family_arms()
                 assert!(matches!(
                     resolved.request,
                     Some(SynthesizedRequest::AudioTransform(_))
+                ));
+            }
+            RouteDispatchKind::DepthEstimator => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Depth(_))
                 ));
             }
             RouteDispatchKind::UtilityUnsupported => {

@@ -7,7 +7,8 @@
 #                   (already anchored at the pin) without waiting for the walk.
 #   * `--dry-run` -- the same planning path the real walk takes, including the preflight that
 #                   compares the inference checkout against the compiled INFERENCE_PIN, checks the
-#                   adapter binary exists, and (candle) refuses an unset CUDA_VISIBLE_DEVICES.
+#                   adapter binary exists, and checks every runnable case against its native
+#                   route, strategy and production calibration declaration.
 # shellcheck source=scripts/ci/memory-catalog/common.sh
 source "$(dirname "$0")/common.sh"
 

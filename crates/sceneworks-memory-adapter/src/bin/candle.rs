@@ -24,8 +24,8 @@ use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
-    run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
-    PhaseMemorySample,
+    run_registered_route, validate_registered_plan, BackendAdapterHooks, CaptureTelemetrySession,
+    ObservedPhaseMemory, PhaseMemorySample,
 };
 use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
@@ -455,6 +455,13 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         "memory-candle-adapter"
     }
 
+    fn load_depth_estimator(
+        &self,
+        spec: &LoadSpec,
+    ) -> Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>, String> {
+        runtime_cuda::utilities::iris_depth::load(spec).map_err(|error| error.to_string())
+    }
+
     fn probe_hardware(&self) -> Result<Value, String> {
         candle_runtime_family::probe_hardware()
     }
@@ -670,6 +677,8 @@ fn main() {
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),
+        "validate_plan" => build_catalog()
+            .and_then(|catalog| validate_registered_plan(&catalog_ref(&catalog), &request)),
         "endpoint_capture" | "sdxl_endpoint" => run_endpoint_capture(&request),
         "endpoint_probe" | "sdxl_endpoint_probe" => probe_endpoint(),
         "inspect_output" | "sdxl_inspect_output" => inspect_output(&request),

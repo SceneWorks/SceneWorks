@@ -245,6 +245,13 @@ pub trait BackendAdapterHooks {
             .load(route_id, spec)
             .map_err(|error| error.to_string())
     }
+    /// The Iris depth route is a native composed utility with a float32 output contract.
+    fn load_depth_estimator(
+        &self,
+        _spec: &LoadSpec,
+    ) -> Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>, String> {
+        Err("registered depth estimator is unavailable on this adapter".to_owned())
+    }
     /// Optional backend hook to project a loaded provider's sealed `MemoryRunContext` (overlay +
     /// `evidence_revision`) and derive explicit `request.memory` before `memory_strategy_safety_check`
     /// and `prepare_memory_execution` (e.g. Wan 2.2 A14B and SCAIL-2 14B).
@@ -612,6 +619,39 @@ fn validate_plan_against_contract(
         contract,
         stage,
     )
+}
+
+/// Validate the campaign's exact route, strategy and static calibration identity before any GPU
+/// work or payload hashing. Artifact-dependent identities are checked again on the loaded provider.
+pub fn validate_registered_plan(
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+) -> Result<Value, String> {
+    let env_keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .collect();
+    let env = |name: &str| std::env::var(name).ok();
+    validate_registered_plan_with_env(catalog, request, &env, Some(&env_keys))
+}
+
+pub fn validate_registered_plan_with_env(
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
+) -> Result<Value, String> {
+    let plan = resolve_planned_route_with_env_keys(catalog, request, env, env_keys)?;
+    if let ResolvedDispatch::UtilityUnsupported { reason, .. } = &plan.dispatch {
+        return Err(reason.clone());
+    }
+    attested_strategy(request, &plan.selection, plan.memory_contract.as_ref())?;
+    validate_plan_against_contract(
+        &plan,
+        plan.memory_contract.as_ref(),
+        ContractValidationStage::WeightsFreePreflight,
+    )
+    .map_err(PreflightContractRejection::into_reason)?;
+    Ok(json!({ "valid": true }))
 }
 
 #[derive(Clone, Debug)]
@@ -1513,7 +1553,31 @@ fn execute_loaded_plan(
             let load_sample = telemetry.end_load_window()?;
             execute_loaded_transform(
                 hooks,
+                registry,
                 transform.as_ref(),
+                request,
+                plan,
+                telemetry,
+                load_sample,
+            )
+        }
+        ResolvedDispatch::DepthEstimator { .. } => {
+            if permit_input.is_some() {
+                return Err("BLOCKED: native-boundary: single-use resource permits apply to Generator routes only".to_owned());
+            }
+            telemetry.begin_load_window()?;
+            let estimator = match hooks.load_depth_estimator(&plan.load_spec) {
+                Ok(estimator) => estimator,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!("load registered depth estimator: {error}"));
+                }
+            };
+            let load_sample = telemetry.end_load_window()?;
+            execute_loaded_depth(
+                hooks,
+                registry,
+                estimator.as_ref(),
                 request,
                 plan,
                 telemetry,
@@ -2222,24 +2286,67 @@ fn run_one_generator_pass(
     }
 }
 
+fn loaded_downstream_contract(
+    registry: &gen_core::ProviderRegistry,
+    plan: &ResolvedRoutePlan<'_>,
+) -> Result<Option<MemoryProviderContract>, String> {
+    if plan.memory_contract.is_none() {
+        return Ok(None);
+    }
+    let contract = registry
+        .memory_contract_for_route(plan.dispatch.route_id(), &plan.load_spec)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "{} lacks its production memory contract",
+                plan.dispatch.route_id()
+            )
+        })?;
+    if contract.calibration.is_none() {
+        return Err(format!(
+            "{} lacks its production calibration identity",
+            plan.dispatch.route_id()
+        ));
+    }
+    validate_plan_against_contract(plan, Some(&contract), ContractValidationStage::Loaded)
+        .map_err(PreflightContractRejection::into_reason)?;
+    Ok(Some(contract))
+}
+
 fn execute_loaded_transform(
     hooks: &dyn BackendAdapterHooks,
+    registry: &gen_core::ProviderRegistry,
     transform: &dyn Transform,
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
     load_sample: Option<PhaseMemorySample>,
 ) -> Result<Value, String> {
-    let req = match &plan.request {
+    let mut req = match &plan.request {
         Some(SynthesizedRequest::Transform(req)) => req.clone(),
         _ => return Err("internal error: missing synthesized TransformRequest".to_owned()),
     };
+    let contract = loaded_downstream_contract(registry, plan)?;
+    if let Some(contract) = &contract {
+        req.memory = contract.generation_memory(&plan.selection);
+    }
     transform
         .validate(&req)
         .map_err(|error| format!("validate transform request: {error}"))?;
 
     let policy = crate::capture_policy(request)?;
     telemetry.begin_phase_window()?;
+    if contract
+        .as_ref()
+        .is_some_and(|contract| contract.lifecycle.phases.is_empty())
+    {
+        // Encoder-free downstream routes start their model forward at apply(), before the first
+        // provider progress callback. Open the denoise sampling phase at that actual boundary.
+        telemetry.on_progress(Progress::Step {
+            current: 1,
+            total: 1,
+        });
+    }
     let measured = transform
         .apply_with_execution_report(&req, &mut |progress| telemetry.on_progress(progress))
         .map_err(|error| format!("apply transform: {error}"))?;
@@ -2262,7 +2369,10 @@ fn execute_loaded_transform(
 
     let (quality, warm_repeat_scenario) =
         evaluate_image_pair_quality(policy, &measured.image, warm_image.as_ref())?;
-    let strategy_json = attested_strategy(request, &plan.selection, None)?;
+    let strategy_json = attested_strategy(request, &plan.selection, contract.as_ref())?;
+    let load_shape = contract
+        .as_ref()
+        .map_or(plan.target.load_shape, |contract| contract.load_shape);
     let basis =
         PredictedPeakBasis::for_route(hooks.backend_name(), None, plan.target.geometry.frames);
     let predicted_peaks = observed.predicted_ceiling_json(basis);
@@ -2274,7 +2384,7 @@ fn execute_loaded_transform(
         request,
         plan,
         strategy_json,
-        plan.target.load_shape,
+        load_shape,
         observed,
         None,
         predicted_peaks,
@@ -2282,6 +2392,137 @@ fn execute_loaded_transform(
         quality,
         warm_repeat_scenario,
     )
+}
+
+fn execute_loaded_depth(
+    hooks: &dyn BackendAdapterHooks,
+    registry: &gen_core::ProviderRegistry,
+    estimator: &dyn gen_core_iris::depth::IrisDepthEstimator,
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    telemetry: &mut dyn CaptureTelemetrySession,
+    load_sample: Option<PhaseMemorySample>,
+) -> Result<Value, String> {
+    use gen_core_iris::depth::validate_depth_request;
+    if estimator.backend() != hooks.backend_name() {
+        return Err("loaded depth estimator backend does not match the capture adapter".to_owned());
+    }
+    let mut req = match &plan.request {
+        Some(SynthesizedRequest::Depth(req)) => req.clone(),
+        _ => return Err("internal error: missing synthesized DepthRequest".to_owned()),
+    };
+    let contract = loaded_downstream_contract(registry, plan)?.ok_or_else(|| {
+        "depth estimator requires its registered production memory contract".to_owned()
+    })?;
+    req.memory = contract.generation_memory(&plan.selection);
+    validate_depth_request(&req).map_err(|error| error.to_string())?;
+    let policy = crate::capture_policy(request)?;
+    telemetry.begin_phase_window()?;
+    // The native depth utility has a single model forward, with no prompt encoder or decoder.
+    telemetry.on_progress(Progress::Step {
+        current: 1,
+        total: 1,
+    });
+    let measured = estimator
+        .estimate(&req, &mut |progress| telemetry.on_progress(progress))
+        .map_err(|error| format!("estimate depth: {error}"))?;
+    hooks.after_render_notes();
+    let mut observed = telemetry.finish_phase_window()?;
+    if let Some(load) = load_sample {
+        observed.overall = observed.overall.merge_peak(load);
+    }
+    validate_depth_map(&measured.map, req.image.width, req.image.height)?;
+    let mut errors = (0.0_f64, 0.0_f64, 0.0_f64);
+    for _ in 0..policy.warm_passes {
+        let warm = estimator
+            .estimate(&req, &mut |_| {})
+            .map_err(|error| format!("warm depth pass: {error}"))?;
+        hooks.after_render_notes();
+        let (max, mean, rms) = compare_depth_maps(&measured.map, &warm.map)?;
+        errors = (errors.0.max(max), errors.1.max(mean), errors.2.max(rms));
+    }
+    let (quality, warm_repeat_scenario) = depth_repeat_quality(policy, errors)?;
+    let strategy_json = attested_strategy(request, &plan.selection, Some(&contract))?;
+    let basis = PredictedPeakBasis::for_route(hooks.backend_name(), Some(Modality::Image), 1);
+    let predicted_peaks = observed.predicted_ceiling_json(basis);
+    assemble_runtime_complete_fragment(
+        hooks,
+        request,
+        plan,
+        strategy_json,
+        contract.load_shape,
+        observed,
+        None,
+        predicted_peaks,
+        AdmissionProbeResults::not_run(
+            "native depth utilities have no Generator admission surface",
+        ),
+        quality,
+        warm_repeat_scenario,
+    )
+}
+
+fn validate_depth_map(
+    map: &gen_core_iris::depth::DepthMap,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    if width == 0
+        || height == 0
+        || map.width != width
+        || map.height != height
+        || map.values.len() != (width as usize).saturating_mul(height as usize)
+        || map.values.iter().any(|value| !value.is_finite())
+    {
+        return Err(
+            "invalid depth output shape or non-finite relative-log-depth samples".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn compare_depth_maps(
+    reference: &gen_core_iris::depth::DepthMap,
+    candidate: &gen_core_iris::depth::DepthMap,
+) -> Result<(f64, f64, f64), String> {
+    validate_depth_map(reference, reference.width, reference.height)?;
+    validate_depth_map(candidate, reference.width, reference.height)?;
+    let mut maximum = 0.0_f64;
+    let mut sum = 0.0;
+    let mut squared = 0.0;
+    for (a, b) in reference.values.iter().zip(&candidate.values) {
+        let error = (f64::from(*a) - f64::from(*b)).abs();
+        maximum = maximum.max(error);
+        sum += error;
+        squared += error * error;
+    }
+    let n = reference.values.len() as f64;
+    Ok((maximum, sum / n, (squared / n).sqrt()))
+}
+
+fn depth_repeat_quality(
+    policy: crate::CapturePolicy,
+    errors: (f64, f64, f64),
+) -> Result<(Value, Value), String> {
+    // These are absolute tolerances in the estimator's raw relative-log-depth units; compare
+    // every returned float32 sample, without applying its display colormap or normalization.
+    let contract = "registered depth route raw relative-log-depth comparison against warm repeats";
+    let thresholds = (0.012, 0.004, 0.006);
+    if policy.warm_passes == 0 {
+        return Ok((
+            policy.not_run_quality(contract, thresholds)?,
+            policy.not_run_warm_repeat_scenario()?,
+        ));
+    }
+    let passed = errors.0 <= thresholds.0 && errors.1 <= thresholds.1 && errors.2 <= thresholds.2;
+    let result = if passed { "passed" } else { "failed" };
+    Ok((
+        json!({ "contract": contract, "identicalInputs": true, "warmPasses": policy.warm_passes,
+        "result": result, "maximumError": errors.0, "meanError": errors.1, "rootMeanSquareError": errors.2,
+        "maximumErrorThreshold": thresholds.0, "meanErrorThreshold": thresholds.1,
+        "rootMeanSquareErrorThreshold": thresholds.2 }),
+        json!({ "name": "warm_repeat", "result": result, "reason": "raw relative-log-depth repeat comparison" }),
+    ))
 }
 
 fn execute_loaded_audio_transform(
@@ -2864,6 +3105,35 @@ mod tests {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn depth_repeat_checks_every_raw_value_and_rejects_invalid_maps() {
+        use gen_core_iris::depth::DepthMap;
+        let reference = DepthMap {
+            width: 2,
+            height: 1,
+            values: vec![-1.3, 2.5],
+        };
+        let policy = crate::CapturePolicy::for_lane(crate::CaptureLane::Image);
+        let equal = compare_depth_maps(&reference, &reference).unwrap();
+        assert_eq!(equal, (0.0, 0.0, 0.0));
+        assert_eq!(
+            depth_repeat_quality(policy, equal).unwrap().0["result"],
+            "passed"
+        );
+        let mut changed = reference.clone();
+        changed.values[1] += 0.1;
+        let errors = compare_depth_maps(&reference, &changed).unwrap();
+        assert!(errors.0 > 0.09);
+        assert_eq!(
+            depth_repeat_quality(policy, errors).unwrap().0["result"],
+            "failed"
+        );
+        changed.values[1] = f32::NAN;
+        assert!(compare_depth_maps(&reference, &changed).is_err());
+        changed.values.pop();
+        assert!(compare_depth_maps(&reference, &changed).is_err());
+    }
 
     #[test]
     fn ideogram_capture_geometry_preserves_ordered_reference_resources() {

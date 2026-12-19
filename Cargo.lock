@@ -7817,6 +7817,7 @@ dependencies = [
  "sceneworks-core",
  "sceneworks-gen-core",
  "sceneworks-gen-core-flux3",
+ "sceneworks-gen-core-iris",
  "sceneworks-gen-core-memory-wan",
  "sceneworks-gen-core-testkit",
  "serde_json",

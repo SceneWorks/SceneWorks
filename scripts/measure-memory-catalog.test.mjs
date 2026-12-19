@@ -110,6 +110,7 @@ import {
   capturedInCampaign,
   classifyAnchor,
   provisionIdeogram46Campaign,
+  validateCampaignPlan,
   requiredComponentsFor,
   artifactRootSuffix,
   incompleteTierWeights,
@@ -360,6 +361,34 @@ import {
   plannedAnchorStrategy,
   validatePlan,
 } from "./memory-calibration-harness.mjs";
+
+test("campaign validates the exact runnable native plans before dispatch, including LTX variants", async () => {
+  const plan = await readPlan();
+  const klein = "flux2_klein_9b:q4:mlx:optimized";
+  const ltx = "ltx_2_5:bf16:mlx:dev:diffvae";
+  const root = path.join(tmpdir(), "ltx-tier-snapshot");
+  const rows = [
+    { key: klein, status: "runnable", env: { SCENEWORKS_ADAPTER_WEIGHTS_ROOT: "klein-root" } },
+    { key: ltx, status: "runnable", env: {}, ltx25SnapshotRoot: "bundle", ltx25TierSnapshotRoot: root },
+    { key: "unused", status: "weights_missing", env: {} },
+  ];
+  const cases = [];
+  const result = await validateCampaignPlan(rows, { adapter: "memory-mlx-adapter" }, plan,
+    async (_command, _args, { input, env }) => {
+      const request = JSON.parse(input);
+      assert.equal(request.action, "validate_plan");
+      cases.push(request.planned);
+      if (request.planned.target.modelId === "flux2_klein_9b") {
+        assert.equal(env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, "klein-root");
+        throw new Error("native plan fingerprint mismatch");
+      }
+      assert.equal(request.weightsRoot, path.join(root, "dev", "bf16"));
+      return { stdout: JSON.stringify({ valid: true }) };
+    });
+  assert.deepEqual(cases, [planAnchor(plan, klein), planAnchor(plan, ltx)]);
+  assert.equal(result.validated, 1);
+  assert.deepEqual(result.failures, [{ key: klein, reason: "native plan fingerprint mismatch" }]);
+});
 
 const execFileAsync = promisify(execFile);
 const REVISION = "0123456789abcdef0123456789abcdef01234567";

@@ -18,9 +18,9 @@ use gen_core::{
     InputSizing, LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode,
     MemoryNumericTier, MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext,
     MemorySelection, MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor,
-    OffloadPolicy, Precision, ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode,
-    RouteRecord, StepSupport, TargetSize, TransformDescriptor, TransformRequest,
-    TransformerComponent, VideoMode, WeightsSource,
+    OffloadPolicy, Precision, ProviderRegistry, Quant, ReplacementMode, RouteCalibrationSource,
+    RouteMemoryDerivationMode, RouteRecord, StepSupport, TargetSize, TransformDescriptor,
+    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
 };
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
@@ -209,6 +209,7 @@ pub enum RouteDispatchKind {
     FeatureRoute,
     Transform,
     AudioTransform,
+    DepthEstimator,
     UtilityUnsupported,
 }
 
@@ -219,6 +220,7 @@ impl RouteDispatchKind {
             Self::FeatureRoute => "feature_route",
             Self::Transform => "transform",
             Self::AudioTransform => "audio_transform",
+            Self::DepthEstimator => "depth_estimator",
             Self::UtilityUnsupported => "utility_unsupported",
         }
     }
@@ -361,6 +363,11 @@ pub enum ResolvedDispatch {
         route_id: &'static str,
         descriptor: AudioTransformDescriptor,
     },
+    DepthEstimator {
+        lane: RouteLane,
+        route_id: &'static str,
+        family: &'static str,
+    },
     UtilityUnsupported {
         lane: RouteLane,
         route_id: String,
@@ -375,6 +382,7 @@ impl ResolvedDispatch {
             Self::FeatureRoute { .. } => RouteDispatchKind::FeatureRoute,
             Self::Transform { .. } => RouteDispatchKind::Transform,
             Self::AudioTransform { .. } => RouteDispatchKind::AudioTransform,
+            Self::DepthEstimator { .. } => RouteDispatchKind::DepthEstimator,
             Self::UtilityUnsupported { .. } => RouteDispatchKind::UtilityUnsupported,
         }
     }
@@ -385,6 +393,7 @@ impl ResolvedDispatch {
             | Self::FeatureRoute { lane, .. }
             | Self::Transform { lane, .. }
             | Self::AudioTransform { lane, .. }
+            | Self::DepthEstimator { lane, .. }
             | Self::UtilityUnsupported { lane, .. } => *lane,
         }
     }
@@ -395,6 +404,7 @@ impl ResolvedDispatch {
             | Self::FeatureRoute { route_id, .. }
             | Self::Transform { route_id, .. }
             | Self::AudioTransform { route_id, .. } => route_id,
+            Self::DepthEstimator { route_id, .. } => route_id,
             Self::UtilityUnsupported { route_id, .. } => route_id,
         }
     }
@@ -403,9 +413,9 @@ impl ResolvedDispatch {
         match self {
             Self::Generator { route_id, .. } => Some(*route_id),
             Self::FeatureRoute { base_route_id, .. } => Some(*base_route_id),
-            Self::Transform { route_id, .. } | Self::AudioTransform { route_id, .. } => {
-                Some(*route_id)
-            }
+            Self::Transform { route_id, .. }
+            | Self::AudioTransform { route_id, .. }
+            | Self::DepthEstimator { route_id, .. } => Some(*route_id),
             Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -417,6 +427,7 @@ impl ResolvedDispatch {
             }
             Self::Transform { .. }
             | Self::AudioTransform { .. }
+            | Self::DepthEstimator { .. }
             | Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -428,6 +439,7 @@ impl ResolvedDispatch {
             }
             Self::Transform { descriptor, .. } => Some(descriptor.family),
             Self::AudioTransform { descriptor, .. } => Some(descriptor.family),
+            Self::DepthEstimator { family, .. } => Some(family),
             Self::UtilityUnsupported { .. } => None,
         }
     }
@@ -439,6 +451,7 @@ pub enum SynthesizedRequest {
     Generation(Box<GenerationRequest>),
     Transform(TransformRequest),
     AudioTransform(AudioTransformRequest),
+    Depth(gen_core_iris::depth::DepthRequest),
 }
 
 /// Complete weights-free resolution of one planned adapter operation.
@@ -984,6 +997,7 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     #[cfg(all(target_os = "macos", feature = "mlx"))]
     if target.model_id == sceneworks_core::image_request::ideogram46::ID
         && target.provider == target.model_id
+        && request.get("action").and_then(Value::as_str) != Some("validate_plan")
         && artifact.weights_exist()
     {
         let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&load_spec)
@@ -1017,6 +1031,23 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         ResolvedDispatch::AudioTransform { descriptor, .. } => Some(
             SynthesizedRequest::AudioTransform(build_audio_transform_request(&target, descriptor)?),
         ),
+        ResolvedDispatch::DepthEstimator { .. } => {
+            if target.mode != "depth"
+                || target.geometry.batch != 1
+                || target.geometry.frames != 1
+                || target.geometry.width == 0
+                || target.geometry.height == 0
+            {
+                return Err("depth calibration requires a single source image".to_owned());
+            }
+            Some(SynthesizedRequest::Depth(
+                gen_core_iris::depth::DepthRequest {
+                    image: synthetic_image(target.geometry.width, target.geometry.height),
+                    resolution: gen_core_iris::depth::DepthResolution::Native,
+                    ..Default::default()
+                },
+            ))
+        }
         ResolvedDispatch::UtilityUnsupported { .. } => None,
     };
 
@@ -1063,6 +1094,14 @@ fn classify_route_record(
             .any(|t| (t.descriptor)().id == route.route_id)
     {
         return (RouteDispatchKind::AudioTransform, None);
+    }
+    // Iris publishes its float32 depth API as a composed memory route. It cannot be represented
+    // by an RGB Transform or Generator, but uses the same registered memory contract.
+    if lane == RouteLane::Media
+        && route.route_id == gen_core_iris::DEPTH_MODEL_ID
+        && route.structure.memory_contract.is_some()
+    {
+        return (RouteDispatchKind::DepthEstimator, None);
     }
     (RouteDispatchKind::UtilityUnsupported, None)
 }
@@ -1135,6 +1174,11 @@ fn resolve_dispatch<'a>(
                     descriptor,
                 }
             }
+            RouteDispatchKind::DepthEstimator => ResolvedDispatch::DepthEstimator {
+                lane,
+                route_id: route.route_id,
+                family: route.family,
+            },
             RouteDispatchKind::UtilityUnsupported => ResolvedDispatch::UtilityUnsupported {
                 lane,
                 route_id: route.route_id.to_owned(),
@@ -1800,7 +1844,16 @@ fn resolve_memory_contract(
             base_route_id,
             ..
         } => vec![*route_id, *base_route_id],
+        ResolvedDispatch::Transform { route_id, .. }
+        | ResolvedDispatch::DepthEstimator { route_id, .. }
+            if registry
+                .route_record(route_id)
+                .is_some_and(|route| route.structure.memory_contract.is_some()) =>
+        {
+            vec![*route_id]
+        }
         ResolvedDispatch::Transform { .. }
+        | ResolvedDispatch::DepthEstimator { .. }
         | ResolvedDispatch::AudioTransform { .. }
         | ResolvedDispatch::UtilityUnsupported { .. } => return Ok(None),
     };
@@ -1811,11 +1864,26 @@ fn resolve_memory_contract(
         // `structure.memory_contract` yet.
         match registry.weights_free_memory_contract(id, spec) {
             Ok(Some(mut contract)) => {
-                if catalog.backend == "mlx" && id == sceneworks_core::image_request::ideogram46::ID
+                if let Some(memory) = registry
+                    .route_record(id)
+                    .and_then(|route| route.structure.memory_contract.as_ref())
                 {
-                    // Dev's weights-free identity describes registry behavior. The loaded
-                    // generator checks the production calibration after authenticating its files.
-                    contract.calibration = None;
+                    let declaration = memory.calibration;
+                    if declaration.weights_free != RouteCalibrationSource::None
+                        && declaration.weights_free != declaration.production_default
+                    {
+                        // The registry behavior identity may differ from the production identity.
+                        // A fixed production default is known before load. For an artifact-defined
+                        // identity, defer equality to the loaded provider's contract.
+                        match declaration.production_default {
+                            RouteCalibrationSource::Fixed(fingerprint) => {
+                                if let Some(calibration) = &mut contract.calibration {
+                                    calibration.fingerprint = fingerprint.to_owned();
+                                }
+                            }
+                            _ => contract.calibration = None,
+                        }
+                    }
                 }
                 return Ok(Some(contract));
             }

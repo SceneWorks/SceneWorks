@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, metalSubmissionsIgnored, parseAnchorKey, planAnchor, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
 import { calibrationEndpointKeys, calibrationInventory, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -6789,6 +6789,38 @@ function canProvisionIdeogramAffine(row, skipCurrent) {
   return missingIdeogramAffine(row) && Boolean(row.affineProvision) && !(skipCurrent && row.current);
 }
 
+/** Exercise the native adapter's own weights-free contract check on the actual campaign cases. */
+export async function validateCampaignPlan(rows, args, plan, invoke = run) {
+  const [command, ...argv] = providerCommand(args.adapter);
+  const failures = [];
+  let validated = 0;
+  for (const row of rows) {
+    if (row.status !== "runnable") continue;
+    const planned = planAnchor(plan, row.key);
+    const request = { action: "validate_plan", planned };
+    if (row.ltx25SnapshotRoot) {
+      request.weightsRoot = path.join(row.ltx25TierSnapshotRoot ?? row.ltx25SnapshotRoot,
+        planned.target.transformerVariant ?? "distilled", planned.target.tier);
+    }
+    try {
+      const { stdout } = await invoke(command, argv, {
+        input: JSON.stringify(request), env: { ...process.env, ...row.env }, timeoutMs: 30_000,
+      });
+      if (JSON.parse(stdout).valid !== true) throw new Error("native adapter did not validate the planned case");
+      validated += 1;
+    } catch (error) {
+      failures.push({ key: row.key, reason: failureReason(error) });
+    }
+  }
+  return { validated, failures };
+}
+
+async function assertNativeCampaignPlan(rows, args, plan) {
+  const { validated, failures } = await validateCampaignPlan(rows, args, plan);
+  process.stdout.write(`Native plan validation: ${validated} runnable case(s) passed; ${failures.length} failed\n`);
+  if (failures.length) fail(`native calibration plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const catalog = await loadMemoryCatalog();
@@ -6866,6 +6898,7 @@ export async function main(argv = process.argv.slice(2)) {
       for (const [name, value] of Object.entries(row.env)) process.stdout.write(`  ${name}=${value}\n`);
     }
     if (preflight.length > 0) process.stdout.write(`\npreflight would refuse:\n- ${preflight.join("\n- ")}\n`);
+    if (args.adapter && preflight.length === 0) await assertNativeCampaignPlan(rows, args, plan);
     process.stdout.write(`\ndry run: ${runnable.length} anchor(s) would be captured, nothing executed\n`);
     if (coverage.errors.length) process.exitCode = 2;
     return;
@@ -6879,6 +6912,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (provisioned || native || identity) {
       ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned?.roots, nativeRoots: native?.roots }));
     }
+    await assertNativeCampaignPlan(rows, args, plan);
     await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity });
   } finally {
     if (identity) {

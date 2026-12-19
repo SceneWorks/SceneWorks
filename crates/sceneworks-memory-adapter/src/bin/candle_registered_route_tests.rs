@@ -126,6 +126,11 @@ fn every_registered_candle_catalog_route_resolves_generically_without_family_arm
         ) {
             saw_transform = true;
         }
+        let mode = if summary.dispatch_kind == RouteDispatchKind::DepthEstimator {
+            "depth"
+        } else {
+            mode
+        };
         let req = synthetic_plan_request(
             &summary.route_id,
             &summary.route_id,
@@ -167,6 +172,12 @@ fn every_registered_candle_catalog_route_resolves_generically_without_family_arm
                 assert!(matches!(
                     resolved.request,
                     Some(SynthesizedRequest::AudioTransform(_))
+                ));
+            }
+            RouteDispatchKind::DepthEstimator => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Depth(_))
                 ));
             }
             RouteDispatchKind::UtilityUnsupported => {
