@@ -48,6 +48,8 @@ import {
   parseCrates as parseCratePrefixes,
   populationSha256,
   cratePopulationSha256,
+  pinnedRevision,
+  verifyIncludeSites,
 } from "./scan-inference-provenance.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -519,11 +521,9 @@ for (const component of manifest.components ?? []) {
   }
 }
 
-// Inference is a separate repository and its sources are not available in a clean
-// SceneWorks CI checkout. Keep discovery deterministic by pinning the audit to the
-// exact inference revision consumed here. Any pin bump therefore fails until a
-// reviewer re-audits inference NOTICE/LICENSE-* plus production include_str!/
-// include_bytes! sites and updates this inventory.
+// Inference is a separate repository. The checked-in inventory is always graded
+// against the pinned revision. When an inference clone is supplied via --repo,
+// the report also checks the audited include coordinates against the actual tree.
 const pinSources = [
   fs.readFileSync(WORKER_CARGO, "utf8"),
   fs.readFileSync(ROOT_CARGO, "utf8"),
@@ -923,6 +923,15 @@ for (const [id, reason] of UNDETERMINED) {
   } else {
     console.warn(`[license-coverage] UNDETERMINED ${id}: ${reason}`);
   }
+}
+
+const sourceRepoIndex = process.argv.indexOf("--repo");
+if (sourceRepoIndex >= 0) {
+  const repo = process.argv[sourceRepoIndex + 1];
+  if (!repo || repo.startsWith("-")) throw new Error("--repo requires an inference Git checkout");
+  errors.push(...verifyIncludeSites(repo, sourceAudit.includeSites ?? [], pinnedRevision(WORKER_CARGO)));
+} else {
+  console.log("[license-coverage] Include source coordinate check skipped (pass --repo <inference checkout>).");
 }
 
 // Report, don't gate (sc-19751).
