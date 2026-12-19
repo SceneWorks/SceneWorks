@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dispatchOptions, requireKreaCudaRunLease } from "./tier2-ab.mjs";
+import { dispatchOptions, requireKreaCudaRunLease, resolveConfig, exitCodeFor } from "./tier2-ab.mjs";
 import { KREA_WDDM_SOURCE } from "./lib/krea-windows-worker-memory.mjs";
 import { kreaWindowsMemoryFixture } from "./lib/krea-windows-worker-memory-fixture.mjs";
 import { KREA_SUITE, kreaRoutes } from "./krea-tier2-proof.mjs";
@@ -8,6 +8,8 @@ import {
   KREA_PERF_ORDER, bindKreaSamplerOverlay, compareKreaPerformance, kreaOwnedCudaAttachment,
   kreaPerformanceObservation, kreaSamplerReceipt,
 } from "./krea-tier2-performance.mjs";
+
+import { HIRES_COPY_BASE, HIRES_COPY_HEAD, HIRES_COPY_ENGINE, bindHiresCopyOverlay, hiresCopyReceipt } from "./krea-hires-copy-proof.mjs";
 
 const GPU = "GPU-2160ecaf-a2b7-7321-87a2-1234567890ab";
 const OTHER = "GPU-3160ecaf-a2b7-7321-87a2-1234567890ab";
@@ -116,4 +118,43 @@ test("Windows Krea performance and allocation require the exact CUDA lease only 
   }
   assert.doesNotThrow(() => requireKreaCudaRunLease({ backend: "cuda", perf: false, allocation: false }, "run", {}));
   assert.doesNotThrow(() => requireKreaCudaRunLease({ backend: "mlx", perf: true }, "run", {}));
+});
+
+
+test("Hires copy comparison admits only the adjacent exact commits and stages only Hires", () => {
+  const options = { suite: KREA_SUITE, head_sha: HIRES_COPY_HEAD, preflight_only: false, performance: true, hires_copy: true };
+  const dispatch = (body, overrides = {}) => dispatchOptions({ profile: "tier2-ab", backend: "candle", ref: SHA, inference_sha: HIRES_COPY_ENGINE, download_missing: true, moss_options_json: JSON.stringify(body), ...overrides }, SHA);
+  const selected = dispatch(options);
+  assert.equal(selected.base_sha, HIRES_COPY_BASE);
+  assert.equal(selected.head_sha, HIRES_COPY_HEAD);
+  assert.equal(selected.krea_hires_copy, true);
+  assert.throws(() => dispatch({ ...options, head_sha: SHA }), /copy-removal commit/);
+  assert.throws(() => dispatch({ ...options, performance: false }), /CUDA Krea performance/);
+  assert.throws(() => dispatch(options, { backend: "mlx" }), /CUDA Krea performance/);
+  assert.throws(() => dispatch(options, { inference_sha: SHA }), /same exact inference/);
+  const env = { TIER2_AB_SUITE: KREA_SUITE, TIER2_AB_BACKEND: "cuda", TIER2_AB_BASE_SHA: HIRES_COPY_BASE, TIER2_AB_HEAD_SHA: HIRES_COPY_HEAD, TIER2_AB_INFERENCE_SHA: HIRES_COPY_ENGINE, TIER2_AB_BASE_DIR: "D:\\base", TIER2_AB_HEAD_DIR: "D:\\head", TIER2_AB_WORK: "D:\\work", TIER2_AB_KREA_PERFORMANCE: "true", TIER2_AB_KREA_HIRES_COPY: "true" };
+  const cfg = resolveConfig(env, { platform: "win32", home: "C:\\Users\\runner" });
+  assert.deepEqual(cfg.routes.map(({ proof }) => proof), ["hires"]);
+  assert.equal(cfg.repairDir, null);
+  assert.equal(exitCodeFor({ kind: KREA_SUITE, hiresCopyProtocol: "proof", mode: "run", routes: [{ status: "ran", verdict: "equal", performanceComparison: { status: "pass" } }], performanceProtocol: "six pairs" }), 0);
+  assert.throws(() => bindHiresCopyOverlay(Buffer.from("unreviewed"), "base"), /unreviewed/);
+});
+
+test("Hires copy receipt requires actual checkpoint copy bytes, verification and admission", () => {
+  const digest = "78bbf8f4165eda19cea3cb06c78089221932a39e2eed8af9da741f942c47ffb3";
+  const common = { digest, bytes: 26283332608, elapsed_ns: 1e9 };
+  const original = { ...common, event: "sw7263_source_verify", reused: true };
+  const copied = { ...common, event: "sw7263_private_copy" };
+  const privateVerification = { ...common, event: "sw7263_private_verify", reused: false };
+  const log = (...rows) => rows.map((fields) => JSON.stringify({ fields })).join("\n");
+  const events = [{ message: "Worker claimed job.", receivedMonotonicMs: 1250 }];
+  const base = hiresCopyReceipt(log(original, copied, privateVerification), "base", 1000, events);
+  assert.equal(base.privateCopySeconds, 1);
+  assert.equal(base.privateVerificationSeconds, 1);
+  assert.equal(base.requestToClaimSeconds, 0.25);
+  assert.equal(hiresCopyReceipt(log(original), "head", 1000, events).privateCopySeconds, 0);
+  assert.throws(() => hiresCopyReceipt(log(original, privateVerification), "base", 1000, events), /copy count/);
+  assert.throws(() => hiresCopyReceipt(log(original, copied), "base", 1000, events), /verified before publication/);
+  assert.throws(() => hiresCopyReceipt(log(original, copied), "head", 1000, events), /copy count/);
+  assert.throws(() => hiresCopyReceipt(log(original), "head", 1000, []), /admission event/);
 });
