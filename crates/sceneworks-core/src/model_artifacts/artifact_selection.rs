@@ -466,6 +466,13 @@ pub fn manifest_download_size_bytes(model: &Value, download: &Value) -> Option<u
         })
 }
 
+/// A producer can mark an artifact replacement as mandatory at the model or download-row level.
+/// An ordinary revision bump preserves the existing compatible-install policy.
+pub fn breaking_revision_required(model: &Value, download: &Value) -> bool {
+    model.get("breaking").and_then(Value::as_bool) == Some(true)
+        || download.get("breaking").and_then(Value::as_bool) == Some(true)
+}
+
 /// The model's canonical (default-or-first) primary download entry.
 pub fn model_download(model: &Value) -> Option<Value> {
     let downloads = model.get("downloads")?.as_array()?;
@@ -1148,6 +1155,126 @@ pub fn selected_portable_model_artifact_closure_resolved(
     payload: &Map<String, Value>,
     options: &PortableArtifactOptions,
 ) -> Result<Value, String> {
+    let selected = select_portable_model_artifact_closure_resolved(
+        model,
+        backend,
+        platform,
+        requested_variant,
+        payload,
+        options,
+    )?;
+    let current_builtin = model
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(crate::builtin_manifests::builtin_model_entry)
+        .filter(|entry| {
+            entry.get("breaking").and_then(Value::as_bool) == Some(true)
+                || entry
+                    .get("downloads")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .any(|row| row.get("breaking").and_then(Value::as_bool) == Some(true))
+        });
+    if let Some(entry) = current_builtin {
+        let mut current = Value::Object(entry.clone());
+        retain_downloads_for_os(&mut current, platform);
+        validate_breaking_revision_selection(&current, &selected)?;
+    } else {
+        validate_breaking_revision_selection(&selected, &selected)?;
+    }
+    Ok(selected)
+}
+
+fn validate_breaking_revision_selection(current: &Value, selected: &Value) -> Result<(), String> {
+    let current_rows = current
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let selected_rows = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for row in selected_rows.clone() {
+        let revision = row.get("revision").and_then(Value::as_str);
+        let immutable =
+            revision.is_some_and(|value| super::validate_immutable_revision(value).is_ok());
+        fn variant(row: &Value) -> &str {
+            row.get("variant")
+                .and_then(Value::as_str)
+                .unwrap_or("default")
+        }
+        let matches_slot = |candidate: &Value| {
+            if !is_supported_model_download(candidate) || variant(candidate) != variant(row) {
+                return false;
+            }
+            let same_source_slot = candidate.get("repo") == row.get("repo")
+                && candidate.get("files") == row.get("files");
+            if same_source_slot
+                || candidate
+                    .get("componentId")
+                    .is_some_and(|component| row.get("componentId") == Some(component))
+            {
+                return true;
+            }
+            // Component-only transfers and synthetic base co-requisites may change the role
+            // of a declaration. Exact source/component matches above preserve their policy.
+            !is_co_requisite_download(candidate)
+                && !is_co_requisite_download(row)
+                && candidate.get("componentId").is_none()
+                && row.get("componentId").is_none()
+        };
+        let superseded = current_rows
+            .clone()
+            .filter(|candidate| {
+                matches_slot(candidate) && breaking_revision_required(current, candidate)
+            })
+            .any(|candidate| {
+                candidate.get("revision") != row.get("revision")
+                    || candidate.get("repo") != row.get("repo")
+                    || !immutable
+            });
+        // Anonymous co-requisites have no persisted component id. If the frozen source no
+        // longer has any current match and an unmatched mandatory replacement exists in the
+        // same variant, require a new request. An unchanged sibling is already reconciled.
+        let unresolved_replacement = is_co_requisite_download(row)
+            && row.get("componentId").is_none()
+            && !current_rows.clone().any(matches_slot)
+            && current_rows.clone().any(|candidate| {
+                is_supported_model_download(candidate)
+                    && is_co_requisite_download(candidate)
+                    && candidate.get("componentId").is_none()
+                    && variant(candidate) == variant(row)
+                    && breaking_revision_required(current, candidate)
+                    && !selected_rows.clone().any(|other| {
+                        is_co_requisite_download(other)
+                            && other.get("componentId").is_none()
+                            && variant(other) == variant(candidate)
+                            && other.get("repo") == candidate.get("repo")
+                            && other.get("files") == candidate.get("files")
+                    })
+            });
+        if superseded
+            || unresolved_replacement
+            || (breaking_revision_required(selected, row) && !immutable)
+        {
+            return Err(format!("{} ({}) requires its current immutable download because an older revision was marked unusable. Download the current tier and start a new job.",
+                row.get("repo").and_then(Value::as_str).unwrap_or("model"), variant(row)));
+        }
+    }
+    Ok(())
+}
+
+fn select_portable_model_artifact_closure_resolved(
+    model: &Value,
+    backend: &str,
+    platform: &str,
+    requested_variant: Option<&str>,
+    payload: &Map<String, Value>,
+    options: &PortableArtifactOptions,
+) -> Result<Value, String> {
     if let Some(component) = options.component.as_deref() {
         return component_artifact_closure(model, platform, component);
     }
@@ -1260,6 +1387,16 @@ pub fn selected_portable_requirements_for_model_resolved(
         payload,
         options,
     )?;
+    if binding.is_none()
+        && selected
+            .get("downloads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|row| breaking_revision_required(&selected, row))
+    {
+        return Err("A mandatory model revision requires verified model source admission. Download the current tier and start a new job.".to_owned());
+    }
     Ok(selected_requirements_for_closure(&selected, data_dir)
         .with_admitted_primary(binding, &selected))
 }
@@ -1546,6 +1683,17 @@ pub fn receipt_requirements_for_model(
             .to_owned();
         let declared_files = string_array_field(download, "files");
         for receipt in receipt_file_sets(&managed, repo, receipt_model_id) {
+            if breaking_revision_required(model, download)
+                && !download
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .is_some_and(|revision| {
+                        super::validate_immutable_revision(revision).is_ok()
+                            && receipt.revision.as_deref() == Some(revision)
+                    })
+            {
+                continue;
+            }
             // Component installs share the primary's model/repository/variant receipt key.
             // If a receipt fits a sibling component instead of this primary row, let the exact
             // primary declaration supply its files. Shared LICENSE/README files do not prove
@@ -2658,6 +2806,72 @@ mod tests {
             selected.requirements[0].files,
             vec![PathBuf::from("model-v1.safetensors")]
         );
+    }
+
+    #[test]
+    fn breaking_anonymous_dependency_rejects_unreconciled_frozen_source() {
+        let historical = json!({"id":"ltx", "downloads":[
+            {"provider":"huggingface","repo":"owner/base","revision":REV_A,"files":["model.safetensors"]},
+            {"provider":"huggingface","repo":"owner/te","revision":REV_A,"files":["gemma/*"],"coRequisite":true},
+            {"provider":"huggingface","repo":"owner/other","revision":REV_A,"files":["encoder/*"],"coRequisite":true}
+        ]});
+        let mut current = historical.clone();
+        current["downloads"][1]["revision"] = json!(REV_B);
+        current["downloads"][1]["files"] = json!(["gemma-4/*"]);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_ok());
+        current["downloads"][1]["breaking"] = json!(true);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
+        current["downloads"][1]["repo"] = json!("owner/te-new");
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
+        assert!(validate_breaking_revision_selection(&current, &current).is_ok());
+        let mut sibling = historical.clone();
+        sibling["downloads"].as_array_mut().unwrap().remove(1);
+        assert!(validate_breaking_revision_selection(&current, &sibling).is_ok());
+        current["downloads"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("breaking");
+        current["breaking"] = json!(true);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
+    }
+
+    #[test]
+    fn breaking_revision_rejects_old_receipts_and_frozen_sources_but_preserves_siblings() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = "owner/matrix";
+        let old = json!({"repo":repo,"modelId":"matrix","variant":"q4","resolvedFiles":["q4/model.safetensors"],"snapshotRevision":REV_A});
+        let sibling = json!({"repo":repo,"modelId":"matrix","variant":"q8","resolvedFiles":["q8/model.safetensors"],"snapshotRevision":REV_A});
+        write_receipts(temp.path(), repo, json!([old, sibling]));
+        let historical = json!({"id":"matrix","downloads":[
+            {"provider":"huggingface","repo":repo,"variant":"q4","default":true,"revision":REV_A,"files":["q4/model.safetensors"]},
+            {"provider":"huggingface","repo":repo,"variant":"q8","revision":REV_A,"files":["q8/model.safetensors"]}
+        ]});
+        let mut model = historical.clone();
+        model["downloads"][0]["revision"] = json!(REV_B);
+        assert!(validate_breaking_revision_selection(&model, &historical).is_ok());
+        let ordinary =
+            selected_requirements_for_model(&model, std::env::consts::OS, Some("q4"), temp.path());
+        assert_eq!(ordinary.requirements[0].revision.as_deref(), Some(REV_A));
+        model["downloads"][0]["breaking"] = json!(true);
+        assert!(validate_breaking_revision_selection(&model, &historical).is_err());
+        assert!(validate_breaking_revision_selection(&model, &model).is_ok());
+        let required =
+            selected_requirements_for_model(&model, std::env::consts::OS, Some("q4"), temp.path());
+        assert!(!required.receipt_backed);
+        assert_eq!(required.requirements[0].revision.as_deref(), Some(REV_B));
+        let untouched =
+            selected_requirements_for_model(&model, std::env::consts::OS, Some("q8"), temp.path());
+        assert!(untouched.receipt_backed);
+        assert_eq!(untouched.requirements[0].revision.as_deref(), Some(REV_A));
+        write_receipts(
+            temp.path(),
+            repo,
+            json!([{"repo":repo,"modelId":"matrix","variant":"q4","resolvedFiles":["q4/model.safetensors"],"snapshotRevision":REV_B}]),
+        );
+        let installed =
+            selected_requirements_for_model(&model, std::env::consts::OS, Some("q4"), temp.path());
+        assert!(installed.receipt_backed);
+        assert_eq!(installed.requirements[0].revision.as_deref(), Some(REV_B));
     }
 
     #[test]

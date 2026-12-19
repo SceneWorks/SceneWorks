@@ -625,7 +625,8 @@ fn multi_repo_marker_filters_nested_receipts_by_requested_repo() {
         primary,
         vec![ReceiptFileSet {
             files: vec!["model.safetensors".to_owned()],
-            revision: Some("primary-rev".to_owned())
+            revision: Some("primary-rev".to_owned()),
+            variant: None
         }]
     );
     let dependency = receipt_file_sets(&managed, "owner/corequisite", None);
@@ -633,7 +634,8 @@ fn multi_repo_marker_filters_nested_receipts_by_requested_repo() {
         dependency,
         vec![ReceiptFileSet {
             files: vec!["encoder.safetensors".to_owned()],
-            revision: Some("dependency-rev".to_owned())
+            revision: Some("dependency-rev".to_owned()),
+            variant: None
         }]
     );
 }
@@ -1418,24 +1420,32 @@ fn whole_repo_install_missing_receipted_files_is_repairable_not_installed() {
     let model = json!({"id":"clip_vit_l14", "downloads":[{
         "provider":"huggingface", "repo":repo, "revision":revision, "files":[]
     }]});
-    let state = || install_state_for(model_download_context(&model).unwrap(), &model, data_dir);
+    let state = |breaking| {
+        let mut model = model.clone();
+        model["breaking"] = json!(breaking);
+        install_state_for(model_download_context(&model).unwrap(), &model, data_dir)
+    };
 
-    let torn = state();
-    assert!(!torn.installed);
-    assert!(torn.cache_incomplete, "the card must offer a repair");
-    assert_eq!(
-        torn.missing_required_files,
-        ["config.json", "preprocessor_config.json"]
-    );
+    for breaking in [false, true] {
+        let torn = state(breaking);
+        assert!(!torn.installed);
+        assert!(torn.cache_incomplete, "the card must offer a repair");
+        assert_eq!(
+            torn.missing_required_files,
+            ["config.json", "preprocessor_config.json"]
+        );
+    }
 
     // The repair download restores the recorded files.
     for file in ["config.json", "preprocessor_config.json"] {
         std::fs::write(snapshot.join(file), b"bytes").unwrap();
     }
-    let repaired = state();
-    assert!(repaired.installed);
-    assert!(!repaired.cache_incomplete);
-    assert!(repaired.missing_required_files.is_empty());
+    for breaking in [false, true] {
+        let repaired = state(breaking);
+        assert!(repaired.installed);
+        assert!(!repaired.cache_incomplete);
+        assert!(repaired.missing_required_files.is_empty());
+    }
 }
 
 #[test]

@@ -898,6 +898,16 @@ test("the campaign sccache contract rejects removal, reordering and half-measure
   }
 });
 
+test("public inference checkouts use no retired repository read secret", async () => {
+  for (const name of [
+    "h3-finetune-terminal", "moss-training-acceptance", "memory-catalog-campaign", "server-candle-linux",
+    "macos-mlx", "windows-candle", "imported-nvfp4-validation",
+  ]) {
+    const workflow = await source(`.github/workflows/${name}.yml`);
+    assert.doesNotMatch(workflow, /SCENEWORKS_INFERENCE_READ_TOKEN/, name);
+  }
+});
+
 test("Windows Krea provisioning accepts supported newer Python 3 runtimes", async () => {
   const workflow = await source(".github/workflows/windows-candle.yml");
   assert.match(workflow, /Python 3\.12 or newer/);
@@ -905,7 +915,7 @@ test("Windows Krea provisioning accepts supported newer Python 3 runtimes", asyn
   assert.doesNotMatch(workflow, /\^Python 3\\\.12\\\./);
   assert.match(
     workflow,
-    /token: \$\{\{ secrets\.SCENEWORKS_INFERENCE_READ_TOKEN \|\| github\.token \}\}/,
+    /token: \$\{\{ github\.token \}\}/,
   );
 });
 
@@ -2869,13 +2879,13 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
   assert.match(inferenceCheckout, /ref: \$\{\{ inputs\.inference_revision \}\}/);
   assert.match(
     inferenceCheckout,
-    /token: \$\{\{ secrets\.SCENEWORKS_INFERENCE_READ_TOKEN \|\| github\.token \}\}/,
+    /token: \$\{\{ github\.token \}\}/,
   );
   // The Cargo fetch itself carries NO credential (sc-17879). `SceneWorks/inference` is public, so
   // the `url.…insteadOf` rewrite this lane used to inject bought nothing, and on a fork -- where
   // `secrets.*` expands to empty -- it emitted `https://x-access-token:@github.com/...` and broke
   // the fetch outright. The dispatch-only calibration checkout above is a separate mechanism and
-  // keeps its `|| github.token` fallback.
+  // uses the workflow-scoped github.token for public checkout.
   assert.doesNotMatch(workflow, /x-access-token:/);
   assert.doesNotMatch(workflow, /GIT_CONFIG_(?:COUNT|KEY_0|VALUE_0)/);
   // sc-22514: the anchor key carries the backend and the tier; there is no fixture or seed to
