@@ -1111,6 +1111,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json"
