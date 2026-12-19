@@ -1423,6 +1423,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json"),
     ),
