@@ -1213,6 +1213,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-candle/ltx-2-3-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/ltx-2-3-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),
