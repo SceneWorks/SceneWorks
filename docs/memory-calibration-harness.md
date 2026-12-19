@@ -349,8 +349,7 @@ used only when it ends in the selected tier's fixed
 repository/exact-revision `/models--SceneWorks--qwen-image-mlx/snapshots/<exact-revision>/<tier>`
 suffix; a stale override for another tier is ignored in favor of the canonical locations. The
 dispatch validates but never prints the resolved path, checks out the exact inference
-revision using `SCENEWORKS_INFERENCE_READ_TOKEN` when configured and the workflow's scoped token
-otherwise, fingerprints the exact tier inventory, builds the release adapter, runs the
+revision using the workflow's scoped token for the public inference repository, fingerprints the exact tier inventory, builds the release adapter, runs the
 authoritative provider through the harness, hashes every artifact byte, schema-checks the bundle, and
 uploads the evidence JSON together with a repository-relative receipt tree containing the exact
 request, raw provider response, and selected/reference RGB outputs. The three session outputs are a
