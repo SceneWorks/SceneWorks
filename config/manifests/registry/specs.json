@@ -128619,6 +128619,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -128906,6 +128908,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -129195,6 +129199,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -129482,6 +129488,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
