@@ -25963,6 +25963,79 @@
       }
     },
     {
+      "id": "regime:ideogram_4_turbo:mlx:q8:base:base:optimized:ideogram-4-turbo-q8-mlx-shared-ladder-v1:imc-63f4466fb1716466fc14",
+      "modelQuantId": "ideogram_4_turbo:mlx:q8",
+      "modelId": "ideogram_4_turbo",
+      "modelFamily": "ideogram",
+      "route": "ideogram_4_turbo",
+      "provider": "ideogram_4_turbo",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/ideogram-4-turbo-q8-mlx-optimized-evidence.json",
+        "sha256": "8e259a58f0283f80c947abd81a0c5e54ea9eb54bad57e88f63f4b30f140e3301",
+        "recordId": "imc-63f4466fb1716466fc14",
+        "calibrationFingerprint": "ideogram-4-turbo-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "694a8547ece4085985084994ed69e0d8641bd9a7793d6ac92b1979cc2c1964fe"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8084630924,
+        "denoise": 5374740842,
+        "decode": 9196763530
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8084630924,
+        "denoise": 5374740842,
+        "decode": 9196763530
+      },
+      "overallAllocatorEnvelopeBytes": 9196763530,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 10217863693,
+        "transformer": 18976032574,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:illustrious_xl_v1:candle:bf16:base:base:resident:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-64aa2fe8e79a979f578f",
       "modelQuantId": "illustrious_xl_v1:candle:bf16",
       "modelId": "illustrious_xl_v1",
