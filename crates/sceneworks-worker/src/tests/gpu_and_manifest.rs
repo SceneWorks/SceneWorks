@@ -980,6 +980,16 @@ fn every_image_model_budgets_its_default_tier_against_a_measured_row() {
 /// q4) with `advanced` empty and `nvfp4` false. See the lint above for why this is a mirror and not a
 /// call; `default_tier_key_mirrors_the_production_resolver` keeps the two honest.
 fn default_tier_key(model: &Value) -> &'static str {
+    if let Some(entry) = model
+        .as_object()
+        .filter(|_| model["mlx"]["standardTierLayout"] == true)
+    {
+        if let Some(tier) =
+            sceneworks_core::image_request::declared_standard_image_default_tier(entry)
+        {
+            return tier;
+        }
+    }
     let bits = model
         .get("mlx")
         .and_then(|mlx| mlx.get("quantize"))

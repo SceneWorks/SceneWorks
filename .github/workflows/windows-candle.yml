@@ -984,7 +984,7 @@ jobs:
         with:
           repository: SceneWorks/inference
           ref: ${{ inputs.inference_revision }}
-          token: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || github.token }}
+          token: ${{ github.token }}
           path: .calibration/inference
           persist-credentials: false
       - name: Build and run the Candle Krea anchor capture

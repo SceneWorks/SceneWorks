@@ -973,10 +973,11 @@ mod stub_fallback_gate {
         let request = video_request(&object(json!({ "model": "wan_2_2_i2v_14b" })));
         let error = ensure_video_engine_weights(&request, &settings)
             .expect_err("missing Wan weights flagged");
-        assert!(
-            error.to_string().contains("no MLX weights found"),
-            "{error}"
-        );
+        let message = error.to_string();
+        assert!(message.contains("no usable MLX weights found"), "{error}");
+        assert!(message.contains("wan_2_2_i2v_14b"), "{error}");
+        assert!(message.contains("SceneWorks/wan2.2-i2v-a14b-mlx"), "{error}");
+        assert!(message.contains("SCENEWORKS_MLX_WAN14B_I2V_DIR"), "{error}");
     }
 
     #[test]

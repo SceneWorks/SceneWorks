@@ -6166,6 +6166,12 @@
       "repairAvailable": false,
       "supportsLastOnlyImageToVideo": false,
       "supportsMinimaxH3Turbo": false,
+      "trainingBaseStatuses": {
+        "z_image_turbo_lora": {
+          "detail": "Base model 'z_image_turbo' is not installed. Install it from the model catalog before starting a real training run (dry runs work without it).",
+          "state": "missing"
+        }
+      },
       "type": "image",
       "ui": {
         "controlModes": [
@@ -7224,7 +7230,9 @@
           ],
           "hardMaxDuration": 8,
           "maxPixels": 901120,
+          "minDimension": 480,
           "recommendedMaxDuration": 7,
+          "requiresDimensionsMultipleOf": 32,
           "resolutions": [
             "832x480",
             "1280x704",

@@ -26,7 +26,7 @@ const { promptBatchesRequest } = await import("../api/scopedCatalogs.js");
 const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
-const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
+const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, resultMatchesImage, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
 const {
   QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO },
   QWEN4_DESCRIBER,
@@ -1880,6 +1880,14 @@ describe("DatasetPromptBatchDialog", () => {
     await render({ dataset: changed });
     expect([...document.body.querySelectorAll(".dataset-prompt-batch-row")].map((row) => row.dataset.itemId)).toEqual(["item_a"]);
     expect(button("Describe remaining (2)")).toBeTruthy();
+  });
+
+  it("keeps a hashless result of a rotated or padded photo, whose described size differs from the file's", () => {
+    const image = { id: "item_a", path: "images/item_a.jpg", width: 400, height: 300 };
+    expect(resultMatchesImage({ width: 300, height: 400 }, null, image)).toBe(true);
+    expect(resultMatchesImage({ width: 400, height: 300 }, null, image)).toBe(true);
+    expect(resultMatchesImage({ width: 150, height: 300 }, null, image)).toBe(true);
+    expect(resultMatchesImage({ width: 500, height: 300 }, null, image)).toBe(false);
   });
 
   it("asks before closing with unsaved edits", async () => {

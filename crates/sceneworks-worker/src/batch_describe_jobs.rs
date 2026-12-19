@@ -4374,6 +4374,16 @@ async fn run_batch_describe(
     Ok(())
 }
 
+/// Decode a dataset image as a viewer shows it: upright (EXIF orientation applied) and without fully
+/// transparent padding. Read raw, a portrait photo stored sideways or padded to a wide canvas reaches
+/// the describer that way (the vision models drop alpha, so padding becomes black bars) and its
+/// recorded size gives the prompt batch a landscape `[W:H]` line.
+#[cfg(native_lane)]
+fn decode_describe_image(path: &Path) -> image::ImageResult<image::DynamicImage> {
+    sceneworks_core::iris_restore::decode_oriented(path)
+        .map(sceneworks_core::image_decode::trim_transparent_edges)
+}
+
 /// Decode and describe a chunk of images through [`BatchDescriber::describe_batch`] (`SW-7359`).
 /// Unreadable images are isolated as per-item failures without failing healthy images in the
 /// chunk; returns `None` if the job was canceled mid-chunk.
@@ -4399,7 +4409,7 @@ async fn describe_chunk(
         // Record the original pixel dimensions before immediately downscaling to the vision
         // pixel budget so a multi-image chunk never retains full-resolution source buffers in RAM.
         let decoded = crate::load_progress::spawn_blocking(move || {
-            crate::image_decode::decode_image_any(&path).map(|image| {
+            decode_describe_image(&path).map(|image| {
                 let size = (image.width(), image.height());
                 let capped = crate::prompt_refine_jobs::cap_vision_image_to_pixel_budget(image);
                 (size, capped)
@@ -4507,10 +4517,9 @@ async fn describe_item(
     (index, total): (usize, usize),
 ) -> WorkerResult<Option<DescribedItem>> {
     let path = item.image_path.clone();
-    let decoded =
-        crate::load_progress::spawn_blocking(move || crate::image_decode::decode_image_any(&path))
-            .await
-            .map_err(|error| task_join_error("batch describe image decode", error))?;
+    let decoded = crate::load_progress::spawn_blocking(move || decode_describe_image(&path))
+        .await
+        .map_err(|error| task_join_error("batch describe image decode", error))?;
     let image = match decoded {
         Err(error) => {
             return Ok(Some(DescribedItem {

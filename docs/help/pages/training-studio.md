@@ -38,13 +38,12 @@ The page shows a message instead of its controls in these cases:
 - **Pairing required** appears while SceneWorks is locked. Unlock it to load your data sets.
 - **No workspace open** appears when no workspace is selected. Training data sets and runs
   belong to a workspace; see [Workspaces](help:workspaces).
-- **Training needs a trainable base model** appears when none of the base models the training
-  targets use is [downloaded](help:models-and-downloads). Choose **Download** beside a model to install it, **Browse all
-  models** to open [Models](app:Models), and follow the download on the card that appears. The
-  page opens once a base model is installed. While the model list is still loading, the page
-  shows **Initializing models…** instead. **Continue training** and **RefMod** stay available
-  without a base model, so you can still see your saved runs and build RefMods. The help icon
-  opens this section while the message covers the page.
+
+Choose a target under **New training** to see the base it needs. If its training tier is missing,
+SceneWorks shows the size and a **Download** button beside the target, and displays progress there.
+You can configure the run while the download finishes. **Start training** becomes available when
+the required tier and the rest of the configuration are ready. If you have a generation tier
+installed already, the notice identifies the additional tier needed for training.
 
 ## Choose an action
 

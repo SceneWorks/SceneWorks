@@ -100063,6 +100063,8 @@
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
         "samplers": [
+          "uni_pc",
+          "dpmpp_2m",
           "unipc",
           "dpm++"
         ],
@@ -100164,7 +100166,7 @@
         "audio_voice": null,
         "dimensions": null,
         "guidance": 5.0,
-        "sampler": "unipc",
+        "sampler": "uni_pc",
         "schedule": null,
         "shift": null,
         "steps": 40,
@@ -101042,6 +101044,8 @@
         "supports_prompt_batch": false
       },
       "solvers": [
+        "uni_pc",
+        "dpmpp_2m",
         "unipc",
         "dpm++"
       ],

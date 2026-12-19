@@ -928,11 +928,11 @@ describe("ImageStudio resolution continuity", () => {
     });
     expect(container.querySelector(".aspect-picker-limit").textContent).toBe("up to 1.00 MP on this model");
     expect([...field(container, "Aspect").options].map((option) => option.value)).toEqual(
-      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "9:21", "21:9"],
     );
     // Shapes its 768..1024 presets cannot draw are listed but disabled.
     const disabled = [...field(container, "Aspect").options].filter((option) => option.disabled).map((option) => option.value);
-    expect(disabled).toEqual(["2:3", "3:2", "9:16", "16:9", "21:9"]);
+    expect(disabled).toEqual(["2:3", "3:2", "9:16", "16:9", "9:21", "21:9"]);
     // Typing past the ceiling clamps to it; the + button is then spent.
     await setImageSize(container, { ratio: "1:1", megapixels: 9 });
     expect(imageSize(container)).toBe("1024x1024");

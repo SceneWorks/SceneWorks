@@ -578,14 +578,14 @@ pub(crate) fn convert_supra2_bundle(
 
 /// The pinned co-requisite snapshot a Supra2 convert verifies: the exact `snapshots/<revision>/`
 /// the catalog row pins (never `refs/main`), or a typed refusal naming the install to make.
-fn supra2_component_snapshot(
+async fn supra2_component_snapshot(
     settings: &Settings,
     model_id: &str,
     label: &str,
     repo: &str,
     revision: &str,
-) -> Result<PathBuf, ConvertPlanError> {
-    huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision).ok_or_else(|| {
+) -> WorkerResult<Result<PathBuf, ConvertPlanError>> {
+    Ok(lookup_hf_snapshot(&settings.data_dir, repo, Some(revision)).await?.ok_or_else(|| {
         ConvertPlanError {
             message: "Supra2-IMG components are not installed.",
             detail: format!(
@@ -593,7 +593,7 @@ fn supra2_component_snapshot(
                  the Model Manager (it downloads this component) before converting."
             ),
         }
-    })
+    }))
 }
 
 /// The base `Lightricks/LTX-2.3` latent upsampler the LTX loader hard-requires (emitted as
@@ -614,7 +614,7 @@ async fn ensure_ltx_upscaler_cached(
     repo: &str,
     file: &str,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(snapshot) = huggingface_snapshot_dir(&settings.data_dir, repo) {
+    if let Some(snapshot) = lookup_hf_snapshot(&settings.data_dir, repo, None).await? {
         if snapshot.join(file).exists() {
             return Ok(Some(snapshot));
         }
@@ -772,7 +772,7 @@ async fn resolve_convert_plan(
             let base_snapshot = if let Some(bound) = bound {
                 Some(bound)
             } else {
-                huggingface_snapshot_dir(&settings.data_dir, &base_repo)
+                lookup_hf_snapshot(&settings.data_dir, &base_repo, None).await?
             };
             let Some(base_snapshot) = base_snapshot else {
                 return Ok(Err(ConvertPlanError {
@@ -968,7 +968,9 @@ async fn resolve_convert_plan(
                 "Flan-T5-Base text encoder",
                 text_encoder.repo,
                 text_encoder.revision,
-            ) {
+            )
+            .await?
+            {
                 Ok(dir) => dir,
                 Err(error) => return Ok(Err(error)),
             };
@@ -978,7 +980,9 @@ async fn resolve_convert_plan(
                 "SD VAE ft-MSE decoder",
                 vae.repo,
                 vae.revision,
-            ) {
+            )
+            .await?
+            {
                 Ok(dir) => dir,
                 Err(error) => return Ok(Err(error)),
             };
@@ -1227,7 +1231,8 @@ pub(crate) async fn run_model_convert_job(
     )
     .await?;
 
-    let Some(checkpoint_dir) = huggingface_snapshot_dir(&settings.data_dir, &source_repo) else {
+    let Some(checkpoint_dir) = lookup_hf_snapshot(&settings.data_dir, &source_repo, None).await?
+    else {
         fail_job(
             api,
             &job.id,

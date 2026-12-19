@@ -193,28 +193,36 @@ pub(super) fn wan_available(request: &VideoRequest, settings: &Settings) -> bool
 
 /// Resolve the converted MLX snapshot directory for a Wan model (mirrors the Python
 /// `_resolve_wan_mlx`): an env override, then the app-managed `<data>/models/mlx/<id>`,
-/// then (T2V-14B only) the turnkey HF MLX snapshot. Errors clearly if none is present.
+/// then the corresponding turnkey HF MLX snapshot. Final tier selection validates the load files.
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_wan_model_dir(
     settings: &Settings,
     model: &str,
     _engine_id: &str,
 ) -> WorkerResult<PathBuf> {
-    let (env, local_id, hf_repo): (&str, &str, Option<&str>) = match model {
-        "wan_2_2" => (
-            "SCENEWORKS_MLX_WAN5B_DIR",
-            "wan_2_2",
-            Some("SceneWorks/wan2.2-ti2v-5b-mlx"),
-        ),
+    resolve_wan_candidate(settings, model, discover_mlx_family_root)
+}
+
+/// Resolve a Wan root or a family-specific directory inside it, in the existing
+/// override / converted / HF-cache order. An incomplete candidate cannot hide
+/// a complete one in a later location.
+#[cfg(target_os = "macos")]
+pub(super) fn resolve_wan_candidate<T>(
+    settings: &Settings,
+    model: &str,
+    select: impl Fn(&Path) -> Option<T>,
+) -> WorkerResult<T> {
+    let (env, local_id, repo) = match model {
+        "wan_2_2" => ("SCENEWORKS_MLX_WAN5B_DIR", "wan_2_2", WAN_TI2V_5B_REPO),
         "wan_2_2_t2v_14b" => (
             "SCENEWORKS_MLX_WAN14B_T2V_DIR",
             "wan_2_2_t2v_14b",
-            Some("SceneWorks/wan2.2-t2v-a14b-mlx"),
+            WAN_T2V_14B_REPO,
         ),
         "wan_2_2_i2v_14b" => (
             "SCENEWORKS_MLX_WAN14B_I2V_DIR",
             "wan_2_2_i2v_14b",
-            Some("SceneWorks/wan2.2-i2v-a14b-mlx"),
+            WAN_I2V_14B_REPO,
         ),
         other => {
             return Err(WorkerError::InvalidPayload(format!(
@@ -222,30 +230,21 @@ pub(super) fn resolve_wan_model_dir(
             )))
         }
     };
-    if let Some(dir) = local_mlx_dir(settings, env, local_id) {
-        return Ok(dir);
-    }
-    if let Some(repo) = hf_repo {
-        if let Some(dir) = huggingface_snapshot_dir(&settings.data_dir, repo) {
-            return Ok(dir);
-        }
-    }
-    Err(WorkerError::InvalidPayload(format!(
-        "{model}: no MLX weights found. Convert/download the Wan checkpoint into {}{}.",
-        settings
-            .data_dir
-            .join("models")
-            .join("mlx")
-            .join(local_id)
-            .display(),
-        hf_repo
-            .map(|repo| format!(" (or download the turnkey repo {repo})"))
-            .unwrap_or_default(),
-    )))
+    resolve_mlx_family_candidate(settings, env, local_id, repo, select)
 }
 
-/// Shared family-root lookup. Delegates to existing local and HF resolvers so installed symlinks,
-/// snapshot revision selection, legacy roots and tier-specific pinned downloads remain intact.
+/// Shared family-root lookup for pre-fetch routing. A local conversion has a
+/// config; a tier repository can have only a tier directory. Final load
+/// selection below checks the family files after the optional tier fetch.
+#[cfg(target_os = "macos")]
+fn discover_mlx_family_root(root: &Path) -> Option<PathBuf> {
+    (root.join("config.json").is_file()
+        || ["q4", "q8", "bf16"]
+            .iter()
+            .any(|tier| root.join(tier).is_dir()))
+    .then(|| root.to_path_buf())
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_mlx_family_dir(
     settings: &Settings,
@@ -253,30 +252,32 @@ pub(super) fn resolve_mlx_family_dir(
     name: &str,
     repo: &str,
 ) -> WorkerResult<PathBuf> {
-    local_mlx_dir(settings, env_key, name)
-        .or_else(|| huggingface_snapshot_dir(&settings.data_dir, repo))
-        .ok_or_else(|| WorkerError::InvalidPayload(format!(
-            "{name}: no MLX weights found. Download the turnkey {repo} snapshot via the Model Manager, set ${env_key}, or place a converted snapshot at {}.",
-            settings.data_dir.join("models").join("mlx").join(name).display()
-        )))
+    resolve_mlx_family_candidate(settings, env_key, name, repo, discover_mlx_family_root)
 }
 
-/// A locally-converted MLX dir for the model (env override, then
-/// `<data>/models/mlx/<id>`), counted only when it holds a `config.json` — mirrors the
-/// Python `_local_mlx_dir`, so a locally-quantized conversion supersedes a turnkey download.
+/// The common precedence is independent of whether the caller needs a complete
+/// model tier, a legacy flat root, or a set of shared assembly components.
 #[cfg(target_os = "macos")]
-pub(super) fn local_mlx_dir(settings: &Settings, env: &str, local_id: &str) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(override_dir) = std::env::var(env) {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            candidates.push(PathBuf::from(trimmed));
-        }
-    }
-    candidates.push(settings.data_dir.join("models").join("mlx").join(local_id));
-    candidates
-        .into_iter()
-        .find(|dir| dir.join("config.json").is_file())
+pub(super) fn resolve_mlx_family_candidate<T>(
+    settings: &Settings,
+    env_key: &str,
+    name: &str,
+    repo: &str,
+    select: impl Fn(&Path) -> Option<T>,
+) -> WorkerResult<T> {
+    let override_dir = std::env::var(env_key).ok().and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    });
+    let managed = settings.data_dir.join("models").join("mlx").join(name);
+    override_dir.into_iter()
+        .chain(std::iter::once(managed.clone()))
+        .chain(std::iter::once_with(|| huggingface_snapshot_dir(&settings.data_dir, repo)).flatten())
+        .find_map(|root| select(&root))
+        .ok_or_else(|| WorkerError::InvalidPayload(format!(
+            "{name}: no usable MLX weights found. Download the complete turnkey {repo} snapshot via the Model Manager, set ${env_key}, or place a converted snapshot at {}.",
+            managed.display()
+        )))
 }
 
 /// The turnkey SceneWorks Wan2.2 **T2V-A14B** MLX repo (sc-9942, epic 8506). Hosts the quant matrix
@@ -492,13 +493,17 @@ pub(super) fn resolve_wan_tier_dir_and_quant(
     request: &VideoRequest,
     engine_id: &'static str,
 ) -> WorkerResult<(PathBuf, Option<Quant>)> {
-    let root = resolve_wan_model_dir(settings, &request.model, engine_id)?;
     // The load quant is the product's decision for (route, pick, packed tier?): a packed tier's
-    // config is authoritative, a legacy flat root takes the pick.
-    let (dir, packed_tier) = match wan_tier_subdir(&root, request) {
-        Some(tier) => (tier, true),
-        None => (root, false),
-    };
+    // config is authoritative, a complete legacy flat root takes the pick. Search every candidate
+    // in precedence order so a torn earlier root cannot mask a loadable checkout.
+    let (dir, packed_tier) = resolve_wan_candidate(settings, &request.model, |root| {
+        wan_tier_subdir(root, request)
+            .map(|tier| (tier, true))
+            .or_else(|| {
+                wan_tier_is_complete(root, wan_tier_files(&request.model))
+                    .then(|| (root.to_path_buf(), false))
+            })
+    })?;
     Ok((dir, wan_load_quant(engine_id, request, packed_tier)?))
 }
 
