@@ -405,7 +405,7 @@ pub fn max_pixels_of(model_manifest_entry: &JsonObject) -> Option<u64> {
 /// `area / 0` → NaN ratio). They cannot fire for any *shipped* cap, and are kept rather than trimmed.
 ///
 /// The bound comes from the shipped caps, NOT from [`max_pixels_of`]'s filter — that distinction
-/// matters if a future cap is added. [`MIN_HONORABLE_MAX_PIXELS`] only guarantees a *square*
+/// matters if a future cap is added. `MIN_HONORABLE_MAX_PIXELS` only guarantees a *square*
 /// 256×256 fits; it says nothing about a non-square fit, which drives the minor dimension well
 /// below 256 (a cap of exactly 65,536 — which passes the filter — fits 1920×256 to `(688, 80)` at
 /// stride 16, violating [`normalized_dimensions`]'s own 256 floor and every engine's `min_size`).
