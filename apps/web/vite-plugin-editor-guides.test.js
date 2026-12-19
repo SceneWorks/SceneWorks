@@ -137,8 +137,8 @@ describe("virtual:prompt-guides (SW-7494)", () => {
     const { resolved, code, watched } = load(editorGuidesPlugin(), "virtual:prompt-guides");
     expect(resolved).toBe("\0virtual:prompt-guides");
     expect(code).toContain("/prompt-guides/generic-image.md");
-    expect(watched.some((file) => file.endsWith("config/manifests/builtin.models.jsonc"))).toBe(true);
-    expect(watched.some((file) => file.endsWith("public/prompt-guides/generic-image.md"))).toBe(true);
+    expect(watched.some((file) => file.endsWith(join("config", "manifests", "builtin.models.jsonc")))).toBe(true);
+    expect(watched.some((file) => file.endsWith(join("public", "prompt-guides", "generic-image.md")))).toBe(true);
     expect(watched.every((file) => /\.(md|jsonc?)$/.test(file))).toBe(true);
   });
 });
