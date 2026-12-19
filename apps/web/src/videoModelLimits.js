@@ -17,6 +17,7 @@
 // ZERO is the load-bearing one: audio references are surface no shipped engine consumed before
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
+import { parseResolution } from "./resolutionMatch.js";
 import { editableRefModOptions, isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
 
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
@@ -32,6 +33,17 @@ export const DEFAULT_MAX_REFERENCE_AUDIO_ASSETS = 0;
 function declaredCap(limits, key) {
   const value = limits?.[key];
   return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** Keep the video size menu within the model's declared minimum per edge. */
+export function videoResolutionOptions(model, fallback = []) {
+  const options = model?.limits?.resolutions ?? fallback;
+  const min = declaredCap(model?.limits, "minDimension");
+  if (!min) return options;
+  return options.filter((option) => {
+    const dimensions = parseResolution(option);
+    return dimensions && dimensions.width >= min && dimensions.height >= min;
+  });
 }
 
 /**
