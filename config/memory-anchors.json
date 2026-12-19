@@ -25620,6 +25620,72 @@
       }
     },
     {
+      "id": "regime:iris_3b:candle:bf16:base:base:resident:iris-3b-candle-derived-2026-10-12-v1:imc-59feecb0d31e907b9ebd",
+      "modelQuantId": "iris_3b:candle:bf16",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/iris-3b-bf16-candle-evidence.json",
+        "sha256": "1b484ee9f94c78c19d526c6236e0fa5b0b4ca39073e359630004d0992cc25398",
+        "recordId": "imc-59feecb0d31e907b9ebd",
+        "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+        "loaderClosureDigest": "b329c21e65d9d4a24d611200521367afc5da90b7b74a9b7367927b3ccbe99152"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18185453568,
+        "denoise": 18453889024,
+        "decode": 15828254720
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18185453568,
+        "denoise": 18453889024,
+        "decode": 15828254720
+      },
+      "overallAllocatorEnvelopeBytes": 18453889024,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:iris_3b:mlx:bf16:base:base:optimized:iris-3b-mlx-derived-2026-10-12-v1:imc-40d0658c2b7237b12cda",
       "modelQuantId": "iris_3b:mlx:bf16",
       "modelId": "iris_3b",
