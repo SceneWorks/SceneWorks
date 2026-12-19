@@ -55,7 +55,7 @@ async function fixture() {
   await writeFile(program, String.raw`import os, signal, subprocess, sys, time
 mode, pid_file, telemetry_file, event_file = sys.argv[1:]
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-child_code = "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_DFL); time.sleep(60)" if mode == "complete" else "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+child_code = "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_DFL); time.sleep(60)" if mode in ("complete", "complete-on-release") else "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
 child = None if mode == "delayed-child" else subprocess.Popen([sys.executable, "-c", child_code])
 if mode == "delayed-hold":
     time.sleep(3)
@@ -76,8 +76,12 @@ elif mode == "high":
 elif mode == "lost":
     time.sleep(0.15)
     os.unlink(telemetry_file)
-elif mode == "complete":
-    time.sleep(0.3)
+elif mode in ("complete", "complete-on-release"):
+    if mode == "complete":
+        time.sleep(0.3)
+    else:
+        while not os.path.exists(event_file + ".complete"):
+            time.sleep(0.01)
     child.terminate()
     child.wait()
     raise SystemExit(0)
@@ -2071,7 +2075,10 @@ def census_outcome(n, state):
     if state["samples"] >= 2 and state["censusFaults"] < 2:
         state["censusFaults"] += 1
         raise census_timeout()
-`, { mode: "complete", maxRuntimeSeconds: "10" });
+    if state["censusFaults"] == 2 and not state.get("released"):
+        state["released"] = True
+        open(${JSON.stringify(files.events + ".complete")}, "w").close()
+`, { mode: "complete-on-release", maxRuntimeSeconds: "10" });
   assert.equal(result.status, 0, "the completed group was reported through the child's own status");
   assert.equal(result.stopped, null, "a completed group is not a hard stop");
   assert.equal(result.faults.length, 2, "the census faults were tolerated, not escalated");
