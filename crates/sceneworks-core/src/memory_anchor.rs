@@ -1561,6 +1561,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/krea-2-turbo-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-turbo-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json"
