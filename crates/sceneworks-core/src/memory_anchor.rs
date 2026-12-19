@@ -4155,6 +4155,25 @@ pub struct ExceededBound {
 }
 
 impl ExceededBound {
+    /// Match the same model, pipeline, route and covered geometry. The caller decides which
+    /// measured composition is applicable to its request.
+    pub fn matches_request(&self, query: ExceededBoundQuery<'_>) -> bool {
+        self.model_id == query.model_id
+            && query
+                .model_family
+                .is_none_or(|family| self.model_family == family)
+            && query.route.is_none_or(|route| self.route == route)
+            && self.provider == query.provider
+            && self.backend == query.backend
+            && self.tier == query.tier
+            && self.transformer_variant == query.transformer_variant
+            && self.decoder == query.decoder
+            && self.mode == query.mode
+            && self.overlay.as_deref() == query.overlay
+            && self.reference_count == query.reference_count
+            && self.covers_geometry(query.width, query.height, query.frames)
+    }
+
     /// Whether a request at `(width, height, frames)` is at or above the geometry this bound was
     /// measured at, on every axis. Monotonicity is the whole claim: a render that already needed
     /// at least X bytes at this geometry cannot need less at a strictly larger one. A request
@@ -5901,6 +5920,32 @@ pub fn packaged_memory_anchors() -> Option<&'static MemoryAnchorStore> {
         .as_ref()
 }
 
+/// Whether a retained stop belongs to the precise calibration case (including its strategy,
+/// geometry and fixture). The compiled evidence sources supply the case ID.
+pub fn packaged_exceeded_bound_matches_case(bound: &ExceededBound, logical_case_id: &str) -> bool {
+    PACKAGED_MEMORY_ANCHOR_SOURCES
+        .iter()
+        .find(|(path, _)| *path == bound.source.path)
+        .and_then(|(_, raw)| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|source| {
+            source
+                .get("exceededBounds")?
+                .as_array()?
+                .iter()
+                .find(|entry| {
+                    entry.get("id").and_then(serde_json::Value::as_str)
+                        == Some(bound.source.record_id.as_str())
+                })
+                .map(|entry| {
+                    entry
+                        .get("logicalCaseId")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(logical_case_id)
+                })
+        })
+        .unwrap_or(false)
+}
+
 impl MemoryAnchorStore {
     /// The BINDING measured lower bound for one request, or `None` (sc-22738).
     ///
@@ -5917,21 +5962,7 @@ impl MemoryAnchorStore {
             .iter()
             .filter(|bound| {
                 // A regime row's stop bounds that regime's composition, not the cell's.
-                bound.regime.is_none()
-                    && bound.model_id == query.model_id
-                    && query
-                        .model_family
-                        .is_none_or(|family| bound.model_family == family)
-                    && query.route.is_none_or(|route| bound.route == route)
-                    && bound.provider == query.provider
-                    && bound.backend == query.backend
-                    && bound.tier == query.tier
-                    && bound.transformer_variant == query.transformer_variant
-                    && bound.decoder == query.decoder
-                    && bound.mode == query.mode
-                    && bound.overlay.as_deref() == query.overlay
-                    && bound.reference_count == query.reference_count
-                    && bound.covers_geometry(query.width, query.height, query.frames)
+                bound.regime.is_none() && bound.matches_request(query)
             })
             .max_by_key(|bound| bound.observed_footprint_bytes)
     }
