@@ -4436,10 +4436,25 @@ pub(crate) fn annotate_training_base_statuses(
         .filter(|target| target.base_model == id)
         // These task-specific trainers admit a selected tier or task resource set separately.
         .filter(|target| {
-            !sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                && !sceneworks_core::training::is_minimax_h3_image_training_kernel(&target.kernel)
+            !sceneworks_core::training::is_minimax_h3_image_training_kernel(&target.kernel)
+                && (!sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
+                    || sceneworks_core::iris_task_training::task_objective(
+                        &target.kernel, &target.base_model,
+                    ) == Some(sceneworks_core::training::iris::IrisObjective::Depth))
         })
         .map(|target| {
+            if sceneworks_core::iris_task_training::task_objective(&target.kernel, &target.base_model)
+                == Some(sceneworks_core::training::iris::IrisObjective::Depth)
+            {
+                let refusal = sceneworks_core::iris_task_training::iris_depth_parent_install_refusal(data_dir);
+                return (
+                    target.id.clone(),
+                    json!({ "depthParent": {
+                        "state": if refusal.is_some() { "coRequisiteMissing" } else { "ready" },
+                        "detail": refusal.map(|refusal| refusal.message),
+                    }}),
+                );
+            }
             let status = training_base_model_status(data_dir, target);
             let state = match status {
                 TrainingBaseStatus::Ready => "ready",

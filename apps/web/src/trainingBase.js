@@ -1,4 +1,5 @@
 import { formatTierBytes } from "./formatting.js";
+import { irisObjective, IRIS_TRAINING_TARGET_ID } from "./training/irisOptions.js";
 
 // Resolve which tier of a model's catalog entry is its LoRA-TRAINING base (sc-8966). Pure +
 // unit-testable, deliberately separate from TrainingStudio.jsx (mirrors quantTier.js) so the
@@ -71,7 +72,7 @@ export function missingTrainingBase(base, target, requestedTier = "auto") {
   const variant = variants.find((row) => row.variant === tier);
   const status = base.trainingBaseStatuses?.[target.id];
   const installState = tier ? variant?.installState ?? "missing" : base.installState;
-  if (status?.state === "ready" || (!status && installState !== "missing" && installState !== "pending" && installState !== "derivationPending")) {
+  if (status?.state === "ready" || (!status?.state && installState !== "missing" && installState !== "pending" && installState !== "derivationPending")) {
     return null;
   }
   const name = base.name ?? base.id;
@@ -93,4 +94,23 @@ export function missingTrainingBase(base, target, requestedTier = "auto") {
     message,
     downloadable: installState !== "pending",
   };
+}
+
+
+// Iris depth may start from the generation backbone. The server projects the same alternate
+// resource probe that submission uses (the text encoder or an installed empty-prompt export).
+export function missingSelectedTrainingBase(models, target, configDraft) {
+  const base = models.find((model) => model.id === target?.baseModel);
+  if (irisObjective(target) !== "depth" || configDraft.depthInit !== "parent") {
+    return missingTrainingBase(base, target, configDraft.baseTier);
+  }
+  const status = base?.trainingBaseStatuses?.[target.id]?.depthParent;
+  if (status?.state === "ready") return null;
+  const generation = models.find((model) => model.id === "iris_3b");
+  if (!generation) return null;
+  if (status) {
+    return missingTrainingBase({ ...generation, trainingBaseStatuses: { [target.id]: status } }, target);
+  }
+  // Older catalogs expose only the generation model's install state.
+  return missingTrainingBase(generation, { id: IRIS_TRAINING_TARGET_ID });
 }

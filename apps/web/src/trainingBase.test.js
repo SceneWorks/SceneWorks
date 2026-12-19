@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingTrainingBase, trainingBaseState, trainingBaseTier } from "./trainingBase.js";
+import { missingSelectedTrainingBase, missingTrainingBase, trainingBaseState, trainingBaseTier } from "./trainingBase.js";
 
 // A /models-shaped base with per-variant install states (sc-8508). `installState` is the string the
 // catalog emits per tier ("installed" / "missing").
@@ -98,4 +98,16 @@ describe("missingTrainingBase", () => {
     expect(missingTrainingBase(model, h3Target, "auto")).toBeNull();
     expect(missingTrainingBase(model, h3Target, "bf16").tier).toBe("bf16");
   });
+});
+
+
+it("uses Iris depth parent admission even when the depth export is missing", () => {
+  const target = { id: "iris_3b_depth", kernel: "iris_train", baseModel: "iris_3b_depth" };
+  const generation = { id: "iris_3b", name: "Iris 3B", installState: "installed" };
+  const depth = { id: target.id, name: "Iris 3B Depth", installState: "missing",
+    trainingBaseStatuses: { [target.id]: { depthParent: { state: "ready" } } } };
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "parent" })).toBeNull();
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "export" })).toMatchObject({ model: { id: target.id } });
+  depth.trainingBaseStatuses[target.id].depthParent = { state: "coRequisiteMissing", detail: "The generation backbone is missing." };
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "parent" })).toMatchObject({ model: { id: "iris_3b" }, message: "The generation backbone is missing." });
 });

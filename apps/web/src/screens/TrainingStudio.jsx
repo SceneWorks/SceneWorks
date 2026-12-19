@@ -26,7 +26,7 @@ import {
 } from "../training/joyCaptionPrompts.js";
 import { asText } from "../training/drafts.js";
 import { subjectMaskFileError } from "../training/subjectMasks.js";
-import { missingTrainingBase, trainingBaseState, trainingBaseTier } from "../trainingBase.js";
+import { missingSelectedTrainingBase, trainingBaseState, trainingBaseTier } from "../trainingBase.js";
 import {
   appendReferences,
   captionDraftsFromDataset,
@@ -428,11 +428,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => trainingTargets.find((target) => target.id === selectedTargetId) ?? firstTarget,
     [firstTarget, selectedTargetId, trainingTargets],
   );
-  const selectedTrainingBase = useMemo(() => missingTrainingBase(
-    models.find((item) => item.id === selectedTarget?.baseModel),
-    selectedTarget,
-    configDraft.baseTier,
-  ), [models, selectedTarget, configDraft.baseTier]);
+  const selectedTrainingBase = useMemo(() => missingSelectedTrainingBase(
+    models, selectedTarget, { baseTier: configDraft.baseTier, depthInit: configDraft.depthInit },
+  ), [models, selectedTarget, configDraft.baseTier, configDraft.depthInit]);
   useEffect(() => {
     if (selectedTarget && macTargetBlocked(selectedTarget)) {
       const fallback = trainingTargets.find((target) => !macTargetBlocked(target));
