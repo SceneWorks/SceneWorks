@@ -199,6 +199,10 @@ jobs:
       # step the probe never executes anywhere, since Windows is the only OS that compiles it.
       - name: Run Windows checkpoint inspector regressions
         run: cargo test -p sceneworks-core --test checkpoint_inspector
+      - name: Verify Windows process liveness and API parent watchdog
+        run: |
+          cargo test --locked -p sceneworks-core --lib process::tests::windows_probe_tracks_new_and_exited_children_under_concurrent_spawns -- --exact --nocapture
+          cargo test --locked -p sceneworks-rust-api --no-default-features --lib tests::server::parent_death_resolves_when_watched_parent_exits_windows -- --exact --nocapture
       - name: Run desktop Rust tests
         run: cargo test -p sceneworks-desktop
       - name: Check desktop Rust lint

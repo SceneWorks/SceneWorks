@@ -632,7 +632,7 @@ async fn parent_death_resolves_when_watched_parent_exits() {
 /// The Windows analogue: the parent-death watchdog is no longer unix-only (the
 /// candle `auto` supervisor's per-GPU children orphaned on every quit because
 /// `run_worker`/`shutdown_signal` never raced it off-unix). Spawn a dummy parent,
-/// confirm `pid_alive` (a `tasklist` probe) tracks it, kill it, and assert the
+/// confirm `pid_alive` (a zero-time process-handle wait) tracks it, kill it, and assert the
 /// watchdog then resolves.
 #[cfg(windows)]
 #[tokio::test]
