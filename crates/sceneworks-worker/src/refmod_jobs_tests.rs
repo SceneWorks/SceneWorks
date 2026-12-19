@@ -586,6 +586,122 @@ fn a_still_is_resized_with_pillows_pixels() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refmod_source_decode_heartbeats_and_cancels_before_remaining_sources() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Clone, Default)]
+    struct DecodeState {
+        calls: Arc<AtomicUsize>,
+        beats: Arc<AtomicUsize>,
+        posts: Posts,
+    }
+    async fn job_route(
+        State(state): State<DecodeState>,
+        AxumPath(id): AxumPath<String>,
+    ) -> Response {
+        Json(crate::tests::job_snapshot_json(
+            &id,
+            state.beats.load(Ordering::SeqCst) >= 2,
+        ))
+        .into_response()
+    }
+    async fn progress_route(
+        State(state): State<DecodeState>,
+        AxumPath(id): AxumPath<String>,
+        Json(body): Json<Value>,
+    ) -> Response {
+        state.posts.lock().unwrap().push(body);
+        Json(crate::tests::job_snapshot_json(&id, true)).into_response()
+    }
+    async fn heartbeat_route(
+        State(state): State<DecodeState>,
+        AxumPath(id): AxumPath<String>,
+    ) -> Response {
+        if state.calls.load(Ordering::SeqCst) > 0 {
+            state.beats.fetch_add(1, Ordering::SeqCst);
+        }
+        Json(json!({"id": id, "gpuId": "cpu", "gpuName": null, "status": "busy", "currentJobId": "job-refmod", "capabilities": [], "loadedModels": [], "registeredAt": "2026-11-30T00:00:00Z", "lastSeenAt": "2026-11-30T00:00:00Z"})).into_response()
+    }
+    // The shared decode entry point serves both the single creation and batch. The batch retains
+    // responsibility for recording its remaining items before posting terminal cancellation.
+    for settle_cancel in [true, false] {
+        let state = DecodeState::default();
+        let app = crate::test_api_stub::job_progress_heartbeat_routes(
+            job_route,
+            progress_route,
+            heartbeat_route,
+        )
+        .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let fixture = fixture();
+        let job = job(&fixture.project_id, &["asset_a", "asset_b"]);
+        let mut settings = crate::tests::test_settings(base_url.clone(), None);
+        settings.api_url = base_url;
+        settings.data_dir = fixture.data.path().to_path_buf();
+        settings.config_dir = fixture.data.path().join("config");
+        settings.gpu_id = "cpu".to_owned();
+        settings.worker_id = format!("refmod-decode-heartbeat-{settle_cancel}");
+        let api = ApiClient::new(&settings);
+        let request_job = parse_ref_mod_create_job(&job, false).unwrap();
+        let prepared = prepare_ref_mod_request(&api, &settings, &job.id, &request_job, "mlx")
+            .await
+            .unwrap();
+        let decoder = {
+            let calls = state.calls.clone();
+            let beats = state.beats.clone();
+            move |_: &RefModExtractSource, flag: &gen_core::CancelFlag, message: &str| {
+                assert_eq!(
+                    calls.fetch_add(1, Ordering::SeqCst),
+                    0,
+                    "cancel must stop before another source"
+                );
+                // A long codec operation stands in for GIF/still decoding. No timer triggers
+                // cancellation; the API requests it only after seeing two in-decode heartbeats.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !flag.is_cancelled() && Instant::now() < deadline {
+                    std::thread::park_timeout(Duration::from_millis(10));
+                }
+                assert!(flag.is_cancelled(), "decode did not observe cancellation");
+                // Simulate winding down a codec that cannot stop in the middle of one frame.
+                while beats.load(Ordering::SeqCst) < 3 && Instant::now() < deadline {
+                    std::thread::park_timeout(Duration::from_millis(10));
+                }
+                assert!(
+                    beats.load(Ordering::SeqCst) >= 3,
+                    "heartbeat stopped during cancel cleanup"
+                );
+                Err(WorkerError::Canceled(message.to_owned()))
+            }
+        };
+        let result = crate::refmod_media::decode_refmod_media_with(
+            &api,
+            &settings,
+            &job.id,
+            "decode canceled",
+            settle_cancel,
+            &prepared.request,
+            decoder,
+        )
+        .await;
+        assert!(matches!(result, Err(WorkerError::Canceled(_))));
+        assert!(state.beats.load(Ordering::SeqCst) >= 2);
+        assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            state
+                .posts
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p["status"] == "canceled")
+                .count(),
+            usize::from(settle_cancel)
+        );
+        server.abort();
+    }
+}
+
 /// SW-6062: the decode reads the very bytes the job fingerprinted. A source or mask file that
 /// changed between the fingerprint and the decode is refused, so the provenance digest always
 /// describes the encoded content; an unchanged file decodes as before.
