@@ -6277,31 +6277,32 @@ export async function measureAnchor(row, context) {
   // to free, then refuses by name; an idle co-tenant is recorded and never blocks.
   let admission = null;
   let requirement = null;
-  if (cardGpu !== null) {
-    // An unreadable store or manifest leaves the requirement unknown, which the rule handles
-    // conservatively (near-empty card only); it never turns into an admission.
-    // Codex P2 on #3538: the census (nvidia-smi) can time out or return unreadable output. That is
-    // a failure of THIS cell's admission, never of the walk: it is caught here, reported by name as
-    // `capture_failed`, and never admits (fail closed). Uncaught, it escaped `measureAnchor` and
-    // abandoned every remaining cell without reaching the summary.
-    try {
-      requirement = captureRequirement(row, {
-        store: await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8").then(JSON.parse).catch(() => null),
-        models: context.models ?? await readManifestModels(root).catch(() => []),
-      });
-      admission = await (context.admitCard ?? admitCard)(cardGpu, requirement, { env });
-    } catch (error) {
-      log.write(`card admission GPU ${cardGpu}: census failed -> REFUSED: ${failureReason(error)}\n`);
-      return finish("capture_failed", `GPU ${cardGpu} admission census failed, so the capture was not admitted: ${failureReason(error)}`.slice(0, FAILURE_REASON_LIMIT));
-    }
-    const tenants = admission.census.coTenants.map((tenant) => `${tenant.pid} ${tenant.name} ${tenant.usedMiB ?? "N/A"} MiB sm ${tenant.sm} mem ${tenant.mem}`).join("; ") || "none";
-    log.write(`card admission GPU ${cardGpu}: free ${admission.census.freeMiB}/${admission.census.totalMiB} MiB, required ${admission.requiredMiB ?? "unknown"} MiB (${requirement.source}), co-tenants: ${tenants}${admission.admitted ? " -> admitted" : ` -> REFUSED: ${admission.reasons.join("; ")}`}\n`);
-    if (!admission.admitted) {
-      return finish("capture_failed", `GPU ${cardGpu} did not admit the capture within ${Math.round(CO_TENANT_ADMISSION_WAIT_MS / 60_000)} min: ${admission.reasons.join("; ")}`.slice(0, FAILURE_REASON_LIMIT));
-    }
-  }
   try {
     for (let attempt = 1; ; attempt += 1) {
+    // A contaminated attempt invalidates its earlier admission. Recheck the card before retrying.
+    if (cardGpu !== null) {
+      // An unreadable store or manifest leaves the requirement unknown, which the rule handles
+      // conservatively (near-empty card only); it never turns into an admission.
+      // Codex P2 on #3538: the census (nvidia-smi) can time out or return unreadable output. That is
+      // a failure of THIS cell's admission, never of the walk: it is caught here, reported by name as
+      // `capture_failed`, and never admits (fail closed). Uncaught, it escaped `measureAnchor` and
+      // abandoned every remaining cell without reaching the summary.
+      try {
+        requirement ??= captureRequirement(row, {
+          store: await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8").then(JSON.parse).catch(() => null),
+          models: context.models ?? await readManifestModels(root).catch(() => []),
+        });
+        admission = await (context.admitCard ?? admitCard)(cardGpu, requirement, { env });
+      } catch (error) {
+        log.write(`card admission GPU ${cardGpu}: census failed -> REFUSED: ${failureReason(error)}\n`);
+        return finish("capture_failed", `GPU ${cardGpu} admission census failed, so the capture was not admitted: ${failureReason(error)}`.slice(0, FAILURE_REASON_LIMIT));
+      }
+      const tenants = admission.census.coTenants.map((tenant) => `${tenant.pid} ${tenant.name} ${tenant.usedMiB ?? "N/A"} MiB sm ${tenant.sm} mem ${tenant.mem}`).join("; ") || "none";
+      log.write(`card admission GPU ${cardGpu}: free ${admission.census.freeMiB}/${admission.census.totalMiB} MiB, required ${admission.requiredMiB ?? "unknown"} MiB (${requirement.source}), co-tenants: ${tenants}${admission.admitted ? " -> admitted" : ` -> REFUSED: ${admission.reasons.join("; ")}`}\n`);
+      if (!admission.admitted) {
+        return finish("capture_failed", `GPU ${cardGpu} did not admit the capture within ${Math.round(CO_TENANT_ADMISSION_WAIT_MS / 60_000)} min: ${admission.reasons.join("; ")}`.slice(0, FAILURE_REASON_LIMIT));
+      }
+    }
     const before = cardGpu === null ? null : await (context.sampleCardBaseline ?? sampleCardBaseline)(cardGpu, { env });
     const monitor = cardGpu === null ? null : (context.monitorCoTenants ?? monitorCoTenants)(cardGpu, before.compute ?? [], { env, residentFb: admission?.census.residentFb ?? new Map() });
     let activity = [];

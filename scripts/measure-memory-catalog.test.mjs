@@ -5999,7 +5999,7 @@ const IDLE_APP_CENSUS = Object.freeze({
   residentFb: new Map([[55100, 0]]),
 });
 
-async function bracketedCapture(windows, activity = []) {
+async function bracketedCapture(windows, activity = [], admissionResults = []) {
   const checkout = await stubCheckout();
   const tierRoot = await mkdtemp(path.join(tmpdir(), "catalog-tier-"));
   await writeFile(path.join(tierRoot, "w.safetensors"), "weights");
@@ -6007,15 +6007,19 @@ async function bracketedCapture(windows, activity = []) {
   process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "t@t";
   const row = { key: "z_image_turbo:q4:mlx", physical: false, tierRoot, env: { SCENEWORKS_Z_IMAGE_ROOT: tierRoot } };
   const sampled = [];
+  let admissions = 0;
   const context = stubContext(checkout, {
     coTenantGpu: () => "1",
     // The settle wait has its own test; here each attempt's after window is one sample.
     settledCardBaseline: (gpu, _before, { sample, env }) => sample(gpu, { env }),
     monitorCoTenants: () => ({ stop: async () => activity.shift() ?? [] }),
-    admitCard: async () => ({ admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS }),
+    admitCard: async () => {
+      admissions += 1;
+      return admissionResults.shift() ?? { admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS };
+    },
     sampleCardBaseline: async () => { const min = windows[sampled.length]; sampled.push(min); return { samples: [min], min, max: min }; },
   });
-  return { result: await measureAnchor(row, context), context, sampled };
+  return { result: await measureAnchor(row, context), context, sampled, admissions };
 }
 
 // Codex P2 on #3538: a transient census failure (nvidia-smi timeout, unreadable output) used to throw
@@ -6277,11 +6281,23 @@ test("co-tenant bracket: activity during the capture discards the attempt even w
 });
 
 test("co-tenant bracket: a capture during which the co-tenant moved is discarded and retried, then committed", async () => {
-  const { result, context, sampled } = await bracketedCapture([31_000, 40_000, 40_000, 40_010]);
+  const { result, context, sampled, admissions } = await bracketedCapture([31_000, 40_000, 40_000, 40_010]);
   assert.equal(result.status, "committed", result.reason);
   assert.equal(sampled.length, 4, "two attempts, each bracketed before and after");
+  assert.equal(admissions, 2, "retry must pass fresh card admission");
   assert.equal(context.state.commits.length, 1);
   assert.match(await readFile(result.log, "utf8"), /attempt 1: .*MOVED: baseline moved \+9000 MiB[\s\S]*attempt 2: .* held/);
+});
+
+test("co-tenant bracket: retry refuses before capture while the new admission is busy", async () => {
+  const admitted = { admitted: true, reasons: [], requiredMiB: 4096, census: IDLE_APP_CENSUS };
+  const refused = { ...admitted, admitted: false, reasons: ["co-tenant is computing"] };
+  const { result, context, sampled, admissions } = await bracketedCapture([31_000, 40_000], [], [admitted, refused]);
+  assert.equal(result.status, "capture_failed");
+  assert.match(result.reason, /co-tenant is computing/);
+  assert.equal(admissions, 2);
+  assert.equal(sampled.length, 2, "only the original attempt ran");
+  assert.equal(context.state.commits.length, 0);
 });
 
 test("co-tenant bracket: a card that moves in every attempt refuses the cell instead of committing a bad peak", async () => {
