@@ -636,7 +636,34 @@ fn validate_plan_against_contract(
         &plan.selection,
         contract,
         stage,
-    )
+    )?;
+    if stage == ContractValidationStage::Loaded
+        && plan.target.anchor_regime
+            == Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized)
+    {
+        let contract = contract.ok_or_else(|| {
+            PreflightContractRejection::ParameterRejection(
+                "an optimized anchor requires the provider's production memory contract".into(),
+            )
+        })?;
+        let implemented: Vec<_> = MemoryStrategy::ALL
+            .into_iter()
+            .filter(|strategy| {
+                matches!(
+                    contract.capability(*strategy).map(|cap| &cap.support),
+                    Some(gen_core::MemoryStrategySupport::Implemented)
+                )
+            })
+            .collect();
+        let engaged = contract.engaged_composition_for_selection(&plan.selection);
+        if engaged != implemented {
+            return Err(PreflightContractRejection::ParameterRejection(format!(
+                "optimized anchor for {} engages {engaged:?}, but its production contract implements {implemented:?}",
+                contract.provider_id,
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validate the campaign's exact route, strategy and static calibration identity before any GPU
@@ -1895,16 +1922,39 @@ fn execute_loaded_generator(
     permit_input: Option<Value>,
     permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let loaded_contract = generator
-        .memory_strategy_contract()
-        .cloned()
-        .or_else(|| {
-            registry
-                .memory_contract_for_route(plan_route_id, loaded_spec)
+    let requires_production_contract = plan.target.anchor_regime
+        == Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized)
+        || sceneworks_core::memory_calibration::is_native_identity_target(
+            &plan.target.model_id,
+            &plan.target.provider,
+            &plan.target.mode,
+            &plan.target.overlay,
+        );
+    let loaded_contract = if let Some(contract) = generator.memory_strategy_contract() {
+        Some(contract.clone())
+    } else {
+        let production = registry.memory_contract_for_route(plan_route_id, loaded_spec);
+        if requires_production_contract {
+            let contract = match production
+                .map_err(|error| format!("resolve {plan_route_id} production contract: {error}"))?
+            {
+                Some(contract) => Some(contract),
+                None => registry
+                    .memory_strategy_contract(plan_route_id, loaded_spec)
+                    .map_err(|error| {
+                        format!("resolve {plan_route_id} registered production contract: {error}")
+                    })?,
+            };
+            Some(contract.ok_or_else(|| {
+                format!("{plan_route_id} omitted its required production memory contract")
+            })?)
+        } else {
+            production
                 .ok()
                 .flatten()
-        })
-        .or_else(|| plan.memory_contract.clone());
+                .or_else(|| plan.memory_contract.clone())
+        }
+    };
 
     // Re-validate calibration fingerprint & selection against the loaded provider contract
     // BEFORE opening telemetry or calling `Generator::generate*`.
@@ -2075,6 +2125,7 @@ fn execute_loaded_generator(
     let identity_resident_bytes = native_identity_capture_bytes(
         request,
         plan,
+        registry,
         loaded_spec,
         &executed_request,
         generator,
@@ -2933,6 +2984,7 @@ pub fn compare_rgb_images(left: &Image, right: &Image) -> Result<(f64, f64, f64)
 fn native_identity_capture_bytes(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
+    registry: &gen_core::ProviderRegistry,
     loaded_spec: &LoadSpec,
     executed_request: &GenerationRequest,
     generator: &dyn Generator,
@@ -2956,13 +3008,24 @@ fn native_identity_capture_bytes(
         return None;
     }
     let identity = loaded_spec.identity.as_ref()?;
-    let complete_bundle = identity.face_dir.is_some()
-        && match target.provider.as_str() {
-            "instantid" => loaded_spec.ip_adapter.is_some() && loaded_spec.control.is_some(),
-            "pulid_flux" => identity.encoder.is_some() && identity.eva.is_some(),
-            _ => false,
+    let declaration = &registry
+        .route_record(plan.dispatch.route_id())?
+        .structure
+        .weight_plan;
+    // Both dedicated identity routes require face weights. Their registered load declaration
+    // distinguishes the control/IP-adapter bundle from the encoder/EVA bundle.
+    let complete_bundle = declaration.requires_identity_overlay
+        && identity.face_dir.is_some()
+        && if declaration.requires_control_overlay {
+            loaded_spec.ip_adapter.is_some() && loaded_spec.control.is_some()
+        } else {
+            identity.encoder.is_some() && identity.eva.is_some()
         };
-    let bytes = contract?.asset_facts.overlay_bytes;
+    let contract = contract?;
+    if contract.provider_id != target.provider {
+        return None;
+    }
+    let bytes = contract.asset_facts.overlay_bytes;
     (complete_bundle && bytes > 0).then_some(bytes)
 }
 
@@ -4655,6 +4718,58 @@ mod tests {
             "image/Candle ceiling must derive from 30 GiB allocator_bytes, got {}",
             allocator_bound["overall"]
         );
+    }
+
+    #[test]
+    fn optimized_anchor_must_engage_the_complete_installed_contract() {
+        let (media, audio) = build_mock_registries();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: Some(&audio),
+        };
+        let weights = tempfile::tempdir().unwrap();
+        let mut request = mock_request("mock_image_gen", "text_to_image", weights.path());
+        request["planned"]["target"]["anchorRegime"] = json!("optimized");
+        let mut plan =
+            resolve_planned_route_with_env_keys(&catalog, &request, &|_| None, None).unwrap();
+        let mut contract = MemoryProviderContract::compatibility_default(
+            "mock_image_gen",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        contract
+            .strategies
+            .iter_mut()
+            .find(|cap| cap.strategy == MemoryStrategy::StagedResidency)
+            .unwrap()
+            .support = MemoryStrategySupport::Implemented;
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::WeightsFreePreflight
+        )
+        .is_ok());
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::Loaded
+        )
+        .unwrap_err()
+        .into_reason()
+        .contains("production contract implements"));
+        plan.selection.strategy = MemoryStrategy::StagedResidency;
+        assert!(validate_plan_against_contract(
+            &plan,
+            Some(&contract),
+            ContractValidationStage::Loaded
+        )
+        .is_ok());
     }
 
     #[test]

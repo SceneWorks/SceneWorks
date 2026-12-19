@@ -22,6 +22,7 @@ use gen_core::{
     RouteMemoryDerivationMode, RouteRecord, StepSupport, TargetSize, TransformDescriptor,
     TransformRequest, TransformerComponent, VideoMode, WeightsSource,
 };
+use sceneworks_core::memory_calibration::AnchorRegime;
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
 
@@ -282,6 +283,7 @@ pub struct PlannedTarget {
     pub tier: String,
     pub mode: String,
     pub overlay: String,
+    pub anchor_regime: Option<AnchorRegime>,
     pub transformer_variant: Option<String>,
     pub decoder: Option<String>,
     pub geometry: PlannedGeometry,
@@ -695,6 +697,13 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
     let tier = crate::target_str(target, "tier")?.to_owned();
     let mode = crate::target_str(target, "mode")?.to_owned();
     let overlay = crate::target_overlay(request)?;
+    let anchor_regime = target
+        .get("anchorRegime")
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map_err(|error| format!("planned.target.anchorRegime: {error}"))
+        })
+        .transpose()?;
     let transformer_variant = target
         .get("transformerVariant")
         .and_then(Value::as_str)
@@ -764,6 +773,7 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
         tier,
         mode,
         overlay,
+        anchor_regime,
         transformer_variant,
         decoder,
         geometry: PlannedGeometry {
@@ -3395,6 +3405,7 @@ mod tests {
                 tier: "bf16".to_owned(),
                 mode: "upscale".to_owned(),
                 overlay: "none".to_owned(),
+                anchor_regime: None,
                 transformer_variant: None,
                 decoder: None,
                 geometry: PlannedGeometry {

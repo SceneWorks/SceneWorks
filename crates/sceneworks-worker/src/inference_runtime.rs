@@ -1040,23 +1040,28 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                     gen_core::AdapterKind::Lora,
                 )]);
             }
-            // sc-22726: production represents the PuLID identity overlay as the typed
-            // `LoadSpec::identity` seam — the adapter checkpoint, the EVA tower, and the
-            // directory the three face models are read out of by name
-            // (`image_jobs/pulid.rs::pulid_identity_weights`). All three slots are required by
-            // the loader, so a fixture must fill all three or the contract builder refuses.
+            // Use the registered identity route's exact load shape. Both dedicated routes
+            // require face weights; the declared control route also requires its IP adapter,
+            // whereas the encoder-based route binds the identity encoder and EVA tower.
             "identity" => {
+                let control_identity = registry
+                    .route_record(provider)
+                    .is_some_and(|route| route.structure.weight_plan.requires_control_overlay);
                 base_spec.identity = Some(gen_core::IdentityWeights {
-                    encoder: Some(WeightsSource::File(std::path::PathBuf::from(
-                        "fixture-identity-encoder",
-                    ))),
-                    eva: Some(WeightsSource::File(std::path::PathBuf::from(
-                        "fixture-identity-eva",
-                    ))),
+                    encoder: (!control_identity).then(|| {
+                        WeightsSource::File(std::path::PathBuf::from("fixture-identity-encoder"))
+                    }),
+                    eva: (!control_identity).then(|| {
+                        WeightsSource::File(std::path::PathBuf::from("fixture-identity-eva"))
+                    }),
                     face_dir: Some(WeightsSource::Dir(std::path::PathBuf::from(
                         "fixture-identity-face",
                     ))),
                 });
+                if control_identity {
+                    base_spec.control = Some(WeightsSource::File("fixture-control".into()));
+                    base_spec.ip_adapter = Some(WeightsSource::File("fixture-ip-adapter".into()));
+                }
             }
             other => panic!(
                 "planned {lane} lane {provider}/{mode} names unmapped overlay {other}; teach the \
@@ -1225,15 +1230,34 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             if regime == "optimized" {
                 let engaged = contract
                     .engaged_composition_for_selection(&selection_for(as_strategy(planned_rung)));
+                // A weights-free streamable route can expose a transformer window that its
+                // actual snapshot cannot materialize (e.g. sharded BF16 FLUX.1). Only the
+                // provider's declared artifact-dependent block stack may defer this comparison.
+                // The adapter requires full engagement against the production contract both
+                // before dispatch and after load, including that window when it is implemented.
+                let defer_artifact_window = !engaged.contains(&MemoryStrategy::BoundedTransformerResidency)
+                    && registry.route_record(provider).is_some_and(|route| {
+                        route.bindings.memory.runtime_facts.is_some()
+                            && route.structure.memory_contract.as_ref().is_some_and(|memory| matches!(
+                                memory.block_stack,
+                                gen_core::RouteBlockStackMemorySpec::Streamable { .. }
+                                    | gen_core::RouteBlockStackMemorySpec::StreamableWhenMarkerFile { .. }
+                            ))
+                    });
+                let must_engage = |strategy: MemoryStrategy| {
+                    strategy != MemoryStrategy::BoundedTransformerResidency
+                        || !defer_artifact_window
+                };
                 let implemented: Vec<MemoryStrategy> = MemoryStrategy::ALL
                     .into_iter()
                     .filter(|rung| {
-                        matches!(
-                            contract
-                                .capability(*rung)
-                                .map(|capability| &capability.support),
-                            Some(gen_core::MemoryStrategySupport::Implemented)
-                        )
+                        must_engage(*rung)
+                            && matches!(
+                                contract
+                                    .capability(*rung)
+                                    .map(|capability| &capability.support),
+                                Some(gen_core::MemoryStrategySupport::Implemented)
+                            )
                     })
                     .collect();
                 // An eager load can hide a valid block-window strategy. Check every
@@ -1247,12 +1271,14 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                         try_derive_contract(&spec_for_rung(planned_rung).with_load_shape(shape))
                     {
                         for strategy in MemoryStrategy::ALL {
-                            if matches!(
-                                alternate
-                                    .capability(strategy)
-                                    .map(|capability| &capability.support),
-                                Some(gen_core::MemoryStrategySupport::Implemented)
-                            ) {
+                            if must_engage(strategy)
+                                && matches!(
+                                    alternate
+                                        .capability(strategy)
+                                        .map(|capability| &capability.support),
+                                    Some(gen_core::MemoryStrategySupport::Implemented)
+                                )
+                            {
                                 assert!(implemented.contains(&strategy), "{key}: {shape:?} implements {strategy:?}; select a fully optimized load shape");
                             }
                         }
