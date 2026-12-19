@@ -31088,6 +31088,76 @@
       }
     },
     {
+      "id": "regime:pulid_flux_dev:mlx:bf16:base:base:optimized:pulid-flux-dev-bf16-mlx-shared-ladder-v1:imc-d934fc3a1878299425e1",
+      "modelQuantId": "pulid_flux_dev:mlx:bf16",
+      "modelId": "pulid_flux_dev",
+      "modelFamily": "flux",
+      "route": "pulid_flux",
+      "provider": "pulid_flux",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 3831877700,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-optimized-evidence.json",
+        "sha256": "29533267253b8398b97e6af2800db2a24bff7982d7fcbd30e1358886fea7b64d",
+        "recordId": "imc-d934fc3a1878299425e1",
+        "calibrationFingerprint": "pulid-flux-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "cf1d51a69d666ff65dd5c1219152faf2eb54bf2b2137fd3d4c24e7dd3e784e03"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15286525528,
+        "denoise": 30026124810,
+        "decode": 33672624390
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15286525528,
+        "denoise": 35452982898,
+        "decode": 33672624390
+      },
+      "overallAllocatorEnvelopeBytes": 39099482478,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 11416734204,
+        "transformer": 22161895809,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
