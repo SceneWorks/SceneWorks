@@ -1747,6 +1747,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/supra2-img-bf16-mlx-optimized-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-mlx/supra2-img-bf16-mlx-optimized-evidence.json"
