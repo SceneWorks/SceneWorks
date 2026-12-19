@@ -31,7 +31,9 @@ export function admission(env, platform = process.platform) {
   if(env.DISPATCH_SHA) assert.equal(env.DISPATCH_SHA,env.CV_SOURCE_SHA,'dispatch ref must equal source SHA');
   assert(['true','false'].includes(env.CV_BUILD_ONLY),'explicit build-only selection required');
   const paths = platform === 'win32' ? path.win32 : path.posix;
-  for(const name of ['CV_OUTPUT','CARGO_TARGET_DIR']) assert(paths.isAbsolute(env[name] ?? '') && !/[\r\n]/.test(env[name]), `${name}: absolute path required`);
+  assert(paths.isAbsolute(env.CV_OUTPUT ?? '') && !/[\r\n]/.test(env.CV_OUTPUT), 'CV_OUTPUT: absolute path required');
+  // Unset means cargo's default build folder (a runner without DEV_HOST_ROOT); a set one must be absolute.
+  if(env.CARGO_TARGET_DIR !== undefined) assert(paths.isAbsolute(env.CARGO_TARGET_DIR) && !/[\r\n]/.test(env.CARGO_TARGET_DIR), 'CARGO_TARGET_DIR: absolute path required');
   if(env.CV_BUILD_ONLY !== 'true') {
     for(const name of ['CV_FIXTURE_DIR','ORT_DYLIB_PATH']) assert(paths.isAbsolute(env[name] ?? '') && !/[\r\n]/.test(env[name]), `${name}: existing absolute path required`);
     if(platform === 'darwin') assert.equal(env.CV_MAC_GO,'true','explicit developer Mac execution go required');

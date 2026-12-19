@@ -826,7 +826,10 @@ function completionEndpoint(directory, platform = process.platform) {
 async function completionServer(t, { helloProtocol = "sceneworks-memory-watchdog-completion-v1", endpointFor = completionEndpoint } = {}) {
   const { createServer } = await import("node:net");
   const { connectWatchdogCompletion } = await import("./lib/watchdog-completion.mjs");
-  const dir = await mkdtemp(path.join(os.tmpdir(), "yue2-done-"));
+  // A Unix socket path must stay under macOS's 104-byte limit, which the dev-host TMPDIR can
+  // exceed; E13 allows a short-lived socket folder under /tmp for that.
+  const socketRoot = process.platform === "win32" ? os.tmpdir() : "/tmp"; // dev-host: allow-path short socket folder (E13)
+  const dir = await mkdtemp(path.join(socketRoot, "yue2-done-"));
   const socketPath = endpointFor(dir);
   const nonce = "c".repeat(64);
   let connection, resolveDone, resolveConnected;

@@ -779,9 +779,8 @@ jobs:
             build -v 2>&1 | grep -E 'Running .*(mlx_macros|mlx_internal_macros|pmetal_mlx_rs)' | cut -c1-4000 || true
             exit 1
           fi
-          # Adapter target is runner-installation-private (github.workspace sibling); Actions
-          # executes one scheduled job at a time per runner service. It is not a host-wide cache.
-          echo "ADAPTER=$CARGO_TARGET_DIR/release/memory-mlx-adapter" >> "$GITHUB_ENV"
+          # The build folder cargo used: the dev-host slot, else cargo's default folder.
+          echo "ADAPTER=$(node scripts/lib/cargo-target-dir.mjs)/release/memory-mlx-adapter" >> "$GITHUB_ENV"
           # Static libmlx/libmlxc are already in the adapter. Bind the selected build's metallib
           # to a private job path so source-build fallback cannot use ~/.cache/pmetal/lib.
           node scripts/ci/memory-catalog/bind-metallib.mjs "$RUNNER_TEMP/memory-catalog-build.jsonl"
