@@ -1055,6 +1055,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json"),
     ),
