@@ -22,7 +22,7 @@ sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Keep every first-party bundle dependency on the exact pinned inference revision (REG-5).
-mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe", optional = true }
+mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/SceneWorks/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe", optional = true }
 runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "d33d24af42cc94a279553b480027f0fb13851cb9", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

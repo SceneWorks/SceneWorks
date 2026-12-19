@@ -133,7 +133,7 @@ ort = { workspace = true, features = ["coreml"] }
 runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "d33d24af42cc94a279553b480027f0fb13851cb9", features = ["audio-metal", "cv"] }
 # Retained direct dependency for worker memory controls, adapters and native proof tensors.
 # YOLO11 execution itself is owned by runtime-macos::cv.
-mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe" }
+mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/SceneWorks/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe" }
 
 # The existing ignored YOLO oracle reads dependency-owned intermediate captures.
 # Development-only feature unification keeps shipping detection free of these references.
