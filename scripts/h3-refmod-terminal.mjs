@@ -405,7 +405,7 @@ export class OwnedApp {
     if (this.backend === "cuda") args.push("--features", "sceneworks-rust-api/backend-candle");
     // The checkout's dev-host build slot, else cargo's default build folder. Windows keeps its
     // persistent work-root build folder until SW-F409 moves it (checkout wipes <repo>\target).
-    const buildEnv = cargoBuildEnv(this.root, { env: this.env, exec: this.cargoExec, windowsTarget: path.join(this.work, "target") });
+    const buildEnv = cargoBuildEnv(this.root, { env: this.env, exec: this.cargoExec, windowsTarget: path.join(this.work, "target") }); // dev-host: allow-path Windows work-root build folder until SW-F409
     const target = cargoTargetDir(this.root, { env: buildEnv, exec: this.cargoExec });
     await this.run("cargo", args, buildEnv, "build");
     this.binary = cargoBinary("sceneworks-rust-api", { root: this.root, env: buildEnv, exec: this.cargoExec });
