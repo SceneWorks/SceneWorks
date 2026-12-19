@@ -6,15 +6,17 @@
 // inference clone.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 import {
   directInferenceCrates,
+  fetchInferenceSnapshot,
   parseCliArgs,
   prepareCandleNnPatch,
   prepareInferencePatches,
@@ -168,6 +170,90 @@ test("an interrupted same-pin Candle NN transition repairs the lock once", () =>
     assert.equal(retry(), "verified");
     assert.deepEqual(calls, ["update", "verify"]);
   }
+});
+
+function snapshotFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "pin-snapshot-cache-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, "source");
+  mkdirSync(source);
+  const git = (repo, ...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git(source, "init", "-q");
+  const commit = (content) => {
+    writeFileSync(join(source, "source.txt"), content);
+    git(source, "add", "source.txt");
+    git(source, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", content);
+    return git(source, "rev-parse", "HEAD");
+  };
+  const first = commit("first");
+  const second = commit("second");
+  const cacheRoot = join(root, "cache");
+  const checkout = (name) => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    git(dir, "init", "-q");
+    return dir;
+  };
+  return { root, source, cacheRoot, first, second, checkout, git };
+}
+
+test("exact source snapshots survive the temporary checkout and avoid an offline origin", (t) => {
+  const f = snapshotFixture(t);
+  const options = { cacheRoot: f.cacheRoot, origin: f.source };
+  const cold = f.checkout("cold");
+  fetchInferenceSnapshot(cold, f.first, options);
+  assert.equal(f.git(cold, "show", `${f.first}:source.txt`), "first");
+
+  // A new checkout cannot possibly fetch the original network/local source now.
+  // The persisted source objects, not a cached result string, permit the same derivation.
+  const offline = join(f.root, "offline-source");
+  renameSync(f.source, offline);
+  const warm = f.checkout("warm");
+  fetchInferenceSnapshot(warm, f.first, options);
+  assert.equal(f.git(warm, "show", `${f.first}:source.txt`), "first");
+  assert.throws(() => fetchInferenceSnapshot(warm, f.second, options), /could not fetch exact inference revision/);
+
+  renameSync(offline, f.source);
+  fetchInferenceSnapshot(warm, f.second, options);
+  assert.equal(f.git(warm, "show", `${f.second}:source.txt`), "second");
+  renameSync(f.source, offline);
+  const repeat = f.checkout("repeat");
+  for (const sha of [f.first, f.second]) fetchInferenceSnapshot(repeat, sha, options);
+  assert.equal(f.git(repeat, "show", `${f.first}:source.txt`), "first");
+  assert.equal(f.git(repeat, "show", `${f.second}:source.txt`), "second");
+
+  // The temporary checkout contains its own objects; removing the cache cannot break it.
+  renameSync(f.cacheRoot, join(f.root, "old-cache"));
+  assert.equal(f.git(repeat, "show", `${f.first}:source.txt`), "first");
+});
+
+test("a cache with the wrong origin or a tampered immutable ref is refused", (t) => {
+  const f = snapshotFixture(t);
+  const dest = f.checkout("dest");
+  const options = { cacheRoot: f.cacheRoot, origin: f.source };
+  fetchInferenceSnapshot(dest, f.first, options);
+  fetchInferenceSnapshot(dest, f.second, options);
+  assert.throws(() => fetchInferenceSnapshot(dest, f.first, { ...options, origin: join(f.root, "foreign") }), /wrong repository or origin/);
+  f.git(join(f.cacheRoot, "inference.git"), "update-ref", `refs/sceneworks-pin-cache/${f.first}`, f.second);
+  assert.throws(() => fetchInferenceSnapshot(dest, f.first, options), /does not identify commit/);
+});
+
+test("simultaneous cold revision fetches publish one valid store and both immutable refs", async (t) => {
+  const f = snapshotFixture(t);
+  const run = promisify(execFile);
+  const moduleUrl = pathToFileURL(SCRIPT).href;
+  const launch = (sha, dest) => run(process.execPath, ["--input-type=module", "-e",
+    `import { fetchInferenceSnapshot } from ${JSON.stringify(moduleUrl)}; fetchInferenceSnapshot(process.argv[1], process.argv[2], {cacheRoot: process.argv[3], origin: process.argv[4]});`,
+    dest, sha, f.cacheRoot, f.source], { timeout: 70_000 });
+  const left = f.checkout("left");
+  const right = f.checkout("right");
+  await Promise.all([launch(f.first, left), launch(f.second, right)]);
+  assert.equal(f.git(left, "show", `${f.first}:source.txt`), "first");
+  assert.equal(f.git(right, "show", `${f.second}:source.txt`), "second");
+  const cache = join(f.cacheRoot, "inference.git");
+  assert.equal(f.git(cache, "rev-parse", `refs/sceneworks-pin-cache/${f.first}`), f.first);
+  assert.equal(f.git(cache, "rev-parse", `refs/sceneworks-pin-cache/${f.second}`), f.second);
+  assert.deepEqual(readdirSync(f.cacheRoot), ["inference.git"]);
 });
 
 // Stands in for the shallow fetch: records where it was asked to clone and leaves clone-shaped
