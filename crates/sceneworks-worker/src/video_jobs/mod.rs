@@ -22,8 +22,8 @@ use std::f32::consts::PI;
 use std::path::Path;
 
 use sceneworks_core::video_request::{
-    duration_limit_error, fps_limit_error, is_ltx_model, reference_limit_error, steps_limit_error,
-    VideoRequest,
+    duration_limit_error, fps_limit_error, is_ltx_model, min_dimension_error,
+    reference_limit_error, steps_limit_error, VideoRequest,
 };
 
 // Used only by the video generation metrics builders below, which are themselves
@@ -525,6 +525,14 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
         return Err(WorkerError::InvalidPayload(
             "Missing payload.projectId".to_owned(),
         ));
+    }
+    if let Some(message) = min_dimension_error(
+        &request.model,
+        request.width,
+        request.height,
+        &request.model_manifest_entry,
+    ) {
+        return Err(WorkerError::InvalidPayload(message));
     }
     // The model's declared `limits.hardMaxDuration`. NOT redundant with `mochi_preflight`'s fit
     // gate (sc-11992) — the closest thing that already existed: that one is macOS-only (so the
