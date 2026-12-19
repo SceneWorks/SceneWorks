@@ -17,6 +17,8 @@
 //! - Files with a future modification time (beyond one timestamp tick ahead of the observation) are
 //!   recorded and reused; a later write updates the modification time to the current time and
 //!   triggers a single re-hash.
+//! - Files in a configured external model library can use a user-local host cache shared by
+//!   independent application data directories. A matching legacy record is promoted on use.
 //! - Records are written to a fallback store under the worker's data directory when the primary
 //!   store cannot be written, logged once; only if both stores fail does a check fall back to
 //!   re-hashing on the next run (never refusing correct bytes).
@@ -58,11 +60,18 @@ pub enum SourceVerification {
     Hashed,
 }
 
-/// The verdict store for one host (one data directory).
+/// Local verdict stores and, when available, a host-local store for the same model library.
 #[derive(Clone, Debug)]
 pub struct VerifiedSourceCache {
     root: PathBuf,
     fallback_root: Option<PathBuf>,
+    shared_library: Option<SharedLibraryStore>,
+}
+
+#[derive(Clone, Debug)]
+struct SharedLibraryStore {
+    library_root: PathBuf,
+    record_root: PathBuf,
 }
 
 /// Where a host keeps its verdicts, relative to its data directory. The API (job admission) and
@@ -347,6 +356,7 @@ impl VerifiedSourceCache {
         Self {
             root: root.into(),
             fallback_root: None,
+            shared_library: None,
         }
     }
 
@@ -355,20 +365,62 @@ impl VerifiedSourceCache {
         Self {
             root: root.into(),
             fallback_root: Some(fallback_root.into()),
+            shared_library: None,
         }
     }
 
-    /// This host's store under `data_dir` ([`VERIFIED_SOURCES_RELATIVE_DIR`]), with a fallback
-    /// under [`VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR`] when the primary location is unwritable.
+    /// The configured external model library uses a user-local OS cache for this host. A model
+    /// library on SMB or another shared volume must not be the trust boundary for cached verdicts.
+    /// Files outside that library and hosts without the user cache keep the existing data-dir stores.
     pub fn for_data_dir(data_dir: &Path) -> Self {
-        Self::with_fallback(
+        let mut cache = Self::with_fallback(
             data_dir.join(VERIFIED_SOURCES_RELATIVE_DIR),
             data_dir.join(VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR),
-        )
+        );
+        let library = crate::hf_home::model_source_library(data_dir);
+        if let (Ok(library_root), Some(paths)) = (
+            std::fs::canonicalize(library.root()),
+            crate::app_paths::AppPaths::platform_default_checked(),
+        ) {
+            let data_root = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
+            if !library_root.starts_with(data_root) && paths.cache_dir.is_absolute() {
+                cache = cache.with_shared_library(library_root, &paths.cache_dir);
+            }
+        }
+        cache
     }
 
-    fn store_roots(&self) -> impl Iterator<Item = &Path> {
-        std::iter::once(self.root.as_path()).chain(self.fallback_root.as_deref())
+    fn with_shared_library(mut self, library_root: PathBuf, host_cache: &Path) -> Self {
+        let key = Sha256::digest(library_root.as_os_str().as_encoded_bytes());
+        self.shared_library = Some(SharedLibraryStore {
+            library_root,
+            record_root: host_cache
+                .join("verified-model-libraries")
+                .join(format!("{key:x}")),
+        });
+        self
+    }
+
+    fn shared_root(&self, real_path: &Path) -> Option<&Path> {
+        self.shared_library
+            .as_ref()
+            .filter(|shared| real_path.starts_with(&shared.library_root))
+            .map(|shared| shared.record_root.as_path())
+    }
+
+    fn store_roots(&self, real_path: &Path) -> impl Iterator<Item = &Path> {
+        self.shared_root(real_path)
+            .into_iter()
+            .chain(std::iter::once(self.root.as_path()))
+            .chain(self.fallback_root.as_deref())
+    }
+
+    /// Migrate a matching local record on read so a second data directory can reuse it immediately.
+    /// This never promotes a digest or stamp that has not passed the caller's existing validation.
+    fn promote_shared_record(&self, real_path: &Path, from: &Path, file_name: &str, body: &[u8]) {
+        if let Some(shared) = self.shared_root(real_path).filter(|shared| *shared != from) {
+            let _ = try_write_file(shared, &shared.join(file_name), body);
+        }
     }
 
     fn identity_record_file_name(identity: SourceFileIdentity) -> String {
@@ -394,7 +446,12 @@ impl VerifiedSourceCache {
 
     /// Write `body` to `file_name` in the primary store, falling back to `fallback_root` when the
     /// primary cannot be written (logged once per primary store). Best-effort.
-    fn write_store_file(&self, file_name: &str, body: io::Result<Vec<u8>>) -> bool {
+    fn write_store_file(
+        &self,
+        real_path: &Path,
+        file_name: &str,
+        body: io::Result<Vec<u8>>,
+    ) -> bool {
         let body = match body {
             Ok(body) => body,
             Err(error) => {
@@ -409,6 +466,16 @@ impl VerifiedSourceCache {
                 return false;
             }
         };
+        if let Some(shared) = self.shared_root(real_path) {
+            match try_write_file(shared, &shared.join(file_name), &body) {
+                Ok(()) => return true,
+                Err(error) if first_time(&FALLBACK_STORES, shared) => tracing::warn!(
+                    primary = %shared.display(), %error,
+                    "host-local model-library verdict store is unavailable; using the existing data directory stores"
+                ),
+                Err(_) => {}
+            }
+        }
         let primary_path = self.root.join(file_name);
         match try_write_file(&self.root, &primary_path, &body) {
             Ok(()) => true,
@@ -453,17 +520,17 @@ impl VerifiedSourceCache {
         }
     }
 
-    fn remove_store_file(&self, file_name: &str) {
-        for root in self.store_roots() {
+    fn remove_store_file(&self, real_path: &Path, file_name: &str) {
+        for root in self.store_roots(real_path) {
             let _ = std::fs::remove_file(root.join(file_name));
         }
     }
 
     fn remove_records_for(&self, real_path: &Path, stamp: Option<&SourceStampV1>) {
         if let Some(identity) = stamp.and_then(SourceStampV1::file_identity) {
-            self.remove_store_file(&Self::identity_record_file_name(identity));
+            self.remove_store_file(real_path, &Self::identity_record_file_name(identity));
         }
-        self.remove_store_file(&Self::path_record_file_name(real_path));
+        self.remove_store_file(real_path, &Self::path_record_file_name(real_path));
     }
 
     /// Remove any recorded verdict for `real_path` (both identity-keyed and path-keyed records,
@@ -475,12 +542,13 @@ impl VerifiedSourceCache {
 
     fn read_matching_record(
         &self,
+        real_path: &Path,
         file_name: &str,
         expected_path: Option<&Path>,
         expected_identity: Option<SourceFileIdentity>,
         current: &SourceStampV1,
     ) -> Option<VerifiedSourceRecordV1> {
-        for root in self.store_roots() {
+        for root in self.store_roots(real_path) {
             let Ok(body) = std::fs::read(root.join(file_name)) else {
                 continue;
             };
@@ -495,6 +563,7 @@ impl VerifiedSourceCache {
                 && trustworthy(&record.stamp)
                 && record.stamp.matches_without_change_time(current)
             {
+                self.promote_shared_record(real_path, root, file_name, &body);
                 return Some(record);
             }
         }
@@ -509,6 +578,7 @@ impl VerifiedSourceCache {
         let record = match current.file_identity() {
             Some(identity) => self
                 .read_matching_record(
+                    real_path,
                     &Self::identity_record_file_name(identity),
                     None,
                     Some(identity),
@@ -516,6 +586,7 @@ impl VerifiedSourceCache {
                 )
                 .or_else(|| {
                     self.read_matching_record(
+                        real_path,
                         &Self::path_record_file_name(real_path),
                         Some(real_path),
                         Some(identity),
@@ -523,6 +594,7 @@ impl VerifiedSourceCache {
                     )
                 }),
             None => self.read_matching_record(
+                real_path,
                 &Self::path_record_file_name(real_path),
                 Some(real_path),
                 None,
@@ -623,6 +695,7 @@ impl VerifiedSourceCache {
             stamp: stamp.clone(),
         };
         self.write_store_file(
+            real_path,
             &Self::record_file_name(real_path, stamp),
             serde_json::to_vec(&record).map_err(io::Error::other),
         )
@@ -786,7 +859,7 @@ impl VerifiedSourceCache {
         stamp_sha256: &str,
     ) -> Option<String> {
         let check_file = |file_name: &str, expected_root: Option<&Path>| -> Option<String> {
-            for root in self.store_roots() {
+            for root in self.store_roots(real_root) {
                 let Ok(body) = std::fs::read(root.join(file_name)) else {
                     continue;
                 };
@@ -798,6 +871,7 @@ impl VerifiedSourceCache {
                     && root_ok
                     && record.stamp_sha256 == stamp_sha256
                 {
+                    self.promote_shared_record(real_root, root, file_name, &body);
                     return Some(record.fingerprint);
                 }
             }
@@ -849,11 +923,12 @@ impl VerifiedSourceCache {
             };
             let record = VerifiedTreeRecordV1 {
                 schema_version: RECORD_SCHEMA_VERSION,
-                real_root,
+                real_root: real_root.clone(),
                 stamp_sha256: before,
                 fingerprint: fingerprint.clone(),
             };
             self.write_store_file(
+                &real_root,
                 &file_name,
                 serde_json::to_vec(&record).map_err(io::Error::other),
             );
@@ -1859,6 +1934,143 @@ mod tests {
             SourceVerification::Reused
         );
         assert_eq!(read_counts::of(&real), reads + 1);
+    }
+
+    #[test]
+    fn unchanged_external_library_reuses_a_migrated_receipt_across_data_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = temp.path().join("library");
+        let first = temp.path().join("first-data");
+        let second = temp.path().join("second-data");
+        let host_cache = temp.path().join("host-cache");
+        std::fs::create_dir_all(&library).unwrap();
+        let library = std::fs::canonicalize(&library).unwrap();
+        let _first_library =
+            crate::hf_home::test_support::CacheRootGuard::new(first.clone(), library.clone());
+        let _second_library =
+            crate::hf_home::test_support::CacheRootGuard::new(second.clone(), library.clone());
+        // Exercise the same library selection the API and worker use without writing to
+        // the real OS cache. The isolated stores below exercise actual verdict reuse.
+        let configured_first = VerifiedSourceCache::for_data_dir(&first);
+        let configured_second = VerifiedSourceCache::for_data_dir(&second);
+        if let Some(paths) = crate::app_paths::AppPaths::platform_default_checked() {
+            let shared = configured_first.shared_root(&library).unwrap();
+            assert!(shared.starts_with(paths.cache_dir));
+            assert_eq!(configured_second.shared_root(&library), Some(shared));
+            assert!(configured_first.shared_root(&first).is_none());
+        }
+        let path = library.join("weights.safetensors");
+        std::fs::write(&path, b"weights").unwrap();
+        settle_at(&path, std::time::Duration::from_secs(20));
+        let real = std::fs::canonicalize(&path).unwrap();
+        let ok = || Ok(());
+        let legacy = VerifiedSourceCache::with_fallback(
+            first.join(VERIFIED_SOURCES_RELATIVE_DIR),
+            first.join(VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR),
+        );
+        assert_eq!(
+            legacy.verify(&real, &sha(b"weights"), &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        let reads = read_counts::of(&real);
+        let upgraded = legacy.with_shared_library(library.clone(), &host_cache);
+        assert_eq!(
+            upgraded.verify(&real, &sha(b"weights"), &ok).unwrap(),
+            SourceVerification::Reused
+        );
+        let fresh = VerifiedSourceCache::with_fallback(
+            second.join(VERIFIED_SOURCES_RELATIVE_DIR),
+            second.join(VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR),
+        )
+        .with_shared_library(library.clone(), &host_cache);
+        assert_eq!(
+            fresh.verify(&real, &sha(b"weights"), &ok).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(read_counts::of(&real), reads);
+        assert!(!second.join(VERIFIED_SOURCES_RELATIVE_DIR).exists());
+
+        let fingerprints = std::cell::Cell::new(0);
+        let tree = |cache: &VerifiedSourceCache| {
+            cache.tree_fingerprint(
+                &library,
+                || list(&library),
+                || {
+                    fingerprints.set(fingerprints.get() + 1);
+                    Ok::<_, io::Error>(format!("tree-{}", fingerprints.get()))
+                },
+                |_| true,
+            )
+        };
+        assert_eq!(tree(&upgraded).unwrap().1, SourceVerification::Hashed);
+        assert_eq!(tree(&fresh).unwrap().1, SourceVerification::Reused);
+        assert_eq!(fingerprints.get(), 1);
+
+        // Invalidate the unchanged-verdict optimization on a same-size rewrite.
+        std::fs::write(&real, b"WEIGHTS").unwrap();
+        settle_at(&real, std::time::Duration::from_secs(5));
+        assert_eq!(
+            fresh
+                .verify(&real, &sha(b"weights"), &ok)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        let before = read_counts::of(&real);
+        assert_eq!(
+            upgraded.verify(&real, &sha(b"WEIGHTS"), &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(
+            fresh.verify(&real, &sha(b"WEIGHTS"), &ok).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(read_counts::of(&real), before + 1);
+        assert_eq!(tree(&fresh).unwrap().1, SourceVerification::Hashed);
+        assert_eq!(tree(&upgraded).unwrap().1, SourceVerification::Reused);
+        assert_eq!(fingerprints.get(), 2);
+
+        // A file outside the configured shared source library retains the private data-dir store.
+        let other_file = temp.path().join("private.safetensors");
+        std::fs::write(&other_file, b"private").unwrap();
+        settle_at(&other_file, std::time::Duration::from_secs(20));
+        let other_file = std::fs::canonicalize(other_file).unwrap();
+        assert_eq!(
+            upgraded.sha256(&other_file, &ok).unwrap().1,
+            SourceVerification::Hashed
+        );
+        assert_eq!(
+            fresh.sha256(&other_file, &ok).unwrap().1,
+            SourceVerification::Hashed
+        );
+    }
+
+    #[test]
+    fn unavailable_host_library_cache_uses_the_existing_data_dir_verdict_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = temp.path().join("library");
+        let local = temp.path().join("data").join(VERIFIED_SOURCES_RELATIVE_DIR);
+        let host_cache = temp.path().join("host-cache");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::create_dir_all(&host_cache).unwrap();
+        std::fs::write(host_cache.join("verified-model-libraries"), b"blocked").unwrap();
+        let library = std::fs::canonicalize(library).unwrap();
+        let cache =
+            VerifiedSourceCache::new(&local).with_shared_library(library.clone(), &host_cache);
+        let path = library.join("weights");
+        std::fs::write(&path, b"weights").unwrap();
+        settle_at(&path, std::time::Duration::from_secs(20));
+        let path = std::fs::canonicalize(path).unwrap();
+        let ok = || Ok(());
+        assert_eq!(
+            cache.verify(&path, &sha(b"weights"), &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert!(local.is_dir());
+        assert_eq!(
+            cache.verify(&path, &sha(b"weights"), &ok).unwrap(),
+            SourceVerification::Reused
+        );
     }
 
     /// When the main store under `models/portable-attempts/.verified-sources` cannot be written,
