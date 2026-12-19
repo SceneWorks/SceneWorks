@@ -1427,6 +1427,78 @@
       }
     },
     {
+      "id": "flux3_klein_base:mlx:bf16:base:base:flux3-klein-base-mlx-cfg-source-v1:imc-482c778ce6f125731937",
+      "modelQuantId": "flux3_klein_base:mlx:bf16",
+      "modelId": "flux3_klein_base",
+      "modelFamily": "flux3",
+      "route": "flux3_klein_base",
+      "provider": "flux3_klein_base",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json",
+        "sha256": "586c4cc0c2ad4b66ca13307618ffe1e56fbaa0f7ad04200fb911ec7c13ce04e1",
+        "recordId": "imc-482c778ce6f125731937",
+        "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1",
+        "loaderClosureDigest": "e0b1155b2e8502fa7c3f1d6e64f4264d96e935fdb21d13f86c73c225a8382465"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19478865356,
+        "denoise": 21525701496,
+        "decode": 38076854956
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19496573516,
+        "denoise": 26105723304,
+        "decode": 38076854956
+      },
+      "overallAllocatorEnvelopeBytes": 42656876764,
+      "componentBytes": {
+        "conditioning": 19302097291,
+        "transformer": 23591452244,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8e41851c2f2eb558948b",
       "modelQuantId": "flux_dev:candle:bf16",
       "modelId": "flux_dev",
@@ -16827,17 +16899,6 @@
       "route": "flux3_klein_base",
       "backend": "candle",
       "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:flux3_klein_base:mlx:bf16",
-      "modelId": "flux3_klein_base",
-      "modelFamily": "flux3",
-      "route": "flux3_klein_base",
-      "backend": "mlx",
-      "tier": "bf16",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
