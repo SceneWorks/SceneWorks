@@ -20314,6 +20314,80 @@
       }
     },
     {
+      "id": "regime:flux3_klein:mlx:q4:base:base:optimized:flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q4-g64:imc-8fe2657d375e5bba6e9b",
+      "modelQuantId": "flux3_klein:mlx:q4",
+      "modelId": "flux3_klein",
+      "modelFamily": "flux3",
+      "route": "flux3_klein",
+      "provider": "flux3_klein",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/flux3-klein-q4-mlx-optimized-evidence.json",
+        "sha256": "af16ba15ef971543d69cd0abbeffd33166f9c7ceb9637c2d9ff81802db1fa5f6",
+        "recordId": "imc-8fe2657d375e5bba6e9b",
+        "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q4-g64",
+        "loaderClosureDigest": "8ca9fd905f3cac1f1aad7267aac8cf031bb5283b2e03ef0d2b568e7ba500b86d"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8062464320,
+        "denoise": 1566391960,
+        "decode": 6195456132
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8062464320,
+        "denoise": 1566391960,
+        "decode": 6195456132
+      },
+      "overallAllocatorEnvelopeBytes": 8062464320,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 19341947377,
+        "transformer": 23640157905,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux3_klein_base:mlx:bf16:base:base:optimized:flux3-klein-base-mlx-cfg-source-v1:imc-30e20188961603d5d484",
       "modelQuantId": "flux3_klein_base:mlx:bf16",
       "modelId": "flux3_klein_base",
