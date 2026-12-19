@@ -636,26 +636,39 @@ if (process.argv.includes("--derive-json")) {
 }
 
 if (process.argv.includes("--self-test")) {
-  if (h3Errors.length > 0) {
-    console.error(`self-test: valid H3 notice evidence failed: ${h3Errors.join("; ")}`);
+  // Test the analyzer against controlled evidence. Live notice findings belong in the
+  // advisory report (or the explicit compliance checks), even after a model pin changes.
+  const revision = "1".repeat(40);
+  const previous = "2".repeat(40);
+  const fixtureModels = [{ downloads: [{ repo: H3_REHOST, revision }] }];
+  const fixtureListing = { repos: [{
+    repo: H3_REHOST, revision, resolvedSha: revision, servedRepo: H3_REHOST,
+    gated: false, files: [...H3_REQUIRED_DOCS],
+  }] };
+  const fixtureEvidence = {
+    repo: H3_REHOST, published: revision, previous,
+    new_paths: Object.fromEntries(H3_REQUIRED_DOCS.map((name) => [name, {
+      sha256: "a".repeat(64), size: 1,
+    }])),
+  };
+  const fixtureNotice = `https://huggingface.co/${H3_REHOST}/blob/${revision}/NOTICE`;
+  const fixtureErrors = validateH3RehostNotice(fixtureModels, fixtureListing, fixtureEvidence, fixtureNotice);
+  if (fixtureErrors.length > 0) {
+    console.error(`self-test: valid H3 notice evidence failed: ${fixtureErrors.join("; ")}`);
     process.exit(1);
   }
   for (const name of H3_REQUIRED_DOCS) {
-    const missingDocument = structuredClone(downloadEvidence);
-    const listing = missingDocument.repos.find((entry) => entry.repo === H3_REHOST &&
-      entry.revision === h3NoticeEvidence.published);
-    listing.files = listing.files.filter((file) => file !== name);
-    if (!validateH3RehostNotice(catalog.models, missingDocument, h3NoticeEvidence, h3Notice)
+    const missingDocument = structuredClone(fixtureListing);
+    missingDocument.repos[0].files = missingDocument.repos[0].files.filter((file) => file !== name);
+    if (!validateH3RehostNotice(fixtureModels, missingDocument, fixtureEvidence, fixtureNotice)
         .some((error) => error.includes(`missing public ${name}`))) {
       console.error(`self-test: removing H3 ${name} was not detected`);
       process.exit(1);
     }
   }
-  const staleH3Models = structuredClone(catalog.models);
-  const staleH3 = staleH3Models.flatMap((model) => model.downloads ?? [])
-    .find((entry) => entry.repo === H3_REHOST);
-  staleH3.revision = h3NoticeEvidence.previous;
-  if (!validateH3RehostNotice(staleH3Models, downloadEvidence, h3NoticeEvidence, h3Notice)
+  const staleH3Models = structuredClone(fixtureModels);
+  staleH3Models[0].downloads[0].revision = previous;
+  if (!validateH3RehostNotice(staleH3Models, fixtureListing, fixtureEvidence, fixtureNotice)
       .some((error) => error.includes("does not match all shipped download revisions"))) {
     console.error("self-test: a stale H3 download pin was not detected");
     process.exit(1);

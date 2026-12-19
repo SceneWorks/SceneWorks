@@ -110,6 +110,22 @@ test("the analysis is unchanged — every rule still detects its mutation", () =
   assert.match(output, /self-test PASS/);
 });
 
+test("stale H3 notice evidence stays advisory even when analyzer self-tests run", () => {
+  withPinSkew((check, fixture) => {
+    const evidencePath = path.join(fixture, "config/minimax-h3-rehost-notice-evidence.json");
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
+    evidence.published = "0".repeat(40);
+    writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+    const selfTest = check(["--self-test"]);
+    assert.equal(selfTest.status, 0, selfTest.output);
+    assert.match(selfTest.output, /self-test PASS/);
+    assert.match(selfTest.output, /H3 re-host notice evidence does not match all shipped download revisions/);
+    const direct = check(["--verify-h3-rehost"]);
+    assert.equal(direct.status, 1, direct.output);
+    assert.match(direct.output, /H3 re-host notice evidence does not match all shipped download revisions/);
+  });
+});
+
 // The default run is REPORT-ONLY, and this test must not quietly re-impose the gate that
 // sc-19751/sc-19758 deliberately dismantled. It used to assert `[license-coverage] OK` and the
 // ABSENCE of the report banner — but any finding at all makes the script print the report banner
