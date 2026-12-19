@@ -34426,7 +34426,7 @@
       }
     },
     {
-      "id": "regime:qwen_image_edit_2511:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-bef7b512cf961aaf443c",
+      "id": "regime:qwen_image_edit_2511:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-54cc425586fdff30779f",
       "modelQuantId": "qwen_image_edit_2511:mlx:bf16",
       "modelId": "qwen_image_edit_2511",
       "modelFamily": "qwen-image",
@@ -34437,7 +34437,7 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "interim",
+      "anchorRole": "optimized",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -34446,20 +34446,20 @@
       },
       "mode": "edit_image",
       "overlay": null,
-      "referenceCount": 1,
+      "referenceCount": 0,
       "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json",
-        "sha256": "1e5444e69a3c9affe69b4b87586e9022daaf55ec52defe7bdfd76e71f1c98eba",
-        "recordId": "imc-bef7b512cf961aaf443c",
+        "path": "docs/calibration/sw-7549-mlx/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json",
+        "sha256": "97e2d8a39a7c144d411ebb127d51670f726d46770f9695ccc52408fbee7c1f4d",
+        "recordId": "imc-54cc425586fdff30779f",
         "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-        "loaderClosureDigest": "42af5192e3ecd13049d79731e61f5db5b364f8985035be0e62830e5f0ec07d7c"
+        "loaderClosureDigest": "3c241a8acbd8dbe962f41ba24fdccb94b1beca77d7ac20735188b50eedf4f98c"
       },
       "geometry": {
         "width": 768,
@@ -34468,16 +34468,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 57874901650,
-        "denoise": 58875915406,
-        "decode": 59137379466
+        "conditioning": 16655141532,
+        "denoise": 2683682450,
+        "decode": 2859205866
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 60187527282,
-        "denoise": 69410126494,
-        "decode": 59137379466
+        "conditioning": 16655141532,
+        "denoise": 2916460730,
+        "decode": 2859205866
       },
-      "overallAllocatorEnvelopeBytes": 69671590554,
+      "overallAllocatorEnvelopeBytes": 16887919812,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 20117286291,
