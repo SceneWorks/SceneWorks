@@ -20,6 +20,7 @@ import {
   minStepsForModel,
   normalizeRefModSelections,
   referenceCaps,
+  videoResolutionOptions,
 } from "./videoModelLimits.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,18 @@ const manifest = JSON5.parse(readFileSync(MANIFEST_PATH, "utf8"));
 const byId = (id) => manifest.models.find((model) => model.id === id);
 const minimaxH3 = byId("minimax_h3");
 const minimaxH3Ref = byId("minimax_h3_ref");
+
+describe("videoResolutionOptions", () => {
+  it("honors the shipped Wan 5B per-edge floor in both orientations", () => {
+    const wan = byId("wan_2_2");
+    expect(wan.limits.minDimension).toBe(480);
+    expect(videoResolutionOptions(wan)).toEqual(wan.limits.resolutions);
+    const model = { ...wan, limits: { ...wan.limits, resolutions: ["448x832", "832x448", "480x832", "832x480"] } };
+    expect(videoResolutionOptions(model)).toEqual(["480x832", "832x480"]);
+    expect(videoResolutionOptions({ limits: { minDimension: 480 } }, ["448x832", "832x480"])).toEqual(["832x480"]);
+    expect(videoResolutionOptions({}, ["448x832"])).toEqual(["448x832"]);
+  });
+});
 
 describe("referenceCaps", () => {
   it("falls back to the pre-sc-17160 blankets for a model that declares nothing", () => {

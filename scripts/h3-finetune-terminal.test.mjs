@@ -680,11 +680,11 @@ test('assembled Windows campaign setup confines writes to its registered job and
   for (const changed of [{DEV_HOST_JOB_ROOT:''},{H3_STAGE_REQUEST:JSON.stringify({work_root:path.join(root,'escaped')})},{H3_STAGE_REQUEST:JSON.stringify({work_root:'E:\\huggingface\\work'})}]) assert.notEqual(run(changed).status,0);
 });
 
-test('manual workflow is execution-only and uses existing runner/token infrastructure without global locks', async () => {
+test('manual workflow is execution-only and uses scoped public checkout without global locks', async () => {
   const workflow = await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_call:/); assert.doesNotMatch(workflow,/^  workflow_dispatch:/m,'only the existing registered terminal routes may call asset ensure'); assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
   assert.match(workflow, /\[\"self-hosted\",\"macOS\",\"ARM64\",\"real-weights\",\"\{0\}\"\]/); assert.match(workflow, /real-weights/); assert.match(workflow, /cancel-in-progress: false/);
-  assert.match(workflow, /SCENEWORKS_INFERENCE_READ_TOKEN/); assert.match(workflow, /stationary_pair_authorized/);
+  assert.doesNotMatch(workflow, /SCENEWORKS_INFERENCE_READ_TOKEN/); assert.match(workflow, /token: \$\{\{ github\.token \}\}/); assert.match(workflow, /stationary_pair_authorized/);
   assert.doesNotMatch(workflow, /registration_only|pkill|flock|gpu.token/i);
 });
 const workflowJob = (text, name) => {
@@ -728,12 +728,12 @@ test('H3 bridge preserves all standing dispatch keys, old flow selection and iso
   for(const operation of ['unknown','h3-import','h3-terminal']){const inputs={starvector_terminal_operation:operation};assert.equal(workflowExpression(build,inputs),false);assert.equal(workflowExpression(rootGroup,inputs),'starvector-terminal-bridge');}
   for(const [name,file] of [['source-closure','starvector-terminal-source.yml'],['provision','starvector-terminal-provision.yml'],['readiness','starvector-terminal-readiness.yml'],['campaign','starvector-terminal.yml']])assert.ok(workflowJob(router,`starvector-${name}`).includes(`uses: ./.github/workflows/${file}`));
 });
-test('H3 caller forwards only explicit request fields and the standing read token without duplicate execution logic',async()=>{
+test('H3 caller forwards only explicit request fields without duplicate execution logic',async()=>{
   const router=await readFile(new URL('../.github/workflows/server-candle-linux.yml',import.meta.url),'utf8'),job=workflowJob(router,'h3-terminal');
   for(const field of ['sceneworks_sha','inference_sha','expected_runner','plan_path','output_path','case_id'])assert.ok(new RegExp(field+': \\$\\{\\{ fromJSON\\(inputs\\.campaign_run_id\\)\\.'+field+'( \\|\\| \'\')? \\}\\}').test(job),field);
   assert.doesNotMatch(job,/runs-on:|run-case|cargo |permanent_pin|inference_revision|secrets: inherit/);
-  assert.match(job,/SCENEWORKS_INFERENCE_READ_TOKEN: \$\{\{ secrets\.SCENEWORKS_INFERENCE_READ_TOKEN \|\| secrets\.INFERENCE_READ_TOKEN \}\}/);
-  const callee=await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml',import.meta.url),'utf8');assert.match(callee,/SCENEWORKS_INFERENCE_READ_TOKEN:\n        required: false/);assert.match(callee,/group: h3-finetune-terminal-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
+  assert.doesNotMatch(job,/SCENEWORKS_INFERENCE_READ_TOKEN|^    secrets:/m);
+  const callee=await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml',import.meta.url),'utf8');assert.doesNotMatch(callee,/SCENEWORKS_INFERENCE_READ_TOKEN/);assert.match(callee,/group: h3-finetune-terminal-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
 });
 test('terminal reuses native device queues and binds manual CUDA physical GPU 1 without changing ordinary queues',async()=>{
   const workflow=await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml',import.meta.url),'utf8'),job=workflowJob(workflow,'terminal');

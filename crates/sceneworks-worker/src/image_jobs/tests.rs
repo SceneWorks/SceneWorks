@@ -15286,6 +15286,94 @@ fn krea_convrot_pose_route_is_claimed_by_the_immutable_dit_identity() {
     );
 }
 
+/// Every shipping standard-layout image uses the same requested tier with or without a receipt.
+#[cfg(native_lane)]
+#[test]
+fn shipped_standard_image_defaults_match_receipts_and_unreceipted_tiers() {
+    let root = tempfile::tempdir().unwrap();
+    // Supply the presence facts needed by ordinary, SANA and SenseNova standard layouts alike.
+    for tier in ["q4", "q8", "bf16"] {
+        let dir = root.path().join(tier);
+        for file in [
+            "transformer/model.safetensors",
+            "vae/model.safetensors",
+            "text_encoder/gemma-2-2b-it.safetensors",
+            "text_encoder/tokenizer.json",
+            "model.safetensors",
+            "config.json",
+            "tokenizer.json",
+            "distill_merged.json",
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+    }
+    let manifest = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
+        .iter()
+        .find(|(name, _)| *name == "builtin.models.jsonc")
+        .unwrap()
+        .1;
+    let manifest: Value =
+        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(manifest)).unwrap();
+    let mut count = 0;
+    for model in manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|model| model["type"] == "image" && model["mlx"]["standardTierLayout"] == true)
+    {
+        count += 1;
+        let id = model["id"].as_str().unwrap();
+        let declared = model["mlx"]["quantize"].as_i64();
+        let floor = model["mlx"]["minQualityTier"].as_str();
+        let quality = match declared {
+            Some(bits) if bits <= 0 => 3,
+            Some(bits) if bits <= 4 => 1,
+            _ => 2,
+        };
+        let floor_quality = match floor {
+            Some("bf16") => 3,
+            Some("q8") => 2,
+            _ => 1,
+        };
+        let expected = ["", "q4", "q8", "bf16"][quality.max(floor_quality)];
+        for (advanced, want) in [
+            (json!({}), expected),
+            (json!({"mlxQuantize": 4}), "q4"),
+            (json!({"mlxQuantize": 8}), "q8"),
+            (json!({"mlxQuantize": 0}), "bf16"),
+        ] {
+            let req =
+                request(json!({"model": id, "modelManifestEntry": model, "advanced": advanced}));
+            assert_eq!(
+                super::artifact_resolution::requested_receipt_variant(&req).as_deref(),
+                Some(want),
+                "{id}: receipt selection"
+            );
+            assert_eq!(
+                super::tier_resolver::standard_tier_subdir(root.path(), &req),
+                root.path().join(want),
+                "{id}: unreceipted selection"
+            );
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            assert_eq!(
+                crate::vram_gate::requested_tier_key(
+                    &req.advanced,
+                    &req.model_manifest_entry,
+                    false
+                ),
+                want,
+                "{id}: pre-resolution memory selection"
+            );
+        }
+    }
+    assert!(
+        count > 0,
+        "the standard-layout catalog sweep must not be empty"
+    );
+}
+
 /// sc-14249: the SenseNova q8 floor keeps the CAPABILITY DOWNTIER off q4, without taking q4 away
 /// from a user who asks for it.
 ///
@@ -15419,11 +15507,12 @@ fn sensenova_weights_resolution_takes_the_standard_tier_descent() {
             "mlxQuantize {bits:?} must resolve the {tier} tier"
         );
     }
-    // ...and the default is the shared q8, not the forced dense tier sc-13817 pinned.
+    // The fixture explicitly declares mlx.quantize=4. The shared default resolver honors
+    // that model default on both backends, while every explicit user tier still wins above.
     assert_eq!(
         resolve_weights_dir(&req(None), &settings).unwrap(),
-        Some(snapshot.join("q8")),
-        "the candle sensenova default must be the app-wide q8, not a forced bf16"
+        Some(snapshot.join("q4")),
+        "the candle SenseNova default must honor the model's declared q4 tier"
     );
 }
 

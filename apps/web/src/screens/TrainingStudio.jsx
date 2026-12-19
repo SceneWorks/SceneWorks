@@ -26,7 +26,7 @@ import {
 } from "../training/joyCaptionPrompts.js";
 import { asText } from "../training/drafts.js";
 import { subjectMaskFileError } from "../training/subjectMasks.js";
-import { trainingBaseState, trainingBaseTier } from "../trainingBase.js";
+import { missingSelectedTrainingBase, trainingBaseState, trainingBaseTier } from "../trainingBase.js";
 import {
   appendReferences,
   captionDraftsFromDataset,
@@ -428,6 +428,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => trainingTargets.find((target) => target.id === selectedTargetId) ?? firstTarget,
     [firstTarget, selectedTargetId, trainingTargets],
   );
+  const selectedTrainingBase = useMemo(() => missingSelectedTrainingBase(
+    models, selectedTarget, { baseTier: configDraft.baseTier, depthInit: configDraft.depthInit },
+  ), [models, selectedTarget, configDraft.baseTier, configDraft.depthInit]);
   useEffect(() => {
     if (selectedTarget && macTargetBlocked(selectedTarget)) {
       const fallback = trainingTargets.find((target) => !macTargetBlocked(target));
@@ -586,6 +589,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
       datasetNotReady: readinessBlocksTraining,
       missingControlModels,
       missingTrainingAdapterModels,
+      missingTrainingBase: selectedTrainingBase,
       // Subject-masked loss (sc-24828) needs a mask on every image: an empty one gates Start, and
       // ungenerated ones do while the segmenter that generates them is missing.
       subjectMaskReport: subjectMasks,
@@ -599,6 +603,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
       readinessBlocksTraining,
       missingControlModels,
       missingTrainingAdapterModels,
+      selectedTrainingBase,
       subjectMasks,
       missingSubjectSegmenterModels,
       licenseAcknowledged,
@@ -2069,9 +2074,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
   // The help icon follows the action row, or opens "Before you start" while a message covers the
-  // page: locked, no workspace, or the base-model gate (which New training and Data Sets sit behind).
+  // page: locked, no workspace, or the Data Sets base-model gate.
   const pageGated = !authenticated || !activeProject
-    || (!trainingReady && (datasetLibraryMode || trainingAction === "new"));
+    || (!trainingReady && datasetLibraryMode);
   useHelpSubView(trainingStudioHelp, {
     gate: !datasetLibraryMode && pageGated ? "setup" : null,
     action: !datasetLibraryMode && !pageGated ? trainingAction : null,
@@ -2125,7 +2130,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               <RefModPanel key={activeProject.id} />
             ) : (
             <ModelAvailabilityGate
-              ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
+              ready={trainingReady || !datasetLibraryMode}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
               title="Training needs a trainable base model"
               description={<>LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started. <HelpLink topic="training-studio" anchor="before-you-start" /></>}
@@ -2170,6 +2175,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
                 ) : null}
                 <ConfigureJobPanel
                   setActiveView={setActiveView}
+                  missingTrainingBase={selectedTrainingBase}
+                  onDownloadTrainingBase={installTrainingBase}
                   missingControlModels={missingControlModels}
                   missingTrainingAdapterModels={missingTrainingAdapterModels}
                   missingSubjectSegmenterModels={missingSubjectSegmenterModels}

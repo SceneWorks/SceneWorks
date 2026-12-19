@@ -121,7 +121,7 @@ describe("ImageStudio — MiniMax-H3-Image (SW-7100)", () => {
     // Ratio + megapixels, up to its declared 24 MP ceiling (`limits.maxPixels`); every published
     // shape is a standard ratio, so the menu adds none of its own.
     expect([...field(container, "Aspect").options].map((option) => option.value)).toEqual(
-      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "9:21", "21:9"],
     );
     expect(field(container, "Aspect").value).toBe("1:1");
     expect(imageSize(container)).toBe("2048x2048");
@@ -419,8 +419,8 @@ describe("ImageStudio — MiniMax-H3-Image edit and LoRAs (SW-7101)", () => {
       await click([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Use Selection"));
       await vi.waitFor(async () => {
         await act(async () => {});
-        expect(container.querySelector(".ordered-reference").textContent).toContain(id);
-        expect(container.querySelector(".asset-preview-chips").textContent).toContain("Saved portrait");
+        expect(container.querySelector(".ordered-reference small").title).toBe(id);
+        expect(container.querySelector(".ordered-reference strong").textContent).toBe("Saved portrait");
       });
       expect(context.importAsset).not.toHaveBeenCalled();
       expect(context.assets).toHaveLength(source === "Character" ? 1 : 0);
@@ -445,6 +445,14 @@ describe("ImageStudio — MiniMax-H3-Image edit and LoRAs (SW-7101)", () => {
 
     await pick(16);
     expect(container.querySelectorAll(".ordered-reference")).toHaveLength(16);
+    // Each image and the controls that act on it are ONE card: no second list of the same images.
+    expect(container.querySelector(".studio-inputs .asset-preview-chips")).toBeNull();
+    const second = container.querySelectorAll(".ordered-reference")[1];
+    expect(second.querySelector(".ordered-reference-thumb")).toBeTruthy();
+    expect(second.querySelector("strong").textContent).toBe("Ref 1");
+    expect([...second.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Move Image 2 earlier", "Move Image 2 later", "Remove Image 2", "Insert <Picture 2> into the prompt",
+    ]);
     expect(container.textContent).not.toContain("takes up to 16 reference images");
     const insert = (token) => container.querySelector(`button[aria-label="Insert ${token} into the prompt"]`);
     expect(insert("<Picture 16>")).toBeTruthy();

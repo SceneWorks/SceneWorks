@@ -297,7 +297,7 @@ fn quarantine_orphaned_sidecar(
 }
 
 pub(super) fn project_has_sidecars(project_path: &Path) -> bool {
-    asset_sidecars(project_path).is_ok_and(|paths| !paths.is_empty())
+    crate::asset_index::asset_sidecars_up_to(project_path, 1).is_ok_and(|paths| !paths.is_empty())
 }
 
 impl ProjectStore {

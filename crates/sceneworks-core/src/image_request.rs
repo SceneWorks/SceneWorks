@@ -327,6 +327,24 @@ pub(crate) fn standard_tier_bits(tier: &str) -> Option<i64> {
     }
 }
 
+/// The explicit manifest default for a standard packed image layout, quality-clamped for an
+/// automatic choice. Callers with a request-selected or source-bound tier must honor it first.
+pub fn declared_standard_image_default_tier(entry: &JsonObject) -> Option<&'static str> {
+    let mlx = entry.get("mlx")?;
+    let bits = crate::payload_util::json_integer(mlx.get("quantize")?)?;
+    let floor = mlx
+        .get("minQualityTier")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    Some(if bits <= 0 || floor == Some("bf16") {
+        "bf16"
+    } else if bits > 4 || floor == Some("q8") {
+        "q8"
+    } else {
+        "q4"
+    })
+}
+
 impl ImageAdvanced {
     /// Bind a job's top-level `variant` — the tier selection admission ranks first
     /// (`requested_runtime_variant`) — over the advanced carriers: it becomes the named
@@ -1474,6 +1492,22 @@ impl ImageRequest {
             options.mlx_quantize.as_ref(),
             self.portable_aux.bound_tier(),
         )
+    }
+
+    /// The preferred standard packed tier before installed-artifact fallback. An explicit or
+    /// verified source-bound choice takes precedence over the model's automatic default.
+    pub fn standard_tier_preference(&self) -> Option<&'static str> {
+        self.resolved_quant_bits()
+            .map(|bits| {
+                if bits <= 0 {
+                    "bf16"
+                } else if bits <= 4 {
+                    "q4"
+                } else {
+                    "q8"
+                }
+            })
+            .or_else(|| declared_standard_image_default_tier(&self.model_manifest_entry))
     }
 
     /// Probe one exact artifact tier without rewriting the authored request or its verified

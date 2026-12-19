@@ -589,15 +589,11 @@ pub(crate) fn resolve_qwen_edit_candle_base(
 ///
 /// Order matches [`resolve_weights_dir`] exactly, and BOTH steps matter:
 ///
-/// 1. **A tier RECEIPT wins outright.** [`requested_receipt_variant`] falls back to the manifest's
-///    `default: true` download — **q4** for this family — so a stock install resolves the q4 receipt dir
-///    and returns it as-is. This step is what honors the DECLARED default tier (sc-12155), and skipping it
-///    was a real defect in the first cut of sc-13534: `standard_tier_subdir` reads ONLY
-///    `advanced.mlxQuantize` and otherwise takes the app-wide **q8** default (sc-10726), so a box with
-///    q4+q8 both installed loaded **q8 on edit while txt2img loaded q4** — same manifest, same checkpoint,
-///    two different tiers, and ~12 GB more VRAM budgeted than the declared default needs.
-/// 2. **Else the tier descent**, which clamps to what is INSTALLED (q8 → bf16 → q4) so a partial install
-///    resolves a tier that exists instead of erroring on a missing one.
+/// 1. **A tier receipt wins outright.** [`requested_receipt_variant`] selects the model's
+///    declared automatic tier (q4 for this family), so an installed receipt returns the self-contained
+///    tier directory without a second descent.
+/// 2. **Else the tier descent** selects the same declared default and falls back to installed
+///    complete tiers (q8 → bf16 → q4) when necessary.
 ///
 /// `QwenEdit::load` takes no quant/tier argument — it packed-detects per `Linear` from
 /// `transformer/config.json` (`transformer_group_size` / `transformer_is_packed`), so the DIRECTORY alone
@@ -2443,10 +2439,7 @@ mod qwen_edit_tier_reconcile_tests {
     /// [`requested_receipt_variant`] and returns that tier dir BEFORE any `standard_tier_subdir` descent.
     /// With no `advanced.mlxQuantize`, that variant is the manifest's `default: true` download — **q4**.
     ///
-    /// The first cut of sc-13534 wired only the descent, so on a box with q4 AND q8 installed the edit
-    /// lane loaded **q8** while its txt2img sibling loaded **q4** — same checkpoint, same manifest, two
-    /// tiers, and ~12 GB more VRAM budgeted than the declared default needs. Mirroring the receipt step
-    /// fixes that; this test is the gate on it.
+    /// Both the receipt lookup and direct disk resolution use the declared default.
     #[test]
     fn a_tier_receipt_wins_over_the_descent_so_edit_matches_txt2img() {
         let all_tiers = turnkey_root(&["q4", "q8", "bf16"]);
@@ -2460,8 +2453,7 @@ mod qwen_edit_tier_reconcile_tests {
         // … and from the `default: true` download the receipt variant resolves.
         assert_eq!(requested_receipt_variant(&req).as_deref(), Some("q4"));
 
-        // A q4 receipt wins outright: the tier the download recorded is the tier that loads, even though
-        // q8 is installed and the bare descent would have preferred it.
+        // A q4 receipt wins outright: the tier the download recorded is the tier that loads, even with q8 installed.
         let receipt = all_tiers.path().join("q4");
         let resolved = qwen_edit_candle_base_dir(
             Some(receipt.clone()),
@@ -2485,13 +2477,11 @@ mod qwen_edit_tier_reconcile_tests {
             Some(56.7 + 2.0)
         );
 
-        // Without a receipt the descent takes the app-wide q8 default (sc-10726) — the residual
-        // `mlx.quantize` vs `standard_tier_subdir` asymmetry tracked in sc-13542. Not an
-        // under-prediction: the gate follows the load either way, asserted here so that stays true.
+        // The same declared default applies when a hand-populated cache has no receipt.
         let no_receipt =
             qwen_edit_candle_base_dir(None, Some(all_tiers.path().to_path_buf()), &req)
                 .expect("the turnkey resolves");
-        assert_eq!(no_receipt, all_tiers.path().join("q8"));
+        assert_eq!(no_receipt, all_tiers.path().join("q4"));
         let fallback_tier = gate_tier_key(
             false,
             &no_receipt,
@@ -2499,10 +2489,10 @@ mod qwen_edit_tier_reconcile_tests {
             &req.model_manifest_entry,
             false,
         );
-        assert_eq!(fallback_tier, "q8");
+        assert_eq!(fallback_tier, "q4");
         assert_eq!(
             crate::vram_gate::predicted_peak_gb(&req.model_manifest_entry, fallback_tier),
-            Some(69.0 + 2.0)
+            Some(56.7 + 2.0)
         );
     }
 

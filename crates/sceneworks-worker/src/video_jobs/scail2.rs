@@ -12,7 +12,7 @@ use super::wan::{
 use super::{
     ltx::extract_clip_frames,
     vace::{load_source_video_frames, replacement_status_value, resolve_character_references},
-    wan::resolve_mlx_family_dir,
+    wan::{resolve_mlx_family_candidate, resolve_mlx_family_dir},
 };
 #[cfg(native_lane)]
 use sceneworks_core::video_request::MAX_SCAIL2_REFERENCE_CHARACTERS;
@@ -182,15 +182,34 @@ pub(super) fn scail2_tier_subdir(root: &Path, request: &VideoRequest) -> Option<
 /// ⇒ dense too). A legacy flat snapshot (no tier subdirs) keeps today's behavior: load the root and
 /// quantize at load per [`resolve_scail2_quant`].
 #[cfg(target_os = "macos")]
-fn resolve_scail2_tier_dir_and_quant(
+pub(super) fn resolve_scail2_tier_dir_and_quant(
     settings: &Settings,
     request: &VideoRequest,
 ) -> WorkerResult<(PathBuf, Option<Quant>)> {
-    let root = resolve_scail2_model_dir(settings)?;
-    match scail2_tier_subdir(&root, request) {
-        Some(tier) => Ok((tier, None)),
-        None => Ok((root, resolve_scail2_quant(request))),
-    }
+    let (dir, packed_tier) = resolve_mlx_family_candidate(
+        settings,
+        "SCENEWORKS_MLX_SCAIL2_DIR",
+        "scail2",
+        SCAIL2_REPO,
+        |root| {
+            scail2_tier_subdir(root, request)
+                .map(|tier| (tier, true))
+                .or_else(|| {
+                    sceneworks_core::mlx_tier_completeness::SCAIL2_TIER_FILES
+                        .iter()
+                        .all(|file| root.join(file).is_file())
+                        .then(|| (root.to_path_buf(), false))
+                })
+        },
+    )?;
+    Ok((
+        dir,
+        if packed_tier {
+            None
+        } else {
+            resolve_scail2_quant(request)
+        },
+    ))
 }
 
 /// On-demand fetch of a non-default SCAIL-2 quant-matrix tier subdir (sc-9944, mirrors

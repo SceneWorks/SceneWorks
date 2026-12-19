@@ -1,7 +1,7 @@
 {
-  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin b7442545: 674 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. Report-only check is preserved.",
-  "inferenceRevision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d",
-  "auditDigest": "22cce934a1da07a16bef7167a95e8c7fdfc95d81bf8680d21d239363d117ee28",
+  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin d33d24af: 673 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. Report-only check is preserved.",
+  "inferenceRevision": "d33d24af42cc94a279553b480027f0fb13851cb9",
+  "auditDigest": "74b2f1f8228aced393ae5b1126ff9aed93af27db332a6e4a9d3b297444513d1a",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d",
+    "revision": "d33d24af42cc94a279553b480027f0fb13851cb9",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
-    "matchedFiles": 674,
-    "populationSha256": "68045e643fb60656a17f6f99948a6d17ee3cd4afcbbc193b07ae0f72416d1cb0"
+    "matchedFiles": 673,
+    "populationSha256": "b35637f7e998a3e4f655e6663ce0367d3f2a5ea03ca94412e6f310036bfe1e0e"
   },
   "portedSourceAreas": [
     {
@@ -924,18 +924,18 @@
       "evidence": "Fixed mel-filter coefficients generated from the public signal-processing formula; no copied expressive source or separate notice."
     },
     {
-      "source": "crates/media/candle-gen/candle-gen-anima/src/tokenizer.rs:20",
-      "included": "assets/qwen_tokenizer.json",
+      "source": "crates/contracts/gen-core-tokenizer/src/vendored.rs:8",
+      "included": "../assets/qwen_tokenizer.json",
       "disposition": "model-asset",
       "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
+      "evidence": "Canonical offline Qwen tokenizer used by both Anima providers. Its Git blob is identical to the former Anima copies (949e1ec83f61520a25c75426edc4a43acc36f29a), covered by the displayed Anima terms."
     },
     {
-      "source": "crates/media/candle-gen/candle-gen-anima/src/tokenizer.rs:22",
-      "included": "assets/t5_tokenizer.json",
+      "source": "crates/contracts/gen-core-tokenizer/src/vendored.rs:11",
+      "included": "../assets/t5_tokenizer.json",
       "disposition": "model-asset",
       "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
+      "evidence": "Canonical offline T5 tokenizer shared by Anima and Mochi; its Git blob is identical to all four former copies (0459c61d8bbc88c41d288c8b252b7b8db59c14bc). Anima terms remain displayed; Mochi is compiled but is not an exposed SceneWorks model."
     },
     {
       "source": "crates/media/candle-gen/candle-gen-flux/src/pipeline.rs:1467",
@@ -948,12 +948,6 @@
         "flux2-klein"
       ],
       "evidence": "CLIP tokenizer is a model co-requisite; every shipped FLUX family using it has an About entry."
-    },
-    {
-      "source": "crates/media/candle-gen/candle-gen-mochi/src/tokenizer.rs:17",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-data-no-separate-notice",
-      "evidence": "Standard tokenizer vocabulary data, not a hand-ported source implementation; this crate is compiled into the catalog but Mochi is not exposed as a SceneWorks model."
     },
     {
       "source": "crates/media/candle-gen/candle-gen-seedvr2/src/pipeline.rs:555",
@@ -979,20 +973,6 @@
       "included": "nvfp4_gemv.cu",
       "disposition": "first-party-source",
       "evidence": "SceneWorks inference source compiled at runtime by NVRTC; not third-party source and covered by the project license."
-    },
-    {
-      "source": "crates/media/mlx-gen/mlx-gen-anima/src/tokenizer.rs:23",
-      "included": "assets/qwen_tokenizer.json",
-      "disposition": "model-asset",
-      "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
-    },
-    {
-      "source": "crates/media/mlx-gen/mlx-gen-anima/src/tokenizer.rs:25",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-asset",
-      "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
     },
     {
       "source": "crates/media/mlx-gen/mlx-gen-flux/src/loader.rs:41",
@@ -1021,12 +1001,6 @@
       "evidence": "Gemma enhancement prompt is part of the LTX/Gemma assembly whose two applicable terms are displayed."
     },
     {
-      "source": "crates/media/mlx-gen/mlx-gen-mochi/src/tokenizer.rs:17",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-data-no-separate-notice",
-      "evidence": "Standard tokenizer vocabulary data, not a hand-ported source implementation; this crate is compiled into the catalog but Mochi is not exposed as a SceneWorks model."
-    },
-    {
       "source": "crates/media/mlx-gen/mlx-gen-seedvr2/src/pipeline.rs:680",
       "included": "data/neg_embed.safetensors",
       "disposition": "model-asset",
@@ -1043,7 +1017,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d",
+    "revision": "d33d24af42cc94a279553b480027f0fb13851cb9",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 140,
     "cratePopulationSha256": "8ca2166fa09c49c692d8fbaf1c14ce6a74b5bccf9547028903440312f9aa4626"

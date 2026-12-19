@@ -128619,6 +128619,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -128906,6 +128908,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -129195,6 +129199,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -129482,6 +129488,8 @@
                 }
               },
               "samplers": [
+                "uni_pc",
+                "dpmpp_2m",
                 "unipc",
                 "dpm++"
               ],
@@ -146723,7 +146731,9 @@
         ],
         "hardMaxDuration": 8,
         "maxPixels": 901120,
+        "minDimension": 480,
         "recommendedMaxDuration": 7,
+        "requiresDimensionsMultipleOf": 32,
         "resolutions": [
           "832x480",
           "1280x704",
