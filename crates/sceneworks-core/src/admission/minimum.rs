@@ -4193,6 +4193,18 @@ fn extract_image_tier(payload: &JsonObject) -> Option<String> {
     {
         return Some(tier);
     }
+    if let Some(entry) = payload.get("modelManifestEntry").and_then(Value::as_object) {
+        if entry
+            .get("mlx")
+            .and_then(|mlx| mlx.get("standardTierLayout"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            if let Some(tier) = crate::image_request::declared_standard_image_default_tier(entry) {
+                return Some(tier.to_owned());
+            }
+        }
+    }
     // Fall back to the payload's catalog manifest entry default download variant (catalog-only,
     // zero file reads).
     let downloads = payload
@@ -4318,6 +4330,26 @@ pub fn payload_has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn standard_image_admission_uses_the_declared_default_and_quality_floor() {
+        let request = |floor, advanced| {
+            let entry = serde_json::json!({"mlx": {"standardTierLayout": true, "quantize": 4, "minQualityTier": floor},
+                "downloads": [{"default": true, "variant": "q4"}]});
+            let payload = serde_json::json!({"model": "qwen_image_edit_2511", "advanced": advanced, "modelManifestEntry": entry});
+            super::extract_image_tier(payload.as_object().unwrap())
+        };
+        assert_eq!(request("", serde_json::json!({})).as_deref(), Some("q4"));
+        assert_eq!(request("q8", serde_json::json!({})).as_deref(), Some("q8"));
+        assert_eq!(
+            request("q8", serde_json::json!({"mlxQuantize": 4})).as_deref(),
+            Some("q4")
+        );
+        assert_eq!(
+            request("q8", serde_json::json!({"mlxQuantize": 0})).as_deref(),
+            Some("bf16")
+        );
+    }
+
     use super::*;
     use crate::admission::{
         AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, BudgetUnavailable,
