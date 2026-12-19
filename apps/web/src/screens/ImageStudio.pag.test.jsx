@@ -94,7 +94,6 @@ function baseContext(overrides = {}) {
       IRIS_3B,
     ],
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

@@ -41,7 +41,7 @@ import { StatusDot } from "./components/StatusDot.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
 import { isEditorJob } from "./jobTypes.js";
 
-import { sortNewest } from "./sorters.js";
+import { takeNewest } from "./sorters.js";
 import { useCharacters } from "./hooks/useCharacters.js";
 import { usePresets } from "./hooks/usePresets.js";
 import { useSavedVoices } from "./hooks/useSavedVoices.js";
@@ -1217,44 +1217,28 @@ export function App() {
       next: currentIndex < previewScopeAssets.length - 1 ? previewScopeAssets[currentIndex + 1] : null,
     };
   }, [previewScopeAssets, previewedAsset]);
-  const latestAssets = useMemo(
-    () => assets.filter((asset) => asset.generationSetId === latestGenerationSetId),
+  // Character Studio still shows the images from its active generation set.
+  const latestImageAssets = useMemo(
+    () => assets.filter((asset) => asset.generationSetId === latestGenerationSetId && asset.type === "image"),
     [assets, latestGenerationSetId],
   );
-  const latestImageAssets = useMemo(() => latestAssets.filter((asset) => asset.type === "image"), [latestAssets]);
-  const latestVideoAssets = useMemo(() => latestAssets.filter((asset) => asset.type === "video"), [latestAssets]);
-  // Recent Assets (sc-2088 / sc-2089) — the 20 most recent image/video assets
-  // generated in the active project. Replaces `latestImageAssets`/
-  // `latestVideoAssets` (which only ever showed the latest single generation
-  // set) as the studio "what just came out" list. Sorted newest-first.
+  // Each generation studio's recent assets are bounded to the newest 20 in the active project.
   const recentImageAssets = useMemo(
-    () =>
-      dropUpscaledVariants(
-        assets.filter((asset) => !asset.status?.trashed && asset.type === "image" && (!activeProject?.id || asset.projectId === activeProject.id)),
-      )
-        .sort(sortNewest)
-        .slice(0, 20),
+    () => takeNewest(dropUpscaledVariants(
+      assets.filter((asset) => !asset.status?.trashed && asset.type === "image" && (!activeProject?.id || asset.projectId === activeProject.id)),
+    ), 20),
     [assets, activeProject?.id],
   );
   const recentVideoAssets = useMemo(
-    () =>
-      assets
-        .filter((asset) => !asset.status?.trashed && asset.type === "video" && (!activeProject?.id || asset.projectId === activeProject.id))
-        .slice()
-        .sort(sortNewest)
-        .slice(0, 20),
+    () => takeNewest(assets.filter(
+      (asset) => !asset.status?.trashed && asset.type === "video" && (!activeProject?.id || asset.projectId === activeProject.id),
+    ), 20),
     [assets, activeProject?.id],
   );
-  // The audio twin of recentImage/recentVideoAssets (epic 14361): the Audio Studio's results
-  // zone groups this session's runs AND the project's recent clips, so "Latest audio" is
-  // populated on a fresh launch instead of empty until you generate something.
   const recentAudioAssets = useMemo(
-    () =>
-      assets
-        .filter((asset) => !asset.status?.trashed && asset.type === "audio" && (!activeProject?.id || asset.projectId === activeProject.id))
-        .slice()
-        .sort(sortNewest)
-        .slice(0, 20),
+    () => takeNewest(assets.filter(
+      (asset) => !asset.status?.trashed && asset.type === "audio" && (!activeProject?.id || asset.projectId === activeProject.id),
+    ), 20),
     [assets, activeProject?.id],
   );
   const imageLocalJobs = useMemo(
@@ -2085,7 +2069,6 @@ export function App() {
     setProjectFilter,
     projects,
     confirmWorkflowEmbeddingBeforeGeneration,
-    latestVideoAssets,
     recentImageAssets,
     recentVideoAssets,
     recentAudioAssets,

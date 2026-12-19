@@ -275,11 +275,21 @@ export function LogsScreen() {
     let closed = false;
     let timer = null;
     let attempt = 0;
+    let inFlight = false;
+    const clearTimer = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
     const schedule = (ms) => {
-      timer = setTimeout(run, ms);
+      clearTimer();
+      if (!closed && !document.hidden) timer = setTimeout(run, ms);
     };
     async function run() {
+      timer = null;
+      if (closed || document.hidden || inFlight) return;
+      inFlight = true;
       const ok = await poll();
+      inFlight = false;
       if (closed) return;
       if (ok) {
         attempt = 0;
@@ -290,10 +300,16 @@ export function LogsScreen() {
         schedule(delay);
       }
     }
+    const visibilityChanged = () => {
+      if (document.hidden) clearTimer();
+      else if (!inFlight) schedule(0);
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
     schedule(POLL_MS);
     return () => {
       closed = true;
-      if (timer) clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [poll]);
 

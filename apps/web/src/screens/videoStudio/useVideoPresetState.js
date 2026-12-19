@@ -249,7 +249,7 @@ export function useVideoPresetState({
     }),
   });
 
-  useStudioSettingsWriter("video", activeProject?.id ?? null, {
+  const persistedSettings = useMemo(() => ({
     veda,
     nag,
     mode,
@@ -328,7 +328,22 @@ export function useVideoPresetState({
     replacementMode,
     selectedDetectionId,
     trackName,
-  },
+  }), [
+    veda, nag, mode, prompt, styleId, appearance, quality, transformerVariant,
+    vaeDecoder, autoDuration, autoDurationMinSeconds, autoDurationMaxSeconds,
+    temporalUpsampleRounds, enhancePrompt, textEncoderModel, settingsTab,
+    selectedLoraIds, loraWeights, model, duration, resolution, fps, seed, negativePrompt,
+    selectedPresetId, generalStackIds, sampler, scheduler, schedulerShift,
+    schedulerShiftExplicit, stepsOverride, guidanceOverride, lightning,
+    turboSeededModels, videoConditioningStrength, bridgeRightVideoConditioningStrength,
+    fitMode, sourceAssetId, sourceAssetOrigin, expectedImportedModelRef,
+    lastFrameAssetId, sourceClipAssetId, bridgeRightClipAssetId, referenceAssetIds,
+    referenceAudioAssetIds, refModSelections, refModComposition, h3AnchorFrames,
+    h3TrimOverlap, sourceClipAssetIds, characterId, characterLookId, personTrackId,
+    replacementMode, selectedDetectionId, trackName,
+  ]);
+
+  useStudioSettingsWriter("video", activeProject?.id ?? null, persistedSettings,
   // Suppress the live writer until the video catalog has loaded (sc-11962), so a transient
   // defaults-reset during the restart-restore/settle window can't overwrite the restored
   // snapshot before the async catalogs settle.

@@ -142,7 +142,6 @@ export function VideoStudio() {
     purgeAsset,
     gpuOptions,
     importAsset,
-    latestVideoAssets,
     recentVideoAssets,
     studioLaunch,
     loras = [],
@@ -178,12 +177,10 @@ export function VideoStudio() {
     () => models.find((entry) => entry.id === PROMPT_REFINE_MODEL_ID),
     [models],
   );
-  // Recent Assets (sc-2089) — 20 most recent video assets in the active
-  // project. Falls back to the legacy single-generation list for test
-  // contexts that haven't migrated.
+  // Recent Assets (sc-2089) — 20 most recent video assets in the active project.
   const latestAssets = useMemo(
-    () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
-    [recentVideoAssets, latestVideoAssets],
+    () => recentVideoAssets.filter((asset) => !asset.status?.trashed),
+    [recentVideoAssets],
   );
   const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;

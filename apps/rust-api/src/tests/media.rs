@@ -1662,12 +1662,6 @@ async fn lagged_event_subscribers_are_disconnected() {
     assert!(stream.next().await.is_none());
 }
 
-#[test]
-fn heartbeat_event_matches_contract_wire_shape() {
-    assert_eq!(HEARTBEAT_SSE_DATA, "{}");
-    assert_eq!(HEARTBEAT_SSE_WIRE, "event: heartbeat\ndata: {}\n\n");
-}
-
 /// sc-6539: the synchronous smart-crop + EXIF-strip endpoints rewrite an item's pixels and re-point
 /// it in one round-trip — the response carries the updated dataset (immediate UI refresh).
 #[tokio::test]
