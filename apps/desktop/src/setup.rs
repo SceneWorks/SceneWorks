@@ -3699,7 +3699,7 @@ const CUDA_PREFLIGHT_TIMED_OUT: &str = "The NVIDIA driver on this machine did no
 /// where a Mac probe missing one env var blocked every fresh install).
 ///
 /// Windows prepends the redist dir to `PATH` (the DLL search path); Linux uses the dynamic
-/// linker's `LD_LIBRARY_PATH` via [`inject_linux_candle_runtime_env`]. A no-op before
+/// linker's `LD_LIBRARY_PATH` via `inject_linux_candle_runtime_env`. A no-op before
 /// provisioning completes, when the resolver returns `None`.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn apply_candle_loader_env(app: &AppHandle, command: Command) -> Command {
@@ -3733,8 +3733,8 @@ fn apply_candle_loader_env(app: &AppHandle, command: Command) -> Command {
 }
 
 /// CUDA **device-acquisition** preflight (sc-16247, GH #1966): the off-Mac twin of
-/// [`metal_preflight`], and a strictly deeper gate than the `nvidia-smi`
-/// [`cuda_preflight`] / [`linux_cuda_preflight`] above.
+/// `metal_preflight`, and a strictly deeper gate than the `nvidia-smi`
+/// `cuda_preflight` / `linux_cuda_preflight` above.
 ///
 /// Those probe NVML and check a driver-version floor + compute-capability range; they never
 /// call `cuInit`, so they cannot see a CUDA driver-API initialization failure —
