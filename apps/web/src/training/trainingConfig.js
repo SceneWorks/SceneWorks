@@ -1095,6 +1095,7 @@ export function configValidation(
     datasetNotReady = false,
     missingControlModels = [],
     missingTrainingAdapterModels = [],
+    missingTrainingBase = null,
     subjectMaskReport = null,
     subjectSegmenterMissing = false,
     licenseAcknowledged = false,
@@ -1120,6 +1121,9 @@ export function configValidation(
   const license = trainingTargetLicense(selectedTarget);
   if (license && !licenseAcknowledged) {
     issues.push(issue.error(null, `Accept ${license.name} to train.`));
+  }
+  if (missingTrainingBase) {
+    issues.push(issue.error("targetId", missingTrainingBase.message));
   }
   if (!activeDataset?.id) {
     issues.push(issue.requirement("dataset", "Select a saved dataset"));
