@@ -339,7 +339,9 @@ export function useVideoPresetState({
     fitMode, sourceAssetId, sourceAssetOrigin, expectedImportedModelRef,
     lastFrameAssetId, sourceClipAssetId, bridgeRightClipAssetId, referenceAssetIds,
     referenceAudioAssetIds, refModSelections, refModComposition, h3AnchorFrames,
-    h3TrimOverlap, sourceClipAssetIds, characterId, characterLookId, personTrackId,
+    h3TrimOverlap, continuityDraft, ltxNoAudio, ltxGuideAssetIds, videoWindowsModel,
+    h3SequenceTipId, h3AudioFeatherMs, videoWindowsDraft, videoWindowsJobId,
+    sourceClipAssetIds, characterId, characterLookId, personTrackId,
     replacementMode, selectedDetectionId, trackName,
   ]);
 

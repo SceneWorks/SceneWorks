@@ -2183,7 +2183,7 @@ test("LTX-2.5 optimized evidence is classified against its exact transformer and
   }), "interim");
 });
 
-test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", () => {
+test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", async () => {
   // Unit check: when `resolvedMatrix.coverage` is absent (typed loadMemoryCatalog), the complete
   // implemented measure set comes from `resolvedMatrix.capabilities` (selectable staged residency
   // + applicable `class: "equivalent"` features), never from whichever subset a partial base
@@ -2352,17 +2352,26 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
     "staged denoise peak must be strictly smaller than resident denoise peak",
   );
 
-  // 3) Explicitly tagged `regime: "optimized"` partial capture (`flux2_dev:mlx:q4`, staging-only
-  //    against a 4-rung capability set) must be revalidated and retained as `interim`.
-  const flux2PartialOpt = (store.regimeAnchors ?? []).find(
+  // 3) Keep validating the original staging-only capture after the complete capture replaces it
+  //    in the packaged anchor store.
+  const [historicCorpus] = await loadCorpora(ROOT, ["docs/calibration/sw-f398/flux2-dev-q4-mlx-optimized-evidence.json"]);
+  const historic = anchorCandidate(historicCorpus.records[0], historicCorpus);
+  assert.ok(historic);
+  assert.equal(historic.regime, "optimized");
+  assert.equal(historic.measuredRegime.staged, true);
+  assert.equal(historic.measuredRegime.transformerWindowed, false);
+  assert.equal(classifyAnchorRole({ ...historic, implementedMeasures: implementedMeasuresByLane(matrix).get("flux2_dev:mlx") }), "interim");
+
+  const flux2Optimized = (store.regimeAnchors ?? []).find(
     (row) =>
       row.modelId === "flux2_dev"
       && row.backend === "mlx"
       && row.tier === "q4"
       && row.regime === "optimized",
   );
-  assert.ok(flux2PartialOpt, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
-  assert.equal(flux2PartialOpt.measuredRegime.staged, true);
-  assert.equal(flux2PartialOpt.measuredRegime.transformerWindowed, false);
-  assert.equal(flux2PartialOpt.anchorRole, "interim");
+  assert.ok(flux2Optimized, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
+  assert.equal(flux2Optimized.anchorRole, "optimized");
+  assert.deepEqual(flux2Optimized.measuredRegime, {
+    decodeTiled: true, transformerWindowed: true, staged: true, attentionChunked: true,
+  });
 });

@@ -4882,6 +4882,15 @@ mod tests {
             ))
             .expect("image fixture")
             .clone();
+        // Isolate the synthetic tier receipts from successful real calibration captures.
+        let keep = |anchor: &crate::memory_anchor::MemoryAnchor| {
+            anchor.model_id != "anima_base" || anchor.backend != AnchorBackend::Mlx
+        };
+        store.anchors.retain(&keep);
+        store.regime_anchors.retain(keep);
+        store
+            .exceeded_bounds
+            .retain(|bound| bound.model_id != "anima_base" || bound.backend != AnchorBackend::Mlx);
         for (tier, peak) in [("bf16", 16 * BYTES_PER_GIB), ("q8", 8 * BYTES_PER_GIB)] {
             let mut anchor = template.clone();
             anchor.id = format!("anima_base:{tier}:mlx:fixture");
@@ -6396,21 +6405,30 @@ mod tests {
             "variant": "q4",
             "question": "What is in the image?",
         }));
-        let sn_pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+        let sn_key = ModelQuantKey::image(
             "sensenova_u1_8b_infographic_v3",
             AnchorBackend::Candle,
             "q4",
-        ));
+        );
+        let mut resident_sn_store = store.clone();
+        let sn_id = sn_key.canonical_id();
+        let keep_resident = |anchor: &crate::memory_anchor::MemoryAnchor| {
+            anchor.canonical_model_quant_id() != sn_id
+                || anchor.anchor_role != Some(crate::memory_anchor::AnchorRole::Optimized)
+        };
+        resident_sn_store.anchors.retain(&keep_resident);
+        resident_sn_store.regime_anchors.retain(keep_resident);
+        let sn_pair = resident_sn_store.anchors_for_model_quant(&sn_key);
         assert!(
             sn_pair.resident.is_some() && sn_pair.optimized.is_none(),
-            "packaged sensenova_u1_8b_infographic_v3:candle:q4 must be resident-only for this regression"
+            "SenseNova regression fixture has only its resident anchor"
         );
         let vqa_floor = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::ImageVqa,
                 &vqa_payload,
                 "candle",
-                Some(store),
+                Some(&resident_sn_store),
             ))
             .resolved()
             .expect("SenseNova VQA Candle q4 floor fallback")
@@ -6420,7 +6438,7 @@ mod tests {
         assert_eq!(vqa_floor.basis, EvidenceBasis::Floor);
         assert!(vqa_floor.source_anchor_id.is_none());
 
-        let mut paired_sn_store = store.clone();
+        let mut paired_sn_store = resident_sn_store.clone();
         let mut sn_opt = sn_pair
             .resident
             .expect("packaged sensenova_u1_8b_infographic_v3:candle:q4 resident")

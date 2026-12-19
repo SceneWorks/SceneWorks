@@ -140,6 +140,18 @@ fn store() -> &'static MemoryAnchorStore {
     packaged_memory_anchors().expect("the packaged anchor store loads")
 }
 
+/// Keep the interim-calibration regression independent of later successful campaign captures.
+fn store_without_optimized(key: &ModelQuantKey<'_>) -> MemoryAnchorStore {
+    let mut fixture = store().clone();
+    let id = key.canonical_id();
+    let keep = |anchor: &MemoryAnchor| {
+        anchor.canonical_model_quant_id() != id || anchor.anchor_role != Some(AnchorRole::Optimized)
+    };
+    fixture.anchors.retain(&keep);
+    fixture.regime_anchors.retain(keep);
+    fixture
+}
+
 /// Index of an LTX-2.5 anchor in the packaged store. Since sc-22510 the store spans the whole
 /// catalog, so the doctoring tests below cannot assume `anchors[0]` is a video row.
 fn ltx25_anchor_index() -> usize {
@@ -5981,8 +5993,8 @@ fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometr
 /// ~43 GB.
 #[test]
 fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor() {
-    let packaged = store();
     let key = ModelQuantKey::video("wan_2_2_i2v_14b", AnchorBackend::Candle, "bf16", None, None);
+    let packaged = store_without_optimized(&key);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6014,7 +6026,7 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
     );
 
     let resolved = crate::admission::resolve_video_minimum_from_store(
-        packaged,
+        &packaged,
         &crate::admission::VideoMinimumQuery {
             model_id: "wan_2_2_i2v_14b",
             backend: AnchorBackend::Candle,
@@ -6058,7 +6070,7 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
         (1280, 720, 77, 512 * 1024 * 1024),
     ] {
         let extrapolated = crate::admission::resolve_video_minimum_from_store(
-            packaged,
+            &packaged,
             &crate::admission::VideoMinimumQuery {
                 model_id: "wan_2_2_i2v_14b",
                 backend: AnchorBackend::Candle,
@@ -6086,8 +6098,19 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
 /// savings rather than treating the staging-only 28.8 GB peak as the calibrated optimized minimum.
 #[test]
 fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives_d5_savings() {
-    let packaged = store();
     let key = ModelQuantKey::image("flux2_dev", AnchorBackend::Mlx, "q4");
+    let mut packaged = store_without_optimized(&key);
+    // The staging-only evidence was superseded by a measured fully optimized anchor. Restore the
+    // exact historical packaged row in the fixture so the interim derivation remains testable.
+    let historic: MemoryAnchor = serde_json::from_str(include_str!(
+        "../../tests/fixtures/sw7549/flux2_dev_q4_mlx_staging_only_anchor.json"
+    ))
+    .expect("historical Flux2 staging-only anchor");
+    let id = key.canonical_id();
+    packaged.regime_anchors.retain(|row| {
+        row.canonical_model_quant_id() != id || row.regime != Some(AnchorRegime::Optimized)
+    });
+    packaged.regime_anchors.push(historic);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6117,7 +6140,7 @@ fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives
             exact_replay_pinned: false,
             unpriced_overlay: false,
         },
-        packaged,
+        &packaged,
     );
     let computed = min_res
         .resolved()
@@ -6145,8 +6168,8 @@ fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives
 /// below the staged-only peak.
 #[test]
 fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_savings() {
-    let packaged = store();
     let key = ModelQuantKey::image("krea_2_raw", AnchorBackend::Candle, "bf16");
+    let packaged = store_without_optimized(&key);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6185,7 +6208,7 @@ fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_saving
             exact_replay_pinned: false,
             unpriced_overlay: false,
         },
-        packaged,
+        &packaged,
     );
     let computed = min_res
         .resolved()
