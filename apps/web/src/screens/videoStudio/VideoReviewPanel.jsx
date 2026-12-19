@@ -3,12 +3,14 @@ import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
-import { minimaxH3ContinuationModel } from "../../minimaxH3Composition.js";
+import { linkedContinuationModel, savedLinkedContinuity } from "../../linkedVideo.js";
+import { linkedFrameDuration } from "./LinkedContinuityControls.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function VideoReviewPanel({
   // SW-6060: continue a MiniMax-H3 clip on the entry that rendered it.
   onContinueClip = null,
+  onReviewSequence = null,
   localJobs,
   assets,
   onPreview,
@@ -61,14 +63,35 @@ export function VideoReviewPanel({
                       purgeAsset={purgeAsset}
                       updateAssetStatus={updateAssetStatus}
                       actions={
-                        onContinueClip && minimaxH3ContinuationModel(asset) ? (
-                          <button
-                            onClick={() => onContinueClip(asset)}
-                            title="Extend this clip on the same MiniMax-H3 model, carrying its last frames and soundtrack forward"
-                            type="button"
-                          >
-                            Continue clip
-                          </button>
+                        onContinueClip && linkedContinuationModel(asset) ? (
+                          <>
+                            {savedLinkedContinuity(asset)?.join ? (
+                              <p className="field-hint">
+                                Adds {linkedFrameDuration(savedLinkedContinuity(asset).join.netAddedFrames, savedLinkedContinuity(asset).fps)} when joined.
+                              </p>
+                            ) : null}
+                            {savedLinkedContinuity(asset) ? (
+                              <button
+                                onClick={() => onContinueClip(asset, true)}
+                                title="Reuse this clip's saved motion, audio and scene origin"
+                                type="button"
+                              >
+                                Continue linked clip
+                              </button>
+                            ) : null}
+                            {onReviewSequence && savedLinkedContinuity(asset) ? (
+                              <button type="button" onClick={() => onReviewSequence(asset)}>
+                                Review sequence
+                              </button>
+                            ) : null}
+                            <button
+                              onClick={() => onContinueClip(asset)}
+                              title="Extend this clip using its rendered frames and soundtrack"
+                              type="button"
+                            >
+                              Continue clip
+                            </button>
+                          </>
                         ) : null
                       }
                     />

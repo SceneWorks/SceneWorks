@@ -43,6 +43,7 @@ pub mod film_timeline;
 pub mod film_workspace;
 pub mod fsutil;
 pub mod h3_keyframes;
+pub mod h3_sequence;
 mod h3_veda;
 pub mod hashing;
 pub mod hf_home;

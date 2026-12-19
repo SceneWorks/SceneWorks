@@ -36,6 +36,7 @@ const MOSS: Predicate = Family("moss_image");
 const LTX: Predicate = Family("ltx-video");
 const LTX25: Predicate = Any(&[Generator("ltx_2_5"), Generator("ltx_2_5_distilled")]);
 const H3: Predicate = All(&[VIDEO, Family("minimax-h3")]);
+const LTX23: Predicate = All(&[VIDEO, ModelId("ltx_2_3")]);
 const PID: Predicate = ModelField("ui.pid");
 const POSE: Predicate = ModelField("ui.poseLibrary");
 const CONTROL: Predicate = ModelField("ui.controlModes");
@@ -578,6 +579,18 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("conditioningScale", Number, Literal("1"), VIDEO, WhatToMake, "video control scale").compat(NUMBER_INPUT),
     opt!("motionAnchorFrames", Integer, Provider("one third of output frames divided between boundaries"), CLIP, WhatToMake, "VACE retained boundary frames").limits(&["extend_anchor_frames: reserve five generated frames"]).compat(NUMBER_INPUT),
     opt!("trimOverlap", Bool, Literal("true"), All(&[H3, Capability("extend_clip")]), WhatToMake, "GuideClip.trim_overlap").limits(&["h3_composition::minimax_h3_continuation"]),
+    opt!("h3Continuity", Object("MiniMax-H3 linked takes, scene protection and end anchors"), Absent, H3, WhatToMake, "GenerationRequest.extensions.h3.continuity and protection")
+        .limits(&["h3_continuity::h3_continuity_options"])
+        .ui("Linked H3 take", "object")
+        .recorded(),
+    opt!("ltxContinuity", Object("LTX-2.3 linked takes, appearance and end anchors"), Absent, LTX23, WhatToMake, "GenerationRequest.extensions.ltx.continuity")
+        .limits(&["ltx_continuity::ltx_continuity_options"])
+        .ui("Linked LTX take", "object")
+        .recorded(),
+    opt!("videoWindows", Object("Continuous video timing, denoising and window direction"), Absent, Any(&[H3, LTX23]), WhatToMake, "VideoWindowRequest")
+        .limits(&["video_windows::video_windows_options"])
+        .ui("Continuous video", "object")
+        .recorded(),
     opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda")
         .limits(&["h3_veda::requested_h3_veda"])
         .ui("Veda sparse attention", "h3Veda")

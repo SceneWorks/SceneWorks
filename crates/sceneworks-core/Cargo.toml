@@ -26,6 +26,7 @@ sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inferenc
 sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
 # The H3 finetune-import codec (minimax_h3_codec) reads the pruned-AdaLN table contract.
 sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
+sceneworks-gen-core-ltx = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
 directories = "5"
 fs2 = { workspace = true }
 # sc-19708: exact-file requirement selection matches receipt files against the manifest's

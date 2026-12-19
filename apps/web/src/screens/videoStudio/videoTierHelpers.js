@@ -74,13 +74,13 @@ export const TIER_SCREEN = "video";
 
 export const MAX_SCAIL2_REFERENCE_CHARACTERS = 6;
 
-export function videoExecutionTierModel(model, backend) {
+export function videoExecutionTierModel(model, backend, { ltx23NativeWorkflow = false } = {}) {
   const acceptedTiers =
     model?.family === "scail2" && model?.type === "video"
       ? SCAIL2_CANDLE_PRODUCT_TIERS
       : isLtx25VideoModel(model)
         ? LTX25_CANDLE_PRODUCT_TIERS
-        : null;
+        : ltx23NativeWorkflow ? ["q4", "q8"] : null;
   if (backend !== "candle" || acceptedTiers === null) {
     return model;
   }

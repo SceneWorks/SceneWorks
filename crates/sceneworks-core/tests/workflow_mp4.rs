@@ -701,6 +701,82 @@ fn clip_ids_become_shape_descriptors() {
     }
 }
 
+#[test]
+fn linked_h3_continuity_stays_in_the_project() {
+    let share = build_video_workflow_share_from(
+        &facts(),
+        &payload(json!({
+            "model": "minimax_h3",
+            "mode": "extend_clip",
+            "sourceClipAssetId": "private_parent_asset",
+            "h3ContinuitySource": { "tailFrames": 56, "stateBytes": 73 },
+            "lineage": {"h3Inputs": {"h3ContinuityScene": {"digest": "private_scene_binding_digest"}}},
+            "h3Continuity": {
+                "sceneOriginAssetId": "private_scene_origin",
+                "digest": "private_state_digest",
+            },
+            "advanced": {
+                "h3Continuity": { "captureTailFrames": 56, "overlapFrames": 39 },
+                "steps": 18,
+            },
+        })),
+    );
+    assert!(!share.advanced.contains_key("h3Continuity"));
+    assert_eq!(share.advanced["steps"], json!(18));
+    assert!(share
+        .inputs
+        .iter()
+        .any(|input| input.kind == INPUT_KIND_SOURCE_CLIP));
+    let metadata = ffmetadata_document(&share).expect("portable workflow metadata");
+    for private in [
+        "h3Continuity",
+        "private_parent_asset",
+        "private_scene_origin",
+        "private_state_digest",
+        "h3Inputs",
+        "private_scene_binding_digest",
+    ] {
+        assert!(
+            !metadata.contains(private),
+            "{private} escaped into portable metadata"
+        );
+    }
+}
+
+#[test]
+fn continuous_video_window_directions_stay_in_the_project() {
+    let share = build_video_workflow_share_from(
+        &facts(),
+        &payload(json!({
+            "model": "minimax_h3",
+            "mode": "text_to_video",
+            "prompt": "global direction that travels",
+            "longVideoRunId": "private_workspace",
+            "advanced": {
+                "steps": 4,
+                "videoWindows": {
+                    "totalFrames": 482,
+                    "pauseAfterWindow": 1,
+                    "windows": [{"window": 1, "prompt": "private_window_direction"}],
+                },
+            },
+        })),
+    );
+    assert_eq!(share.advanced["steps"], json!(4));
+    let metadata = ffmetadata_document(&share).expect("portable workflow metadata");
+    assert!(metadata.contains("global direction that travels"));
+    for private in [
+        "videoWindows",
+        "private_workspace",
+        "private_window_direction",
+    ] {
+        assert!(
+            !metadata.contains(private),
+            "{private} escaped into portable metadata"
+        );
+    }
+}
+
 /// The gated video builder runs the recording ceiling, and it is the SAME ceiling as the image
 /// lane's — a bound on what gets persisted, not on what the container could hold.
 #[test]

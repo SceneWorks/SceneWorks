@@ -1,0 +1,128 @@
+[
+  {
+    "name": "ordinary Extend omits continuity",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"motionAnchorFrames":22,"trimOverlap":false}},
+    "renderFrames": 192,
+    "expected": null
+  },
+  {
+    "name": "ordinary Extend can place the result on the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8}}},
+    "renderFrames": 192,
+    "expected": null
+  },
+  {
+    "name": "linked Extend cannot append raw media to the timeline",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"timelineAction":"extend","timelineContext":{"timelineId":"timeline","trackId":"track","timelineStart":8},"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "Generate the linked take in Video Studio"
+  },
+  {
+    "name": "capture a fresh scene",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56}
+  },
+  {
+    "name": "inherit a scene with default motion and audio",
+    "payload": {"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":22}
+  },
+  {
+    "name": "redraw 17 of 39 frames with a different audio boundary",
+    "payload": {"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"captureTailFrames":73,"overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":12}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":73,"overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":12}
+  },
+  {
+    "name": "carry motion without holding audio",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"audioHoldFrames":0}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":0}
+  },
+  {
+    "name": "require a source asset for a link",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires sourceClipAssetId"
+  },
+  {
+    "name": "require native frame rate",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","fps":25,"advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires 24 fps"
+  },
+  {
+    "name": "require catalog H3",
+    "payload": {"model":"ltx_2_3","mode":"text_to_video","advanced":{"h3Continuity":{}}},
+    "renderFrames": 192,
+    "errorContains": "requires a catalog MiniMax-H3"
+  },
+  {
+    "name": "refuse overlap on an initial take",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{"overlapFrames":39}}},
+    "renderFrames": 192,
+    "errorContains": "overlap controls require extend_clip"
+  },
+  {
+    "name": "refuse a full-window overlap",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":192}}},
+    "renderFrames": 192,
+    "errorContains": "smaller than the 192-frame render"
+  },
+  {
+    "name": "refuse an off-grid overlap",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":38}}},
+    "renderFrames": 192,
+    "errorContains": "17n + 5"
+  },
+  {
+    "name": "refuse an off-grid regeneration count",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":39,"regenerateFrames":22}}},
+    "renderFrames": 192,
+    "errorContains": "must be a multiple of 17"
+  },
+  {
+    "name": "refuse excess audio hold",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"audioHoldFrames":23}}},
+    "renderFrames": 192,
+    "errorContains": "must be between zero and overlapFrames"
+  },
+  {
+    "name": "gentle delays only the front origin halfway through denoising",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"steps":4,"h3Continuity":{"protection":{"preset":"gentle"}}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":22,"protection":{"preset":"gentle","scene":"inherit","front":{"frame":"origin","startStep":2},"trailing":null,"contextNoise":0.0,"attention":null}}
+  },
+  {
+    "name": "explicit null clears the strong trailing anchor",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"steps":4,"h3Continuity":{"protection":{"preset":"strong","trailing":null}}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":22,"regenerateFrames":0,"audioHoldFrames":22,"protection":{"preset":"strong","scene":"inherit","front":{"frame":"origin","startStep":2},"trailing":null,"contextNoise":0.0,"attention":null}}
+  },
+  {
+    "name": "replace a take and preserve motion while starting a new scene",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"replacesAssetId":"older-child","overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":0,"protection":{"scene":"reset"}}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"overlapFrames":39,"regenerateFrames":17,"audioHoldFrames":0,"replacesAssetId":"older-child","protection":{"preset":"custom","scene":"reset","front":null,"trailing":null,"contextNoise":0.0,"attention":null}}
+  },
+  {
+    "name": "standalone capture can replace a root and hold a saved end",
+    "payload": {"model":"minimax_h3","mode":"text_to_video","advanced":{"h3Continuity":{"replacesAssetId":"earlier-root","captureHeadFrames":56,"endAnchor":{"assetId":"end","frames":22}}}},
+    "renderFrames": 192,
+    "expected": {"captureTailFrames":56,"captureHeadFrames":56,"replacesAssetId":"earlier-root","endAnchor":{"assetId":"end","frames":22,"audioHoldFrames":0}}
+  },
+  {
+    "name": "refuse intersecting carry and end anchor targets",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"h3Continuity":{"overlapFrames":175,"endAnchor":{"assetId":"end","frames":39}}}},
+    "renderFrames": 192,
+    "errorContains": "motion carry and end anchor overlap"
+  },
+  {
+    "name": "Veda cannot use a delayed trailing anchor",
+    "payload": {"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"take","advanced":{"steps":4,"veda":{"enabled":true},"h3Continuity":{"protection":{"trailing":{"frame":"tail","startStep":2}}}}},
+    "renderFrames": 192,
+    "errorContains": "Disable Veda"
+  }
+]

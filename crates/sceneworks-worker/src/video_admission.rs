@@ -612,6 +612,7 @@ pub(crate) struct LadderVideoSelector<'a> {
     /// The activation-headroom allowance the caller already charges this load. Supplied, never
     /// derived here — see the module doc.
     headroom_bytes: u64,
+    continuity_bytes: u64,
     /// The shared backend-neutral fitted-curve container. `None` is a normal fail-open state: every
     /// rung retains its pre-existing weights-plus-headroom floor candidate.
     curves: Option<&'a VideoMemoryCurveBundle>,
@@ -692,6 +693,7 @@ impl<'a> LadderVideoSelector<'a> {
             planned: None,
             budget,
             headroom_bytes,
+            continuity_bytes: 0,
             curves,
             anchors: sceneworks_core::memory_anchor::packaged_memory_anchors(),
             decode_profile: no_video_decode_profile,
@@ -1796,7 +1798,7 @@ impl VideoStrategySelector for LadderVideoSelector<'_> {
                 phase_peaks.decode_bytes = phase_peaks.decode_bytes.max(decode);
             }
             let absolute_predicted_peak_bytes = phase_peaks.peak_bytes();
-            let Some(predicted_peak_bytes) =
+            let Some(base_peak_bytes) =
                 absolute_predicted_peak_bytes.checked_sub(self.attributable_resident_bytes)
             else {
                 self.accounting_error = Some(format!(
@@ -1807,6 +1809,13 @@ impl VideoStrategySelector for LadderVideoSelector<'_> {
                     absolute_predicted_peak_bytes,
                     strategy,
                 ));
+                return VideoRungSelection::Undecidable;
+            };
+            // Add the native carry bound to the binding ordinary phase. The floor's activation
+            // margin below applies to the ordinary estimate.
+            let Some(predicted_peak_bytes) = base_peak_bytes.checked_add(self.continuity_bytes)
+            else {
+                self.accounting_error = Some("H3 continuity video peak overflow".to_owned());
                 return VideoRungSelection::Undecidable;
             };
             // sc-22508: the activation slice of the peak THIS ITERATION actually constructed, not
@@ -1833,7 +1842,7 @@ impl VideoStrategySelector for LadderVideoSelector<'_> {
                     }
                 };
                 let counted_weights = weights.saturating_sub(self.attributable_resident_bytes);
-                Some(predicted_peak_bytes.saturating_sub(counted_weights))
+                Some(base_peak_bytes.saturating_sub(counted_weights))
             } else {
                 None
             };
@@ -2099,11 +2108,16 @@ pub(crate) fn resolve_video_request_minimum(
         request.manifest_entry,
     )?;
     Some(ResolvedVideoMinimum {
-        // The anchor is a NAG-off measurement (SW-7523).
+        // Packaged anchors measure NAG-off jobs without the native continuity state.
         minimum_bytes: resolved
             .minimum_bytes
+            .checked_add(request.continuity_bytes)?
             .saturating_add(request.nag_workspace_bytes),
-        basis: resolved.basis,
+        basis: if request.continuity_bytes > 0 {
+            sceneworks_core::admission::EvidenceBasis::AnchorDerived
+        } else {
+            resolved.basis
+        },
         source_anchor_id: Some(resolved.source_anchor_id),
     })
 }
@@ -2701,7 +2715,7 @@ fn admit_video_generation_with_curves_and_profiles(
                         .total_resident_bytes()
                         .saturating_add(request.headroom_bytes);
                     if !native_cuda
-                        && !request.exact_replay_pinned
+                        && request.allows_minimum_fallback()
                         && (total_budget_bytes < min.minimum_bytes
                             || total_budget_bytes < resident_need_bytes)
                     {
@@ -2782,6 +2796,7 @@ fn admit_video_generation_with_curves_and_profiles(
         decode_profile,
     );
     selector.encode_profile = encode_profile;
+    selector.continuity_bytes = request.continuity_bytes;
     selector.native_quant_request = request.native_quant_request;
     selector.planned = request
         .planned
@@ -2821,7 +2836,7 @@ fn admit_video_generation_with_curves_and_profiles(
                     .total_resident_bytes()
                     .saturating_add(request.headroom_bytes);
                 if !native_cuda
-                    && !request.exact_replay_pinned
+                    && request.allows_minimum_fallback()
                     && (total_budget_bytes < min.minimum_bytes
                         || total_budget_bytes < resident_need_bytes)
                 {
@@ -2858,7 +2873,7 @@ fn admit_video_generation_with_curves_and_profiles(
             // cell's optimized composition, switch to the optimized composition (and carry the
             // Run-phase warning).
             if let Some(ref min) = resolved_minimum {
-                if !budget_covers_minimum && !request.exact_replay_pinned {
+                if !budget_covers_minimum && request.allows_minimum_fallback() {
                     let should_switch = optimized_video_selection(contract, request.tier)
                         .is_some_and(|opt| {
                             selection_optimization_key(&selected.selection)
@@ -3025,7 +3040,7 @@ fn admit_video_generation_with_curves_and_profiles(
             // any phase; instead, select the optimized composition so the job runs within the
             // minimum.
             if let Some(ref min) = resolved_minimum {
-                if budget_covers_minimum && !request.exact_replay_pinned {
+                if budget_covers_minimum && request.allows_minimum_fallback() {
                     tracing::info!(
                         event = "video_memory_admitted_at_minimum",
                         route = request.route,
@@ -3073,22 +3088,24 @@ fn admit_video_generation_with_curves_and_profiles(
             };
             // This scope check is load-bearing on fitted curves: a measured phase peak may exceed
             // the resident weights floor, in which case the refusal is real and must survive.
-            if refusal_is_a_margin_artifact(
-                needed_gb,
-                resident_floor_bytes,
-                crate::memory_strategy::floor_admitted_peak_bytes(
-                    contract.backend.backend_kind(),
+            if request.continuity_bytes == 0
+                && refusal_is_a_margin_artifact(
+                    needed_gb,
                     resident_floor_bytes,
-                    // The term the resident candidate ITSELF declared, carried out of the selector
-                    // rather than reconstructed here (sc-22508). Reconstructing it from
-                    // `request.headroom_bytes` was wrong for exactly the peaks that matter: a
-                    // provider decode profile raises the peak above weights+headroom, and a warm
-                    // resident credit lowers it, so the mirror and production could disagree on the
-                    // graded ceiling with nothing to catch it.
-                    resident_floor_activation_bytes,
-                ),
-                runtime.selector_budget().and_then(Budget::effective_gb),
-            ) {
+                    crate::memory_strategy::floor_admitted_peak_bytes(
+                        contract.backend.backend_kind(),
+                        resident_floor_bytes,
+                        // The term the resident candidate ITSELF declared, carried out of the selector
+                        // rather than reconstructed here (sc-22508). Reconstructing it from
+                        // `request.headroom_bytes` was wrong for exactly the peaks that matter: a
+                        // provider decode profile raises the peak above weights+headroom, and a warm
+                        // resident credit lowers it, so the mirror and production could disagree on the
+                        // graded ceiling with nothing to catch it.
+                        resident_floor_activation_bytes,
+                    ),
+                    runtime.selector_budget().and_then(Budget::effective_gb),
+                )
+            {
                 tracing::info!(
                     event = "video_memory_strategy_refusal_suppressed",
                     route = request.route,
@@ -3102,7 +3119,7 @@ fn admit_video_generation_with_curves_and_profiles(
                 );
                 if let Some(ref min) = resolved_minimum {
                     record_video_minimum_guard_context(min, Some(runtime), Some(contract));
-                    if !request.exact_replay_pinned
+                    if request.allows_minimum_fallback()
                         && optimized_video_selection(contract, request.tier)
                             .is_some_and(|sel| sel.strategy.is_optimized())
                     {
@@ -3433,6 +3450,8 @@ pub(crate) struct PlannedVideoRequest<'a> {
 pub(crate) struct VideoAdmissionInputs<'a> {
     pub(crate) planned: Option<PlannedVideoRequest<'a>>,
     pub(crate) native_quant_request: Option<NativeQuantRequest<'a>>,
+    /// Provider-priced incremental H3 workspace in this lane's GPU or unified memory pool.
+    pub(crate) continuity_bytes: u64,
     pub(crate) model_id: &'a str,
     /// The resolved catalog family, not the engine descriptor family.
     pub(crate) model_family: &'a str,
@@ -3486,6 +3505,10 @@ pub(crate) struct VideoRuntimeMemoryState {
 }
 
 impl VideoAdmissionInputs<'_> {
+    fn allows_minimum_fallback(&self) -> bool {
+        self.continuity_bytes == 0 && !self.exact_replay_pinned
+    }
+
     fn geometries(&self) -> std::borrow::Cow<'_, [VideoAdmissionGeometry]> {
         match self.planned {
             Some(planned) => std::borrow::Cow::Borrowed(planned.reservation.geometries()),
@@ -3613,13 +3636,34 @@ pub(crate) fn admit_video_generation_with_veda(
     sparse: Option<&gen_core_h3::veda::workspace::WorkspaceBound>,
     floor_headroom_bytes: u64,
 ) -> crate::WorkerResult<VideoAdmissionOutcome> {
-    admit_with_veda_bound(
+    let continuity_bytes = request.continuity_bytes;
+    let lane = request.lane;
+    let outcome = admit_with_veda_bound(
         generator,
         request,
         sparse,
-        floor_headroom_bytes,
+        floor_headroom_bytes.saturating_add(continuity_bytes),
         admit_video_generation,
-    )
+    )?;
+    if continuity_bytes != 0 && outcome.refusal.is_none() && outcome.context.is_none() {
+        let domain = match lane {
+            VideoLane::Mlx => crate::admission::BudgetDomain::UnifiedMemory,
+            VideoLane::Candle => crate::admission::BudgetDomain::DeviceVram,
+        };
+        let message = "Could not verify a memory strategy for the linked MiniMax-H3 render.";
+        return Err(crate::admission::refusal_to_worker_error(
+            crate::admission::AdmissionRefusal::probe_unavailable(
+                "minimax_h3",
+                crate::admission::AdmissionPhase::Run,
+                domain,
+                Vec::new(),
+                Vec::new(),
+                message,
+            )
+            .with_message(message),
+        ));
+    }
+    Ok(outcome)
 }
 
 fn veda_device_workspace_bytes(bound: &gen_core_h3::veda::workspace::WorkspaceBound) -> u64 {
@@ -3805,7 +3849,7 @@ fn admit_veda_host_workspace(
     admit_h3_host_bytes(needed, available)
 }
 
-#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+#[cfg(any(native_lane, test))]
 pub(crate) fn admit_h3_host_bytes(needed: u64, available: Option<u64>) -> crate::WorkerResult<()> {
     let decision = crate::admission::with_refusal_message(
         crate::admission::video::admit_video_host_ram(

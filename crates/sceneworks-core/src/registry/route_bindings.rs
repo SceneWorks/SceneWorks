@@ -266,10 +266,12 @@ pub fn trainer_engine_id(backend: &str, kernel: &str, base_model: &str) -> Optio
     }
 }
 
-/// Platform worker capabilities advertised by the shipping MLX and Candle GPU workers.
+/// Platform worker capabilities of the shipping MLX and Candle GPU workers used for metadata
+/// reconciliation. Runtime advertisement depends on the linked providers and device.
 ///
 /// Combines the shared worker job capabilities with backend-specific precision/dispatch markers
 /// derived from `sga.capabilities/2` (`advanced_quant_tiers` + Candle precision capabilities).
+/// CPU utility capabilities (including `linked_sequence_export`) belong to the utility worker.
 #[allow(dead_code)]
 pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
     match backend {
@@ -281,6 +283,7 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "dataset_upscale",
             "face_likeness_compare",
             "gpu",
+            "h3_continuity",
             "image_depth",
             "image_detail",
             "image_edit",
@@ -292,6 +295,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "kps_extract",
             "lora_train",
             "lora_train_execute",
+            "ltx_continuity",
+            "ltx_video_windows",
             "person_detect",
             "person_replace",
             "person_track",
@@ -305,6 +310,7 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "video_extend",
             "video_generate",
             "video_upscale",
+            "video_windows",
         ],
         "candle" => &[
             "audio_generate",
@@ -317,6 +323,7 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "flux3_nvfp4",
             "fp8r",
             "gpu",
+            "h3_continuity",
             "ideogram_4_6_convrot",
             "ideogram_4_6_fp8",
             "ideogram_4_6_nf4",
@@ -332,6 +339,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "kps_extract",
             "lora_train",
             "lora_train_execute",
+            "ltx_continuity",
+            "ltx_video_windows",
             "nvfp4",
             "person_detect",
             "person_replace",
@@ -346,6 +355,7 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "video_extend",
             "video_generate",
             "video_upscale",
+            "video_windows",
             // SW-6135: the Krea 2 W4A8 tier marker (sm_80+), advertised beside `int8_convrot`.
             "w4a8",
         ],

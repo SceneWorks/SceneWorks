@@ -7,6 +7,7 @@ import { DEFAULT_REF_MOD_STRENGTH } from "../../videoModelLimits.js";
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
   hasRestoredSource,
+  preserveLinkedSource = false,
   selectedAssetId,
   selectedAsset,
   setSourceAssetOrigin,
@@ -81,7 +82,9 @@ export function useVideoReferences({
       setSourceAssetOrigin("ambient");
       setSourceAssetId(selectedAsset.id);
     }
-    if (selectedAsset.type === "video") {
+    // The selected Library item is ambient. A linked draft keeps its parent until the
+    // user chooses another source in Studio or explicitly launches another recipe or clip.
+    if (selectedAsset.type === "video" && !preserveLinkedSource) {
       setSourceClipAssetId(selectedAsset.id);
     }
     // Asset object refreshes must not replay a user-selection transition.

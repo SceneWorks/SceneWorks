@@ -2,6 +2,10 @@ use super::*;
 use crate::generation_lane::staging::{AttemptOutputStager, SharedAttemptStager};
 use crate::generation_lane::video_adapter::commit_staged_lane_hooks_result;
 
+mod linked_h3_export;
+#[cfg(any(native_lane, test))]
+pub(crate) mod window_movie;
+
 use sceneworks_core::media_process::ffmpeg_execution_timeout;
 #[cfg(test)]
 pub(crate) use sceneworks_core::media_process::{
@@ -2022,6 +2026,25 @@ pub(crate) async fn run_timeline_export_job(
     )
     .await?;
     check_cancel(api, &job.id, "Timeline export canceled before rendering.").await?;
+    // The claim policy, retry validation, and dispatch classify the same server-authored plan.
+    if let Some(family) = sceneworks_core::h3_sequence::linked_sequence_family(job) {
+        let plan_key = match family {
+            sceneworks_core::project_store::LinkedVideoFamily::H3 => {
+                sceneworks_core::h3_sequence::H3_SEQUENCE_KEY
+            }
+            sceneworks_core::project_store::LinkedVideoFamily::Ltx23 => {
+                sceneworks_core::h3_sequence::LTX_SEQUENCE_KEY
+            }
+        };
+        return linked_h3_export::run_linked_export(
+            api,
+            settings,
+            job,
+            &job.payload[plan_key],
+            family,
+        )
+        .await;
+    }
     let request = export_request_from_job(job)?;
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store.get_project(&request.project_id)?;
@@ -4107,6 +4130,59 @@ where
     H: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
     S: AsRef<[u8]> + Send + 'static,
 {
+    run_ffmpeg_with_output_inner(
+        args,
+        context,
+        stdin_chunks,
+        execution_timeout,
+        sceneworks_core::media_process::discard_stdout,
+        read_stderr,
+    )
+    .await
+    .map(|output| output.stderr)
+}
+
+/// Read FFmpeg stdout within the same cancellation and diagnostic lifecycle as media jobs.
+/// The reader is responsible for bounding how much output it retains.
+#[cfg(native_lane)]
+pub(crate) async fn run_ffmpeg_with_stdout<F, R, T>(
+    args: Vec<String>,
+    context: Option<FfmpegContext<'_>>,
+    read_stdout: F,
+) -> WorkerResult<T>
+where
+    F: FnOnce(tokio::process::ChildStdout) -> R,
+    R: std::future::Future<Output = std::io::Result<T>> + Send + 'static,
+    T: Send + 'static,
+{
+    run_ffmpeg_with_output_inner(
+        args,
+        context,
+        None,
+        ffmpeg_execution_timeout(),
+        read_stdout,
+        sceneworks_core::media_process::read_stderr_tail,
+    )
+    .await
+    .map(|output| output.stdout)
+}
+
+async fn run_ffmpeg_with_output_inner<F, R, T, G, H, S>(
+    args: Vec<String>,
+    context: Option<FfmpegContext<'_>>,
+    stdin_chunks: Option<Vec<Vec<u8>>>,
+    execution_timeout: Duration,
+    read_stdout: F,
+    read_stderr: G,
+) -> WorkerResult<sceneworks_core::media_process::ProcessOutput<T, S>>
+where
+    F: FnOnce(tokio::process::ChildStdout) -> R,
+    R: std::future::Future<Output = std::io::Result<T>> + Send + 'static,
+    T: Send + 'static,
+    G: FnOnce(tokio::process::ChildStderr) -> H,
+    H: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
+    S: AsRef<[u8]> + Send + 'static,
+{
     let Some((program, arguments)) = args.split_first() else {
         return Err(WorkerError::InvalidPayload(
             "FFmpeg command is empty.".to_owned(),
@@ -4158,7 +4234,7 @@ where
         stdin_chunks,
         execution_timeout,
         control,
-        sceneworks_core::media_process::discard_stdout,
+        read_stdout,
         read_stderr,
     )
     .await;
@@ -4187,7 +4263,7 @@ where
     if let Some(detail) = output.failure_detail() {
         return Err(WorkerError::Engine(detail));
     }
-    Ok(output.stderr)
+    Ok(output)
 }
 
 fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> WorkerError {
