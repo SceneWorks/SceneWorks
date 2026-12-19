@@ -4253,24 +4253,29 @@ where
     };
     let mut command = Command::new(sceneworks_core::media_process::ffmpeg_program(program));
     command.args(arguments);
-    run_ffmpeg_command_with_stderr(
+    run_ffmpeg_command_with_output(
         command,
         context,
         stdin_chunks,
         execution_timeout,
+        read_stdout,
         read_stderr,
     )
     .await
 }
 
-async fn run_ffmpeg_command_with_stderr<G, H, S>(
+async fn run_ffmpeg_command_with_output<F, R, T, G, H, S>(
     command: Command,
     context: Option<FfmpegContext<'_>>,
     stdin_chunks: Option<Vec<Vec<u8>>>,
     execution_timeout: Duration,
+    read_stdout: F,
     read_stderr: G,
-) -> WorkerResult<S>
+) -> WorkerResult<sceneworks_core::media_process::ProcessOutput<T, S>>
 where
+    F: FnOnce(tokio::process::ChildStdout) -> R,
+    R: std::future::Future<Output = std::io::Result<T>> + Send + 'static,
+    T: Send + 'static,
     G: FnOnce(tokio::process::ChildStderr) -> H,
     H: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
     S: AsRef<[u8]> + Send + 'static,
@@ -4389,6 +4394,38 @@ fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> Wor
 #[cfg(test)]
 mod ffmpeg_cleanup_error_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn ffmpeg_command_with_output_preserves_both_typed_readers() {
+        use tokio::io::AsyncReadExt;
+
+        let mut command = Command::new(std::env::current_exe().expect("test binary"));
+        command.args([
+            "--exact",
+            "tests::ffmpeg_normal_completion_child",
+            "--ignored",
+            "--nocapture",
+        ]);
+        let output = run_ffmpeg_command_with_output(
+            command,
+            None,
+            None,
+            Duration::from_secs(30),
+            |stdout| async move {
+                let mut text = String::new();
+                stdout.take(16 * 1024).read_to_string(&mut text).await?;
+                Ok(text.contains("ffmpeg-normal-completion-stdout"))
+            },
+            sceneworks_core::media_process::read_stderr_tail,
+        )
+        .await
+        .expect("both output readers complete successfully");
+        assert!(
+            output.stdout,
+            "the typed stdout reader must receive its marker"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("ffmpeg-normal-completion"));
+    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -4551,15 +4588,16 @@ pub(crate) async fn run_ffmpeg_test_command(
     stdin_chunks: Option<Vec<Vec<u8>>>,
     execution_timeout: Duration,
 ) -> WorkerResult<String> {
-    let stderr = run_ffmpeg_command_with_stderr(
+    let output = run_ffmpeg_command_with_output(
         command,
         context,
         stdin_chunks,
         execution_timeout,
+        sceneworks_core::media_process::discard_stdout,
         sceneworks_core::media_process::read_stderr_tail,
     )
     .await?;
-    Ok(String::from_utf8_lossy(&stderr).into_owned())
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 #[cfg(test)]
