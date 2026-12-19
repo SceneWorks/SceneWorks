@@ -610,7 +610,7 @@ jobs:
             echo "CARGO_TARGET_DIR=$root/target"
             echo "BROWSER_FIXTURE_OUTPUT=$root/output"
           } >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
       - name: Validate browser fixture producer selection contracts
@@ -858,7 +858,7 @@ jobs:
             echo "CARGO_TARGET_DIR=$root/target"
             echo "MOSS_NATIVE_OUTPUT=$root/output"
           } >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
       - name: Fetch current prebuilt MLX metallib
@@ -994,7 +994,7 @@ jobs:
           "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
             --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-nax" --warm >> "$GITHUB_ENV"
       - name: Set up Node for MLX archive extraction
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Fetch prebuilt MLX (sc-21382)
@@ -1066,7 +1066,7 @@ jobs:
             echo "provision_z_image_snapshot requires run_five_rung_reference=true" >&2
             exit 1
           fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.run_memory_calibration || inputs.run_five_rung_reference) }}
         with:
           node-version: 22
@@ -1448,7 +1448,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: control
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Validate manual request before source execution
