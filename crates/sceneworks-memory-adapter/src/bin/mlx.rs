@@ -586,6 +586,7 @@ fn main() {
     let response = match protocol::action(&request).unwrap_or_else(|error| protocol::fail(error)) {
         "probe" => probe(),
         "provision_ideogram46_affine" => protocol::provision_ideogram46_affine(&request),
+        "provision_supra2_native" => protocol::provision_supra2_native(&request),
         "provision_anima_native" => provision_anima_native(&request),
         "provision_vace_fun" => provision_vace_fun(&request),
         "provision_flux3_native" => {

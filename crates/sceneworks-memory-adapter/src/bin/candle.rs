@@ -688,6 +688,7 @@ fn main() {
         "probe" => probe(),
         "provision_vace_fun" => protocol::provision_candle_vace_fun(&request),
         "provision_ideogram46_affine" => protocol::provision_ideogram46_affine(&request),
+        "provision_supra2_native" => protocol::provision_supra2_native(&request),
         "provision_flux3_native" => {
             protocol::provision_flux3_native(&request, |source, bits, destination| {
                 let storage = match bits {

@@ -2038,14 +2038,8 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "IRIS_3B_RESTORE", repo: IRIS_REPOSITORY, arms: ["mlx", "candle"], subdir: "upscaler",
     requiredTierFiles: IRIS_TASK_EXPORT_FILES,
   },
-  // Supra2-IMG (sc-24217, epic 24212). The root this row binds is the pinned UPSTREAM snapshot at
-  // its ROOT, holding the one file the install converts (`gen_core_checkpoint::supra2::SUPRA2_SOURCE`). It is
-  // NOT what the engine loads: both adapter arms convert it into the native bundle in a SEPARATE
-  // adapter process before the measured process loads anything (or reuse a bundle that already
-  // passes the provider's pin contract), so conversion never sits inside a measured window. The
-  // two staged co-requisites the engine requires (`LoadSpec::components`) are checked for the
-  // exact files `FLAN_T5_BASE` / `SD_VAE` pin. `inventoryFiles` keeps the artifact identity to the
-  // checkpoint itself: an earlier hub fetch may have left other upstream files beside it.
+  // Supra2 requires the pinned converted native bundle plus both caller-staged components.
+  // The common campaign provisioner builds it in private CPU-only scratch before admission.
   supra2_img: {
     env: "SUPRA2_IMG", repo: SUPRA2_REPOSITORY, arms: ["mlx", "candle"], layout: "flat",
     components: SUPRA2_COMPONENTS,
@@ -3844,7 +3838,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     // exactly as unloadable as an absent one (both Iris loaders price the tower from its shard
     // headers before reading a weight, so the load fails outright). A component declaring no
     // `files` (the SDXL three) keeps the directory-only probe it has always had.
-    const bindSideComponent = ["instantid_realvisxl", "moss_image_base"].includes(parts.modelId);
+    const bindSideComponent = ["instantid_realvisxl", "moss_image_base", "supra2_img"].includes(parts.modelId);
     const exactFiles = download.files?.every(file => !/[?*\[]/.test(file)) ? download.files : undefined;
     const requiredFiles = component.files ?? (bindSideComponent ? exactFiles : undefined);
     if (requiredFiles) {
@@ -3875,6 +3869,29 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       row.sideComponentInventory ??= [];
       row.sideComponentInventory.push({ label: component.env, root, files: requiredFiles });
     }
+  }
+  if (parts.modelId === "supra2_img") {
+    const coordinate = `${parts.modelId}:${parts.tier}:${backend}`;
+    const converted = nativeRoots?.get(coordinate);
+    if (!converted) {
+      return { ...row, status: "weights_missing", reason: "Supra2 requires the verified native converted bundle",
+        nativeProvision: { coordinate, source: tierRoot, action: "provision_supra2_native", tier: parts.tier,
+          textEncoder: row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER,
+          vae: row.env.SCENEWORKS_ADAPTER_COMPONENT_VAE } };
+    }
+    const convertedFiles = ["supra2_bundle.json", "denoiser.safetensors", "conditioning.safetensors"];
+    for (const file of convertedFiles) {
+      if (!(await isFile(path.join(converted, file)))) {
+        return { ...row, status: "weights_missing", reason: `Supra2 converted bundle is missing ${file}` };
+      }
+    }
+    row.sideComponentInventory.push({ label: "Supra2 pinned checkpoint", root: tierRoot, files: SUPRA2_SOURCE_FILES });
+    row.roots.push({ label: "converted native bundle", path: converted });
+    row.tierRoot = converted;
+    row.inventoryTrustedRoot = converted;
+    row.inventoryFiles = convertedFiles;
+    row.env.SCENEWORKS_SUPRA2_IMG_ROOT = converted;
+    row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = converted;
   }
   // An identity stack the worker fetches on first use rather than declaring as a manifest download
   // has nothing for the harness to resolve, so the operator stages it and names it here. An unset

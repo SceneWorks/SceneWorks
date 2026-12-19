@@ -7817,6 +7817,7 @@ dependencies = [
  "runtime-macos",
  "sceneworks-core",
  "sceneworks-gen-core",
+ "sceneworks-gen-core-checkpoint",
  "sceneworks-gen-core-flux3",
  "sceneworks-gen-core-iris",
  "sceneworks-gen-core-memory-wan",

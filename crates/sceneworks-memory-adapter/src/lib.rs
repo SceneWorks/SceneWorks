@@ -125,6 +125,43 @@ pub fn provision_ideogram46_affine(request: &Value) -> Result<Value, String> {
     Ok(json!({ "tier": tier.label(), "verified": true }))
 }
 
+/// Prepare Supra2's pinned native bundle with the same converter and digest
+/// checks used at install, without constructing a provider or touching a GPU.
+pub fn provision_supra2_native(request: &Value) -> Result<Value, String> {
+    use gen_core_checkpoint::supra2::{
+        convert_pinned_checkpoint, read_pinned_bundle, BundleCheck, FLAN_T5_BASE, SD_VAE,
+        SUPRA2_SOURCE,
+    };
+    use std::path::Path;
+
+    if request.get("tier").and_then(Value::as_str) != Some("bf16") {
+        return Err("Supra2 provisioning requires bf16".to_owned());
+    }
+    let directory = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("Supra2 provisioning requires an absolute {field} path"))
+    };
+    let source = directory("source")?;
+    let text_encoder = directory("textEncoder")?;
+    let vae = directory("vae")?;
+    let destination = directory("destination")?;
+    if destination.exists() {
+        return Err("Supra2 provisioning requires a new destination".to_owned());
+    }
+    FLAN_T5_BASE
+        .verify(text_encoder)
+        .map_err(|error| error.to_string())?;
+    SD_VAE.verify(vae).map_err(|error| error.to_string())?;
+    convert_pinned_checkpoint(&source.join(SUPRA2_SOURCE.files[0].path), destination)
+        .map_err(|error| error.to_string())?;
+    read_pinned_bundle(destination, BundleCheck::Digests).map_err(|error| error.to_string())?;
+    Ok(json!({ "tier": "bf16", "verified": true }))
+}
+
 /// Assemble the dense Candle VACE-Fun artifact using the exact source
 /// components named by its native source receipt. Keep directory entries real
 /// because the sealed inventory rejects directory symlinks.
@@ -1112,6 +1149,30 @@ pub fn open_resident_phase_window<C: ResidencyCounters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supra2_provision_refuses_wrong_tier_existing_output_and_missing_component() {
+        let temp = tempfile::tempdir().unwrap();
+        let destination = temp.path().join("bundle");
+        let mut request = json!({
+            "tier": "q4",
+            "source": temp.path(),
+            "textEncoder": temp.path(),
+            "vae": temp.path(),
+            "destination": destination,
+        });
+        assert!(provision_supra2_native(&request)
+            .unwrap_err()
+            .contains("bf16"));
+        request["tier"] = json!("bf16");
+        std::fs::create_dir(&destination).unwrap();
+        assert!(provision_supra2_native(&request)
+            .unwrap_err()
+            .contains("new destination"));
+        std::fs::remove_dir(&destination).unwrap();
+        assert!(provision_supra2_native(&request).is_err());
+        assert!(!destination.exists());
+    }
 
     #[test]
     fn native_flux3_provision_verifies_the_owned_dit_component_identity() {

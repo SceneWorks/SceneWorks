@@ -22,6 +22,7 @@ sceneworks-gen-core-memory-wan = { git = "https://github.com/SceneWorks/inferenc
 sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
 sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
 sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
+sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Keep every first-party bundle dependency on the exact pinned inference revision (REG-5).

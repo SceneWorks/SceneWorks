@@ -1332,9 +1332,8 @@ test("FLUX3 producer dispatch: all sixteen canonical anchors are published activ
   }
 });
 
-// sc-24217. A Supra2 cell binds the pinned upstream snapshot ROOT (the convert's one source file,
-// never a tier folder) and BOTH pinned co-requisites by their exact files; it is runnable on both
-// lanes only when all three are whole, and exports exactly the env family both arms read.
+// The pinned source and both co-requisites must be complete before provisioning.
+// Only the converted native bundle is runnable; keep the original and both component inventories.
 test("a Supra2 cell binds the upstream checkpoint and both pinned components on both lanes", async () => {
   const encoder = SUPRA2_COMPONENTS[0];
   const vae = SUPRA2_COMPONENTS[1];
@@ -1362,8 +1361,8 @@ test("a Supra2 cell binds the upstream checkpoint and both pinned components on 
     await mkdir(dir, { recursive: true });
     for (const file of files) await writeFile(path.join(dir, file), file.endsWith(".safetensors") ? tinySafetensors() : "w");
   };
-  const classify = (backend) => classifyAnchor(`supra2_img:bf16:${backend}`, { provider: "supra2_img" },
-    { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
+  const classify = (backend, nativeRoots) => classifyAnchor(`supra2_img:bf16:${backend}`, { provider: "supra2_img" },
+    { models, backend, hubs: [hub], current: new Map(), captured: new Map(), nativeRoots });
 
   // The snapshot directory exists, but not the checkpoint.
   await writeFile(path.join(snapshot, "README.md"), "w");
@@ -1385,22 +1384,36 @@ test("a Supra2 cell binds the upstream checkpoint and both pinned components on 
   const vaeRoot = snapshotPath(hub, vae.repo, vaeRevision);
   await stage(vaeRoot, vae.files);
   for (const backend of ["mlx", "candle"]) {
-    const row = await classify(backend);
+    const pending = await classify(backend);
+    assert.equal(pending.status, "weights_missing");
+    assert.deepEqual(pending.nativeProvision, {
+      coordinate: `supra2_img:bf16:${backend}`, source: snapshot, action: "provision_supra2_native",
+      tier: "bf16", textEncoder: encoderRoot, vae: vaeRoot,
+    });
+    const bundle = path.join(hub, `converted-${backend}`);
+    const roots = new Map([[pending.nativeProvision.coordinate, bundle]]);
+    await stage(bundle, ["supra2_bundle.json", "denoiser.safetensors"]);
+    const tornBundle = await classify(backend, roots);
+    assert.equal(tornBundle.status, "weights_missing");
+    assert.match(tornBundle.reason, /conditioning.safetensors/);
+    await stage(bundle, ["conditioning.safetensors"]);
+    const row = await classify(backend, roots);
     assert.equal(row.status, "runnable", row.reason);
     assert.deepEqual(row.env, {
       SCENEWORKS_SUPRA2_IMG_REPOSITORY: SUPRA2_REPOSITORY,
       SCENEWORKS_SUPRA2_IMG_REVISION: REVISION,
-      SCENEWORKS_SUPRA2_IMG_ROOT: snapshot,
+      SCENEWORKS_SUPRA2_IMG_ROOT: bundle,
       SCENEWORKS_ADAPTER_REPOSITORY: SUPRA2_REPOSITORY,
       SCENEWORKS_ADAPTER_REVISION: REVISION,
-      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshot,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: bundle,
       SCENEWORKS_SUPRA2_IMG_COMPONENT_TEXT_ENCODER: encoderRoot,
       SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: encoderRoot,
       SCENEWORKS_SUPRA2_IMG_COMPONENT_VAE: vaeRoot,
       SCENEWORKS_ADAPTER_COMPONENT_VAE: vaeRoot,
     });
-    // The artifact identity is the checkpoint alone, whatever else the upstream snapshot holds.
-    assert.deepEqual(row.inventoryFiles, SUPRA2_SOURCE_FILES);
+    assert.deepEqual(row.inventoryFiles, ["supra2_bundle.json", "denoiser.safetensors", "conditioning.safetensors"]);
+    assert.equal(row.inventoryTrustedRoot, bundle);
+    assert.deepEqual(row.sideComponentInventory.map(component => component.root), [encoderRoot, vaeRoot, snapshot]);
   }
 });
 
