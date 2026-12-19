@@ -8706,7 +8706,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-resident",
+      "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-sequential",
       "fixture": "sana-1600m-mlx-bf16-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
@@ -8736,7 +8736,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-resident",
+      "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-sequential",
       "fixture": "sana-1600m-mlx-q4-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
@@ -8766,7 +8766,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-base-q8-mlx-full-ladder-v1-resident",
+      "calibrationFingerprint": "sana-base-q8-mlx-full-ladder-v1-sequential",
       "fixture": "sana-1600m-mlx-q8-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
@@ -8817,7 +8817,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-sprint-bf16-mlx-full-ladder-v1-resident",
+      "calibrationFingerprint": "sana-sprint-bf16-mlx-full-ladder-v1-sequential",
       "fixture": "sana-sprint-mlx-bf16-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
@@ -8847,7 +8847,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
+      "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-sequential",
       "fixture": "sana-sprint-mlx-q4-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",
@@ -8877,7 +8877,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "sana-sprint-q8-mlx-full-ladder-v1-resident",
+      "calibrationFingerprint": "sana-sprint-q8-mlx-full-ladder-v1-sequential",
       "fixture": "sana-sprint-mlx-q8-1024-seed22731-step2-optimized",
       "strategy": {
         "rung": "bounded_attention",

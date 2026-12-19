@@ -117,6 +117,61 @@ fn klein_preflight_does_not_mistake_registry_behavior_for_artifact_calibration()
 }
 
 #[test]
+fn sana_calibration_fingerprints_follow_the_native_offload_policy() {
+    use runtime_macos::memory_helpers::sana::memory_strategy::production_calibration_fingerprint;
+
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for model in ["sana_1600m", "sana_sprint_1600m"] {
+        for tier in ["bf16", "q4", "q8"] {
+            for (suffix, policy) in [
+                ("", OffloadPolicy::Resident),
+                (":optimized", OffloadPolicy::Sequential),
+            ] {
+                let key = format!("{model}:{tier}:mlx{suffix}");
+                let row = &plan["anchors"][&key];
+                let strategy = if row["strategy"].is_null() {
+                    json!({ "rung": "resident", "engagedRungs": ["resident"], "parameters": {} })
+                } else {
+                    row["strategy"].clone()
+                };
+                let request = json!({
+                    "action":"validate_plan",
+                    "planned":{
+                        "backend":"mlx", "loadShape":row["loadShape"], "fixture":row["fixture"],
+                        "calibrationFingerprint":row["calibrationFingerprint"],
+                        "target":{"modelId":model,"tier":tier,"provider":row["provider"],
+                            "mode":row["mode"],"overlay":row["overlay"],"geometry":row["geometry"]},
+                        "strategy":strategy,
+                    },
+                });
+                let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+                assert_eq!(resolved.load_spec.offload_policy, policy, "{key}");
+                // Resolve the actual selected tier explicitly for this weights-free witness; the
+                // installed native contract additionally proves the packed artifact's bit width.
+                let mut spec = resolved.load_spec.clone();
+                spec.quantize = resolved.selection.tier.quant;
+                assert_eq!(
+                    production_calibration_fingerprint(resolved.dispatch.route_id(), &spec)
+                        .as_deref(),
+                    row["calibrationFingerprint"].as_str(),
+                    "{key}"
+                );
+                assert_eq!(
+                    validate_registered_plan_with_env(&view, &request, &empty_env, None).unwrap()
+                        ["valid"],
+                    true,
+                    "{key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn production_default_and_downstream_contracts_validate_actual_plans() {
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../config/memory-calibration-plan.json");
