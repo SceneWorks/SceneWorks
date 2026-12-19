@@ -3229,6 +3229,25 @@ fn available_disk_bytes_reports_real_free_space_on_windows() {
     );
 }
 
+#[test]
+fn video_preflight_refuses_geometry_below_the_declared_minimum() {
+    let payload = |width, height| {
+        request(json!({
+            "projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p",
+            "width": width, "height": height,
+            "modelManifestEntry": { "limits": { "minDimension": 480, "requiresDimensionsMultipleOf": 32 } }
+        }))
+    };
+    for (width, height) in [(448, 832), (832, 448)] {
+        let Err(WorkerError::InvalidPayload(message)) = video_preflight(&payload(width, height))
+        else {
+            panic!("invalid geometry must be refused before native load");
+        };
+        assert!(message.contains("480 pixels per side"));
+    }
+    assert!(video_preflight(&payload(832, 480)).is_ok());
+}
+
 /// sc-12297: the worker's backstop refuses a clip past the model's declared
 /// `limits.hardMaxDuration` BEFORE any weights load — pinned at the seam
 /// `run_video_generate_job` actually calls, not just as a sceneworks-core free function.
