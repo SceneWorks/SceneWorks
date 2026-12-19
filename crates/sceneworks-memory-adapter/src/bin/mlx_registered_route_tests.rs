@@ -1146,6 +1146,7 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
                 "tier": "q4",
                 "mode": row["mode"],
                 "overlay": row["overlay"],
+                "referenceCount": row["referenceCount"],
                 "geometry": row["geometry"],
             },
             "strategy": {
@@ -1168,13 +1169,30 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
         )),
         "pulid_flux_dev character_image must attach Reference conditioning"
     );
+    let contract = resolved.memory_contract.as_ref().unwrap();
     let ctx = resolved.build_memory_run_context(
         128_u64 * 1024 * 1024 * 1024,
         runtime_macos::gen_core::MemoryCacheState::Cold,
-        None,
+        Some(contract),
     );
     assert!(ctx.has_reference);
-    assert!(ctx.geometry.reference_count >= 1);
+    assert_eq!(ctx.geometry.reference_count, 1);
+    assert_eq!(ctx.mode, runtime_macos::gen_core::MemoryMode::ImageToImage);
+    let registration = view
+        .media
+        .memory_strategy_registrations()
+        .find(|registration| registration.provider_id == "pulid_flux")
+        .unwrap();
+    assert!(matches!(
+        (registration.safety_check)(&resolved.load_spec, contract, &ctx),
+        runtime_macos::gen_core::MemorySafetyDecision::Accept
+    ));
+    let mut wrong_mode = ctx;
+    wrong_mode.mode = runtime_macos::gen_core::MemoryMode::Other("character_image".into());
+    assert!(matches!(
+        (registration.safety_check)(&resolved.load_spec, contract, &wrong_mode),
+        runtime_macos::gen_core::MemorySafetyDecision::Reject { .. }
+    ));
 }
 
 #[test]

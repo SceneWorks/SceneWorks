@@ -536,13 +536,29 @@ impl ResolvedRoutePlan<'_> {
         };
         let reserved_headroom_bytes = DEFAULT_HEADROOM_BYTES.min(total_bytes / 4);
         let predicted_peak_bytes = total_bytes.saturating_sub(reserved_headroom_bytes).max(1);
+        // The MLX encoder-based identity route follows the worker's standard image-to-image
+        // admission mode. Keep the catalog's character_image evidence key and the native
+        // control-conditioned identity route's distinct mode unchanged.
+        let native_mode = if self.target.mode == "character_image"
+            && self
+                .dispatch
+                .model_descriptor()
+                .is_some_and(|descriptor| descriptor.backend == "mlx")
+            && self.route_record.is_some_and(|route| {
+                let weights = &route.structure.weight_plan;
+                weights.requires_identity_overlay && !weights.requires_control_overlay
+            }) {
+            sceneworks_core::memory_contracts::mlx_image_request_mode(&self.target.mode).0
+        } else {
+            memory_mode_from_str(&self.target.mode)
+        };
         let mut context = MemoryRunContext {
             selection: self.selection,
             optimization_authority,
             calibration_abi,
             calibration_fingerprint,
             load_shape,
-            mode: memory_mode_from_str(&self.target.mode),
+            mode: native_mode,
             has_reference: reference_count > 0 || self.target.mode == "character_image",
             use_pid: false,
             has_phases: false,

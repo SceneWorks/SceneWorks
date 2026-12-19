@@ -3,10 +3,23 @@ use std::sync::{Mutex, OnceLock};
 
 use gen_core::{
     ComponentPrecisionFloor, MemoryConformanceState, MemoryEvidence, MemoryEvidenceDimensions,
-    MemoryEvidenceKey, MemoryEvidenceVerdict, MemoryParityContract, MemoryParityResult,
+    MemoryEvidenceKey, MemoryEvidenceVerdict, MemoryMode, MemoryParityContract, MemoryParityResult,
     MemoryProviderContract, MemoryStrategy, MemoryStrategyParameters, Quant, RouteRecord,
     RouteStagedResidencyMode, TransformerComponent,
 };
+
+/// Standard MLX image admission modes and their packaged evidence keys. Dedicated providers
+/// with a separate native request mode (e.g. a control-conditioned identity route) use their
+/// own route contract instead. The concrete `Other` value is retained while old evidence keys
+/// remain in the existing `other` bucket.
+pub fn mlx_image_request_mode(mode: &str) -> (MemoryMode, &'static str) {
+    match mode {
+        "image_generation" | "text_to_image" => (MemoryMode::TextToImage, "text_to_image"),
+        "character_image" | "image_to_image" => (MemoryMode::ImageToImage, "image_to_image"),
+        "edit_image" => (MemoryMode::Edit, "edit"),
+        _ => (MemoryMode::Other(mode.to_owned()), "other"),
+    }
+}
 
 /// Resolve the sequential load policy from the native memory declaration.
 pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
