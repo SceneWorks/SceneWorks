@@ -9,7 +9,7 @@
 //! all-in-one `checkpoints/` file is a virtual model on its own.
 //!
 //! Each file is classified header-only by the sc-10662 detector
-//! ([`sceneworks_core::base_weights`]) into `(family, component, quant)`. A model is
+//! ([`crate::base_weights`]) into `(family, component, quant)`. A model is
 //! **anchored** by a transformer (`diffusion_models/`, `unet/`) or an all-in-one
 //! checkpoint (`checkpoints/`); the text encoders and VAEs in the tree are matched
 //! in as components.

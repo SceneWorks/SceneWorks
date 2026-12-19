@@ -383,7 +383,7 @@ pub struct PlanModelAdvanced {
     /// The short edge an image REFERENCE is encoded at, in pixels — MiniMax-H3's `ref2va` knob
     /// (`advanced.referenceImageShortEdge`), admitted over
     /// [`REFERENCE_IMAGE_SHORT_EDGE_MIN`]`..=`[`REFERENCE_IMAGE_SHORT_EDGE_MAX`] inclusive and
-    /// defaulting to [`REFERENCE_IMAGE_SHORT_EDGE_DEFAULT`].
+    /// defaulting to [`sceneworks_options::video_request::REFERENCE_IMAGE_SHORT_EDGE_DEFAULT`].
     ///
     /// It sizes the reference, never the render: lowering it buys reference token count (roughly
     /// quadratic in the short edge) at the cost of reference detail. It reaches only the shots that
@@ -738,7 +738,7 @@ impl ReferenceEntry {
     /// THE one reading of the field, so everything that treats a role as having a picture — the
     /// grouping that decides which roles share a `<Picture N>`, the import, the planner's pixel
     /// upload, the file-existence check — agrees on what "has an image" means. A declared but
-    /// blank path is `None` here AND a finding from [`reference_image_file_findings`], so a pack
+    /// blank path is `None` here AND a finding from `reference_image_file_findings`, so a pack
     /// that writes `"file": "  "` is refused rather than silently read as described-only.
     pub fn file(&self) -> Option<&str> {
         self.file
@@ -1683,7 +1683,7 @@ pub const ENGINE_MEDIA_LABELS: &[&str] = &["picture", "audio", "video"];
 /// `<\tpicture 1>` as the label too, and a `contains("<picture")` test lets exactly the spellings
 /// an author is most likely to produce by accident through unflagged.
 ///
-/// THE ONE implementation, here beside [`inserted_prose_findings`] because every rule about text
+/// THE ONE implementation, here beside `inserted_prose_findings` because every rule about text
 /// that must not forge a label is stated in this module: the planner asks it of a DRAFT
 /// (`film_planner::anchoring_findings`), and the compiler asks it of the REFINER's rewrite and of
 /// the middle it recovers from a dispatched prompt (`film_compile`). A second copy would let the
@@ -3072,7 +3072,7 @@ pub fn resolve_shot_partition(plan_model_id: &str, reference_roles: usize) -> Sh
 /// reference partition when the catalog serves one.
 ///
 /// It is a view over borrowed entries rather than an owned map so the one resolution rule
-/// ([`Self::resolve`]) is shared by the validator, the compiler and the harness driver. A shot is
+/// (`Self::resolve`) is shared by the validator, the compiler and the harness driver. A shot is
 /// checked against the limits of the entry it will ACTUALLY dispatch as — the whole point of the
 /// split, since the two partitions disagree on `capabilities` and `limits.maxReferenceAssets`.
 #[derive(Debug, Clone, Copy)]

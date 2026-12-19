@@ -220,7 +220,9 @@ pub(crate) async fn run_model_download_job(
         &mut progress,
     )
     .await?;
-    let cache_path = huggingface_snapshot_dir(&settings.data_dir, repo).unwrap_or(repo_dir.clone());
+    let cache_path = lookup_hf_snapshot(&settings.data_dir, repo, None)
+        .await?
+        .unwrap_or(repo_dir.clone());
     // Some upstreams (Kolors sc-4764, Qwen-Image sc-6570) ship no fast `tokenizer.json`; overlay the
     // derived one so the in-process Rust generator/trainer can construct. No-op for every other repo.
     overlay_derived_tokenizer(api, settings, http_client, &job.id, repo, &cache_path).await?;
@@ -644,7 +646,9 @@ pub(crate) async fn run_lora_download_job(
         },
     )
     .await?;
-    let cache_path = huggingface_snapshot_dir(&settings.data_dir, repo).unwrap_or(repo_dir);
+    let cache_path = lookup_hf_snapshot(&settings.data_dir, repo, None)
+        .await?
+        .unwrap_or(repo_dir);
 
     complete_hf_cache_download(
         api,

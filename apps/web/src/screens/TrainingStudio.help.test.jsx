@@ -79,15 +79,15 @@ it("opens Before you start while no workspace is open, and reports nothing for T
   expect([...helpActions.reports].some(({ declaration, facets }) => declaration.page === "Train" && Object.keys(facets).length)).toBe(false);
 });
 
-// The base-model gate covers New training and Data Sets; Continue training and RefMod stay open.
-it("opens Before you start while the trainable-base-model gate covers the page", async () => {
+// New training stays configurable while its selected base is missing.
+it("keeps New training help available with an inline base download", async () => {
   const gated = context({
     models: [{ id: "sdxl", name: "SDXL", installState: "missing" }],
     trainingTargets: { targets: [{ id: "sdxl_lora", label: "SDXL LoRA", baseModel: "sdxl" }] },
   });
   await render(<AppContext.Provider value={gated}><TrainingStudio /></AppContext.Provider>);
-  expect(container.textContent).toContain("Training needs a trainable base model");
-  expect(target()).toEqual({ topic: "training-studio", anchor: "before-you-start" });
+  expect(container.textContent).toContain("Install SDXL before starting training.");
+  expect(target()).toEqual({ topic: "training-studio", anchor: "new-training" });
   await click("Continue training");
   expect(target()).toEqual({ topic: "training-studio", anchor: "continue-training" });
   await click("RefMod");

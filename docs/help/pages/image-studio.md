@@ -100,10 +100,10 @@ apply to each image…**.
 - **Source image** picks the image to edit with **Select image**. Models that combine two
   images show **Image 1** and **Image 2 (optional)** instead; image 1 is required.
 - **Reference images** replaces the source picker for models that take several pictures. Choose
-  **Select images**, then **Edit references** to change the set. The list under it shows the
-  order the model reads them in; drag or use the arrows to reorder, and remove any you do not
-  want. For MiniMax-H3-Image each reference has a token such as `<Picture 1>` you can insert
-  into the prompt to refer to it.
+  **Select images**, then **Edit references** to change the set. Each image gets a numbered
+  card showing its place in the order the model reads them; use the arrows on the card to
+  reorder it and the **×** to remove it. For MiniMax-H3-Image each card can also insert its
+  token, such as `<Picture 1>`, into the prompt to refer to it.
 - **Fit** decides what happens when the source shape differs from the output size: **Crop**
   fills the frame and trims the edges, **Pad** fits the whole image with neutral bars, and
   **Outpaint** fits the whole image and generates the rest (only for models that can inpaint).

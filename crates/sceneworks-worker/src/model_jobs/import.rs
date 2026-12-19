@@ -53,7 +53,7 @@ pub(crate) async fn ensure_hf_files_cached(
         )
         .await?;
     }
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo))
+    lookup_hf_snapshot(&settings.data_dir, repo, None).await
 }
 
 /// Reject repo / revision / include-pattern inputs that could escape the intended Hugging Face path
@@ -464,7 +464,9 @@ pub(crate) async fn run_lora_import_job(
         apply_adapter_metadata_to_manifest_entry(&mut manifest_entry, &adapter_metadata);
         // Record the imported adapter's total safetensors size on the manifest entry so
         // minimum-memory admission can price the LoRA overlay without scanning disk (SW-7418 / E2).
-        if let Some(size_bytes) = sceneworks_core::safetensors::safetensors_dir_size_bytes(&target_dir) {
+        if let Some(size_bytes) =
+            sceneworks_core::safetensors::safetensors_dir_size_bytes(&target_dir)
+        {
             manifest_entry.insert("sizeBytes".to_owned(), json!(size_bytes));
         }
         let manifest_path = lora_manifest_target(settings, &job.payload)?;
@@ -1108,11 +1110,13 @@ async fn import_plan_context_configuration(
     );
     sceneworks_core::minimax_h3_import::bound_config(&context)
         .map_err(WorkerError::InvalidPayload)?;
-    let mut config_file = huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
+    let mut config_file = lookup_hf_snapshot(&settings.data_dir, repo, Some(revision))
+        .await?
         .map(|root| root.join(&parts));
     if !config_file.as_ref().is_some_and(|p| p.is_file()) {
         ensure_hf_files_cached(api, settings, job, repo, revision, &[path.to_owned()]).await?;
-        config_file = huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
+        config_file = lookup_hf_snapshot(&settings.data_dir, repo, Some(revision))
+            .await?
             .map(|root| root.join(&parts));
     }
     let file = config_file.filter(|p| p.is_file()).ok_or_else(|| {

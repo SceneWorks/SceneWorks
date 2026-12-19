@@ -1148,7 +1148,7 @@ impl JobsStore {
     }
 
     /// Override how long this store's connections wait for a competing writer
-    /// (default [`crate::store_util::SQLITE_BUSY_TIMEOUT`], 5 s). Production keeps
+    /// (default `crate::store_util::SQLITE_BUSY_TIMEOUT`, 5 s). Production keeps
     /// the default. Cross-store contention tests take a longer wait: SQLite's busy
     /// handler polls rather than queueing, so on an oversubscribed host a waiter can
     /// lose the write lock to back-to-back writers for the whole 5 s and fail after
@@ -3553,7 +3553,7 @@ impl JobsStore {
     }
 
     /// Bulk-cancel every PENDING (not-yet-worker-owned) job — the fleet analog of the
-    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`cancel_job`] (issue: "cancel ALL
+    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`Self::cancel_job`] (issue: "cancel ALL
     /// pending jobs"). Optionally scoped to one project (matching the queue's project
     /// filter); omitted / `None` cancels every project's pending jobs. Each matching
     /// row goes straight to terminal `canceled` in one UPDATE — no worker owns it to
@@ -3563,7 +3563,7 @@ impl JobsStore {
     ///
     /// Deliberately scoped to the API-owned pending states ([`PENDING_STATUSES`])
     /// ONLY. An active (worker-owned) job needs cooperative acknowledgement and is
-    /// left untouched — cancel those one at a time via [`cancel_job`] so the owning
+    /// left untouched — cancel those one at a time via [`Self::cancel_job`] so the owning
     /// worker self-terminates; already-terminal jobs never match either. The
     /// `pending_caption` guarded promotion (sc-9120) only ever advances a row that is
     /// STILL `pending_caption`, so flipping it to `canceled` here can't be resurrected
@@ -4065,7 +4065,7 @@ impl JobsStore {
 
     /// Soft-hide a single terminal job from the queue (sc-12231, issue #1556) —
     /// the per-card "×" dismiss, the individual-item twin of
-    /// [`clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
+    /// [`Self::clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
     /// `list_jobs` / `queue_summary` while staying in the table for Generation
     /// Stats, and returns the updated snapshot.
     ///
@@ -4917,7 +4917,7 @@ impl JobsStore {
     ///
     /// "Live candle worker" = a worker advertising the exact `candle` marker capability that is not
     /// offline and has a heartbeat within `grace_seconds`. Capabilities are decoded through the same
-    /// typed parser as [`row_to_worker`], rather than substring-matching JSON.
+    /// typed parser as `row_to_worker`, rather than substring-matching JSON.
     /// While one exists (even merely busy) this is a no-op and candle-eligible jobs wait, so a
     /// transient candle crash the supervisor restarts inside the window never fails a job. Off
     /// (`!candle_required`) it returns immediately, leaving normal capability routing unaffected.
@@ -5004,7 +5004,7 @@ impl JobsStore {
     /// macOS it is inert by construction ([`video_request_is_claimable_on_platform`] returns `true`
     /// there unconditionally), so no Mac-served pair is touched.
     ///
-    /// Scoped to the four video job types via [`video_job_is_platform_unreachable`] — the same
+    /// Scoped to the four video job types via `video_job_is_platform_unreachable` — the same
     /// range `create_video_job` enqueues — so it can never reach an image, training or upscale job.
     /// Returns the jobs it failed so the caller can emit the structured event and publish updates.
     pub fn fail_platform_unreachable_jobs(

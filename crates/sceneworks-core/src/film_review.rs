@@ -1090,7 +1090,7 @@ impl Grade {
 /// 1. an empty answer, or one carrying an "I cannot see it" marker, is [`Verdict::Unobserved`] —
 ///    checked FIRST, so a hedge about a colour never becomes a colour;
 /// 2. every `expect` and `contradict` token is located by WORD, inside a single clause, tolerating
-///    up to [`TOKEN_GAP`] intervening modifiers. Substring matching read `"red"` out of
+///    up to `TOKEN_GAP` intervening modifiers. Substring matching read `"red"` out of
 ///    `"covered"` and failed to find `"no parcel"` in `"no small parcel or box"`;
 /// 3. each hit takes the POLARITY of its clause. An `expect` token inside a negated clause is a
 ///    **contradiction**, not a match — without this, "No, the room is not a cluttered woodworking

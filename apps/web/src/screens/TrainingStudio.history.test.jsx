@@ -59,7 +59,7 @@ it("offers saved-run continuation with an empty Queue, no dataset and no install
   });
   trainingApi.savedRuns.mockResolvedValue({ jobs: [saved], nextOffset: null });
   await render(ctx);
-  expect(container.textContent).toContain("Training needs a trainable base model");
+  expect(container.textContent).toContain("Install SDXL before starting training.");
   await click("Continue training");
   expect(history().querySelector(".worker-progress-card__title").textContent)
     .toBe("Training Run - Saved LoRA - SDXL");
@@ -70,7 +70,40 @@ it("offers saved-run continuation with an empty Queue, no dataset and no install
   expect(ctx.jobAction).toHaveBeenCalledExactlyOnceWith(saved, "continue-training", { body: { additionalSteps: 1000 } });
   await click("New training");
   expect(history()).toBeNull();
-  expect(container.textContent).toContain("Training needs a trainable base model");
+  expect(container.textContent).toContain("Install SDXL before starting training.");
+});
+
+it("offers the selected missing training tier and follows only that variant's download", async () => {
+  const target = { ...irisTarget(), id: "krea_lora", family: "krea2", kernel: "krea_lora", baseModel: "krea_2_raw" };
+  const base = {
+    id: "krea_2_raw", name: "Krea Raw", installState: "installed",
+    variants: [
+      { variant: "q4", installState: "installed" },
+      { variant: "bf16", installState: "missing", downloadSizeBytes: 12 * 1024 ** 3 },
+    ],
+    trainingBaseStatuses: { [target.id]: { state: "tierMissing" } },
+  };
+  const queued = { id: "bf16-download", type: "model_download", status: "queued",
+    payload: { modelId: base.id, variant: "bf16" } };
+  const createModelDownloadJob = vi.fn(async () => queued);
+  const ctx = context({
+    models: [base], trainingTargets: { targets: [target] }, createModelDownloadJob,
+    jobs: [{ id: "q4-download", type: "model_download", status: "running", payload: { modelId: base.id, variant: "q4" } }],
+  });
+  await render(ctx);
+  const notice = () => container.querySelector(".training-base-notice");
+  expect(notice().textContent).toContain("Krea Raw is installed for generation");
+  expect(notice().textContent).toContain("12.0 GiB");
+  expect(container.querySelector('[aria-label="Training job configuration"]')).toBeTruthy();
+  expect([...container.querySelectorAll("button")].find((button) => button.textContent === "Start training").disabled).toBe(true);
+  await click("Download bf16 tier", notice());
+  expect(createModelDownloadJob).toHaveBeenCalledWith(expect.objectContaining({ id: base.id }), { variant: "bf16" });
+  await render({ ...ctx, jobs: [...ctx.jobs, { ...queued, status: "running" }] });
+  expect(notice().textContent).toContain("running");
+  const readyBase = { ...base, variants: [base.variants[0], { ...base.variants[1], installState: "installed" }],
+    trainingBaseStatuses: { [target.id]: { state: "ready" } } };
+  await render({ ...ctx, models: [readyBase], jobs: [] });
+  expect(notice()).toBeNull();
 });
 
 it("pages older saved runs and keeps them discoverable when the Queue is cleared", async () => {

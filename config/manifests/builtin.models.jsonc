@@ -9573,7 +9573,9 @@
         // over the same patch × stride (config.rs:286). (`min_size` corroborates but is only
         // a lower bound.) 720 is off that lattice, so the 720p buckets are advertised at the
         // geometry they actually render (704 = 32·22), the way scail2_14b already does.
-        // Core's default floor is 32, so this entry declares no stride (sc-12294).
+        // The pinned engines also require at least 480 pixels per side. Declare both constraints.
+        "requiresDimensionsMultipleOf": 32,
+        "minDimension": 480,
         //
         // It DOES declare the area cap, and 901,120 is the 5B's OWN budget — upstream gives
         // `ti2v-5B` exactly two sizes, `1280*704` / `704*1280` (`MAX_AREA_CONFIGS`). This is the one

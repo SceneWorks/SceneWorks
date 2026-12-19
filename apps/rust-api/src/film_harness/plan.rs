@@ -89,7 +89,7 @@ pub(crate) struct HostFacts {
 /// advertises a capability with `status: "offline"` is a worker that left; counting it would queue
 /// work nothing will ever claim — the sc-22714 smoke did exactly that against a data dir seeded
 /// from an earlier run, and the review preflight learned the lesson first. Every preflight in the
-/// harness (run, planner, review) now shares [`live_worker_advertising`] (sc-22715).
+/// harness (run, planner, review) now shares `live_worker_advertising` (sc-22715).
 pub const LIVE_STATUSES: &[&str] = &["idle", "busy"];
 
 /// The registered workers advertising `capability`, split into the first LIVE one and the rows

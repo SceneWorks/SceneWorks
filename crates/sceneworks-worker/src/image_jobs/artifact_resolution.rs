@@ -40,13 +40,18 @@ fn model_repo_with_default(request: &ImageRequest, default_repo: &str) -> String
         .to_owned()
 }
 
-/// Receipt variant selected by this request.  Prefer an explicit quant request; otherwise use the
-/// manifest's default selectable download (or its only selectable download).  Co-requisites are
+/// Receipt variant selected by this request. Prefer an explicit quant request and honor the
+/// declared standard tier default. Other requests use the manifest's default selectable download.  Co-requisites are
 /// intentionally excluded because each repo resolves its own receipt independently.
 #[cfg(native_lane)]
 pub(super) fn requested_receipt_variant(request: &ImageRequest) -> Option<String> {
     if let Some(bits) = request.resolved_quant_bits() {
         return Some(crate::payload::tier_for_bits(Some(bits), "q8").to_owned());
+    }
+    if uses_standard_tier_layout(request) {
+        if let Some(tier) = request.standard_tier_preference() {
+            return Some(tier.to_owned());
+        }
     }
     let selectable = request
         .model_manifest_entry

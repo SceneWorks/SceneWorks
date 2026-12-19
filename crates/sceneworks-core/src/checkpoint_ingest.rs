@@ -215,7 +215,7 @@ impl ManagedInstallV1 {
 }
 
 /// Strip everything secret from a URL before it can be recorded as provenance: userinfo, and every
-/// query parameter whose name carries a [`SECRET_QUERY_PARAM_MARKERS`] substring.
+/// query parameter whose name carries a `SECRET_QUERY_PARAM_MARKERS` substring.
 ///
 /// Returns `None` for a URL that cannot be parsed — provenance then records no URL rather than an
 /// unexamined string, because a string this function could not inspect is a string whose secrets it
