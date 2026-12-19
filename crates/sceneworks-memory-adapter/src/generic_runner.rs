@@ -617,12 +617,23 @@ fn validate_plan_against_contract(
     contract: Option<&MemoryProviderContract>,
     stage: ContractValidationStage,
 ) -> Result<(), PreflightContractRejection> {
+    // Artifact-dependent route declarations can intentionally omit a weights-free fingerprint
+    // while still requiring a real production identity. Preserve that requirement after the
+    // weights-free contract has been normalized for static validation.
+    let declares_identity = plan
+        .route_record
+        .and_then(|route| route.structure.memory_contract.as_ref())
+        .is_some_and(|memory| {
+            memory.calibration.weights_free != gen_core::RouteCalibrationSource::None
+                || memory.calibration.production_default != gen_core::RouteCalibrationSource::None
+        });
+    let conformance_identity = plan
+        .memory_contract
+        .as_ref()
+        .and_then(|contract| contract.calibration.as_ref())
+        .is_some_and(|calibration| is_weights_free_fingerprint(&calibration.fingerprint));
     if stage == ContractValidationStage::Loaded
-        && plan
-            .memory_contract
-            .as_ref()
-            .and_then(|contract| contract.calibration.as_ref())
-            .is_some_and(|calibration| is_weights_free_fingerprint(&calibration.fingerprint))
+        && (declares_identity || conformance_identity)
         && contract
             .and_then(|contract| contract.calibration.as_ref())
             .is_none()

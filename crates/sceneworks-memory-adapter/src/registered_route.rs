@@ -2944,6 +2944,41 @@ mod tests {
                 .unwrap_err()
                 .contains("plan/provider calibration mismatch")
         );
+
+        // Artifact-defined declarations defer fingerprint equality during static validation, but
+        // an installed artifact without the real production identity must never be admitted.
+        let mut missing_identity = record();
+        let declaration = &mut missing_identity
+            .structure
+            .memory_contract
+            .as_mut()
+            .unwrap()
+            .calibration;
+        declaration.production_default = RouteCalibrationSource::None;
+        let media = ProviderRegistryBuilder::new()
+            .register_route(missing_identity)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            media: &media,
+            ..catalog
+        };
+        request["planned"]["calibrationFingerprint"] = json!("unit-fp-v1");
+        assert_eq!(
+            crate::generic_runner::validate_registered_plan_with_env(
+                &catalog,
+                &request,
+                &|_| None,
+                None,
+            )
+            .unwrap(),
+            json!({ "valid": true })
+        );
+        assert!(
+            validate_registered_artifact_plan(&Hooks(true), &catalog, &request)
+                .unwrap_err()
+                .contains("did not publish its production calibration identity")
+        );
     }
 
     #[test]
