@@ -1,5 +1,5 @@
 import React from "react";
-import { trackedLazy } from "../../components/LazyScreen.jsx";
+import { lazyInteraction, trackedLazy } from "../../components/LazyScreen.jsx";
 import { GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
 import {
   createIrisRestoreRenderer,
@@ -14,9 +14,7 @@ import {
 } from "../../optionPanels/structuredRenderers.jsx";
 import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
-import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
 import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
-import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
 import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 
@@ -43,6 +41,14 @@ const LazyNagControl = trackedLazy(() => import("../../components/NagControl.jsx
 // "acceleration" (Krea 2's multi-phase denoise, text-to-image); lazy-loaded to keep Image Studio
 // and its Sampling settings chunk under their budgets.
 const LazyMultiPhaseEditor = trackedLazy(() => import("../../components/MultiPhaseEditor.jsx"), "MultiPhaseEditor");
+// Only mounted for MOSS-Image models; lazy-loaded to keep Image Studio and its Sampling settings
+// chunk under their budgets.
+const MossOrdinaryControls = lazyInteraction(
+  () => import("./MossOrdinaryControls.jsx"), "MossOrdinaryControls", "MOSS settings", { className: "span-full" },
+);
+const MossImageEditControls = lazyInteraction(
+  () => import("../../components/MossImageEditControls.jsx"), "MossImageEditControls", "MOSS edit settings", { className: "span-full" },
+);
 
 function AspectResolutionRenderer({ binding }) {
   return (
