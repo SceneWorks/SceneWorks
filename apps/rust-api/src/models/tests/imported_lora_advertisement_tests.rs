@@ -24,7 +24,7 @@ fn route(
 
 fn entry(id: &str, family: &str) -> JsonObject {
     let source = match family {
-        "krea_2" => "transformer_file",
+        "krea_2" | "moss-image" => "transformer_file",
         "sdxl" => "fused_checkpoint",
         _ => "comfy_ui_tree",
     };
@@ -154,6 +154,21 @@ fn imported_krea_2_advertises_adapters_on_both_registered_backends() {
     apply_imported_lora_advertisement_for_lanes(&mut on_mlx, true, false);
     assert_eq!(on_mlx["loraCompatibility"]["families"], json!(["krea_2"]));
     assert_eq!(on_mlx["loraCompatibility"]["supported"], json!(true));
+}
+
+/// A MOSS fine-tune loads through the built-in MOSS loader, which installs adapters, so it offers the
+/// same LoRAs as its base on both backends.
+#[test]
+fn imported_moss_advertises_adapters_on_both_registered_backends() {
+    for (mlx, candle) in [(true, false), (false, true)] {
+        let mut imported = entry("moss_serenity", "moss-image");
+        apply_imported_lora_advertisement_for_lanes(&mut imported, mlx, candle);
+        assert_eq!(
+            imported["loraCompatibility"]["families"],
+            json!(["moss-image"])
+        );
+        assert_eq!(imported["loraCompatibility"]["supported"], json!(true));
+    }
 }
 
 /// SDXL genuinely serves adapters on both native loaders, and a builtin routes by id rather

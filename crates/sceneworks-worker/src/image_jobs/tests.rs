@@ -16076,6 +16076,7 @@ fn sc18477_every_named_bespoke_lane_declares_real_adapter_application() {
         CandleImageRoute::Flux1Control,
         CandleImageRoute::Flux2Control,
         CandleImageRoute::Flux2Comfyui,
+        CandleImageRoute::CheckpointPlan,
         CandleImageRoute::KreaImported,
         CandleImageRoute::KreaImportedControl,
         CandleImageRoute::SdxlImported,

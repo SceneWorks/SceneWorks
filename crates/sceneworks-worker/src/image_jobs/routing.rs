@@ -806,6 +806,7 @@ impl ImageRoute {
                 | ImageRoute::KreaEdit
                 | ImageRoute::KreaTurboOnRaw
                 | ImageRoute::KreaMultiPhase
+                | ImageRoute::CheckpointPlan
                 | ImageRoute::KreaImported
                 | ImageRoute::KreaImportedControl
                 | ImageRoute::SdxlImported
@@ -1191,6 +1192,7 @@ impl CandleImageRoute {
             | CandleImageRoute::KreaEdit
             | CandleImageRoute::KreaTurboOnRaw
             | CandleImageRoute::KreaMultiPhase
+            | CandleImageRoute::CheckpointPlan
             | CandleImageRoute::KreaImported
             | CandleImageRoute::KreaImportedControl
             | CandleImageRoute::SdxlImported

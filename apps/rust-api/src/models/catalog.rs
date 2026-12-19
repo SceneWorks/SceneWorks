@@ -2545,6 +2545,8 @@ pub(super) async fn load_model_catalog_inputs(
     for model in &mut models {
         if !retired_model_cleanup(model) {
             crate::iris_training::overlay_trained_checkpoint_surface(model, decoder_providers)?;
+            sceneworks_core::checkpoint_loader::refresh_bound_moss_surface(model)
+                .map_err(ApiError::bad_request)?;
         }
     }
     retain_models_for_os(&mut models, std::env::consts::OS, &state.settings.data_dir)?;
@@ -2739,6 +2741,8 @@ pub(crate) async fn resolve_model_manifest_entry(
     };
     if catalog_scope == Some("user") {
         crate::iris_training::overlay_trained_checkpoint_surface(&mut entry, &builtin)?;
+        sceneworks_core::checkpoint_loader::refresh_bound_moss_surface(&mut entry)
+            .map_err(ApiError::bad_request)?;
     }
     if entry.as_object().is_none_or(JsonObject::is_empty) {
         // The model-source seam (sc-19708) resolves fixed utility models (upscalers, detectors,

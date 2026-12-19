@@ -4512,7 +4512,7 @@ pub(crate) fn imported_checkpoint_route_preflight_for_test(
                 label,
                 sources.descriptor.id,
                 path.clone(),
-                0,
+                spec.adapters.len(),
                 floor.source_floor_bytes(),
             ))
         }
