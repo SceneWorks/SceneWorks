@@ -1116,7 +1116,21 @@
                 ]
               },
               "target": {
-                "properties": { "overlay": { "const": "none" } }
+                "oneOf": [
+                  { "properties": { "overlay": { "const": "none" } } },
+                  {
+                    "properties": {
+                      "overlay": { "const": "identity" },
+                      "mode": { "const": "character_image" },
+                      "referenceCount": { "const": 1 }
+                    },
+                    "required": ["overlay", "mode", "referenceCount"],
+                    "oneOf": [
+                      { "properties": { "modelId": { "const": "instantid_realvisxl" }, "provider": { "const": "instantid" } } },
+                      { "properties": { "modelId": { "const": "pulid_flux_dev" }, "provider": { "const": "pulid_flux" } } }
+                    ]
+                  }
+                ]
               },
               "sweep": {
                 "properties": {
@@ -1164,7 +1178,7 @@
                     ]
                   },
                   { "contains": { "properties": { "name": { "const": "loadability" }, "result": { "const": "passed" } }, "required": ["name", "result"] } },
-                  { "contains": { "properties": { "name": { "const": "overlay" }, "result": { "const": "not_applicable" } }, "required": ["name", "result", "reason"] } }
+                  { "contains": { "properties": { "name": { "const": "overlay" }, "result": { "enum": ["not_applicable", "passed"] } }, "required": ["name", "result", "reason"] } }
                 ]
               },
               "quality": {
@@ -1201,6 +1215,29 @@
                   "result": { "const": "passed" },
                   "resolvedPathFingerprint": { "type": "string", "minLength": 1 }
                 }
+              }
+            },
+            "if": { "properties": { "target": { "properties": { "overlay": { "const": "identity" } } } } },
+            "then": {
+              "required": ["diagnostics"],
+              "properties": {
+                "scenarios": { "contains": { "properties": { "name": { "const": "overlay" }, "result": { "const": "passed" } }, "required": ["name", "result", "reason"] } },
+                "diagnostics": {
+                  "properties": {
+                    "execution": { "const": "executed" },
+                    "measurements": { "allOf": [
+                      { "contains": { "properties": { "name": { "const": "nativeIdentityExecuted" }, "unit": { "const": "count" }, "value": { "const": 1 } }, "required": ["name", "unit", "value"] } },
+                      { "contains": { "properties": { "name": { "const": "referenceImages" }, "unit": { "const": "count" }, "value": { "const": 1 } }, "required": ["name", "unit", "value"] } },
+                      { "contains": { "properties": { "name": { "const": "identityResidentBytes" }, "unit": { "const": "bytes" }, "value": { "type": "integer", "minimum": 1 } }, "required": ["name", "unit", "value"] } }
+                    ] }
+                  },
+                  "required": ["execution", "measurements"]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "scenarios": { "contains": { "properties": { "name": { "const": "overlay" }, "result": { "const": "not_applicable" } }, "required": ["name", "result", "reason"] } }
               }
             }
           }

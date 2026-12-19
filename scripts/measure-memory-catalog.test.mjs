@@ -429,7 +429,22 @@ test("MLX FLUX.1 BF16 plans use the deepest strategy available on the pinned sha
   }
 });
 
-test("artifact contract preflight rejects an invalid installed optimized composition before capture", async () => {
+test("dedicated identity model endpoints count only their exact reference-bearing overlay", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const identity = { modelId: "pulid_flux_dev", provider: "pulid_flux", backend: "mlx", tier: "bf16",
+    mode: "character_image", overlay: "identity", referenceCount: 1, identityResidentBytes: 100 };
+  const resident = { ...identity, id: "resident", anchorRole: "resident" };
+  const optimized = { ...identity, id: "optimized", anchorRole: "optimized" };
+  const cell = store => calibrationInventory(catalog, plan, store).models
+    .find(model => model.modelId === identity.modelId).cells.find(cell => cell.key === "pulid_flux_dev:bf16:mlx");
+  const qualified = cell({ anchors: [resident], regimeAnchors: [optimized] });
+  assert.ok(qualified.resident && qualified.optimized);
+  const invalid = cell({ anchors: [resident], regimeAnchors: [{ ...optimized, referenceCount: 0 }] });
+  assert.ok(invalid.resident && !invalid.optimized);
+});
+
+test("artifact contract preflight validates both endpoint roles before capture", async () => {
   const plan = await readPlan();
   const optimized = ["flux_dev:bf16:mlx:optimized", "flux_dev:q4:mlx:optimized", "flux_dev:q8:mlx:optimized"];
   const rows = [...optimized, "flux_dev:bf16:mlx"].map(key => ({ key, status: "runnable", env: {} }));
@@ -437,12 +452,11 @@ test("artifact contract preflight rejects an invalid installed optimized composi
     async (_command, _args, { input }) => {
       const request = JSON.parse(input);
       assert.equal(request.action, "validate_artifact_plan");
-      assert.equal(request.planned.target.anchorRegime, "optimized");
-      if (request.planned.target.tier === "bf16") throw new Error("installed artifact lacks the planned capability");
+      if (request.planned.target.tier === "bf16" && request.planned.target.anchorRegime === "optimized") throw new Error("installed artifact lacks the planned capability");
       return { stdout: JSON.stringify({ valid: true, artifactContract: request.planned.target.tier === "q4" ? "validated" : "deferred" }) };
     }, true);
   assert.deepEqual(result, {
-    validated: 2, artifactValidated: 1,
+    validated: 3, artifactValidated: 1,
     failures: [{ key: optimized[0], reason: "installed artifact lacks the planned capability" }],
   });
 });
@@ -5450,6 +5464,9 @@ test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", a
         "snapshot, which is what bundled_ltx_gemma_dir resolves and what both arms snapshot-validate",
     );
     assert.equal(row.env.SCENEWORKS_LTX_ROOT, path.join(snapshot, "q4"), backend);
+    assert.equal(row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT, path.join(snapshot, "gemma"));
+    assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_GEMMA, undefined,
+      "the native LoadSpec binds Gemma as text_encoder, not an unknown component");
   }
 
   // And a host WITHOUT the sibling is `weights_missing` by name rather than runnable: the load

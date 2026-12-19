@@ -2311,6 +2311,7 @@
     "pulid_flux_dev:bf16:mlx": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -2326,6 +2327,7 @@
     "pulid_flux_dev:q4:mlx": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -2341,6 +2343,7 @@
     "pulid_flux_dev:q8:mlx": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -4385,6 +4388,7 @@
     "instantid_realvisxl:q4:mlx": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -4400,6 +4404,7 @@
     "instantid_realvisxl:q8:mlx": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -4415,6 +4420,7 @@
     "instantid_realvisxl:bf16:mlx": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7001,6 +7007,7 @@
     "pulid_flux_dev:bf16:candle:resident": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7022,6 +7029,7 @@
     "pulid_flux_dev:bf16:mlx:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7052,6 +7060,7 @@
     "pulid_flux_dev:q4:candle:resident": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7073,6 +7082,7 @@
     "pulid_flux_dev:q4:mlx:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7106,6 +7116,7 @@
     "pulid_flux_dev:q8:candle:resident": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -7127,6 +7138,7 @@
     "pulid_flux_dev:q8:mlx:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -8642,6 +8654,7 @@
     "instantid_realvisxl:bf16:candle:resident": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -11992,6 +12005,7 @@
     "pulid_flux_dev:bf16:candle:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12025,6 +12039,7 @@
     "pulid_flux_dev:q4:candle:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12058,6 +12073,7 @@
     "pulid_flux_dev:q8:candle:optimized": {
       "provider": "pulid_flux",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12091,6 +12107,7 @@
     "instantid_realvisxl:bf16:candle:optimized": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12124,6 +12141,7 @@
     "instantid_realvisxl:bf16:mlx:optimized": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12155,6 +12173,7 @@
     "instantid_realvisxl:q4:mlx:optimized": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,
@@ -12186,6 +12205,7 @@
     "instantid_realvisxl:q8:mlx:optimized": {
       "provider": "instantid",
       "mode": "character_image",
+      "referenceCount": 1,
       "overlay": "identity",
       "geometry": {
         "width": 1024,

@@ -1795,6 +1795,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         mode: str_at(target, "mode"),
         overlay: None,
         reference_count: 0,
+        identity_resident_bytes: None,
         load_shape: match record["loadShape"].as_str() {
             Some("eager_materialization") => AnchorLoadShape::EagerMaterialization,
             _ => AnchorLoadShape::DeferredMaterialization,
@@ -4165,6 +4166,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
         mode: "image_to_video".to_owned(),
         overlay: None,
         reference_count: 1,
+        identity_resident_bytes: None,
         load_shape: AnchorLoadShape::EagerMaterialization,
         measured_regime: AnchorMeasuredRegime {
             decode_tiled: false,
@@ -7009,6 +7011,55 @@ fn resident_render(
         decode: peaks_gib[2] * GIB,
     };
     anchor
+}
+
+#[test]
+fn native_identity_pair_keeps_its_fixed_residency_out_of_scaled_activation() {
+    let components = ComponentBytes {
+        conditioning: 2 * GIB,
+        transformer: 3 * GIB,
+        decoder: GIB,
+    };
+    let facts = ArchitectureFacts::default();
+    let mut plain = resident_render("bf16", 1024, [10, 12, 11], Some(AnchorRegime::Resident));
+    plain.model_id = "instantid_realvisxl".into();
+    plain.provider = "instantid".into();
+    plain.route = plain.provider.clone();
+    plain.mode = "character_image".into();
+    plain.component_bytes = Some(components);
+    let mut identity = plain.clone();
+    identity.overlay = Some("identity".into());
+    identity.reference_count = 1;
+    identity.identity_resident_bytes = Some(2 * GIB);
+    identity.anchor_role = Some(AnchorRole::Resident);
+    identity.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: 12 * GIB,
+        denoise: 14 * GIB,
+        decode: 13 * GIB,
+    };
+    let request = ImageDeriveRequest::new(1536, 1536, RequestRegime::resident());
+    let baseline = plain
+        .derive_phase_peaks(&request, components, facts)
+        .unwrap();
+    let measured = identity
+        .derive_phase_peaks(&request, components, facts)
+        .unwrap();
+    assert_eq!(measured.conditioning - baseline.conditioning, 2 * GIB);
+    assert_eq!(measured.denoise - baseline.denoise, 2 * GIB);
+    assert_eq!(measured.decode - baseline.decode, 2 * GIB);
+
+    let mut optimized = identity.clone();
+    optimized.id = "synthetic:identity:optimized".into();
+    optimized.regime = Some(AnchorRegime::Optimized);
+    optimized.anchor_role = Some(AnchorRole::Optimized);
+    optimized.measured_regime.staged = true;
+    let store = growth_store(vec![], vec![identity, optimized]);
+    let pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+        "instantid_realvisxl",
+        AnchorBackend::Candle,
+        "bf16",
+    ));
+    assert!(pair.resident.is_some() && pair.optimized.is_some());
 }
 
 fn growth_store(

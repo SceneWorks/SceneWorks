@@ -709,6 +709,32 @@ test("a record missing any phase peak cannot anchor", () => {
   );
 });
 
+test("dedicated identity anchors require actual reference and identity residency evidence", () => {
+  const identity = record();
+  identity.status = "runtime_complete";
+  Object.assign(identity.target, { modelId: "pulid_flux_dev", provider: "pulid_flux",
+    mode: "character_image", overlay: "identity", referenceCount: 1 });
+  identity.quality = { result: "passed" };
+  identity.loadability = { result: "passed" };
+  identity.scenarios = [{ name: "overlay", result: "passed" }];
+  identity.diagnostics.execution = "executed";
+  identity.diagnostics.measurements.push(
+    { name: "nativeIdentityExecuted", unit: "count", value: 1 },
+    { name: "referenceImages", unit: "count", value: 1 },
+    { name: "identityResidentBytes", unit: "bytes", value: 12345 },
+  );
+  const candidate = anchorCandidate(identity, corpus);
+  assert.equal(candidate.overlay, "identity");
+  assert.equal(candidate.referenceCount, 1);
+  assert.equal(candidate.identityResidentBytes, 12345);
+  const gated = structuredClone(identity);
+  gated.status = "gated";
+  assert.equal(anchorCandidate(gated, corpus), null);
+  const unobserved = structuredClone(identity);
+  unobserved.diagnostics.measurements.pop();
+  assert.equal(anchorCandidate(unobserved, corpus), null);
+});
+
 test("the representative is the largest envelope, tie-broken by path then record id", () => {
   const make = (id, envelope, sourcePath) => ({
     overallAllocatorEnvelopeBytes: envelope,

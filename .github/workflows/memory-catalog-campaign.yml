@@ -214,7 +214,8 @@ on:
           terminal real-weight evidence job. Missing manifest-pinned files can be fetched there
           with download_missing. Requires models drawn from qwen_image_2_1 / qwen_image_2_1_turbo
           (space-separated) and empty hf_cache_roots.
-          This catalog measures base anchors; overlay/training evidence belongs to real-weights.
+          This catalog measures canonical model anchors, including the dedicated one-reference
+          identity routes. Optional adapter and training evidence belongs to real-weights.
         required: false
         type: boolean
         default: false

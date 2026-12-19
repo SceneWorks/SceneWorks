@@ -540,6 +540,17 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
     ) -> Result<(), String> {
         match route_id {
             "instantid" => project_instantid_context(spec, context).map(|_| ()),
+            "kolors" => {
+                context.evidence_revision = runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION.to_owned();
+                Ok(())
+            }
+            "ltx_2_5_distilled" => {
+                // The dev variant includes its official refinement LoRA in the sealed load
+                // artifact. Carry the exact native stack identity into admission, including
+                // the absent stack on the distilled variant.
+                context.overlay = runtime_cuda::gen_core::adapter_stack_identity(&spec.adapters);
+                Ok(())
+            }
             "wan2_2_t2v_14b" | "wan2_2_i2v_14b" | "wan2_2_vace_fun_14b" => {
                 let prepared =
                     runtime_cuda::calibration::wan::i2v_memory_strategy::prepare(spec, route_id)

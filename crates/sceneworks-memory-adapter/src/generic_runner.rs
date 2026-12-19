@@ -9,8 +9,7 @@ use gen_core::{
     AudioTrack, AudioTransform, GenerationOutput, GenerationRequest, Generator, Image, LoadPhase,
     LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryPhase, MemoryProviderContract,
     MemoryRunContext, MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
-    Modality, OffloadPolicy, Progress, RenderPlan, RouteBlockStackMemorySpec, Transform,
-    VideoRenderPlan,
+    Modality, OffloadPolicy, Progress, RenderPlan, Transform, VideoRenderPlan,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -673,10 +672,9 @@ pub fn validate_registered_plan_with_env(
     Ok(json!({ "valid": true }))
 }
 
-/// A static declaration can advertise streaming while a particular installed artifact cannot
-/// provide it (for example, a sharded snapshot). Before starting an optimized capture, ask routes
-/// that declare an artifact-dependent block stack for their production contract using the same
-/// prepared load spec as execution. The loaded check remains mandatory.
+/// Validate the exact installed artifact and its registered admission check before dispatching a
+/// capture. Static plan conformance alone cannot exercise file-dependent load rules, native
+/// request receipts, or the selected artifact's memory contract. The loaded check remains mandatory.
 pub fn validate_registered_artifact_plan(
     hooks: &dyn BackendAdapterHooks,
     catalog: &CatalogRef<'_>,
@@ -693,16 +691,7 @@ pub fn validate_registered_artifact_plan(
     let Some(route) = registry.route_record(plan.dispatch.route_id()) else {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     };
-    let Some(memory) = route.structure.memory_contract.as_ref() else {
-        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
-    };
-    if route.bindings.memory.runtime_facts.is_none()
-        || !matches!(
-            memory.block_stack,
-            RouteBlockStackMemorySpec::Streamable { .. }
-                | RouteBlockStackMemorySpec::StreamableWhenMarkerFile { .. }
-        )
-    {
+    if route.structure.memory_contract.is_none() {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     }
     if !plan.artifact.weights_exist() {
@@ -719,6 +708,50 @@ pub fn validate_registered_artifact_plan(
     validate_plan_against_contract(&plan, Some(&contract), ContractValidationStage::Loaded)
         .map_err(PreflightContractRejection::into_reason)?;
     attested_strategy(request, &plan.selection, Some(&contract))?;
+    let mut context = plan.build_memory_run_context(
+        hardware_memory_bytes(request),
+        MemoryCacheState::Cold,
+        Some(&contract),
+    );
+    if let Some(SynthesizedRequest::Generation(req)) = &plan.request {
+        let mut generation = (**req).clone();
+        if registry.has_video_plan(route.route_id) {
+            registry
+                .compile_video_plan(route.route_id, &spec, &generation)
+                .map_err(|error| {
+                    format!("compile {} artifact video plan: {error}", route.route_id)
+                })?;
+        } else if registry.render_plan_registration(route.route_id).is_some() {
+            registry
+                .compile_render_plan(route.route_id, &spec, &generation)
+                .map_err(|error| {
+                    format!("compile {} artifact render plan: {error}", route.route_id)
+                })?;
+        }
+        project_registered_generation_context(
+            hooks,
+            &plan,
+            route.route_id,
+            &spec,
+            None,
+            &mut generation,
+            &mut context,
+        )?;
+    }
+    let Some(registration) = registry
+        .memory_strategy_registrations()
+        .find(|registration| registration.provider_id == route.route_id)
+    else {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    };
+    if let MemorySafetyDecision::Reject { reason } =
+        (registration.safety_check)(&spec, &contract, &context)
+    {
+        return Err(format!(
+            "{} artifact admission refused: {reason}",
+            route.route_id
+        ));
+    }
     Ok(json!({ "valid": true, "artifactContract": "validated" }))
 }
 
@@ -1711,6 +1744,48 @@ fn run_generator_admission_probes(
     cold_context: &MemoryRunContext,
     predicted_overall: u64,
 ) -> AdmissionProbeResults {
+    run_admission_probes(
+        |context| generator.memory_strategy_safety_check(context),
+        cold_context,
+        predicted_overall,
+    )
+}
+
+fn run_downstream_admission_probes(
+    registry: &gen_core::ProviderRegistry,
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    contract: Option<&MemoryProviderContract>,
+    predicted_peaks: &Value,
+) -> AdmissionProbeResults {
+    // Composed utilities publish their native safety checks in the same registry as generators.
+    // Discover them from the exact route, so adding a utility does not require an adapter arm.
+    let Some((contract, registration)) = contract.zip(
+        registry
+            .memory_strategy_registrations()
+            .find(|registration| registration.provider_id == plan.dispatch.route_id()),
+    ) else {
+        return AdmissionProbeResults::not_run(
+            "registered downstream route has no native admission surface",
+        );
+    };
+    let context = plan.build_memory_run_context(
+        hardware_memory_bytes(request),
+        MemoryCacheState::Cold,
+        Some(contract),
+    );
+    run_admission_probes(
+        |context| (registration.safety_check)(&plan.load_spec, contract, context),
+        &context,
+        predicted_peaks["overall"].as_u64().unwrap_or(MIB),
+    )
+}
+
+fn run_admission_probes(
+    safety_check: impl Fn(&MemoryRunContext) -> MemorySafetyDecision,
+    cold_context: &MemoryRunContext,
+    predicted_overall: u64,
+) -> AdmissionProbeResults {
     let predicted = predicted_overall.max(1);
 
     let mut exact_ctx = cold_context.clone();
@@ -1722,7 +1797,7 @@ fn run_generator_admission_probes(
     };
     exact_ctx.predicted_peak_bytes = predicted;
     let effective = exact_ctx.budget.effective_bytes();
-    let exact_fit = match generator.memory_strategy_safety_check(&exact_ctx) {
+    let exact_fit = match safety_check(&exact_ctx) {
         MemorySafetyDecision::Accept => json!({
             "name": "exact_fit",
             "result": "passed",
@@ -1747,7 +1822,7 @@ fn run_generator_admission_probes(
         reserved_headroom_bytes: 0,
     };
     unknown_ctx.predicted_peak_bytes = predicted;
-    let unknown_budget = match generator.memory_strategy_safety_check(&unknown_ctx) {
+    let unknown_budget = match safety_check(&unknown_ctx) {
         MemorySafetyDecision::Reject { .. } => json!({
             "name": "unknown_budget",
             "result": "passed",
@@ -1762,7 +1837,7 @@ fn run_generator_admission_probes(
 
     let mut stale_ctx = exact_ctx;
     stale_ctx.calibration_fingerprint = format!("{}-stale", cold_context.calibration_fingerprint);
-    let stale_evidence = match generator.memory_strategy_safety_check(&stale_ctx) {
+    let stale_evidence = match safety_check(&stale_ctx) {
         MemorySafetyDecision::Reject { .. } => json!({
             "name": "stale_evidence",
             "result": "passed",
@@ -1780,6 +1855,28 @@ fn run_generator_admission_probes(
         unknown_budget,
         stale_evidence,
     }
+}
+
+/// Prepare the same request identity for installed-artifact admission and the loaded generator.
+fn project_registered_generation_context(
+    hooks: &dyn BackendAdapterHooks,
+    plan: &ResolvedRoutePlan<'_>,
+    route_id: &str,
+    spec: &LoadSpec,
+    structural_evidence: Option<&gen_core::MemoryStructuralResidentEvidence>,
+    request: &mut GenerationRequest,
+    context: &mut MemoryRunContext,
+) -> Result<(), String> {
+    if plan.target.provider == sceneworks_core::image_request::ideogram46::ID
+        && plan.target.model_id == plan.target.provider
+    {
+        let geometry = ideogram46_request_geometry(request)?;
+        (context.geometry.width, context.geometry.height) = geometry.canvas;
+        context.geometry.reference_count = geometry.references.len() as u32;
+        context.has_reference = !geometry.references.is_empty();
+        context.reference_resources = geometry.reference_resources();
+    }
+    hooks.project_loaded_memory_context(route_id, spec, structural_evidence, request, context)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1851,21 +1948,13 @@ fn execute_loaded_generator(
         };
 
     let total_bytes = hardware_memory_bytes(request);
-    let dev_geometry = (plan.target.provider == sceneworks_core::image_request::ideogram46::ID
-        && plan.target.model_id == plan.target.provider)
-        .then(|| ideogram46_request_geometry(&base_request))
-        .transpose()?;
     let memory_context =
         |cache_state, req: &mut GenerationRequest| -> Result<MemoryRunContext, String> {
             let mut context =
                 plan.build_memory_run_context(total_bytes, cache_state, loaded_contract.as_ref());
-            if let Some(geometry) = &dev_geometry {
-                (context.geometry.width, context.geometry.height) = geometry.canvas;
-                context.geometry.reference_count = geometry.references.len() as u32;
-                context.has_reference = !geometry.references.is_empty();
-                context.reference_resources = geometry.reference_resources();
-            }
-            hooks.project_loaded_memory_context(
+            project_registered_generation_context(
+                hooks,
+                plan,
                 plan_route_id,
                 loaded_spec,
                 generator.structural_resident_evidence(),
@@ -1983,6 +2072,14 @@ fn execute_loaded_generator(
     let (quality, warm_repeat_scenario) =
         evaluate_generator_quality(policy, &measured, warm_outputs.first())?;
 
+    let identity_resident_bytes = native_identity_capture_bytes(
+        request,
+        plan,
+        loaded_spec,
+        &executed_request,
+        generator,
+        loaded_contract.as_ref(),
+    );
     let mut fragment = assemble_runtime_complete_fragment(
         hooks,
         request,
@@ -1995,6 +2092,7 @@ fn execute_loaded_generator(
         admission,
         quality,
         warm_repeat_scenario,
+        identity_resident_bytes,
     )?;
     if plan.target.provider == sceneworks_core::image_request::ideogram46::ID
         && plan.target.model_id == plan.target.provider
@@ -2444,8 +2542,12 @@ fn execute_loaded_transform(
     let basis =
         PredictedPeakBasis::for_route(hooks.backend_name(), None, plan.target.geometry.frames);
     let predicted_peaks = observed.predicted_ceiling_json(basis);
-    let admission = AdmissionProbeResults::not_run(
-        "registered transform routes have no Generator::memory_strategy_safety_check admission surface",
+    let admission = run_downstream_admission_probes(
+        registry,
+        request,
+        plan,
+        contract.as_ref(),
+        &predicted_peaks,
     );
     assemble_runtime_complete_fragment(
         hooks,
@@ -2459,6 +2561,7 @@ fn execute_loaded_transform(
         admission,
         quality,
         warm_repeat_scenario,
+        None,
     )
 }
 
@@ -2513,6 +2616,8 @@ fn execute_loaded_depth(
     let strategy_json = attested_strategy(request, &plan.selection, Some(&contract))?;
     let basis = PredictedPeakBasis::for_route(hooks.backend_name(), Some(Modality::Image), 1);
     let predicted_peaks = observed.predicted_ceiling_json(basis);
+    let admission =
+        run_downstream_admission_probes(registry, request, plan, Some(&contract), &predicted_peaks);
     assemble_runtime_complete_fragment(
         hooks,
         request,
@@ -2522,11 +2627,10 @@ fn execute_loaded_depth(
         observed,
         None,
         predicted_peaks,
-        AdmissionProbeResults::not_run(
-            "native depth utilities have no Generator admission surface",
-        ),
+        admission,
         quality,
         warm_repeat_scenario,
+        None,
     )
 }
 
@@ -2651,6 +2755,7 @@ fn execute_loaded_audio_transform(
         admission,
         quality,
         warm_repeat,
+        None,
     )
 }
 
@@ -2825,6 +2930,43 @@ pub fn compare_rgb_images(left: &Image, right: &Image) -> Result<(f64, f64, f64)
 }
 
 #[allow(clippy::too_many_arguments)]
+fn native_identity_capture_bytes(
+    request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
+    loaded_spec: &LoadSpec,
+    executed_request: &GenerationRequest,
+    generator: &dyn Generator,
+    contract: Option<&MemoryProviderContract>,
+) -> Option<u64> {
+    let target = &plan.target;
+    if !sceneworks_core::memory_calibration::is_native_identity_target(
+        &target.model_id,
+        &target.provider,
+        &target.mode,
+        &target.overlay,
+    ) || plan.dispatch.route_id() != target.provider
+        || generator.descriptor().id != target.provider
+        || request
+            .pointer("/planned/target/referenceCount")
+            .and_then(Value::as_u64)
+            != Some(1)
+        || executed_request.image_reference_count() != 1
+        || !loaded_spec.adapters.is_empty()
+    {
+        return None;
+    }
+    let identity = loaded_spec.identity.as_ref()?;
+    let complete_bundle = identity.face_dir.is_some()
+        && match target.provider.as_str() {
+            "instantid" => loaded_spec.ip_adapter.is_some() && loaded_spec.control.is_some(),
+            "pulid_flux" => identity.encoder.is_some() && identity.eva.is_some(),
+            _ => false,
+        };
+    let bytes = contract?.asset_facts.overlay_bytes;
+    (complete_bundle && bytes > 0).then_some(bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assemble_runtime_complete_fragment(
     hooks: &dyn BackendAdapterHooks,
     request: &Value,
@@ -2837,6 +2979,7 @@ fn assemble_runtime_complete_fragment(
     admission: AdmissionProbeResults,
     quality: Value,
     warm_repeat_scenario: Value,
+    identity_resident_bytes: Option<u64>,
 ) -> Result<Value, String> {
     let execution_path = plan.execution_path();
     let lifecycle_note =
@@ -2850,8 +2993,9 @@ fn assemble_runtime_complete_fragment(
         warm_repeat_scenario.get("result").and_then(Value::as_str),
         Some("passed" | "not_run")
     );
+    let valid_overlay = plan.target.overlay == "none" || identity_resident_bytes.is_some();
     let is_runtime_complete =
-        plan.target.overlay == "none" && quality_ok && warm_repeat_ok && admission.all_passed();
+        valid_overlay && quality_ok && warm_repeat_ok && admission.all_passed();
 
     let status = if is_runtime_complete {
         "runtime_complete"
@@ -2872,9 +3016,9 @@ fn assemble_runtime_complete_fragment(
 
     let mut notes = vec![lifecycle_note.to_owned()];
     if !is_runtime_complete {
-        if plan.target.overlay != "none" {
+        if !valid_overlay {
             notes.push(format!(
-                "gated: declared overlay {:?} is not eligible for base-only runtime_complete status",
+                "gated: declared overlay {:?} lacks qualified native execution evidence",
                 plan.target.overlay
             ));
         }
@@ -2987,6 +3131,16 @@ fn assemble_runtime_complete_fragment(
     });
     if let Some(owned) = owned_accounting {
         native_boundary::apply_typed_process_accounting(&mut fragment, owned)?;
+    }
+    if let Some(bytes) = identity_resident_bytes {
+        let measurements = fragment["diagnostics"]["measurements"]
+            .as_array_mut()
+            .ok_or_else(|| "identity capture omitted diagnostics.measurements".to_owned())?;
+        measurements.extend([
+            json!({ "name": "nativeIdentityExecuted", "unit": "count", "value": 1 }),
+            json!({ "name": "referenceImages", "unit": "count", "value": 1 }),
+            json!({ "name": "identityResidentBytes", "unit": "bytes", "value": bytes }),
+        ]);
     }
     if plan.target.overlay == "none" {
         crate::settle_plain_overlay_scenario(request, &mut fragment, &execution_path)?;

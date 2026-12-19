@@ -163,6 +163,34 @@ fn production_default_and_downstream_contracts_validate_actual_plans() {
             let memory = contract.generation_memory(&resolved.selection).unwrap();
             assert!(memory.chunk_attention && memory.stream_transformer_blocks);
             assert!(!memory.stage_residency && !memory.tile_vae_decode);
+            // The composed utility publishes the native admission surface used by the generic
+            // capture runner, without needing a model-specific adapter hook.
+            let registration = view
+                .media
+                .memory_strategy_registrations()
+                .find(|registration| registration.provider_id == model)
+                .expect("registered downstream admission");
+            let context = resolved.build_memory_run_context(
+                64_u64 * 1024 * 1024 * 1024,
+                runtime_macos::gen_core::MemoryCacheState::Cold,
+                Some(contract),
+            );
+            assert!(
+                matches!(
+                    (registration.safety_check)(&resolved.load_spec, contract, &context),
+                    runtime_macos::gen_core::MemorySafetyDecision::Accept
+                ),
+                "{key}"
+            );
+            let mut unknown = context;
+            unknown.budget.total_bytes = 0;
+            assert!(
+                matches!(
+                    (registration.safety_check)(&resolved.load_spec, contract, &unknown),
+                    runtime_macos::gen_core::MemorySafetyDecision::Reject { .. }
+                ),
+                "{key}"
+            );
         }
     }
 }

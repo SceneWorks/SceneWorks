@@ -88,7 +88,7 @@ import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
-import { calibrationCatalogCells, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
+import { calibrationCatalogCells, identityRuntimeResidentBytes, isCanonicalAnchorOverlay, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 import { validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
 import { ENGINES_THAT_ALWAYS_STAGE } from "./memory-calibration-harness.mjs";
 import {
@@ -320,6 +320,8 @@ export function anchorCandidate(record, corpus) {
   if (record?.measurementKind !== undefined || record?.ownedProcessMemory !== undefined) return null;
   const target = record?.target;
   if (!target || typeof target !== "object") return null;
+  const identityResidentBytes = identityRuntimeResidentBytes(record);
+  if (target.overlay === "identity" && identityResidentBytes === null) return null;
   const modelId = target.modelId;
   const tier = target.tier;
   const backend = record.backend;
@@ -387,6 +389,7 @@ export function anchorCandidate(record, corpus) {
     referenceCount: Number.isInteger(target.referenceCount)
       ? target.referenceCount
       : measured.get("referenceImages") ?? measured.get("referenceCount") ?? 0,
+    identityResidentBytes,
     loadShape,
     // All FOUR declared rungs, not just the two the video law reads: `staged` decides whether the
     // text encoder was still co-resident through conditioning and `attentionChunked` decides the
@@ -835,13 +838,13 @@ export function implementedMeasuresForCandidate(candidate, plan, byLane) {
   const key = `${modelId}:${tier}:${backend}` + (modelId === "ltx_2_5"
     ? ltx25CalibrationSuffix(backend, transformerVariant, decoder) : "");
   const optimized = plan.anchors[`${key}:optimized`];
-  if (optimized && optimized.provider === candidate.provider && optimized.mode === candidate.mode && !candidate.overlay) {
+  if (optimized && optimized.provider === candidate.provider && optimized.mode === candidate.mode && isCanonicalAnchorOverlay(candidate)) {
     return optimized.strategy.engagedRungs.filter(rung => rung !== "resident" &&
       !(rung === "staged_residency" && ENGINES_THAT_ALWAYS_STAGE[backend]?.has(optimized.provider)))
       .sort(compareText);
   }
   const resident = plan.anchors[`${key}:resident`] ?? plan.anchors[key];
-  if (resident?.residentOnly && resident.provider === candidate.provider && resident.mode === candidate.mode && !candidate.overlay) return [];
+  if (resident?.residentOnly && resident.provider === candidate.provider && resident.mode === candidate.mode && isCanonicalAnchorOverlay(candidate)) return [];
   return byLane.get(laneKey) ?? [];
 }
 
@@ -970,6 +973,8 @@ function anchorRow(
     mode: candidate.mode,
     overlay: candidate.overlay,
     referenceCount: candidate.referenceCount,
+    ...(candidate.identityResidentBytes !== null && candidate.identityResidentBytes !== undefined
+      ? { identityResidentBytes: candidate.identityResidentBytes } : {}),
     loadShape: candidate.loadShape,
     measuredRegime: {
       decodeTiled: candidate.measuredRegime.decodeTiled,
@@ -1722,7 +1727,7 @@ export function assertEveryDerivableCorpusIsPackaged(
       const candidate = anchorCandidate(record, corpus);
       if (candidate === null) continue;
       // SW-F363: a regime record anchors its regime row whatever its composition, so it lapses too.
-      if (candidate.regime === null && candidate.overlay !== null) continue;
+      if (candidate.regime === null && !isCanonicalAnchorOverlay(candidate)) continue;
       if (candidate.regime === null && !isDerivable(candidate, stagedExemptLanes)) continue;
       const key = cellKey(
         candidate.modelId,
@@ -2257,7 +2262,7 @@ export async function buildAnchorStore({
       // would let one provider's measurement answer for another's render, which is exactly what
       // the anchor's provider binding exists to prevent. The cell stays analytic-only, and the
       // overlay record is still cited there as envelope evidence rather than thrown away.
-      if (candidate.overlay !== null) continue;
+      if (!isCanonicalAnchorOverlay(candidate)) continue;
       const cell = catalogByCell.get(
         cellKey(candidate.modelId, candidate.backend, candidate.tier),
       );
@@ -2304,7 +2309,7 @@ export async function buildAnchorStore({
   // captures into `regimeAnchors` whenever the model quant does not already carry that role via
   // `extracted` or an explicit `target.anchorRegime` capture.
   for (const candidate of completedRenders) {
-    if (candidate.regime !== null || candidate.overlay !== null) continue;
+    if (candidate.regime !== null || !isCanonicalAnchorOverlay(candidate)) continue;
     if (!catalogByCell.has(cellKey(candidate.modelId, candidate.backend, candidate.tier))) {
       continue;
     }

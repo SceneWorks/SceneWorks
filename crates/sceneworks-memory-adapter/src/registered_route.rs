@@ -2780,6 +2780,125 @@ mod tests {
     }
 
     #[test]
+    fn artifact_preflight_exercises_registered_admission_without_loading_weights() {
+        use crate::generic_runner::{
+            validate_registered_artifact_plan, BackendAdapterHooks, CaptureTelemetrySession,
+        };
+
+        fn record() -> RouteRecord {
+            RouteRecord {
+                route_id: "preflight_resident_fixture",
+                family: "preflight_fixture",
+                backend: "mlx",
+                modality: Modality::Image,
+                mac_only: false,
+                structure: RouteStructure {
+                    memory_contract: Some(base_memory_contract_spec(
+                        true,
+                        RouteStagedResidencyMode::Unsupported,
+                    )),
+                    ..Default::default()
+                },
+                limits: gen_core::ProductLimits {
+                    min_size: 64,
+                    max_size: 1024,
+                    ..Default::default()
+                },
+                seed_and_batch: SeedAndBatchSemantics::default(),
+                defaults: RouteDefaults::default(),
+                bindings: RouteBindings::generator(descriptor, dummy_load),
+            }
+        }
+        fn descriptor() -> ModelDescriptor {
+            record().compute_descriptor()
+        }
+        fn contract(spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
+            record().memory_contract_for_route(spec)
+        }
+        fn safety_check(
+            spec: &LoadSpec,
+            _contract: &MemoryProviderContract,
+            context: &MemoryRunContext,
+        ) -> MemorySafetyDecision {
+            if spec.resolved_route.as_deref() != Some("preflight_resident_fixture")
+                || context.evidence_revision != "native-fixture-revision"
+            {
+                return MemorySafetyDecision::Reject {
+                    reason: "wrong native request receipt".into(),
+                };
+            }
+            MemorySafetyDecision::Accept
+        }
+        struct Hooks(bool);
+        impl BackendAdapterHooks for Hooks {
+            fn backend_name(&self) -> &'static str {
+                "mlx"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "fixture"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                panic!("unexpected probe")
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                panic!("artifact admission must not start a capture")
+            }
+            fn project_loaded_memory_context(
+                &self,
+                _: &str,
+                _: &LoadSpec,
+                _: Option<&gen_core::MemoryStructuralResidentEvidence>,
+                _: &mut GenerationRequest,
+                context: &mut MemoryRunContext,
+            ) -> Result<(), String> {
+                if self.0 {
+                    context.evidence_revision = "native-fixture-revision".into();
+                }
+                Ok(())
+            }
+        }
+        let media = ProviderRegistryBuilder::new()
+            .register_route(record())
+            .register_memory_strategy(gen_core::MemoryRegistration {
+                provider_id: "preflight_resident_fixture",
+                contract,
+                safety_check,
+            })
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let weights = tempfile::tempdir().unwrap();
+        let mut request = test_plan_request(
+            "preflight_resident_fixture",
+            "preflight_resident_fixture",
+            "bf16",
+            "resident",
+            json!({}),
+        );
+        request["weightsRoot"] = json!(weights.path());
+        assert_eq!(
+            validate_registered_artifact_plan(&Hooks(true), &catalog, &request).unwrap(),
+            json!({ "valid": true, "artifactContract": "validated" })
+        );
+        assert!(
+            validate_registered_artifact_plan(&Hooks(false), &catalog, &request)
+                .unwrap_err()
+                .contains("wrong native request receipt")
+        );
+    }
+
+    #[test]
     fn wan_replacement_fixture_binds_exact_ordered_control_clip_and_reference() {
         let mut request = GenerationRequest::default();
         attach_wan_replacement_carrier(&mut request, 832, 480, 45);

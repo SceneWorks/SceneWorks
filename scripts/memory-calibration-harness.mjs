@@ -15,7 +15,7 @@ import { providerClosureDigest } from "./inference-closure-digest.mjs";
 import { connectWatchdogCompletion } from "./lib/watchdog-completion.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { OWNED_ACCOUNTING_KIND, validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
-import { ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
+import { identityRuntimeResidentBytes, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CALIBRATION_SCHEMA = JSON.parse(
@@ -851,8 +851,9 @@ function validateNegative(record) {
 }
 
 function validateRuntimeComplete(record) {
-  if (record.target.overlay !== "none") {
-    fail(`${record.id}: runtime-complete evidence must target the base-only none overlay`);
+  const identity = identityRuntimeResidentBytes(record) !== null;
+  if (record.target.overlay !== "none" && !identity) {
+    fail(`${record.id}: runtime-complete evidence requires a plain route or proven native identity execution`);
   }
   if (record.repositories.sceneWorks.dirty || record.repositories.inference.dirty) {
     fail(`${record.id}: runtime-complete evidence cannot come from a dirty repository`);
@@ -893,7 +894,9 @@ function validateRuntimeComplete(record) {
   number(exact.effectiveBudgetBytes, `${record.id}.exact_fit.effectiveBudgetBytes`);
   if (exact.predictedBytes !== exact.effectiveBudgetBytes) fail(`${record.id}: exact_fit must exercise equality`);
   const overlay = scenarios.get("overlay");
-  if (overlay?.result !== "not_applicable") fail(`${record.id}: runtime-complete evidence must be base-only`);
+  if (overlay?.result !== (identity ? "passed" : "not_applicable")) {
+    fail(`${record.id}: runtime-complete evidence requires the matching overlay scenario`);
+  }
   text(overlay.reason, `${record.id}.overlay.reason`);
   if (record.negativeMutation !== null) fail(`${record.id}: unexecuted negative mutation must remain null`);
   text(record.quality.contract, `${record.id}.quality.contract`);

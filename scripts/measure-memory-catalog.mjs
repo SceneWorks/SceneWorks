@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, metalSubmissionsIgnored, parseAnchorKey, planAnchor, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, ltx25ProviderEnvironment, metalSubmissionsIgnored, parseAnchorKey, planAnchor, plannedAnchorStrategy, prepareLtx25CaptureArtifacts } from "./memory-calibration-harness.mjs";
 import { calibrationEndpointKeys, calibrationInventory, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -3754,9 +3754,12 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
-    const siblingComponent = sibling.dir.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-    if (siblingComponent) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${siblingComponent}`] = siblingRoot;
-    if (sibling.env.endsWith("_TEXT_ENCODER")) row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT = siblingRoot;
+    if (sibling.env.endsWith("_TEXT_ENCODER")) {
+      row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT = siblingRoot;
+    } else {
+      const siblingComponent = sibling.dir.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+      if (siblingComponent) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${siblingComponent}`] = siblingRoot;
+    }
   }
   if (family.upstream) {
     const upstream = tierDownload(models, parts.modelId, family.upstream.repo, parts.tier);
@@ -6790,24 +6793,39 @@ function canProvisionIdeogramAffine(row, skipCurrent) {
 }
 
 /** Exercise the native adapter's own weights-free contract check on the actual campaign cases. */
-export async function validateCampaignPlan(rows, args, plan, invoke = run, artifactContracts = false) {
+export async function validateCampaignPlan(rows, args, plan, invoke = run, artifactContracts = false, hardware = null) {
   const [command, ...argv] = providerCommand(args.adapter);
   const failures = [];
   let validated = 0;
   let artifactValidated = 0;
+  const ltx25Artifacts = new Map();
   for (const row of rows) {
     if (row.status !== "runnable") continue;
-    if (artifactContracts && parseAnchorKey(row.key).regime !== "optimized") continue;
     const planned = planAnchor(plan, row.key);
     const request = { action: artifactContracts ? "validate_artifact_plan" : "validate_plan", planned };
+    if (hardware) request.hardware = hardware;
     if (row.ltx25SnapshotRoot) {
       request.weightsRoot = path.join(row.ltx25TierSnapshotRoot ?? row.ltx25SnapshotRoot,
         planned.target.transformerVariant ?? "distilled", planned.target.tier);
     }
     try {
+      if (artifactContracts) args.artifactProgress?.(row.key, "checking");
+      let env = { ...process.env, ...row.env };
+      if (artifactContracts && row.ltx25SnapshotRoot) {
+        const key = JSON.stringify([row.ltx25SnapshotRoot, row.ltx25TierSnapshotRoot]);
+        if (!ltx25Artifacts.has(key)) {
+          const cases = rows.filter(candidate => candidate.status === "runnable"
+            && candidate.ltx25SnapshotRoot === row.ltx25SnapshotRoot
+            && candidate.ltx25TierSnapshotRoot === row.ltx25TierSnapshotRoot)
+            .map(candidate => planAnchor(plan, candidate.key));
+          ltx25Artifacts.set(key, prepareLtx25CaptureArtifacts(row.ltx25SnapshotRoot, cases,
+            undefined, row.ltx25TierSnapshotRoot));
+        }
+        env = ltx25ProviderEnvironment(await ltx25Artifacts.get(key), planned, env);
+      }
       const { stdout } = await invoke(command, argv, {
-        input: JSON.stringify(request), env: { ...process.env, ...row.env },
-        timeoutMs: artifactContracts ? 600_000 : 30_000,
+        input: JSON.stringify(request), env,
+        timeoutMs: artifactContracts ? Math.max(600_000, probeBudgetMinutes(row, args.probeBudgetMinutes) * 60_000) : 30_000,
       });
       const result = JSON.parse(stdout);
       if (result.valid !== true) throw new Error("native adapter did not validate the planned case");
@@ -6816,10 +6834,12 @@ export async function validateCampaignPlan(rows, args, plan, invoke = run, artif
           throw new Error("native adapter omitted artifact contract validation disposition");
         }
         if (result.artifactContract === "validated") artifactValidated += 1;
+        args.artifactProgress?.(row.key, result.artifactContract);
       }
       validated += 1;
     } catch (error) {
       failures.push({ key: row.key, reason: failureReason(error) });
+      if (artifactContracts) args.artifactProgress?.(row.key, `refused: ${failureReason(error)}`);
     }
   }
   return { validated, failures, ...(artifactContracts ? { artifactValidated } : {}) };
@@ -6849,8 +6869,13 @@ async function assertNativeCampaignPlan(rows, args, plan) {
 }
 
 async function assertArtifactCampaignPlan(rows, args, plan) {
-  const { validated, artifactValidated, failures } = await validateCampaignPlan(rows, args, plan, run, true);
-  process.stdout.write(`Native artifact plan validation: ${artifactValidated}/${validated} optimized case(s) validated against an installed artifact contract; ${validated - artifactValidated} use the loaded check; ${failures.length} failed\n`);
+  const hardware = rows.some(row => row.status === "runnable")
+    ? await probeAdapter(providerCommand(args.adapter), { wiredLimitRequired: args.backend === "mlx" })
+    : null;
+  const { validated, artifactValidated, failures } = await validateCampaignPlan(rows, {
+    ...args, artifactProgress: (key, result) => process.stdout.write(`Artifact preflight ${key}: ${result}\n`),
+  }, plan, run, true, hardware);
+  process.stdout.write(`Native artifact plan validation: ${artifactValidated}/${validated} case(s) validated against installed artifact admission; ${validated - artifactValidated} use the loaded check; ${failures.length} failed\n`);
   if (failures.length) fail(`native artifact plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
 }
 

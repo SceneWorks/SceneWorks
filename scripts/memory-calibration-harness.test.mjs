@@ -797,12 +797,39 @@ test("runtime-complete requires lifecycle scenarios to be wholly deferred or ful
     }), /schema validation failed|non-empty/);
   }
 
-  // Runtime-complete evidence is base-only: an overlay coordinate may never be attested this way.
+  // An arbitrary overlay coordinate may never be attested as an executed identity route.
   const overlay = runtimeComplete();
   overlay.target.overlay = "identity";
   overlay.logicalCaseId = logicalCaseId(overlay);
   overlay.id = recordId(overlay);
-  assert.throws(() => validateRecord(overlay), /base-only none overlay/);
+  assert.throws(() => validateRecord(overlay), /proven native identity execution/);
+
+  const identity = runtimeComplete();
+  identity.target = { ...identity.target, modelId: "instantid_realvisxl", provider: "instantid",
+    mode: "character_image", overlay: "identity", referenceCount: 1 };
+  identity.scenarios.find(scenario => scenario.name === "overlay").result = "passed";
+  identity.diagnostics = { adapter: "memory-candle-adapter", execution: "executed", blockers: [], measurements: [
+    { name: "nativeIdentityExecuted", unit: "count", value: 1 },
+    { name: "referenceImages", unit: "count", value: 1 },
+    { name: "identityResidentBytes", unit: "bytes", value: 100 },
+  ] };
+  identity.logicalCaseId = logicalCaseId(identity);
+  identity.id = recordId(identity);
+  assert.equal(validateRecord(identity), identity);
+  validateBundle({ schemaVersion: SCHEMA_VERSION, harnessVersion: HARNESS_VERSION, sourceSessions: [], records: [identity] });
+  for (const mutate of [
+    record => { record.target.provider = "sdxl"; },
+    record => { delete record.target.referenceCount; },
+    record => { record.diagnostics.measurements.pop(); },
+    record => { record.diagnostics.measurements[1].value = 0; },
+    record => { record.scenarios.find(scenario => scenario.name === "overlay").result = "not_applicable"; },
+  ]) {
+    const invalid = structuredClone(identity);
+    mutate(invalid);
+    invalid.logicalCaseId = logicalCaseId(invalid);
+    invalid.id = recordId(invalid);
+    assert.throws(() => validateRecord(invalid), /proven native identity execution|matching overlay scenario/);
+  }
 
   // Exactly one passed case, and it must be the strategy's own parameters — a second case would
   // silently widen the attested domain, a mismatched one would attest a different configuration.

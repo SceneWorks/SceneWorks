@@ -7,6 +7,32 @@ import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./builtin-me
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+/** Identity is the baseline workload of these two dedicated catalog routes. */
+export function isNativeIdentityTarget(target) {
+  return target?.mode === "character_image" && target.overlay === "identity" && target.referenceCount === 1
+    && ((target.modelId === "instantid_realvisxl" && target.provider === "instantid")
+      || (target.modelId === "pulid_flux_dev" && target.provider === "pulid_flux"));
+}
+
+export function identityRuntimeResidentBytes(record) {
+  if (record?.status !== "runtime_complete" || !isNativeIdentityTarget(record.target)
+    || record.diagnostics?.execution !== "executed" || record.quality?.result !== "passed"
+    || record.loadability?.result !== "passed"
+    || !record.scenarios?.some(scenario => scenario.name === "overlay" && scenario.result === "passed")) return null;
+  const measurement = (name, unit) => {
+    const rows = (record.diagnostics.measurements ?? []).filter(row => row.name === name);
+    return rows.length === 1 && rows[0].unit === unit ? rows[0].value : undefined;
+  };
+  if (measurement("nativeIdentityExecuted", "count") !== 1 || measurement("referenceImages", "count") !== 1) return null;
+  const bytes = measurement("identityResidentBytes", "bytes");
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}
+
+export function isCanonicalAnchorOverlay(row) {
+  return !row.overlay || row.overlay === "none" || (isNativeIdentityTarget(row)
+    && Number.isSafeInteger(row.identityResidentBytes) && row.identityResidentBytes > 0);
+}
+
 export const BUILTIN_MANIFEST_PATH = "config/manifests/builtin.models.jsonc";
 export const REGISTRY_SPECS_PATH = "config/manifests/registry/specs.json";
 export const ROUTE_POLICY_PATH = "config/manifests/registry/route-policy.json";
@@ -578,7 +604,7 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
     const [id, tier, backend] = key.split(":");
     const matches = row => row.modelId === id && row.tier === tier && row.backend === backend
       && (!variant || row.transformerVariant === variant) && (!decoder || row.decoder === decoder);
-    const rows = records.filter(row => matches(row) && !row.overlay);
+    const rows = records.filter(row => matches(row) && isCanonicalAnchorOverlay(row));
     const planRows = Object.entries(plan.anchors).filter(([slot, row]) => (slot === key || slot.startsWith(`${key}:`))
       && (!variant || row.transformerVariant === variant) && (!decoder || row.decoder === decoder));
     const residentEvidence = rows.filter(row => ["resident", "resident_and_optimized"].includes(row.anchorRole));

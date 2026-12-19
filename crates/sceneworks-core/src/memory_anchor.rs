@@ -4759,9 +4759,13 @@ pub struct MemoryAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implemented_measures: Option<AnchorMeasuredRegime>,
     pub mode: String,
-    /// The anchor was measured overlay-free; a future overlay anchor is a new row, never a reuse.
+    /// The measured overlay. Dedicated identity routes include their identity network in the
+    /// canonical model quant; optional adapters remain separate overlay evidence.
     pub overlay: Option<String>,
     pub reference_count: u32,
+    /// Fixed identity network residency included in a qualified InstantID/PuLID capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_resident_bytes: Option<u64>,
     /// Materialization shape the anchor render ran under. This is LOAD-BEARING, not informational:
     /// a deferred-measured conditioning intercept does not price an eager request (the transformer
     /// residency is missing from it entirely), so the derivation refuses that combination.
@@ -5565,6 +5569,17 @@ fn validate_anchor_with_sources(
         return Err("sampled accounting cannot satisfy a legacy residency/allocator anchor".into());
     }
     let target = record.get("target").unwrap_or(&serde_json::Value::Null);
+    if anchor.overlay.as_deref() == Some("identity") || anchor.identity_resident_bytes.is_some() {
+        let receipt: crate::memory_calibration::EvidenceRecord =
+            serde_json::from_value(record.clone()).map_err(|error| error.to_string())?;
+        let fixed = crate::memory_calibration::identity_runtime_resident_bytes(&receipt);
+        if fixed.is_none() || fixed != anchor.identity_resident_bytes {
+            return Err(format!(
+                "memory anchor {} lacks matching qualified identity residency evidence",
+                anchor.id
+            ));
+        }
+    }
     let str_at = |value: &serde_json::Value, key: &str| {
         value
             .get(key)
@@ -6277,7 +6292,10 @@ impl MemoryAnchorStore {
                 && anchor.tier == key.tier
                 && anchor.transformer_variant == key.transformer_variant
                 && anchor.decoder == key.decoder
-                && anchor.overlay.is_none()
+                && (anchor.overlay.is_none() || (anchor.identity_resident_bytes.is_some()
+                    && crate::memory_calibration::is_native_identity_target(
+                        &anchor.model_id, &anchor.provider, &anchor.mode,
+                        anchor.overlay.as_deref().unwrap_or("none"))))
                 && anchor.regime != Some(AnchorRegime::Lora)
                 // A second resident SIZE is never the cell's resident or optimized anchor: it
                 // was rendered at a different geometry and only scales the resident anchor.
@@ -7018,6 +7036,9 @@ impl<'a> ModelQuantAnchors<'a> {
     ) -> Option<AnchorDerivedPhases> {
         let res = self.resident?;
         let opt = self.optimized?;
+        if res.identity_resident_bytes != opt.identity_resident_bytes {
+            return None;
+        }
         if res.geometry.frames != 1
             || opt.geometry.frames != 1
             || request.width == 0
@@ -7755,7 +7776,8 @@ impl MemoryAnchor {
         let conditioning = i128::from(components.conditioning);
         let transformer = i128::from(components.transformer);
         let decoder = i128::from(components.decoder);
-        let everything = conditioning + transformer + decoder;
+        let identity = i128::from(self.identity_resident_bytes.unwrap_or(0));
+        let everything = conditioning + transformer + decoder + identity;
 
         // Residue per phase: the measured peak minus the components resident in that phase under
         // the ANCHOR's regime. Staged drops the text encoder before denoise and the transformer
@@ -7764,7 +7786,11 @@ impl MemoryAnchor {
         // see the weights the regime claims resident, so the subtraction says nothing about the
         // activation working set) and refuses the request rather than clamping to zero.
         let (anchor_cond, anchor_den, anchor_dec) = if measured.staged {
-            (conditioning, transformer, decoder)
+            (
+                conditioning + identity,
+                transformer + identity,
+                decoder + identity,
+            )
         } else {
             (everything, everything, everything)
         };
@@ -7823,9 +7849,13 @@ impl MemoryAnchor {
             facts.transformer_blocks,
         ));
         let (request_cond, request_den, request_dec) = if regime.staged {
-            (conditioning, windowed_transformer, decoder)
+            (
+                conditioning + identity,
+                windowed_transformer + identity,
+                decoder + identity,
+            )
         } else {
-            let all = conditioning + windowed_transformer + decoder;
+            let all = conditioning + windowed_transformer + decoder + identity;
             (all, all, all)
         };
 
@@ -7996,15 +8026,17 @@ impl MemoryAnchor {
         // The components the anchor's own composition held in each phase: all three throughout a
         // resident render; on an always-staging engine only the phase's own component (the
         // candle staged split, `derive_image_phase_split`).
+        let identity = self.identity_resident_bytes.unwrap_or(0);
         let everything = components
             .conditioning
             .saturating_add(components.transformer)
-            .saturating_add(components.decoder);
+            .saturating_add(components.decoder)
+            .saturating_add(identity);
         let resident = if staged {
             [
-                components.conditioning,
-                components.transformer,
-                components.decoder,
+                components.conditioning.saturating_add(identity),
+                components.transformer.saturating_add(identity),
+                components.decoder.saturating_add(identity),
             ]
         } else {
             [everything; 3]
@@ -8424,7 +8456,7 @@ impl MemoryAnchor {
                 i128::from(components.decoder)
             } else {
                 i128::from(components.total())
-            };
+            } + i128::from(self.identity_resident_bytes.unwrap_or(0));
             Self::scale_untiled_decode_phase(
                 self.phase_active_peak_bytes.decode,
                 resident_dec,

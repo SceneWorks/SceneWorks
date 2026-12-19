@@ -70,6 +70,11 @@ fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
     let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
     let catalog = build_catalog().unwrap();
     let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
     for model in ["iris_3b", "kolors"] {
         let resident = if model == "kolors" { ":resident" } else { "" };
         for tier in ["bf16", "q4", "q8"] {
@@ -89,9 +94,104 @@ fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
                 let receipt = validate_registered_plan_with_env(&view, &request, &empty_env, None)
                     .unwrap_or_else(|error| panic!("{key}: {error}"));
                 assert_eq!(receipt["valid"], true, "{key}");
+                if model == "kolors" {
+                    let resolved =
+                        resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+                    let mut context = resolved.build_memory_run_context(
+                        24 * GIB,
+                        runtime_cuda::gen_core::MemoryCacheState::Cold,
+                        resolved.memory_contract.as_ref(),
+                    );
+                    let Some(SynthesizedRequest::Generation(mut generation)) =
+                        resolved.request.clone()
+                    else {
+                        panic!("Kolors must synthesize a native generation request");
+                    };
+                    hooks
+                        .project_loaded_memory_context(
+                            "kolors",
+                            &resolved.load_spec,
+                            None,
+                            &mut generation,
+                            &mut context,
+                        )
+                        .unwrap();
+                    assert_eq!(context.evidence_revision,
+                        runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION);
+                    assert!(context.overlay.is_none());
+                }
             }
         }
     }
+}
+
+#[test]
+fn ltx25_dev_admission_carries_the_exact_loaded_refinement_adapter_stack() {
+    use runtime_cuda::gen_core::{AdapterKind, AdapterSpec, MemoryCacheState, WeightsSource};
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let mut request = synthetic_plan_request(
+        "ltx_2_5",
+        "ltx_2_5_distilled",
+        "bf16",
+        "text_to_video",
+        "none",
+        768,
+        512,
+        9,
+        "resident",
+        "eager_materialization",
+        "unit",
+    );
+    let weights = tempfile::tempdir().unwrap();
+    request["planned"]["target"]["transformerVariant"] = json!("dev");
+    request["planned"]["target"]["decoder"] = json!("conv");
+    request["weightsRoot"] = json!(weights.path().join("dev/bf16"));
+    let plan = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let mut context = plan.build_memory_run_context(
+        24 * GIB,
+        MemoryCacheState::Cold,
+        plan.memory_contract.as_ref(),
+    );
+    let mut spec = LoadSpec::new(WeightsSource::Dir(weights.path().join("dev/bf16")));
+    let mut generation = GenerationRequest::default();
+    spec.adapters.push(AdapterSpec::new(
+        weights
+            .path()
+            .join("ltx-2.5-22b-distilled-lora-450-bf16.safetensors"),
+        1.0,
+        AdapterKind::Lora,
+    ));
+    hooks
+        .project_loaded_memory_context(
+            "ltx_2_5_distilled",
+            &spec,
+            None,
+            &mut generation,
+            &mut context,
+        )
+        .unwrap();
+    assert_eq!(
+        context.overlay,
+        runtime_cuda::gen_core::adapter_stack_identity(&spec.adapters)
+    );
+    assert!(context.overlay.is_some());
+    spec.adapters.clear();
+    hooks
+        .project_loaded_memory_context(
+            "ltx_2_5_distilled",
+            &spec,
+            None,
+            &mut generation,
+            &mut context,
+        )
+        .unwrap();
+    assert!(context.overlay.is_none());
 }
 
 #[test]
