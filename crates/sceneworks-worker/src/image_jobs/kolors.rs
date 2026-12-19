@@ -24,7 +24,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -342,17 +341,8 @@ fn kolors_control_generate_one(
     let completed = generator
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("kolors pose generation failed", error))?;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("kolors pose generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
-        }
-        _ => Err(WorkerError::Engine(
-            "kolors pose generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Kolors pose")?;
+    Ok((image.width, image.height, image.pixels, completed.execution))
 }
 
 #[allow(clippy::too_many_arguments)]

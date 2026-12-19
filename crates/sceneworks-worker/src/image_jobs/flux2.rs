@@ -53,7 +53,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -668,17 +667,8 @@ pub(super) fn flux2_edit_generate_one(
         nag: report.nag,
         step_cache: report.step_cache,
     };
-    match report.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("edit generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels, reports))
-        }
-        _ => Err(WorkerError::Engine(
-            "edit generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(report.output, "FLUX.2 edit")?;
+    Ok((image.width, image.height, image.pixels, reports))
 }
 
 /// Real FLUX.2 edit generation: load the edit variant once, then `count` outputs each
@@ -1392,17 +1382,8 @@ pub(super) fn flux2_control_generate_one_scoped(
         nag: report.nag,
         step_cache: report.step_cache,
     };
-    match report.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("FLUX.2-dev control generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels, reports))
-        }
-        _ => Err(WorkerError::Engine(
-            "FLUX.2-dev control generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(report.output, "FLUX.2-dev control")?;
+    Ok((image.width, image.height, image.pixels, reports))
 }
 
 #[allow(clippy::too_many_arguments)]
