@@ -38275,6 +38275,74 @@
       }
     },
     {
+      "id": "regime:sensenova_u1_8b_infographic_v3:mlx:bf16:base:base:optimized:sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1:imc-ecaa64027d8c707331c0",
+      "modelQuantId": "sensenova_u1_8b_infographic_v3:mlx:bf16",
+      "modelId": "sensenova_u1_8b_infographic_v3",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b",
+      "provider": "sensenova_u1_8b",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-bf16-mlx-optimized-evidence.json",
+        "sha256": "e7fb5061c2459c2b4f8df325494f47aff49d394f4206e69eb668dcab68bf0fd5",
+        "recordId": "imc-ecaa64027d8c707331c0",
+        "calibrationFingerprint": "sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "6220c490605436de0c306b1bb83134c1028efddeff85bca106e3042307b4fd0b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18919615224,
+        "denoise": 20758109498,
+        "decode": 18960096296
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18919615284,
+        "denoise": 21139881290,
+        "decode": 18960096296
+      },
+      "overallAllocatorEnvelopeBytes": 21139881290,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 35121597119,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:optimized:supra2-candle-v1:imc-83fc7af82612e86ae216",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
