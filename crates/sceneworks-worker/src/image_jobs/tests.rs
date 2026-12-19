@@ -6939,13 +6939,162 @@ fn sensenova_dual_cfg_and_shift_resolve_per_mode() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn prepared_mlx_base_weights_are_shared_by_route_and_render_plan() {
+    let data = tempfile::tempdir().expect("data root");
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let directory = data.path().join("selected");
+    std::fs::create_dir(&directory).unwrap();
+
+    let request = request(json!({
+        "model": "z_image_turbo",
+        "advanced": {"modelPath": directory}
+    }));
+    let execution = execution(&request);
+    let resolver_task = execution.clone();
+    assert_eq!(
+        prepare_image_route(&resolver_task, &settings)
+            .unwrap()
+            .expect("native route selected")
+            .kind(),
+        ImageRoute::Mlx
+    );
+    let selected = execution.prepared_base_weights().unwrap().clone();
+    let mut plan = ImagePlan::new(&request);
+    plan.prepared_base_weights = execution.prepared_base_weights().cloned();
+
+    // Force a fresh resolution to fail: neither rechecking the availability for this job nor
+    // reading the chosen source for its render should follow the changed filesystem. The actual
+    // provider still loads the selected directory and owns any subsequent I/O failure.
+    std::fs::remove_dir(&directory).unwrap();
+    assert!(resolve_weights_dir(&request, &settings).is_err());
+    assert!(execution.base_weights_available(&settings));
+    assert_eq!(
+        plan.base_weights_dir(&request, &settings).unwrap(),
+        Some(selected)
+    );
+    let new_plan = ImagePlan::new(&request);
+    assert!(new_plan.base_weights_dir(&request, &settings).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_identity_routes_keep_their_selected_base_directory() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+
+    for (model, route) in [
+        ("instantid_realvisxl", ImageRoute::InstantId),
+        ("pulid_flux_dev", ImageRoute::PulidFlux),
+    ] {
+        let directory = data.path().join(model);
+        std::fs::create_dir(&directory).unwrap();
+        let request = request(json!({
+            "model": model,
+            "mode": "character_image",
+            "referenceAssetId": "identity",
+            "advanced": {"modelPath": directory}
+        }));
+        let execution = execution(&request);
+        assert_eq!(
+            prepare_image_route(&execution, &settings)
+                .unwrap()
+                .unwrap()
+                .kind(),
+            route
+        );
+        let selected = execution.prepared_base_weights().unwrap().clone();
+        let mut plan = ImagePlan::new(&request);
+        plan.prepared_base_weights = execution.prepared_base_weights().cloned();
+        std::fs::remove_dir(&directory).unwrap();
+        assert_eq!(
+            plan.base_weights_dir_with(&request, &settings, |_, _| panic!("already selected"))
+                .unwrap(),
+            Some(selected)
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_krea_control_base_does_not_use_the_generic_base() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let generic = data.path().join("generic");
+    let control = data.path().join("control");
+    std::fs::create_dir(&generic).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    let control_path = control.to_string_lossy();
+    let _environment = EnvVars::set(&[("SCENEWORKS_KREA_CONTROL_BASE", &control_path)]);
+    let request = request(json!({
+        "model": "krea_2_turbo",
+        "advanced": {"poses": [{"id": "pose"}], "modelPath": generic}
+    }));
+    let execution = execution(&request);
+    assert_eq!(
+        prepare_image_route(&execution, &settings)
+            .unwrap()
+            .unwrap()
+            .kind(),
+        ImageRoute::KreaControl
+    );
+    let ordinary = execution
+        .base_weights_resolution(&settings)
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    assert_ne!(ordinary, execution.prepared_base_weights().unwrap());
+    assert_eq!(execution.prepared_base_weights(), Some(&control));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prepared_mlx_missing_route_uses_the_same_refusal_until_the_next_job() {
+    let data = tempfile::tempdir().expect("data root");
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    settings.external_model_roots = Vec::new();
+    let directory = data.path().join("missing");
+    let request = request(json!({
+        "model": "z_image_turbo",
+        "advanced": {"modelPath": directory}
+    }));
+    let first_job = execution(&request);
+    assert!(prepare_image_route(&first_job, &settings)
+        .unwrap()
+        .is_none());
+
+    // A job must not change from an unclaimed native route to a procedural success if the
+    // underlying directory appears between availability and the missing-weight diagnostic.
+    std::fs::create_dir(&directory).unwrap();
+    let gap = super::stream::mlx_weights_gap_for_execution(&first_job, &settings)
+        .expect("retain the original refusal");
+    assert!(gap.contains("not installed"), "{gap}");
+    let new_job = execution(&request);
+    assert_eq!(
+        prepare_image_route(&new_job, &settings)
+            .unwrap()
+            .unwrap()
+            .kind(),
+        ImageRoute::Mlx
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn sensenova_edit_available_needs_a_reference() {
     // Plain T2I (no reference) is NOT the edit path — it rides the base mlx path.
     assert!(!sensenova_edit_available(
         &request(
             json!({ "projectId": "p", "model": "sensenova_u1_8b_infographic_v3", "prompt": "a fox" })
         ),
-        &crate::test_env::offline_settings()
+        || panic!("plain SenseNova text-to-image should not probe edit weights")
     ));
     // edit_image needs a source; character_image needs a reference. (Weights may be
     // absent in CI, so only assert the negative/structural cases here.)

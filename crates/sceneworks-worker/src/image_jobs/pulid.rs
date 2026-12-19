@@ -143,11 +143,20 @@ fn resolve_pulid_flux_base(
 /// `character_image` mode with a reference face whose FLUX.1-dev base resolves locally. Mirrors
 /// `jobs_store::pulid_flux_mlx_eligible` so the router and worker agree (and mirrors the shape of
 /// `instantid_available`). PuLID-FLUX is text-to-image-with-a-face only — no `edit_image`.
-pub(super) fn pulid_flux_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn pulid_flux_available(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
+) -> bool {
     is_pulid_flux_model(&request.model)
         && request.mode == "character_image"
         && non_empty(&request.reference_asset_id)
-        && matches!(resolve_pulid_flux_base(request, settings), Ok(Some(_)))
+        && execution.map_or_else(
+            || matches!(resolve_pulid_flux_base(request, settings), Ok(Some(_))),
+            |execution| {
+                execution.specialized_base_weights_available(settings, resolve_pulid_flux_base)
+            },
+        )
 }
 
 /// Resolve PuLID denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → 30.
@@ -390,9 +399,11 @@ pub(super) async fn generate_pulid_flux_stream(
         .reject_chained_denoise_passes("PuLID-FLUX")
         .map_err(WorkerError::InvalidPayload)?;
     let pag = super::sampling::resolve_bespoke_pag(request)?;
-    let flux_base = resolve_pulid_flux_base(request, settings)?.ok_or_else(|| {
-        WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
-    })?;
+    let flux_base = plan
+        .base_weights_dir_with(request, settings, resolve_pulid_flux_base)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
+        })?;
     let reference_id = request
         .reference_asset_id
         .as_deref()

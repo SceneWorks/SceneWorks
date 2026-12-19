@@ -1682,36 +1682,37 @@ fn on_demand_twin_tier(
 /// flagged as a follow-up; it runs on BOTH the MLX (`generate_stream`) and candle
 /// (`generate_candle_stream`) lanes, so off-Mac gets the same q4/q8 picker as macOS. Fails loud on a
 /// real download error; a `q8/` tier that isn't published yet stays absent so the request falls back to q4.
+/// Returns whether the cache fetch path ran, so the caller refreshes any prepared selection.
 #[cfg(native_lane)]
 pub(super) async fn ensure_ideogram_tier_present(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     request: &ImageRequest,
-) -> WorkerResult<()> {
+) -> WorkerResult<bool> {
     if request.model != "ideogram_4" && request.model != "ideogram_4_turbo" {
-        return Ok(());
+        return Ok(false);
     }
     let bits = request.resolved_quant_bits();
     let Some(tier) = ideogram_tier_subdir(bits) else {
         // Default q4 ships in the catalog download — nothing to fetch.
-        return Ok(());
+        return Ok(false);
     };
     let Some(model) = mlx_model(&request.model) else {
-        return Ok(());
+        return Ok(false);
     };
     let repo = model_repo(request, &model);
     // SW-7285: a platform-split packed tier is fetched into and probed in the Candle twin.
     if let Some((twin, root)) = on_demand_twin_tier(settings, request, tier, &repo) {
         let Some(root) = root else {
-            return Ok(());
+            return Ok(false);
         };
         if root
             .join(tier)
             .join("transformer/model.safetensors")
             .is_file()
         {
-            return Ok(());
+            return Ok(false);
         }
         return crate::model_jobs::ensure_hf_files_cached(
             api,
@@ -1722,7 +1723,7 @@ pub(super) async fn ensure_ideogram_tier_present(
             &[format!("{tier}/*")],
         )
         .await
-        .map(|_| ());
+        .map(|_| true);
     }
     let root = if repo == model.default_repo() {
         crate::model_jobs::huggingface_pinned_snapshot_dir(
@@ -1738,7 +1739,7 @@ pub(super) async fn ensure_ideogram_tier_present(
             && huggingface_snapshot_dir(&settings.data_dir, &repo).is_some());
     if !repo_is_installed {
         // Turnkey not downloaded at all → leave it to the load path's "weights not found" error.
-        return Ok(());
+        return Ok(false);
     }
     // Present already (the packed single-file transformer) → no fetch.
     if root.as_ref().is_some_and(|root| {
@@ -1746,14 +1747,14 @@ pub(super) async fn ensure_ideogram_tier_present(
             .join("transformer/model.safetensors")
             .is_file()
     }) {
-        return Ok(());
+        return Ok(false);
     }
     let files = vec![format!("{tier}/*")];
     let revision =
         turnkey_tier_revision(&repo, model.default_repo(), IDEOGRAM_MLX_TURNKEY_REVISION);
     crate::model_jobs::ensure_hf_files_cached(api, settings, job, &repo, revision, &files)
         .await
-        .map(|_| ())
+        .map(|_| true)
 }
 
 /// XLabs FLUX IP-Adapter repos (epic 3621). The torch `flux_dev` path already declares +

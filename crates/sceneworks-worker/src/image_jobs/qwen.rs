@@ -88,25 +88,29 @@ pub(super) const QWEN_CONTROL_FILE: &str = "model.safetensors";
 /// is ignored for parity with the Python torch `QwenImageControlNetPipeline` path; identity comes
 /// from character LoRA adapters on the base transformer.
 pub(super) fn qwen_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    qwen_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    qwen_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn qwen_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    qwen_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    qwen_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn qwen_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     request.model == "qwen_image"
         && request.mode != "edit_image"
         && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve the 2512-Fun-Controlnet-Union checkpoint to a single `.safetensors` in the HF cache
@@ -324,7 +328,8 @@ pub(super) async fn generate_qwen_control_stream(
     let sampling = super::sampling::explicit_sampling_request(request);
     let qwen = mlx_model("qwen_image")
         .ok_or_else(|| WorkerError::InvalidPayload("Qwen model row missing".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Qwen-Image weights not found".to_owned()))?;
     let control_weights = resolve_qwen_control_weights(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
@@ -701,10 +706,13 @@ pub(super) fn qwen_edit_reference_ids(request: &ImageRequest) -> Vec<String> {
 
 /// True when this is a Qwen edit job (a qwen edit-capable model + ≥1 reference) whose
 /// weights resolve — routed to the `qwen_image_edit` engine model rather than txt2img.
-pub(super) fn qwen_edit_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn qwen_edit_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     qwen_edit_engine_id(&request.model).is_some()
         && !qwen_edit_reference_ids(request).is_empty()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Advanced guidance overrides the prompt-strength default; legacy aliases remain supported, in the
@@ -844,7 +852,7 @@ pub(super) async fn generate_qwen_edit_stream(
     // NAG, or CFG left on, is a typed refusal here; the twin of the Candle Qwen edit lane.
     sampling.features.nag =
         super::lane_controls::resolve_registered_provider_nag(request, engine_id, guidance)?;
-    let weights_dir = resolve_weights_dir(request, settings)?.ok_or_else(|| {
+    let weights_dir = plan.base_weights_dir(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Qwen-Image-Edit weights not found".to_owned())
     })?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
