@@ -4983,6 +4983,71 @@
       }
     },
     {
+      "id": "instantid_realvisxl:mlx:bf16:base:base:instantid-request-contract-v1:imc-0ff3ae5f8e8102304199",
+      "modelQuantId": "instantid_realvisxl:mlx:bf16",
+      "modelId": "instantid_realvisxl",
+      "modelFamily": "sdxl",
+      "route": "instantid",
+      "provider": "instantid",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "character_image",
+      "overlay": "identity",
+      "referenceCount": 1,
+      "identityResidentBytes": 3347559968,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/instantid-realvisxl-bf16-mlx-evidence.json",
+        "sha256": "e7059def3d1c6b85c51e4de00510fb5f7215bc521aa8f581ba7011602d4b1319",
+        "recordId": "imc-0ff3ae5f8e8102304199",
+        "calibrationFingerprint": "instantid-request-contract-v1",
+        "loaderClosureDigest": "87f1174a1fdd9e2bd93abf56c7b7ba25d0fe50352b85104d319c57de30b704f5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12483742032,
+        "denoise": 12483758416,
+        "decode": 29341342480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20135015450,
+        "denoise": 20486696730,
+        "decode": 29341342480
+      },
+      "overallAllocatorEnvelopeBytes": 37344280794,
+      "componentBytes": {
+        "conditioning": 1596411748,
+        "transformer": 5344508896,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-e2216427d9fb892374c8",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
@@ -17346,17 +17411,6 @@
           "overlay": "identity"
         }
       }
-    },
-    {
-      "id": "analytic:instantid_realvisxl:mlx:bf16",
-      "modelId": "instantid_realvisxl",
-      "modelFamily": "sdxl",
-      "route": "instantid",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
     },
     {
       "id": "analytic:instantid_realvisxl:mlx:q4",
