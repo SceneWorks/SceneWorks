@@ -64,6 +64,102 @@ fn empty_env(_: &str) -> Option<String> {
 }
 
 #[test]
+fn sana_and_sd3_calibration_contexts_bind_native_request_evidence() {
+    use runtime_cuda::gen_core::{MemoryCacheState, MemorySafetyDecision};
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    for (model, tiers, revision) in [
+        (
+            "sana_1600m",
+            &["bf16"][..],
+            runtime_cuda::memory_helpers::sana::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sana_sprint_1600m",
+            &["bf16"][..],
+            runtime_cuda::memory_helpers::sana::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sd3_5_large",
+            &["bf16", "q4", "q8"][..],
+            runtime_cuda::memory_helpers::sd3::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sd3_5_medium",
+            &["bf16", "q4", "q8"][..],
+            runtime_cuda::memory_helpers::sd3::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+    ] {
+        for tier in tiers {
+            let key = format!("{model}:{tier}:candle:optimized");
+            let row = &plan["anchors"][&key];
+            let request = json!({
+                "action": "validate_plan",
+                "planned": {
+                    "backend": "candle", "loadShape": row["loadShape"],
+                    "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                    "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                        "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                    "strategy": row["strategy"],
+                },
+            });
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            let registry = catalog.media();
+            let route = registry.route_record(model).unwrap();
+            let registration = registry
+                .memory_strategy_registrations()
+                .find(|entry| entry.provider_id == model)
+                .unwrap();
+            let contract = route
+                .weights_free_memory_contract(&resolved.load_spec)
+                .unwrap();
+            let mut context = resolved.build_memory_run_context(
+                96 * GIB,
+                MemoryCacheState::Cold,
+                Some(&contract),
+            );
+            let Some(SynthesizedRequest::Generation(mut generation)) = resolved.request.clone()
+            else {
+                panic!("{key} must synthesize a native generation request");
+            };
+            assert!(matches!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Reject { .. }
+            ));
+            hooks
+                .project_loaded_memory_context(
+                    model,
+                    &resolved.load_spec,
+                    Some(&contract),
+                    None,
+                    &mut generation,
+                    &mut context,
+                )
+                .unwrap();
+            assert_eq!(context.evidence_revision, revision, "{key}");
+            assert_eq!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Accept,
+                "{key}",
+            );
+            context.evidence_revision.push_str("-mutated");
+            assert!(matches!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Reject { .. }
+            ));
+        }
+    }
+}
+
+#[test]
 fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../config/memory-calibration-plan.json");

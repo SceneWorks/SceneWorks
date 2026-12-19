@@ -541,6 +541,18 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
     ) -> Result<(), String> {
         match route_id {
             "instantid" => project_instantid_context(spec, context).map(|_| ()),
+            "sana_1600m" | "sana_sprint_1600m" => {
+                context.evidence_revision =
+                    runtime_cuda::memory_helpers::sana::memory_strategy::REQUEST_EVIDENCE_REVISION
+                        .to_owned();
+                Ok(())
+            }
+            "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => {
+                context.evidence_revision =
+                    runtime_cuda::memory_helpers::sd3::memory_strategy::REQUEST_EVIDENCE_REVISION
+                        .to_owned();
+                Ok(())
+            }
             "kolors" => {
                 use runtime_cuda::memory_helpers::kolors::memory_strategy::{
                     provider_overlay_identity, REQUEST_EVIDENCE_REVISION,
