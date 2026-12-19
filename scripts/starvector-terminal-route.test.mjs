@@ -107,11 +107,29 @@ test("runtime receipt separates OS RSS, baseline pressure, allocator and selecte
 
 test("OS sampler reads known RSS units, rejects missing processes and binds CUDA UUID", async () => {
   const service = { api_pid: 12, worker_pid: 13, worker: { gpu_id: "0" }, gpu_binding: { uuid: "GPU-abc", gpu_id: "0", name: "GPU" } };
-  const execute = async (command) => ({ stdout: command === "sysctl" ? "1000000" : command === "vm_stat" ? "Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 20.\nPages inactive: 10.\nPages speculative: 5.\n" : "12 10\n13 20\n" });
+  // Recorded on a loaded 128 GiB M5 Max with macOS 27.0.1 (SW-7512). Inactive and anonymous
+  // counters overstate availability, while the worker's pageable-internal calculation agrees
+  // with Activity Monitor's Memory Used. Reuse the worker's exact observed inputs here.
+  const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free: 345690.
+Pages active: 3066332.
+Pages inactive: 6548014.
+Pages speculative: 22181.
+Pages wired down: 819290.
+Pages purgeable: 40067.
+Anonymous pages: 8640669.
+Pages occupied by compressor: 1002015.`;
+  const total = 137438953472;
+  const execute = async (command, args) => ({ stdout: command === "sysctl" ? (args[1] === "hw.memsize" ? String(total) : "5143848") : command === "vm_stat" ? vmStat : "12 10\n13 20\n" });
   const mac = await observeTerminalMemory(service, { platform: "darwin", execute });
-  assert.equal(mac.available_bytes, 35 * 4096);
+  const used = (5143848 - 40067 + 819290 + 1002015) * 16384;
+  assert.equal(mac.available_bytes, total - used);
+  assert.ok(mac.available_bytes < (345690 + 6548014 + 22181) * 16384);
+  assert.match(mac.method, /vm\.page_pageable_internal_count/);
+  assert.equal(mac.raw_host.pages.app, 5143848 - 40067);
+  await assert.rejects(() => observeTerminalMemory(service, { platform: "darwin", execute: async (command, args) => command === "sysctl" && args[1] === "vm.page_pageable_internal_count" ? { stdout: "" } : execute(command, args) }), /invalid macOS memory counter/);
   assert.deepEqual(mac.processes, [{ pid: 12, rss_bytes: 10240 }, { pid: 13, rss_bytes: 20480 }]);
-  await assert.rejects(() => observeTerminalMemory(service, { platform: "darwin", execute: async (command) => command === "ps" ? { stdout: "12 10\n" } : execute(command) }), /unobservable/);
+  await assert.rejects(() => observeTerminalMemory(service, { platform: "darwin", execute: async (command, args) => command === "ps" ? { stdout: "12 10\n" } : execute(command, args) }), /unobservable/);
   const windows = { platform: "win32", execute: async () => ({ stdout: JSON.stringify(memorySample()) }), cuda: async () => memorySample().accelerator };
   assert.equal((await observeTerminalMemory(service, windows)).processes[1].rss_bytes, 100);
   await assert.rejects(() => observeTerminalMemory(service, { ...windows, cuda: async () => ({ ...memorySample().accelerator, uuid: "GPU-def" }) }), /identity drifted/);

@@ -15,8 +15,11 @@
 //! TI2V-5B (sc-3522 / sc-3357). Unsupported modes are refused and remain queued. The native-worker
 //! routing decision is sc-3036.
 
+use sceneworks_options::video_request::normalized_dimensions;
+#[cfg(test)]
 use sceneworks_options::video_request::{
-    DEFAULT_DIMENSION_MULTIPLE, DEFAULT_HEIGHT, DEFAULT_WIDTH, MAX_DIMENSION, MIN_DIMENSION,
+    dimension_multiple_of, fit_to_max_pixels, floor_to_multiple, max_pixels_of, DEFAULT_HEIGHT,
+    DEFAULT_WIDTH,
 };
 use serde_json::Value;
 
@@ -42,8 +45,7 @@ pub use crate::limits::{
 // not have.
 use crate::memory_calibration::StrategyRung;
 use crate::payload_util::{
-    array_or_empty, clamped_u32, nonempty_string_or, object_or_empty, optional_i64, optional_id,
-    string_list,
+    array_or_empty, nonempty_string_or, object_or_empty, optional_i64, optional_id, string_list,
 };
 
 // These are effective controls, lowered once after the portable validator resolves the
@@ -880,184 +882,9 @@ pub fn is_mochi_model(model: &str) -> bool {
 pub use sceneworks_options::video_request::{
     allowed_fps, classify_reference_set, classify_reference_set_with_ref_mods, default_duration,
     default_fps, default_resolution, duration_limit_error, fps_limit_error, hard_max_duration,
-    hard_min_duration, reference_caps, reference_limit_error, resolve_duration, resolve_fps,
-    ReferenceCaps, ReferenceSetVerdict,
+    hard_min_duration, min_dimension_error, reference_caps, reference_limit_error,
+    resolve_duration, resolve_fps, ReferenceCaps, ReferenceSetVerdict, DEFAULT_DIMENSION_MULTIPLE,
 };
-
-/// Clamp + floor dimensions like the Python `normalized_dimensions`: parse (default
-/// 768x512), clamp to 256..=1920, floor to the model's dimension multiple, floor of 256.
-///
-/// The multiple comes from the resolved manifest entry's
-/// `limits.requiresDimensionsMultipleOf`, defaulting to [`DEFAULT_DIMENSION_MULTIPLE`].
-/// A blanket 32 silently rewrote Mochi's native (and only trained) 848x480 bucket to
-/// 832x480 — `848 % 32 == 16` — and the rewrite was invisible because `832 % 16 == 0`
-/// satisfies the engine's own ÷16 check (sc-11993). Models opt in by *declaring* the
-/// limit; the rest keep 32.
-///
-/// sc-12294 then swept every video model against its engine's real constraint, and the
-/// answer differed per model — the floor is not one number:
-///
-/// * **16** — the Wan A14B trio (t2v / i2v / vace-fun) ride a z16 VAE:
-///   `patch 2 × vae_stride 8`. The constraint is the engines' own divisibility check —
-///   candle `SIZE_MULTIPLE_14B = 16`, enforced via `is_multiple_of`, and mlx's `align_dim`
-///   rounding to `patch · vae_stride`. They now declare it, so an 848x480 default stops
-///   silently rendering as 832x480. `720 = 45·16` is ON this lattice, so these
-///   models advertise **true 720p** (`1280x720`) — see the area note below.
-/// * **32** — the dense Wan TI2V-5B (z48 vae22, `vae_stride 16` → candle `SIZE_MULTIPLE =
-///   32`) and scail2 (hardcoded `DIM_ALIGN`) genuinely need it. There the *advertisement*
-///   was wrong, so their 720p buckets were corrected to the 704 they always rendered (`704 =
-///   32·22`; 720 is off a 32 lattice); both keep this default.
-/// * **64** — ltx (`validate_request` hard-errors below it: stage-1 runs at `//2//32`). A
-///   declared 32 was too *loose* for it: it could floor onto a ÷32-but-not-÷64 size the engine
-///   then rejects.
-///
-/// (The descriptors' `min_size` corroborates each stride by convention, but it is NOT the
-/// evidence: gen-core checks `req.width < self.min_size` — a lower *bound*, not a lattice.
-/// The divisibility constants above are the actual constraint.)
-///
-/// So a declared value can be looser OR stricter than the default — it is the engine's
-/// truth, not a blanket policy.
-///
-/// The stride is only half the geometry. Some engines also cap **area**, and the stride
-/// floor does not imply the cap: a finer stride makes MORE over-cap sizes reachable, not
-/// fewer. Models whose engine caps declare `limits.maxPixels`, and the result is fitted
-/// into it by [`fit_to_max_pixels`]. A model that declares nothing is uncapped (sc-12294).
-fn normalized_dimensions(
-    width: Option<&Value>,
-    height: Option<&Value>,
-    model_manifest_entry: &JsonObject,
-) -> (u32, u32) {
-    let multiple = dimension_multiple_of(model_manifest_entry);
-    // An omitted side takes the model's declared `defaults.resolution`, not the blanket 768×512 —
-    // which 8 of the 10 shipped video models do not advertise anywhere, mochi_1's 848×480 native
-    // bucket being the case that matters (sc-12400). Each side falls back independently, exactly as
-    // the two blanket constants did, so a caller naming only one dimension is unchanged in shape.
-    let (default_width, default_height) =
-        default_resolution(model_manifest_entry).unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
-    let w = floor_to_multiple(
-        clamped_u32(width, default_width, MIN_DIMENSION, MAX_DIMENSION),
-        multiple,
-    );
-    let h = floor_to_multiple(
-        clamped_u32(height, default_height, MIN_DIMENSION, MAX_DIMENSION),
-        multiple,
-    );
-    match max_pixels_of(model_manifest_entry) {
-        Some(cap) if (w as u64) * (h as u64) > cap => fit_to_max_pixels(w, h, multiple, cap),
-        _ => (w, h),
-    }
-}
-
-/// The lower bound a [`max_pixels_of`] cap must clear to be honorable: [`floor_to_multiple`]
-/// hard-floors every dimension at 256, so a cap under 256×256 could never be satisfied.
-const MIN_HONORABLE_MAX_PIXELS: u64 = 256 * 256;
-
-/// `limits.maxPixels` from a resolved manifest entry, or `None` for **no cap** — the
-/// default-absent behavior, so every model that does not declare one is byte-identical to
-/// before this key existed (sc-12294).
-///
-/// A cap is declared only where the *engine* enforces one, and it is deliberately not a
-/// blanket: ltx / mochi have no area check in either backend, so they get no key.
-/// Where the two backends disagree the manifest carries the STRICTER truth, because one
-/// manifest serves both — see the per-model notes in `builtin.models.jsonc`.
-///
-/// Same infallibility posture as [`dimension_multiple_of`]: `from_payload` must survive a
-/// typo'd manifest, so a cap the geometry could never honor (zero / negative / non-integer /
-/// below the 256×256 floor) falls back to *no cap* rather than emitting a degenerate size.
-/// That matches the default-absent behavior instead of inventing a constraint from a typo.
-fn max_pixels_of(model_manifest_entry: &JsonObject) -> Option<u64> {
-    model_manifest_entry
-        .get("limits")
-        .and_then(Value::as_object)
-        .and_then(|limits| limits.get("maxPixels"))
-        .and_then(Value::as_u64)
-        .filter(|cap| *cap >= MIN_HONORABLE_MAX_PIXELS)
-}
-
-/// The largest `(width, height)` inside `max_pixels` that preserves the input aspect ratio and
-/// stays on the `multiple` lattice.
-///
-/// Keeps the shape of `generate_wan.py`'s `_best_output_size`: derive the ideal `(ow, oh)` from
-/// `√(max_area·ratio)`, then try width-first and height-first alignment and keep whichever distorts
-/// the ratio less.
-///
-/// **This is app-layer normalization, not a mirror of engine code (sc-12308).** It was originally
-/// ported from mlx's `best_output_size` so the app would agree with the backend that *silently
-/// rescaled*. Neither backend does that any more — mlx now rejects an over-cap request exactly as
-/// candle always did — so this function's job is to normalize a genuinely over-cap **custom** request
-/// into a legal geometry before it ever reaches an engine. It must never fire for an advertised
-/// bucket: with each model's cap corrected to its own engine's real budget, every bucket is a fixed
-/// point (pinned by `shipped_manifest_matches_each_engines_real_geometry`).
-///
-/// The `.max(d)` clamps guard against a degenerate area flooring a dimension to 0 (and a subsequent
-/// `area / 0` → NaN ratio). They cannot fire for any *shipped* cap, and are kept rather than trimmed.
-///
-/// The bound comes from the shipped caps, NOT from [`max_pixels_of`]'s filter — that distinction
-/// matters if a future cap is added. [`MIN_HONORABLE_MAX_PIXELS`] only guarantees a *square*
-/// 256×256 fits; it says nothing about a non-square fit, which drives the minor dimension well
-/// below 256 (a cap of exactly 65,536 — which passes the filter — fits 1920×256 to `(688, 80)` at
-/// stride 16, violating [`normalized_dimensions`]'s own 256 floor and every engine's `min_size`).
-/// What actually rules the clamps out is the reachable minimum: [`normalized_dimensions`] clamps
-/// both inputs to `[256, 1920]`, so the aspect ratio cannot exceed `1920/256 = 7.5`, and at the
-/// SMALLEST cap the manifest declares (the 5B's 901,120) the smaller ideal dimension is
-/// `√(901120/7.5) ≈ 346` — comfortably above every stride, so nothing floors to 0. (The 14B family's
-/// 921,600 is larger, so it is slacker still.) A cap below ~491,520 would put an extreme-ratio
-/// request back into clamp territory; the manifest's caps are test-pinned.
-fn fit_to_max_pixels(width: u32, height: u32, multiple: u32, max_pixels: u64) -> (u32, u32) {
-    let (w, h, d) = (width as f64, height as f64, multiple as f64);
-    let area = max_pixels as f64;
-    let ratio = w / h;
-    let ow = (area * ratio).sqrt();
-    let oh = area / ow;
-
-    // Option 1: align width first, derive height from the remaining area.
-    let ow1 = ((ow / d).floor() * d).max(d);
-    let oh1 = ((area / ow1 / d).floor() * d).max(d);
-    let ratio1 = ow1 / oh1;
-
-    // Option 2: align height first, derive width.
-    let oh2 = ((oh / d).floor() * d).max(d);
-    let ow2 = ((area / oh2 / d).floor() * d).max(d);
-    let ratio2 = ow2 / oh2;
-
-    let dist1 = (ratio / ratio1).max(ratio1 / ratio);
-    let dist2 = (ratio / ratio2).max(ratio2 / ratio);
-    if dist1 < dist2 {
-        (ow1 as u32, oh1 as u32)
-    } else {
-        (ow2 as u32, oh2 as u32)
-    }
-}
-
-/// `limits.requiresDimensionsMultipleOf` from a resolved manifest entry, else
-/// [`DEFAULT_DIMENSION_MULTIPLE`]. Read as a plain `u64` (the manifest is machine-authored
-/// — same reader as the `engines.rs` manifest checks). `from_payload` is infallible and
-/// must survive a typo'd manifest entry, so anything the geometry can't honor falls back
-/// to the 32 default rather than panicking or silently emitting an off-lattice dimension.
-///
-/// Accepted: a positive power of two that divides 256 (1/2/4/8/16/32/64/128/256 — Mochi's
-/// declared 16 and every shipped model's 32 are both in the set). Everything else falls
-/// back: zero / negative / non-integer (which would panic on `% 0` or fail `as_u64`), and
-/// — less obviously — any multiple that does not divide 256. [`floor_to_multiple`] clamps
-/// its result up to a hard floor of 256, and that `.max(256)` rescue is only on-lattice
-/// when the multiple divides 256. A typo'd `1024` would otherwise yield 256x256 with
-/// `256 % 1024 == 256 != 0`, breaking the multiple invariant with no fallback firing; so
-/// would an in-range-looking `96` (`256 % 96 == 64`). Divisibility is the real constraint
-/// here, not magnitude — a bare upper bound would let `96` through.
-fn dimension_multiple_of(model_manifest_entry: &JsonObject) -> u32 {
-    model_manifest_entry
-        .get("limits")
-        .and_then(Value::as_object)
-        .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
-        .and_then(Value::as_u64)
-        .and_then(|multiple| u32::try_from(multiple).ok())
-        .filter(|multiple| *multiple > 0 && 256 % *multiple == 0)
-        .unwrap_or(DEFAULT_DIMENSION_MULTIPLE)
-}
-
-fn floor_to_multiple(value: u32, multiple: u32) -> u32 {
-    (value - (value % multiple)).max(256)
-}
 
 /// The *parse* half of [`safe_float`], split out so "did the caller name a readable value?" is
 /// answered by the same code that resolves it. `Some` exactly when [`safe_float`] would use the
@@ -2732,7 +2559,7 @@ mod tests {
         ("ltx_2_5", Some(64), None),
         // The 5B keeps 901,120 — upstream gives `ti2v-5B` exactly `1280*704` / `704*1280`, and its
         // z48 VAE's 32-px grid is why 704, not 720, is its real 720p.
-        ("wan_2_2", None, Some(901_120)),
+        ("wan_2_2", Some(32), Some(901_120)),
         // The 14B family carries upstream's own `1280*720` = 921,600 budget (sc-12308). It was
         // 901,120 here only because the engine constant had borrowed the 5B's number.
         ("wan_2_2_t2v_14b", Some(16), Some(921_600)),

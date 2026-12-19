@@ -21,67 +21,12 @@ use crate::training::{
 
 /// Pure production mapping used by both dispatch and matching-platform capability facts.
 pub fn engine_trainer_id_for(kernel: &str, base_model: &str) -> Option<&'static str> {
-    match kernel {
-        "moss_image_lora" => match base_model {
-            "moss_image_base" => Some("moss_image_base"),
-            "moss_image_sft" => Some("moss_image_sft"),
-            _ => None,
-        },
-        "z_image_lora" => Some("z_image_turbo"),
-        "sdxl_lora" => Some("sdxl"),
-        "kolors_lora" => (base_model == "kolors").then_some("kolors"),
-        "krea_lora" => Some("krea_2_raw"),
-        "krea_control" => Some("krea_2_control"),
-        "sd3_lora" => match base_model {
-            "sd3_5_large" => Some("sd3_5_large"),
-            "sd3_5_medium" => Some("sd3_5_medium"),
-            _ => None,
-        },
-        "ltx_mlx_lora" => match base_model {
-            "ltx_2_3" | "ltx_2_3_eros" => Some("ltx_2_3"),
-            "ltx_2_5" => Some(ltx_2_5_trainer_id()),
-            _ => None,
-        },
-        "wan_lora" => (base_model == "wan_2_2").then_some("wan2_2_ti2v_5b"),
-        "wan_moe_lora" => match base_model {
-            "wan_2_2_t2v_14b" => Some("wan2_2_t2v_14b"),
-            "wan_2_2_i2v_14b" => Some("wan2_2_i2v_14b"),
-            _ => None,
-        },
-        "anima_lora" => match base_model {
-            "anima_base" => Some("anima_base"),
-            _ => None,
-        },
-        "iris_train" => match base_model {
-            "iris_3b" => Some(gen_core_iris::train::TRAINER_ID),
-            "iris_3b_depth" => Some(gen_core_iris::train::depth::DEPTH_TRAINER_ID),
-            "iris_3b_restore" => Some(gen_core_iris::restoration_train::TRAINER_ID),
-            _ => None,
-        },
-        "flux3_klein_lora" | "flux3_klein_edit_lora" => {
-            (base_model == "flux3_klein_base").then_some("flux3_klein_base")
-        }
-        kernel if crate::training::ideogram::KERNELS.contains(&kernel) => (base_model
-            == crate::training::ideogram::BASE_ID)
-            .then_some(crate::training::ideogram::BASE_ID),
-        "qwen_image_2_1_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
-        "qwen_image_2_1_edit_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
-        "minimax_h3_image_lora" | "minimax_h3_image_edit_lora" => {
-            (base_model == "minimax_h3_image").then_some(gen_core_train::h3_image::TRAINER_ID)
-        }
-        _ => None,
-    }
-}
-
-fn ltx_2_5_trainer_id() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        "ltx_2_5"
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        "ltx_2_5_distilled"
-    }
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    crate::registry::route_bindings::trainer_engine_id(backend, kernel, base_model)
 }
 
 /// The installed snapshot directory of an auxiliary training model — the pinned `repo@revision`
@@ -465,6 +410,70 @@ pub fn flux3_training_config_witness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trainer_identity_mapping_is_shared_and_preserves_backend_specific_routes() {
+        use crate::registry::route_bindings::trainer_engine_id;
+
+        assert_eq!(
+            trainer_engine_id("mlx", "ltx_mlx_lora", "ltx_2_5"),
+            Some("ltx_2_5")
+        );
+        assert_eq!(
+            trainer_engine_id("candle", "ltx_mlx_lora", "ltx_2_5"),
+            Some("ltx_2_5_distilled")
+        );
+        assert_eq!(
+            trainer_engine_id("unknown", "ltx_mlx_lora", "ltx_2_5"),
+            None
+        );
+        for (model, id) in [
+            ("iris_3b", gen_core_iris::train::TRAINER_ID),
+            (
+                "iris_3b_depth",
+                gen_core_iris::train::depth::DEPTH_TRAINER_ID,
+            ),
+            (
+                "iris_3b_restore",
+                gen_core_iris::restoration_train::TRAINER_ID,
+            ),
+        ] {
+            assert_eq!(trainer_engine_id("mlx", "iris_train", model), Some(id));
+        }
+        for kernel in crate::training::ideogram::KERNELS {
+            assert_eq!(
+                trainer_engine_id("mlx", kernel, crate::training::ideogram::BASE_ID),
+                Some(crate::training::ideogram::BASE_ID)
+            );
+        }
+        assert_eq!(
+            trainer_engine_id("mlx", "minimax_h3_image_edit_lora", "minimax_h3_image"),
+            Some(gen_core_train::h3_image::TRAINER_ID)
+        );
+        let host = if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        };
+        for (kernel, model) in [
+            ("ltx_mlx_lora", "ltx_2_5"),
+            ("sdxl_lora", "sdxl"),
+            ("iris_train", "iris_3b_depth"),
+            ("minimax_h3_image_edit_lora", "minimax_h3_image"),
+            ("wan_moe_lora", "unknown"),
+        ] {
+            assert_eq!(
+                engine_trainer_id_for(kernel, model),
+                trainer_engine_id(host, kernel, model)
+            );
+        }
+        assert_eq!(engine_trainer_id_for("sdxl_lora", "sdxl"), Some("sdxl"));
+        assert_eq!(
+            engine_trainer_id_for("minimax_h3_image_edit_lora", "minimax_h3_image"),
+            Some("minimax_h3_image")
+        );
+        assert_eq!(engine_trainer_id_for("wan_moe_lora", "unknown"), None);
+    }
 
     /// SW-7507: a Prodigy run's `optimizerDCoef` reaches the engine's `model_options`, where the
     /// shared optimizer builders read it, on a target whose wire forwards the advanced bag and on
