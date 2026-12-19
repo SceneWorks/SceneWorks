@@ -319,6 +319,29 @@ pub fn iris_generation_backbone_dir(data_dir: &Path) -> Option<PathBuf> {
     installed_backbone(data_dir)
 }
 
+/// The current depth task's alternative initialization is admitted by this same probe in the
+/// catalog and at training submission. Its resources are not the depth export alone.
+pub fn iris_depth_parent_install_refusal(data_dir: &Path) -> Option<IrisInstallRefusal> {
+    if installed_backbone(data_dir).is_none() {
+        return Some(IrisInstallRefusal::new(
+            "missing_backbone",
+            "A depth run from the generation backbone (depthInit: parent) needs \"Iris \
+             3B\" (the generation install) — install it in Models.",
+        ));
+    }
+    if installed_export(data_dir, DEPTH_SUBDIR).is_none()
+        && installed_generation_text_encoder(data_dir).is_none()
+    {
+        return Some(IrisInstallRefusal::new(
+            "missing_text_encoder",
+            "A depth run from the generation backbone needs the empty-prompt \
+             conditioning: install \"Iris 3B Depth\" (its empty_prompt.safetensors) or \
+             the Iris 3B text encoder.",
+        ));
+    }
+    None
+}
+
 pub fn iris_training_install_refusal(
     data_dir: &Path,
     objective: IrisObjective,
@@ -351,24 +374,7 @@ pub fn iris_training_install_refusal(
         IrisObjective::Depth => {
             let parent = depth_init(config).ok() == Some(DEPTH_INIT_PARENT);
             if parent {
-                if installed_backbone(data_dir).is_none() {
-                    return Some(IrisInstallRefusal::new(
-                        "missing_backbone",
-                        "A depth run from the generation backbone (depthInit: parent) needs \"Iris \
-                         3B\" (the generation install) — install it in Models.",
-                    ));
-                }
-                if installed_export(data_dir, DEPTH_SUBDIR).is_none()
-                    && installed_generation_text_encoder(data_dir).is_none()
-                {
-                    return Some(IrisInstallRefusal::new(
-                        "missing_text_encoder",
-                        "A depth run from the generation backbone needs the empty-prompt \
-                         conditioning: install \"Iris 3B Depth\" (its empty_prompt.safetensors) or \
-                         the Iris 3B text encoder.",
-                    ));
-                }
-                None
+                iris_depth_parent_install_refusal(data_dir)
             } else {
                 installed_export(data_dir, DEPTH_SUBDIR).is_none().then(|| {
                     IrisInstallRefusal::new(

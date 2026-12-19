@@ -1,3 +1,6 @@
+import { formatTierBytes } from "./formatting.js";
+import { irisObjective, IRIS_TRAINING_TARGET_ID } from "./training/irisOptions.js";
+
 // Resolve which tier of a model's catalog entry is its LoRA-TRAINING base (sc-8966). Pure +
 // unit-testable, deliberately separate from TrainingStudio.jsx (mirrors quantTier.js) so the
 // readiness gate + install offer share one source of truth.
@@ -46,4 +49,68 @@ export function trainingBaseState(base) {
     );
   }
   return base?.installState;
+}
+
+// The currently selected target may have a training-ready source even when the generation
+// default is missing, or vice versa. Prefer the API's shared training admission verdict.
+export function missingTrainingBase(base, target, requestedTier = "auto") {
+  if (!base || !target) return null;
+  const variants = base.variants ?? [];
+  const selectableTiers = target.limits?.baseTiers ?? [];
+  let tier = trainingBaseTier(base);
+  if (selectableTiers.length) {
+    // Targets such as MiniMax-H3 Image can train over the explicitly chosen or densest installed tier.
+    const tiers = ["bf16", "q8", "q4"].filter((key) => selectableTiers.includes(key));
+    if (requestedTier && requestedTier !== "auto") {
+      tier = requestedTier;
+    } else if (variants.some((row) => tiers.includes(row.variant) && row.installState === "installed")) {
+      return null;
+    } else {
+      tier = tiers.find((key) => variants.some((row) => row.variant === key)) ?? tier;
+    }
+  }
+  const variant = variants.find((row) => row.variant === tier);
+  const status = base.trainingBaseStatuses?.[target.id];
+  const installState = tier ? variant?.installState ?? "missing" : base.installState;
+  if (status?.state === "ready" || (!status?.state && installState !== "missing" && installState !== "pending" && installState !== "derivationPending")) {
+    return null;
+  }
+  const name = base.name ?? base.id;
+  const installedForGeneration = status?.state === "tierMissing" ||
+    (tier && variants.some((row) => row.variant !== tier && row.installState === "installed"));
+  const tierLabel = tier ? `the ${tier} tier` : "the base model";
+  const message = status?.state === "coRequisiteMissing" ? status.detail
+    : installedForGeneration
+      ? `${name} is installed for generation. Training needs ${tierLabel}.`
+      : `Install ${name}${tier ? ` (${tier} tier)` : ""} before starting training.`;
+  const size = variant?.downloadSizeBytes ?? variant?.footprint?.diskSizeBytes;
+  return {
+    model: {
+      ...base,
+      ...(Number.isFinite(size) && size > 0 ? { downloadSizeLabel: formatTierBytes(size), downloadSizeEstimated: false } :
+        tier ? { downloadSizeLabel: "Size unavailable", downloadSizeEstimated: false } : {}),
+    },
+    tier,
+    message,
+    downloadable: installState !== "pending",
+  };
+}
+
+
+// Iris depth may start from the generation backbone. The server projects the same alternate
+// resource probe that submission uses (the text encoder or an installed empty-prompt export).
+export function missingSelectedTrainingBase(models, target, configDraft) {
+  const base = models.find((model) => model.id === target?.baseModel);
+  if (irisObjective(target) !== "depth" || configDraft.depthInit !== "parent") {
+    return missingTrainingBase(base, target, configDraft.baseTier);
+  }
+  const status = base?.trainingBaseStatuses?.[target.id]?.depthParent;
+  if (status?.state === "ready") return null;
+  const generation = models.find((model) => model.id === "iris_3b");
+  if (!generation) return null;
+  if (status) {
+    return missingTrainingBase({ ...generation, trainingBaseStatuses: { [target.id]: status } }, target);
+  }
+  // Older catalogs expose only the generation model's install state.
+  return missingTrainingBase(generation, { id: IRIS_TRAINING_TARGET_ID });
 }
