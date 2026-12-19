@@ -909,11 +909,11 @@
       ],
       "patches": [
         {
-          "file": "crates/sceneworks-core/src/training_engine.rs",
+          "file": "crates/sceneworks-core/src/registry/route_bindings.rs",
           "op": "replace",
           "old": "\"moss_image_sft\" => Some(\"moss_image_sft\"),",
           "new": "\"moss_image_sft\" => Some(\"moss_image_base\"),",
-          "anchor": "pub fn engine_trainer_id_for("
+          "anchor": "pub fn trainer_engine_id("
         }
       ]
     },
