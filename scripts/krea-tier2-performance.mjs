@@ -66,6 +66,13 @@ export async function bindKreaSamplerOverlay(original, side, { allocation = fals
     }
 ${scoped}`);
     materialized += `\n${await readFile(NATIVE_PROGRESS_HOOK_FILE, "utf8")}`;
+    if (hiresCopy) {
+      // Both adjacent Hires revisions pin the same request contract, where
+      // phase settings are nested under features. Only the observer uses them.
+      assert.equal(materialized.split("request.phases").length, 3,
+        "expected both historical request phase references in the injected observer");
+      materialized = materialized.replaceAll("request.phases", "request.features.phases");
+    }
   }
   if (perf) materialized += `\n${await readFile(SAMPLER_HOOK_FILE, "utf8")}`;
   return { content: materialized, sourceSha256, overlaySha256: sha256(materialized) };
