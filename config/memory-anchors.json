@@ -30818,6 +30818,75 @@
       }
     },
     {
+      "id": "regime:moss_image_base:mlx:default:base:base:optimized:moss-image-base-mlx-v1:imc-2b6fd2558e3e9b0e71ab",
+      "modelQuantId": "moss_image_base:mlx:default",
+      "modelId": "moss_image_base",
+      "modelFamily": "moss_image",
+      "route": "moss_image_base",
+      "provider": "moss_image_base",
+      "backend": "mlx",
+      "tier": "default",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-optimized-evidence.json",
+        "sha256": "45a0e353ae6e281bb828fbe5698d464f9084f586c4da59e8c7d82dead583f7ed",
+        "recordId": "imc-2b6fd2558e3e9b0e71ab",
+        "calibrationFingerprint": "moss-image-base-mlx-v1",
+        "loaderClosureDigest": "50f3d1e99f6d21dd05973444b9477787d04375c0a14845d1907663a6a88c8380"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25416492292,
+        "denoise": 1518873636,
+        "decode": 6492268412
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 25416492292,
+        "denoise": 1518874152,
+        "decode": 6492268412
+      },
+      "overallAllocatorEnvelopeBytes": 25416492808,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 16785390048,
+        "transformer": 10164617280,
+        "decoder": 249493396
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 16,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
