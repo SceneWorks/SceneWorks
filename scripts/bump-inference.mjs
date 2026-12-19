@@ -602,8 +602,8 @@ export function fetchInferenceSnapshot(repo, sha, {
     console.log(`bump-inference: using cached inference ${sha.slice(0, 12)}…`);
   } else {
     console.log(`bump-inference: fetching inference ${sha.slice(0, 12)}… into persistent source cache`);
-    // A shared shallow store may serialize the fetch/refs update in Git. Wait on that
-    // Git-owned lock briefly; never remove a lock file or replace someone else's ref.
+    // A concurrent fetch can hold Git's lock or change the shallow file between the
+    // read and commit. Retry the exact fetch; never remove another process's lock.
     for (let attempt = 0; ; attempt += 1) {
       if (verifySnapshotRef(cache, ref, sha)) break;
       try {
@@ -612,7 +612,7 @@ export function fetchInferenceSnapshot(repo, sha, {
         break;
       } catch (error) {
         const detail = String(error.stderr || error.message);
-        if (attempt >= 59 || !/shallow\.lock|cannot lock ref|another git process/i.test(detail)) {
+        if (attempt >= 59 || !/shallow\.lock|shallow file has changed since we read it|cannot lock ref|another git process/i.test(detail)) {
           throw new Error(`could not fetch exact inference revision ${sha}: ${detail}`, { cause: error });
         }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
