@@ -2268,10 +2268,21 @@ pub(super) fn apply_gating_fields(object: &mut JsonObject) {
 pub(super) fn apply_variant_fields(object: &mut JsonObject, data_dir: &FsPath) {
     let model = Value::Object(object.clone());
     let has_matrix = model_has_variant_matrix(&model);
+    // Use the actual default download selector (including its first-row fallback) so the
+    // announced tier is the one a variant-less download request will resolve on this host.
+    let default_variant = model_download(&model).map(|row| {
+        row.get("variant")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("default")
+            .to_owned()
+    });
     let variants = model_variant_states(&model, data_dir)
         .into_iter()
         .map(|variant| {
             let mut row = json!({
+                "default": default_variant.as_deref() == Some(variant.variant.as_str()),
                 "variant": variant.variant,
                 "installed": variant.installed,
                 // sc-24112: a pending tier is neither installed nor installable. `"pending"` is a

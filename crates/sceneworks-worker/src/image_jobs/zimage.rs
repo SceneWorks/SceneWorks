@@ -32,7 +32,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -75,24 +74,26 @@ pub(super) const ZIMAGE_BASE_CONTROL_FILE: &str = "Z-Image-Fun-Controlnet-Union-
 /// Control-weights presence is checked in the stream so a missing checkpoint errors
 /// loudly instead of silently dropping the poses to the txt2img path.
 pub(super) fn zimage_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    zimage_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    zimage_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn zimage_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    zimage_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    zimage_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn zimage_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
-    request.model == "z_image_turbo"
-        && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    request.model == "z_image_turbo" && pose_count > 0 && weights_available()
 }
 
 /// True when this is a **base** Z-Image strict-control job (`z_image` + ≥1 pose) whose base weights
@@ -100,28 +101,26 @@ fn zimage_control_available_with_pose_count(
 /// txt2img (sc-8251). The base mirror of [`zimage_control_available`]; keyed on the base model id so
 /// the Turbo control path is untouched.
 pub(super) fn zimage_base_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    zimage_base_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    zimage_base_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn zimage_base_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    zimage_base_control_available_with_pose_count(
-        execution,
-        settings,
-        execution.pose_source_count(),
-    )
+    zimage_base_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.base_weights_available(settings)
+    })
 }
 
 fn zimage_base_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
-    request.model == "z_image"
-        && pose_count > 0
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    request.model == "z_image" && pose_count > 0 && weights_available()
 }
 
 /// Resolve the Fun-Controlnet-Union checkpoint (`advanced.controlWeights.{repo,filename}`
@@ -282,23 +281,14 @@ pub(super) fn zimage_control_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("control generation failed", error))?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("control generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "control generator returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "Z-Image control")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 pub(super) fn zimage_control_raw_settings(
@@ -353,7 +343,8 @@ pub(super) async fn generate_zimage_control_stream(
     // skeleton changes). None → the pose-only tier (the validated sc-2257 default).
     let identity_init = resolve_identity_init(request, settings, project_path)?;
 
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Z-Image weights not found".to_owned()))?;
     let control_weights = resolve_control_weights(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
@@ -568,23 +559,15 @@ pub(super) fn zimage_base_control_generate_one(
             crate::generation_error("base Z-Image control generation failed", error)
         })?;
     let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("base Z-Image control generator produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                pag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "base Z-Image control generator returned non-image output".to_owned(),
-        )),
-    }
+    let image =
+        super::render::single_rgb_image(completed.generation.output, "base Z-Image control")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        pag,
+    ))
 }
 
 /// Real **base** Z-Image strict-control generation (sc-8251): one image per pose, each conditioned on
@@ -619,7 +602,8 @@ pub(super) async fn generate_zimage_base_control_stream(
 
     let zimage = mlx_model("z_image")
         .ok_or_else(|| WorkerError::InvalidPayload("z-image base model row missing".to_owned()))?;
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Z-Image base weights not found".to_owned()))?;
     let control_weights = resolve_base_control_weights(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(format!(

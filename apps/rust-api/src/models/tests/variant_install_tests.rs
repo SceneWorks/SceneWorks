@@ -1712,3 +1712,45 @@ fn breaking_single_download_and_dependency_require_exact_revisions() {
     write(repo, &current, "model.safetensors");
     assert!(state(&model).installed);
 }
+
+#[test]
+fn catalog_default_variant_matches_the_host_primary_download() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let mut model = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry("krea_2_raw")
+            .expect("shipped Krea Raw")
+            .clone(),
+    );
+    for os in ["macos", "windows"] {
+        let mut platform = model.clone();
+        retain_downloads_for_os(&mut platform, os);
+        let selected = model_download(&platform).expect("download default");
+        assert_eq!(selected["variant"], "q8");
+        apply_variant_fields(platform.as_object_mut().unwrap(), data.path());
+        let defaults: Vec<_> = platform["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["default"] == true)
+            .collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0]["variant"], selected["variant"]);
+        assert!(platform["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["variant"] == "q4" && row["default"] == false));
+    }
+    model = quant_matrix_model("fixture/default-matrix");
+    model["downloads"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("default");
+    apply_variant_fields(model.as_object_mut().unwrap(), data.path());
+    assert_eq!(
+        model["variants"][0]["default"], true,
+        "first primary fallback is the actual default"
+    );
+    assert_eq!(model["variants"][1]["default"], false);
+}

@@ -336,8 +336,9 @@ export function needsLabel(model, tierOptions) {
     ? endpointEstimate(model, lane.endpointEstimate.tier, tierOptions?.backend)
     : null;
   const installedVariants = model?.variants?.filter((variant) => variant.installState === "installed") ?? [];
+  const declared = model?.variants?.find((variant) => variant.default === true && tierHostEligible(variant.variant, tierOptions));
   if (endpoint && model.variants?.some((variant) => variant.variant === endpoint.tier)
-      && ((installedVariants.length === 0 && model.installState !== "installed")
+      && ((installedVariants.length === 0 && model.installState !== "installed" && (!declared || declared.variant === endpoint.tier))
         || (installedVariants.length === 1 && installedVariants[0].variant === endpoint.tier))) {
     return endpoint.label + (Number.isFinite(tierOptions?.hostMemoryGb)
       && tierOptions.hostMemoryGb >= endpoint.optimizedHostGb ? " · can fit with optimizations" : "");
@@ -347,6 +348,14 @@ export function needsLabel(model, tierOptions) {
     return `needs ${installed} GB`;
   }
   if (model?.installState !== "installed") {
+    const defaultRow = declared ? lane.tiers?.[declared.variant] : null;
+    const measuredDefault = servedNumber(defaultRow?.measuredHostGb);
+    if (measuredDefault !== null) {
+      const required = lane.uncalibrated === true
+        ? maxOf(measuredDefault, servedNumber(defaultRow?.floorGb) ?? servedNumber(lane.entryFloorGb))
+        : measuredDefault;
+      return `needs ${required} GB`;
+    }
     const entry = declaredFloorHostGb(lane, tierOptions);
     if (entry !== null) {
       return `from ${entry} GB`;

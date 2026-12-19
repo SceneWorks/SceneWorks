@@ -380,9 +380,13 @@ pub(super) async fn generate_stream_using(
     // Hoisted (also used at the load-spec seam below): the registered engine id, the sc-10733
     // capability-downtier fit key + `apply_residency_policy` sequential-capability key.
     let engine_id = model.engine_id();
-    ensure_ideogram_tier_present(api, settings, job, request).await?;
-    let weights_dir = resolve_weights_dir(request, settings)?
-        .ok_or_else(|| WorkerError::InvalidPayload("model weights not found".to_owned()))?;
+    let tier_fetched = ensure_ideogram_tier_present(api, settings, job, request).await?;
+    let weights_dir = if tier_fetched {
+        resolve_weights_dir(request, settings)
+    } else {
+        plan.base_weights_dir(request, settings)
+    }?
+    .ok_or_else(|| WorkerError::InvalidPayload("model weights not found".to_owned()))?;
     // sc-26241: distilled FLUX 3 loads the package the request names — the dense bf16 snapshot
     // root or a locally converted MLX affine q4/q8 — never the generic resolver's q8 default and
     // never a request-time quantization of the dense package. `None` for every other model.

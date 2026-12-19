@@ -1453,6 +1453,10 @@ pub(super) struct ResolvedImageExecution {
     poses: std::sync::Arc<Vec<PoseInput>>,
     invalid_pose_entries: std::sync::Arc<Vec<usize>>,
     phases: Option<std::sync::Arc<Vec<super::krea_multiphase::MultiPhaseSpec>>>,
+    base_weights: std::sync::Arc<std::sync::OnceLock<WorkerResult<Option<PathBuf>>>>,
+    // The identity and Krea control gates have distinct base resolver contracts: a failed
+    // specialized gate must not poison subsequent generic base discovery.
+    specialized_base_weights: std::sync::Arc<std::sync::OnceLock<WorkerResult<Option<PathBuf>>>>,
 }
 
 impl ResolvedImageExecution {
@@ -1490,7 +1494,48 @@ impl ResolvedImageExecution {
             poses: std::sync::Arc::new(poses),
             invalid_pose_entries: std::sync::Arc::new(invalid_pose_entries),
             phases: phases.map(std::sync::Arc::new),
+            base_weights: Default::default(),
+            specialized_base_weights: Default::default(),
         })
+    }
+
+    /// Lazily resolve the base snapshot once for this job, including a missing or refused result.
+    /// The blocking preparation task shares this cell with the execution that consumes its route.
+    pub(super) fn base_weights_resolution(
+        &self,
+        settings: &Settings,
+    ) -> &WorkerResult<Option<PathBuf>> {
+        self.base_weights
+            .get_or_init(|| super::artifact_resolution::resolve_weights_dir(self, settings))
+    }
+
+    pub(super) fn base_weights_available(&self, settings: &Settings) -> bool {
+        matches!(self.base_weights_resolution(settings), Ok(Some(_)))
+    }
+
+    /// These mutually exclusive model-family gates call this only after their request shape
+    /// matches, and select the corresponding route immediately on success.
+    pub(super) fn specialized_base_weights_available(
+        &self,
+        settings: &Settings,
+        resolve: impl FnOnce(&ImageRequest, &Settings) -> WorkerResult<Option<PathBuf>>,
+    ) -> bool {
+        matches!(
+            self.specialized_base_weights
+                .get_or_init(|| resolve(self, settings)),
+            Ok(Some(_))
+        )
+    }
+
+    pub(super) fn prepared_base_weights(&self) -> Option<&PathBuf> {
+        self.specialized_base_weights
+            .get()
+            .and_then(|resolution| resolution.as_ref().ok()?.as_ref())
+            .or_else(|| {
+                self.base_weights
+                    .get()
+                    .and_then(|resolution| resolution.as_ref().ok()?.as_ref())
+            })
     }
 
     pub(super) fn poses(&self) -> &[PoseInput] {

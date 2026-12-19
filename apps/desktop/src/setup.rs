@@ -2179,7 +2179,7 @@ fn supervise_worker(
         // downloaded weights the catalog tracks.
         let hf_home = huggingface_home().to_string_lossy().to_string();
         // Unique per launch (distinct prefix from the Python `worker-local-*` and
-        // the in-process `rust-utility-worker`) so the workers never collide in the
+        // the in-process `rust-utility-worker-inprocess-*`) so the workers never collide in the
         // shared jobs.db.
         let worker_id = format!(
             "{id_prefix}-{}-{}",
