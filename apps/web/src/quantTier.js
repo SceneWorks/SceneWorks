@@ -436,15 +436,14 @@ function defaultInstalledTier(model, tiers) {
     return null;
   }
   const declared = model.variants.find(
-    (variant) => variant && variant.default === true && tiers.includes(variant.variant),
+    (variant) => variant && variant.default === true && !isNvfp4Tier(variant.variant) && tiers.includes(variant.variant),
   );
   return declared ? declared.variant : null;
 }
 
 // The tier the picker should start on for `model`. Preference order (epic-locked, epic 10721):
 //   1. `lastUsed` — the per-(screen,model) sticky tier, when it is still installed (rung 2, sc-10727).
-//   2. the model's declared default tier (`variant.default: true`), when installed. (Dead against the
-//      real catalog — the backend never emits `default` — but kept so a manifest that does still wins.)
+//   2. the model's declared default tier (`variant.default: true`), when installed and eligible.
 //   3. the global "default generation quality" setting (rung 3, sc-10728) — `options.defaultQuality`,
 //      one of bf16|q8|q4. Absent/invalid falls back to `DEFAULT_GENERATION_QUALITY` (q8), matching the
 //      worker's generation default. Clamped to installed: the base leads a clean-tier fallback so an
@@ -462,8 +461,8 @@ function defaultInstalledTier(model, tiers) {
 // re-introduces a filtered tier.
 //
 // NVFP4 can only ever be reached here by rung 1 (the sticky — i.e. a PRIOR EXPLICIT pick by this user
-// on this model), never by rungs 2–4: `variant.default` is dead against the real catalog, `base` is
-// drawn from GENERATION_QUALITY_TIERS (which excludes nvfp4), and `cleanFallback` lists only q8/bf16/q4.
+// on this model), never by rungs 2–4: the default tier lookup excludes NVFP4, `base` is drawn
+// from GENERATION_QUALITY_TIERS (which excludes nvfp4), and `cleanFallback` lists only q8/bf16/q4.
 // Rung 4 (`tiers[0]`) cannot reach it either — TIER_ORDER puts q4 first, and nvfp4 is only present when
 // an nvfp4 tier is installed, which by itself implies the user chose to install it. That is epic 11037
 // SC#5 holding at the UI layer: NVFP4 never becomes anyone's default by accident.
@@ -482,9 +481,8 @@ export function defaultTierSelection(model, lastUsed, options = {}) {
   // advisory). Capped by clamp-to-installed (the clean-tier fallback), so a floor tier not on disk
   // resolves to the nearest installed clean tier, never null.
   const floor = modelQualityFloor(model);
-  // Rung 2: the model's declared default tier (`variant.default`), when installed. Dead against the real
-  // catalog (no `default` emitted), kept so a manifest that does declare one still wins — subject to the
-  // floor below (a declared q4 on a q8-floored model still starts at q8).
+  // Rung 2: the catalog's declared default tier (`variant.default`), when installed, subject to
+  // the floor below (a declared q4 on a q8-floored model still starts at q8).
   const declared = defaultInstalledTier(model, tiers);
   // Rung 3: the global default-generation-quality setting (`options.defaultQuality`), the app-wide base:
   //   - an explicit tier (bf16/q8/q4) is used verbatim — the user pinned a global quality in Settings;
