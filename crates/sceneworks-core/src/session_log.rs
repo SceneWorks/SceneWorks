@@ -98,6 +98,54 @@ struct BufferedLogEntry {
     search_text: Option<Box<str>>,
 }
 
+/// Fold the query once and build its longest-prefix table for allocation-free searches of
+/// long entries. ASCII folding preserves UTF-8 bytes outside ASCII, exactly like the old
+/// `to_ascii_lowercase().contains(...)` search. Prefix matching also bounds repetitive inputs
+/// to linear time without retaining another copy of the log line.
+struct LogSearch {
+    folded: String,
+    prefix: Vec<usize>,
+}
+
+impl LogSearch {
+    fn new(query: &str) -> Self {
+        let folded = query.to_ascii_lowercase();
+        let bytes = folded.as_bytes();
+        let mut prefix = vec![0; bytes.len()];
+        let mut matched = 0;
+        for i in 1..bytes.len() {
+            while matched > 0 && bytes[i] != bytes[matched] {
+                matched = prefix[matched - 1];
+            }
+            if bytes[i] == bytes[matched] {
+                matched += 1;
+            }
+            prefix[i] = matched;
+        }
+        Self { folded, prefix }
+    }
+
+    fn matches_uncached(&self, text: &str) -> bool {
+        let needle = self.folded.as_bytes();
+        if needle.is_empty() {
+            return true;
+        }
+        let mut matched = 0;
+        for byte in text.bytes().map(|byte| byte.to_ascii_lowercase()) {
+            while matched > 0 && byte != needle[matched] {
+                matched = self.prefix[matched - 1];
+            }
+            if byte == needle[matched] {
+                matched += 1;
+                if matched == needle.len() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 impl BufferedLogEntry {
     fn new(entry: LogEntry) -> Self {
         let search_text = (entry.raw.len() <= MAX_CACHED_SEARCH_BYTES
@@ -106,16 +154,14 @@ impl BufferedLogEntry {
         Self { entry, search_text }
     }
 
-    fn matches_search(&self, needle: &str) -> bool {
+    fn matches_search(&self, search: &LogSearch) -> bool {
         if let Some(folded) = &self.search_text {
-            return folded.contains(needle);
+            return folded.contains(search.folded.as_str());
         }
         if self.entry.raw.len() <= MAX_CACHED_SEARCH_BYTES {
-            return self.entry.raw.contains(needle);
+            return self.entry.raw.contains(search.folded.as_str());
         }
-        // Fall back to the original temporary fold for long lines. This retains the standard
-        // substring search and limits extra memory to the single line currently being searched.
-        needle.is_empty() || self.entry.raw.to_ascii_lowercase().contains(needle)
+        search.matches_uncached(&self.entry.raw)
     }
 }
 
@@ -171,7 +217,7 @@ impl SessionLog {
     pub fn query(&self, query: &LogQuery) -> Vec<LogEntry> {
         let guard = self.inner.lock().expect("session log lock");
         let limit = query.limit.unwrap_or(500).clamp(1, 5000);
-        let search = query.search.as_deref().map(str::to_ascii_lowercase);
+        let search = query.search.as_deref().map(LogSearch::new);
         let matches = |buffered: &BufferedLogEntry| {
             let entry = &buffered.entry;
             query.after_seq.is_none_or(|seq| entry.seq > seq)
@@ -184,8 +230,8 @@ impl SessionLog {
                     .as_deref()
                     .is_none_or(|level| entry.level == level)
                 && search
-                    .as_deref()
-                    .is_none_or(|needle| buffered.matches_search(needle))
+                    .as_ref()
+                    .is_none_or(|search| buffered.matches_search(search))
         };
         let lanes: Vec<&VecDeque<BufferedLogEntry>> = match query.level.as_deref() {
             Some(level) => vec![&guard.lanes[lane_for_level(level)]],
@@ -824,6 +870,19 @@ mod tests {
             .len(),
             1
         );
+    }
+
+    #[test]
+    fn uncached_search_handles_repeated_prefixes_and_ascii_only_folding() {
+        let raw = format!("{}abAC CaFé. 🪵", "ABa".repeat(2048));
+        let folded = raw.to_ascii_lowercase();
+        for query in ["", "abaABAC", "abaABAD", "CAFé", "cafÉ", "🪵", "🪵."] {
+            assert_eq!(
+                LogSearch::new(query).matches_uncached(&raw),
+                folded.contains(&query.to_ascii_lowercase()),
+                "{query}"
+            );
+        }
     }
 
     #[test]
