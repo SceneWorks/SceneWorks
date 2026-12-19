@@ -2,6 +2,73 @@
   "schemaVersion": 1,
   "anchors": [
     {
+      "id": "anima_base:mlx:bf16:base:base:anima-mlx-cosmos-shared-ladder-v1:imc-750d8ebcf6e0b9a891cc",
+      "modelQuantId": "anima_base:mlx:bf16",
+      "modelId": "anima_base",
+      "modelFamily": "anima",
+      "route": "anima_base",
+      "provider": "anima_base",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
+        "sha256": "ecf4c411f327f277552d91254548d8fd2550f633a12f869ffd6c289d9954ffb9",
+        "recordId": "imc-750d8ebcf6e0b9a891cc",
+        "calibrationFingerprint": "anima-mlx-cosmos-shared-ladder-v1",
+        "loaderClosureDigest": "ad194f0c57e0c5f236034871295783c7750688e2b0cae047eb9bf6be9899cab3"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5937326710,
+        "denoise": 7550568556,
+        "decode": 14498349900
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 6002233886,
+        "denoise": 10233717042,
+        "decode": 14498349900
+      },
+      "overallAllocatorEnvelopeBytes": 17181498386,
+      "componentBytes": {
+        "conditioning": 1461427200,
+        "transformer": 3912810496,
+        "decoder": 253785062
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "anima_base:mlx:q4:base:base:anima-mlx-cosmos-shared-ladder-v1:imc-6d5ab3f2121e48ef3fd3",
       "modelQuantId": "anima_base:mlx:q4",
       "modelId": "anima_base",
@@ -16679,17 +16746,6 @@
       "route": "anima_base",
       "backend": "candle",
       "tier": "default",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:anima_base:mlx:bf16",
-      "modelId": "anima_base",
-      "modelFamily": "anima",
-      "route": "anima_base",
-      "backend": "mlx",
-      "tier": "bf16",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
