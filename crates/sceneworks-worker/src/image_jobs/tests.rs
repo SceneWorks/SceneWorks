@@ -4605,7 +4605,7 @@ fn render_and_save_writes_png_and_contract_fact() {
     let req = request(json!({
         "projectId": "p", "model": "z_image_turbo", "prompt": "Mist over hills",
         "count": 2, "width": 320, "height": 256, "seed": 101,
-        "stylePreset": "cinematic", "modelManifestEntry": { "family": "z-image" }
+        "modelManifestEntry": { "family": "z-image" }
     }));
     let plan = ImagePlan::new(&req);
 
@@ -4657,6 +4657,7 @@ fn render_and_save_writes_png_and_contract_fact() {
     ] {
         assert!(fact.contains_key(key), "fact missing key {key}");
     }
+    assert_eq!(fact["stylePreset"], json!("none"));
     assert_eq!(fact["adapter"], json!("procedural_preview"));
     assert_eq!(fact["family"], json!("z-image"));
     assert_eq!(fact["seed"], json!(101));
