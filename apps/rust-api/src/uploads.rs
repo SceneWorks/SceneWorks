@@ -1,10 +1,84 @@
 //! Multipart staging ownership; callers retain their accepted fields, limits and error messages.
 use crate::{stream_multipart_field_to_file, ApiError, AppState, Multipart, MAX_UPLOAD_BYTES};
 use axum::extract::multipart::Field;
+use axum::extract::{FromRequest, Request};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use sceneworks_core::contracts::JobSnapshot;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+/// Model and LoRA imports accept either their typed JSON request or a multipart form with
+/// private staged files. The selected parser owns validation and parse-error cleanup; this
+/// boundary owns cleanup if the queue rejects an otherwise successfully parsed upload.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn submit_import_request<P, Parsed, Queued>(
+    state: AppState,
+    request: Request,
+    parse_multipart: impl FnOnce(AppState, Multipart) -> Parsed,
+    queue_job: impl FnOnce(AppState, P) -> Queued,
+) -> Result<(StatusCode, Json<JobSnapshot>), Response>
+where
+    P: DeserializeOwned + Send,
+    Parsed: Future<Output = Result<(P, Vec<PathBuf>), ApiError>> + Send,
+    Queued: Future<Output = Result<(StatusCode, Json<JobSnapshot>), ApiError>> + Send,
+{
+    let is_multipart = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("multipart/form-data"));
+    if is_multipart {
+        let multipart = Multipart::from_request(request, &state)
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()).into_response())?;
+        let (payload, staged_paths) = parse_multipart(state.clone(), multipart)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let result = queue_job(state, payload).await;
+        if result.is_err() {
+            for path in &staged_paths {
+                cleanup_staged_upload(path).await;
+            }
+        }
+        return result.map_err(IntoResponse::into_response);
+    }
+    let Json(payload) = Json::<P>::from_request(request, &state)
+        .await
+        .map_err(crate::json_rejection_response)?;
+    queue_job(state, payload)
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
+/// Common display-name precedence. Linked checkpoints additionally prefer their selected file's
+/// stem before URL/local sources; LoRA callers have no linked selection.
+pub(crate) fn import_display_name(
+    name: Option<&str>,
+    repo: Option<&str>,
+    linked_path: Option<&str>,
+    source_url: Option<&str>,
+    source_path: Option<&str>,
+    default_name: &str,
+) -> String {
+    let file_stem = |path: &str| {
+        Path::new(path)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .map(str::to_owned)
+    };
+    name.or(repo)
+        .map(str::to_owned)
+        .or_else(|| linked_path.and_then(file_stem))
+        .or_else(|| source_url.and_then(|url| crate::lora_source_url_file_stem(url).ok()))
+        .or_else(|| source_path.and_then(file_stem))
+        .unwrap_or_else(|| default_name.to_owned())
+}
 
 /// `filename` selects a private per-upload directory. Without it, the caller's cache directory
 /// owns uniquely named temporary files and must survive cleanup (assets/training/pose/keypoint).

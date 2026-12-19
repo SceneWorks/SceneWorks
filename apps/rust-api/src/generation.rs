@@ -2796,38 +2796,37 @@ impl JobCatalogSnapshot {
     }
 }
 
-pub(crate) async fn apply_recipe_preset_to_image_payload(
+/// Resolve the common inputs of an image or video recipe preset. The two routes then apply
+/// their own render-specific settings and the existing shared LoRA merge.
+#[allow(clippy::too_many_arguments)]
+async fn prepare_recipe_preset(
     state: &AppState,
-    payload: &ImageJobRequest,
+    project_id: &str,
+    preset_id: &str,
+    prompt: &str,
+    client_resolved_prompt: bool,
+    use_preset_model: bool,
     job_payload: &mut JsonObject,
     snapshot: &JobCatalogSnapshot,
-) -> Result<(), ApiError> {
-    let Some(preset_id) = payload.recipe_preset_id.as_deref() else {
-        return Ok(());
-    };
-    if payload.project_id.is_empty() {
+) -> Result<Value, ApiError> {
+    if project_id.is_empty() {
         return Err(ApiError::bad_request("projectId is required"));
     }
-    let presets =
-        recipe_preset_catalog_with(state, Some(&payload.project_id), Some(snapshot)).await?;
-    let preset = presets
-        .iter()
+    let preset = recipe_preset_catalog_with(state, Some(project_id), Some(snapshot))
+        .await?
+        .into_iter()
         .find(|item| item.get("id").and_then(Value::as_str) == Some(preset_id))
         .ok_or_else(|| ApiError::bad_request("Recipe preset not found"))?;
-
-    // Submitting a job with a preset is the strong "used" signal, and the one place the
-    // backend already sees the resolved preset id — stamp lastUsedAt now (sc-10520).
+    // Submission is the strong "used" signal (sc-10520).
     stamp_recipe_preset_used(state, preset_id).await;
-
-    let expanded_prompt = if payload.preset_prompt_resolved_client_side.unwrap_or(false) {
-        // The studio already composed the full preset-stack prompt client-side; take it
-        // verbatim so we don't double-fold this preset's prefix/suffix (epic 11949).
-        payload.prompt.clone()
+    let expanded_prompt = if client_resolved_prompt {
+        // Keep the studio's composed prompt verbatim so the prefix/suffix are not applied twice.
+        prompt.to_owned()
     } else {
-        preset_prompt(&payload.prompt, preset)
+        preset_prompt(prompt, &preset)
     };
     job_payload.insert("prompt".to_owned(), Value::String(expanded_prompt));
-    if payload.model == default_image_model() {
+    if use_preset_model {
         if let Some(model) = preset
             .get("model")
             .and_then(Value::as_str)
@@ -2837,6 +2836,29 @@ pub(crate) async fn apply_recipe_preset_to_image_payload(
             job_payload.insert("model".to_owned(), Value::String(model.to_owned()));
         }
     }
+    Ok(preset)
+}
+
+pub(crate) async fn apply_recipe_preset_to_image_payload(
+    state: &AppState,
+    payload: &ImageJobRequest,
+    job_payload: &mut JsonObject,
+    snapshot: &JobCatalogSnapshot,
+) -> Result<(), ApiError> {
+    let Some(preset_id) = payload.recipe_preset_id.as_deref() else {
+        return Ok(());
+    };
+    let preset = prepare_recipe_preset(
+        state,
+        &payload.project_id,
+        preset_id,
+        &payload.prompt,
+        payload.preset_prompt_resolved_client_side.unwrap_or(false),
+        payload.model == default_image_model(),
+        job_payload,
+        snapshot,
+    )
+    .await?;
     // MOSS's model-specific controls survive headless preset expansion. Presence wins, including
     // explicit OFF; never inherit an enabled preset over a caller's deliberate ordinary request.
     if let Some(moss) = preset.get("defaults").and_then(|d| d.get("mossImage")) {
@@ -2932,7 +2954,7 @@ pub(crate) async fn apply_recipe_preset_to_image_payload(
         state,
         &payload.project_id,
         preset_id,
-        preset,
+        &preset,
         job_payload,
         Some(snapshot),
         payload.preset_loras_resolved_client_side.unwrap_or(false),
@@ -3076,43 +3098,22 @@ pub(crate) async fn apply_recipe_preset_to_video_payload(
     let Some(preset_id) = payload.recipe_preset_id.as_deref() else {
         return Ok(());
     };
-    if payload.project_id.is_empty() {
-        return Err(ApiError::bad_request("projectId is required"));
-    }
-    let presets =
-        recipe_preset_catalog_with(state, Some(&payload.project_id), Some(snapshot)).await?;
-    let preset = presets
-        .iter()
-        .find(|item| item.get("id").and_then(Value::as_str) == Some(preset_id))
-        .ok_or_else(|| ApiError::bad_request("Recipe preset not found"))?;
-
-    // Submitting a job with a preset is the strong "used" signal, and the one place the
-    // backend already sees the resolved preset id — stamp lastUsedAt now (sc-10520).
-    stamp_recipe_preset_used(state, preset_id).await;
-
-    let expanded_prompt = if payload.preset_prompt_resolved_client_side.unwrap_or(false) {
-        // The studio already composed the full preset-stack prompt client-side; take it
-        // verbatim so we don't double-fold this preset's prefix/suffix (epic 11949).
-        payload.prompt.clone()
-    } else {
-        preset_prompt(&payload.prompt, preset)
-    };
-    job_payload.insert("prompt".to_owned(), Value::String(expanded_prompt));
-    if payload.model == default_video_model() {
-        if let Some(model) = preset
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            job_payload.insert("model".to_owned(), Value::String(model.to_owned()));
-        }
-    }
+    let preset = prepare_recipe_preset(
+        state,
+        &payload.project_id,
+        preset_id,
+        &payload.prompt,
+        payload.preset_prompt_resolved_client_side.unwrap_or(false),
+        payload.model == default_video_model(),
+        job_payload,
+        snapshot,
+    )
+    .await?;
     merge_preset_loras_into_payload(
         state,
         &payload.project_id,
         preset_id,
-        preset,
+        &preset,
         job_payload,
         Some(snapshot),
         payload.preset_loras_resolved_client_side.unwrap_or(false),

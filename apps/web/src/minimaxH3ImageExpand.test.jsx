@@ -99,7 +99,6 @@ function context(models, overrides = {}) {
     macCapabilities: null,
     gpuOptions: [],
     presets: [],
-    latestImageAssets: [],
     studioLaunch: null,
     theme: "light",
     changeTheme: () => {},

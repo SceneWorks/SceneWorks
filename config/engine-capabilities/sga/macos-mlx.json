@@ -48422,7 +48422,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -49354,9 +49354,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "image",
@@ -91371,9 +91371,9 @@
       },
       "mac_only": true,
       "memory": {
-        "has_memory_behavior": false,
-        "has_memory_contract": false,
-        "has_memory_fixture": false,
+        "has_memory_behavior": true,
+        "has_memory_contract": true,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,

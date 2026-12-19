@@ -23,7 +23,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const respond = (status, body) => ({ ok: status < 400, status, json: async () => body });
+const respond = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
 
 it("returns the catalog copy without a request", async () => {
   global.fetch = vi.fn();

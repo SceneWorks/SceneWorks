@@ -14,9 +14,15 @@ vi.mock("../uiPreferences.js", () => ({
 
 const { loadStudioSettings, seedStudioSettingsFromServer, useStudioSettingsWriter } =
   await import("./useStudioSettings.js");
+const { useVideoPresetState } = await import("../screens/videoStudio/useVideoPresetState.js");
 
 function Harness({ settings, ready = true, studio = "image", workspace = "ws-1" }) {
   useStudioSettingsWriter(studio, workspace, settings, ready);
+  return null;
+}
+
+function VideoPresetHarness({ settings }) {
+  useVideoPresetState(settings);
   return null;
 }
 
@@ -64,6 +70,45 @@ describe("advanced studio settings are durable (sc-15425)", () => {
     await act(async () => root.unmount());
     expect(lastSentMap()["ws-1"].image.prompt).toBe("latest");
     root = createRoot(container);
+  });
+
+  it("reuses serialization on an unrelated render with the same settings snapshot", async () => {
+    const toJSON = vi.fn(() => ({ prompt: "unchanged" }));
+    const settings = { toJSON };
+    await render(<Harness settings={settings} />);
+    const calls = toJSON.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    await render(<Harness settings={settings} />);
+    expect(toJSON).toHaveBeenCalledTimes(calls);
+    await render(<Harness settings={{ prompt: "changed" }} />);
+    expect(lastSentMap()["ws-1"].image.prompt).toBe("changed");
+  });
+
+  it.each([
+    ["continuityDraft", null, { family: "h3", kind: "continue", settings: { overlapFrames: 22 } }],
+    ["ltxNoAudio", false, true],
+    ["ltxGuideAssetIds", [], ["guide-1"]],
+    ["videoWindowsModel", null, "minimax_h3"],
+    ["h3SequenceTipId", "", "take-1"],
+    ["h3AudioFeatherMs", 30, 60],
+    ["videoWindowsDraft", null, { totalFrames: 345, windowFrames: 125, overlapFrames: 25 }],
+    ["videoWindowsJobId", "", "job-1"],
+  ])("persists an isolated video continuity edit to %s after rerender", async (field, before, after) => {
+    const settings = {
+      saved: {},
+      activeProject: { id: "ws-1" },
+      preferencesHydrated: true,
+      videoModels: [{ id: "minimax_h3" }],
+      refModSelections: [],
+      [field]: before,
+    };
+    await render(<VideoPresetHarness settings={settings} />);
+    expect(lastSentMap()["ws-1"].video[field]).toEqual(before);
+    persistNavigationPreferences.mockClear();
+
+    await render(<VideoPresetHarness settings={{ ...settings, [field]: after }} />);
+    expect(loadStudioSettings("video", "ws-1")[field]).toEqual(after);
+    expect(lastSentMap()["ws-1"].video[field]).toEqual(after);
   });
 
   it("mirrors a studio snapshot into the durable map, keyed by workspace", async () => {

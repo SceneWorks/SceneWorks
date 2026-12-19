@@ -3873,6 +3873,43 @@ fn shared_repo_convert_manifest(config_dir: &std::path::Path) {
     write_empty_sibling_manifests(config_dir);
 }
 
+#[tokio::test]
+async fn retired_quantize_only_conversion_is_refused_before_enqueue() {
+    let temp = tempfile::tempdir().unwrap();
+    let _env = isolate_hf_cache();
+    let settings = test_settings(&temp);
+    let manifests = settings.config_dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(manifests.join("builtin.models.jsonc"), serde_json::to_vec(&json!({
+        "schemaVersion":1, "models":[{
+            "id":"fixture_turnkey", "name":"Fixture Turnkey", "type":"image", "family":"fixture",
+            "mlx":{"repo":"owner/turnkey"}, "downloads":[]
+        }]
+    })).unwrap()).unwrap();
+    write_empty_sibling_manifests(&manifests);
+    let output = settings.data_dir.join("models/mlx/fixture_turnkey");
+    let app = create_training_fixture_app(settings).unwrap();
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/models/fixture_turnkey/convert",
+        json!({"quantizeBits":4}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["detail"], crate::models::QUANTIZE_ONLY_UNSUPPORTED);
+    let (status, refused) = request(app.clone(), "POST", "/api/v1/jobs", json!({
+        "type":"model_convert", "requestedGpu":"auto", "payload":{
+            "modelId":"fixture_turnkey", "sourceRepo":"owner/turnkey", "outputDir":output.display().to_string(),
+            "quantizeOnly":true, "quantizeBits":4
+        }
+    })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["detail"], crate::models::QUANTIZE_ONLY_UNSUPPORTED);
+    let (_, jobs) = request(app, "GET", "/api/v1/jobs", Value::Null).await;
+    assert!(jobs.as_array().unwrap().is_empty());
+}
+
 #[test]
 fn shipped_anima_variants_declare_distinct_conversion_sources() {
     for variant in ["base", "aesthetic", "turbo"] {

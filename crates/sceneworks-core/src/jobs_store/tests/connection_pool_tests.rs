@@ -119,3 +119,90 @@ fn generation_stats_created_at_sort_keys_are_indexed() {
         "idx_genmetrics_history_created"
     ));
 }
+
+#[test]
+fn no_op_claim_maintenance_does_not_wait_for_writer_lock() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = JobsStore::new(dir.path().join("jobs.db"));
+    store.initialize().expect("store initializes");
+    // Initialize the dedicated reader before holding the writer mutex.
+    assert!(!store.any_worker_stale("2026-12-18T00:00:00Z").unwrap());
+    let guard = store.lock.lock();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let result = (|| -> JobsStoreResult<bool> {
+                Ok(store.mark_stale_workers_interrupted(30)?.jobs.is_empty()
+                    && store.fail_stranded_mlx_jobs(true, 30)?.is_empty()
+                    && store.fail_stranded_candle_jobs(true, 30)?.is_empty()
+                    && store.fail_unsupported_mlx_jobs(true, true)?.is_empty()
+                    && store.fail_unsupported_candle_jobs(true, true)?.is_empty()
+                    && store.fail_platform_unreachable_jobs("linux")?.is_empty())
+            })();
+            send.send(result).unwrap();
+        });
+        let outcome = receive.recv_timeout(std::time::Duration::from_secs(3));
+        drop(guard);
+        assert!(outcome
+            .expect("no-op maintenance must finish without writer mutex")
+            .unwrap());
+    });
+
+    let queued = store
+        .create_job(CreateJob {
+            job_type: JobType::Placeholder,
+            project_id: None,
+            project_name: None,
+            payload: Default::default(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    store
+        .open_connection()
+        .unwrap()
+        .execute(
+            "update jobs set created_at = '2000-01-01T00:00:00Z' where id = ?1",
+            params![queued.id],
+        )
+        .unwrap();
+    for (worker_id, gpu_id, capabilities) in [
+        ("mlx-live", "mlx", vec![WorkerCapability::Gpu]),
+        (
+            "candle-live",
+            "gpu-0",
+            vec![WorkerCapability::Unknown("candle".into())],
+        ),
+    ] {
+        store
+            .register_worker(RegisterWorker {
+                worker_id: worker_id.into(),
+                gpu_id: gpu_id.into(),
+                gpu_name: None,
+                capabilities,
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .unwrap();
+    }
+    let guard = store.lock.lock();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let result = (|| -> JobsStoreResult<bool> {
+                Ok(store.fail_stranded_mlx_jobs(true, 30)?.is_empty()
+                    && store.fail_stranded_candle_jobs(true, 30)?.is_empty())
+            })();
+            send.send(result).unwrap();
+        });
+        let outcome = receive.recv_timeout(std::time::Duration::from_secs(3));
+        drop(guard);
+        assert!(outcome
+            .expect("live required lanes skip the stranded sweep writer mutex")
+            .unwrap());
+    });
+}

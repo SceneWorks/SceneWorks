@@ -186,7 +186,7 @@ describe("prompt guide popup (sc-1817)", () => {
             createVideoJob,
             deleteAsset: () => {},
             gpuOptions: ["auto"],
-            latestVideoAssets: [],
+            recentVideoAssets: [],
             loras: [],
             setPreviewAsset: () => {},
             personTracks: [],

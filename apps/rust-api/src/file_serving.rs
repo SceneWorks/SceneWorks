@@ -343,6 +343,9 @@ pub(super) async fn app_fallback(request: Request<axum::body::Body>) -> Response
     route_not_found(request).await
 }
 
+/// Preserve the bad-request status for suspicious encoded file/track paths that
+/// did not match a route. The project store's file and person-track resolution
+/// checks enforce path safety for matching routes.
 pub(super) async fn route_not_found(request: Request<axum::body::Body>) -> Response {
     let path = request.uri().path();
     let lower_path = path.to_ascii_lowercase();

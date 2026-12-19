@@ -73,7 +73,7 @@ describe("useIrisDataWalk", () => {
   });
 
   it("shows nothing when the preflight fails", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ detail: "boom" }) })));
+    vi.stubGlobal("fetch", vi.fn(async () => (new Response(JSON.stringify({ detail: "boom" }), { status: 500 }))));
     await act(async () => {
       root.render(<Probe enabled targetId="iris_3b_generation" items={700} batchSize={2} />);
     });

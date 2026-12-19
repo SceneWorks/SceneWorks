@@ -69,7 +69,7 @@ function stubApi({ catalog, details, onImageJob = () => {} }) {
     if (path.endsWith("/projects/project-1/assets")) return response(await catalog(parsed.searchParams));
     const detail = /\/projects\/project-1\/assets\/([^/]+)$/.exec(path);
     if (detail && details[detail[1]]) return response(details[detail[1]]);
-    if (detail) return { ok: false, status: 404, json: async () => ({ detail: "Asset not found" }) };
+    if (detail) return new Response(JSON.stringify({ detail: "Asset not found" }), { status: 404 });
     if (path.endsWith("/models")) return response([{ id: "z_image_turbo", name: "Z", type: "image", family: "z-image" }]);
     if (options.method === "POST" && path.endsWith("/image/jobs")) {
       const body = JSON.parse(options.body);
