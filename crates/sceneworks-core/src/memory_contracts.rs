@@ -21,6 +21,27 @@ pub fn mlx_image_request_mode(mode: &str) -> (MemoryMode, &'static str) {
     }
 }
 
+/// Bind the actual fitted LTX I2V reference and strength to the native admission receipt.
+pub fn ltx_reference_conditioning_receipt(
+    conditioning: &[gen_core::Conditioning],
+) -> Option<String> {
+    let mut references = conditioning.iter().filter_map(|conditioning| {
+        let gen_core::Conditioning::Reference { image, strength } = conditioning else {
+            return None;
+        };
+        Some((image, strength.unwrap_or(1.0)))
+    });
+    let (Some((image, strength)), None) = (references.next(), references.next()) else {
+        return None;
+    };
+    Some(format!(
+        "reference:image:{}x{}:strength:{:08x}",
+        image.width,
+        image.height,
+        strength.to_bits()
+    ))
+}
+
 /// Resolve the sequential load policy from the native memory declaration.
 pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
     let Some(route) = route else {
@@ -246,6 +267,32 @@ mod tests {
         MemoryStrategyCapability, MemoryStrategySupport, MemoryWindowMaterialization, Precision,
         PrecisionFloorComponent,
     };
+
+    #[test]
+    fn ltx_reference_receipt_binds_fitted_size_strength_and_cardinality() {
+        let reference = |width, height, strength| gen_core::Conditioning::Reference {
+            image: gen_core::Image {
+                width,
+                height,
+                pixels: vec![],
+            },
+            strength,
+        };
+        assert_eq!(
+            ltx_reference_conditioning_receipt(&[reference(768, 512, None)]).as_deref(),
+            Some("reference:image:768x512:strength:3f800000")
+        );
+        assert_eq!(
+            ltx_reference_conditioning_receipt(&[reference(512, 768, Some(0.5))]).as_deref(),
+            Some("reference:image:512x768:strength:3f000000")
+        );
+        assert!(ltx_reference_conditioning_receipt(&[]).is_none());
+        assert!(ltx_reference_conditioning_receipt(&[
+            reference(768, 512, None),
+            reference(768, 512, None)
+        ])
+        .is_none());
+    }
 
     const MIXED: &[ComponentPrecisionFloor] = &[
         ComponentPrecisionFloor {

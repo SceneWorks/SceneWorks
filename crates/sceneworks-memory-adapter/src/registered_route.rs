@@ -2812,6 +2812,14 @@ mod tests {
         };
 
         fn record() -> RouteRecord {
+            let mut memory_contract =
+                base_memory_contract_spec(true, RouteStagedResidencyMode::Unsupported);
+            // Some routes publish only a registry behavior here, even with installed weights.
+            // Their registered contract callback seals the production artifact identity.
+            memory_contract.calibration.weights_free =
+                RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
+            memory_contract.calibration.production_default =
+                RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
             RouteRecord {
                 route_id: "preflight_resident_fixture",
                 family: "preflight_fixture",
@@ -2819,10 +2827,7 @@ mod tests {
                 modality: Modality::Image,
                 mac_only: false,
                 structure: RouteStructure {
-                    memory_contract: Some(base_memory_contract_spec(
-                        true,
-                        RouteStagedResidencyMode::Unsupported,
-                    )),
+                    memory_contract: Some(memory_contract),
                     ..Default::default()
                 },
                 limits: gen_core::ProductLimits {
@@ -2839,15 +2844,25 @@ mod tests {
             record().compute_descriptor()
         }
         fn contract(spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
-            record().memory_contract_for_route(spec)
+            let mut contract = record().memory_contract_for_route(spec)?;
+            contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+                "unit-fp-v1",
+                spec.load_shape,
+            ));
+            Ok(contract)
         }
         fn safety_check(
             spec: &LoadSpec,
-            _contract: &MemoryProviderContract,
+            contract: &MemoryProviderContract,
             context: &MemoryRunContext,
         ) -> MemorySafetyDecision {
             if spec.resolved_route.as_deref() != Some("preflight_resident_fixture")
                 || context.evidence_revision != "native-fixture-revision"
+                || contract
+                    .calibration
+                    .as_ref()
+                    .map(|id| id.fingerprint.as_str())
+                    != Some("unit-fp-v1")
             {
                 return MemorySafetyDecision::Reject {
                     reason: "wrong native request receipt".into(),
@@ -2921,6 +2936,12 @@ mod tests {
             validate_registered_artifact_plan(&Hooks(false), &catalog, &request)
                 .unwrap_err()
                 .contains("wrong native request receipt")
+        );
+        request["planned"]["calibrationFingerprint"] = json!("stale-fp-v1");
+        assert!(
+            validate_registered_artifact_plan(&Hooks(true), &catalog, &request)
+                .unwrap_err()
+                .contains("plan/provider calibration mismatch")
         );
     }
 

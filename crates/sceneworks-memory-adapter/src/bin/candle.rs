@@ -544,6 +544,17 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
                 context.evidence_revision = runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION.to_owned();
                 Ok(())
             }
+            "ltx_2_3_distilled" if context.mode.as_key() == "image_to_video" => {
+                context.overlay = Some(
+                    sceneworks_core::memory_contracts::ltx_reference_conditioning_receipt(
+                        &request.conditioning,
+                    )
+                    .ok_or_else(|| {
+                        "LTX-2.3 calibration requires one fitted image reference".to_owned()
+                    })?,
+                );
+                Ok(())
+            }
             "ltx_2_5_distilled" => {
                 // The dev variant includes its official refinement LoRA in the sealed load
                 // artifact. Carry the exact native stack identity into admission, including

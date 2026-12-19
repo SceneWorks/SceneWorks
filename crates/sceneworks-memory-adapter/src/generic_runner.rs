@@ -699,6 +699,31 @@ pub fn validate_registered_plan_with_env(
     Ok(json!({ "valid": true }))
 }
 
+fn resolve_production_memory_contract(
+    registry: &gen_core::ProviderRegistry,
+    route_id: &str,
+    spec: &LoadSpec,
+) -> Result<Option<MemoryProviderContract>, String> {
+    let route_contract = registry
+        .memory_contract_for_route(route_id, spec)
+        .map_err(|error| format!("resolve {route_id} artifact contract: {error}"))?;
+    // Some structural contracts retain a registry-only identity even with weights installed.
+    // In that case use the registered safety check's matching artifact contract.
+    match route_contract {
+        Some(contract)
+            if !contract
+                .calibration
+                .as_ref()
+                .is_some_and(|identity| is_weights_free_fingerprint(&identity.fingerprint)) =>
+        {
+            Ok(Some(contract))
+        }
+        _ => registry
+            .memory_strategy_contract(route_id, spec)
+            .map_err(|error| format!("resolve {route_id} registered artifact contract: {error}")),
+    }
+}
+
 /// Validate the exact installed artifact and its registered admission check before dispatching a
 /// capture. Static plan conformance alone cannot exercise file-dependent load rules, native
 /// request receipts, or the selected artifact's memory contract. The loaded check remains mandatory.
@@ -718,7 +743,10 @@ pub fn validate_registered_artifact_plan(
     let Some(route) = registry.route_record(plan.dispatch.route_id()) else {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     };
-    if route.structure.memory_contract.is_none() {
+    let registration = registry
+        .memory_strategy_registrations()
+        .find(|registration| registration.provider_id == route.route_id);
+    if route.structure.memory_contract.is_none() && registration.is_none() {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     }
     if !plan.artifact.weights_exist() {
@@ -728,10 +756,13 @@ pub fn validate_registered_artifact_plan(
     if let Some(load_route) = plan.dispatch.load_route_id() {
         hooks.prepare_load_spec(load_route, &mut spec)?;
     }
-    let contract = registry
-        .memory_contract_for_route(route.route_id, &spec)
-        .map_err(|error| format!("resolve {} artifact contract: {error}", route.route_id))?
-        .ok_or_else(|| format!("{} omitted its declared artifact contract", route.route_id))?;
+    let contract = resolve_production_memory_contract(registry, route.route_id, &spec)?
+        .ok_or_else(|| {
+            format!(
+                "{} omitted its production artifact contract",
+                route.route_id
+            )
+        })?;
     validate_plan_against_contract(&plan, Some(&contract), ContractValidationStage::Loaded)
         .map_err(PreflightContractRejection::into_reason)?;
     attested_strategy(request, &plan.selection, Some(&contract))?;
@@ -765,10 +796,7 @@ pub fn validate_registered_artifact_plan(
             &mut context,
         )?;
     }
-    let Some(registration) = registry
-        .memory_strategy_registrations()
-        .find(|registration| registration.provider_id == route.route_id)
-    else {
+    let Some(registration) = registration else {
         return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
     };
     if let MemorySafetyDecision::Reject { reason } =
@@ -1933,19 +1961,9 @@ fn execute_loaded_generator(
     let loaded_contract = if let Some(contract) = generator.memory_strategy_contract() {
         Some(contract.clone())
     } else {
-        let production = registry.memory_contract_for_route(plan_route_id, loaded_spec);
+        let production = resolve_production_memory_contract(registry, plan_route_id, loaded_spec);
         if requires_production_contract {
-            let contract = match production
-                .map_err(|error| format!("resolve {plan_route_id} production contract: {error}"))?
-            {
-                Some(contract) => Some(contract),
-                None => registry
-                    .memory_strategy_contract(plan_route_id, loaded_spec)
-                    .map_err(|error| {
-                        format!("resolve {plan_route_id} registered production contract: {error}")
-                    })?,
-            };
-            Some(contract.ok_or_else(|| {
+            Some(production?.ok_or_else(|| {
                 format!("{plan_route_id} omitted its required production memory contract")
             })?)
         } else {
@@ -2510,15 +2528,14 @@ fn loaded_downstream_contract(
     if plan.memory_contract.is_none() {
         return Ok(None);
     }
-    let contract = registry
-        .memory_contract_for_route(plan.dispatch.route_id(), &plan.load_spec)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| {
-            format!(
-                "{} lacks its production memory contract",
-                plan.dispatch.route_id()
-            )
-        })?;
+    let contract =
+        resolve_production_memory_contract(registry, plan.dispatch.route_id(), &plan.load_spec)?
+            .ok_or_else(|| {
+                format!(
+                    "{} lacks its production memory contract",
+                    plan.dispatch.route_id()
+                )
+            })?;
     if contract.calibration.is_none() {
         return Err(format!(
             "{} lacks its production calibration identity",

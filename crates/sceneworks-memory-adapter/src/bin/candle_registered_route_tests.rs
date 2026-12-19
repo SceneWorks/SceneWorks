@@ -195,6 +195,62 @@ fn ltx25_dev_admission_carries_the_exact_loaded_refinement_adapter_stack() {
 }
 
 #[test]
+fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    for key in ["ltx_2_3:q4:candle:resident", "ltx_2_3:q4:candle:optimized"] {
+        let row = &plan["anchors"][key];
+        let request = json!({ "action": "validate_plan", "planned": {
+            "backend": "candle", "loadShape": row["loadShape"], "fixture": row["fixture"],
+            "calibrationFingerprint": row["calibrationFingerprint"],
+            "target": { "modelId": "ltx_2_3", "provider": row["provider"], "tier": "q4",
+                "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+            "strategy": row["strategy"],
+        }});
+        let plan = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let mut context = plan.build_memory_run_context(
+            96 * GIB,
+            runtime_cuda::gen_core::MemoryCacheState::Cold,
+            plan.memory_contract.as_ref(),
+        );
+        let Some(SynthesizedRequest::Generation(mut generation)) = plan.request.clone() else {
+            panic!("LTX must synthesize a native generation request");
+        };
+        hooks
+            .project_loaded_memory_context(
+                "ltx_2_3_distilled",
+                &plan.load_spec,
+                None,
+                &mut generation,
+                &mut context,
+            )
+            .unwrap();
+        assert_eq!(
+            context.overlay.as_deref(),
+            Some("reference:image:768x512:strength:3f800000")
+        );
+        generation.conditioning.clear();
+        assert!(hooks
+            .project_loaded_memory_context(
+                "ltx_2_3_distilled",
+                &plan.load_spec,
+                None,
+                &mut generation,
+                &mut context
+            )
+            .is_err());
+    }
+}
+
+#[test]
 fn every_registered_candle_catalog_route_resolves_generically_without_family_arms() {
     let catalog = build_catalog().expect("build live runtime_cuda catalog");
     let view = catalog_ref(&catalog);
