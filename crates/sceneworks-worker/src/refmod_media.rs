@@ -24,10 +24,9 @@ use sceneworks_core::refmod::{
 };
 use std::path::{Path, PathBuf};
 
-/// Decode every source and mask of `request`, in order. A cancel seen while a video decodes ends
-/// the job `Canceled` when `settle_cancel` is set; otherwise it only returns
-/// `WorkerError::Canceled` and the caller settles it (SW-6061: a batch records its items and
-/// releases its extractor first).
+/// Decode every source and mask of `request`, in order. While any decode is running, keep the
+/// job heart-beating and poll cancellation. A batch settles cancellation after releasing its
+/// extractor and recording its items (SW-6061); a single job settles it here.
 pub(crate) async fn decode_refmod_media(
     api: &ApiClient,
     settings: &Settings,
@@ -36,49 +35,97 @@ pub(crate) async fn decode_refmod_media(
     settle_cancel: bool,
     request: &RefModExtractRequest,
 ) -> WorkerResult<RefModDecodedMedia> {
-    let mut sources = Vec::with_capacity(request.sources.len());
-    for (index, source) in request.sources.iter().enumerate() {
-        let decoded = match source.format {
-            RefModSourceFormat::Video => {
-                let mut context = FfmpegContext::new(api, settings, job_id, cancel_message);
-                if !settle_cancel {
-                    context = context.leaving_cancel_to_caller();
+    decode_refmod_media_with(
+        api,
+        settings,
+        job_id,
+        cancel_message,
+        settle_cancel,
+        request,
+        decode_image_source_with_cancel,
+    )
+    .await
+}
+
+pub(crate) async fn decode_refmod_media_with(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    cancel_message: &str,
+    settle_cancel: bool,
+    request: &RefModExtractRequest,
+    decode_image: impl Fn(&RefModExtractSource, &gen_core::CancelFlag, &str) -> WorkerResult<RefModSource>
+        + Clone
+        + Send
+        + 'static,
+) -> WorkerResult<RefModDecodedMedia> {
+    let watch = crate::refmod_jobs::watch_job_cancel(api, settings, job_id);
+    let check_cancel = async || {
+        check_decode_cancel(&watch.flag, cancel_message)?;
+        if crate::cancel_requested_peek(api, job_id).await {
+            watch.flag.cancel();
+        }
+        check_decode_cancel(&watch.flag, cancel_message)
+    };
+    let result = async {
+        let mut sources = Vec::with_capacity(request.sources.len());
+        for (index, source) in request.sources.iter().enumerate() {
+            check_cancel().await?;
+            let decoded = match source.format {
+                RefModSourceFormat::Video => {
+                    let context = FfmpegContext::new(api, settings, job_id, cancel_message)
+                        .leaving_cancel_to_caller();
+                    decode_video(source, index, job_id, &watch.flag, cancel_message, context)
+                        .await?
                 }
-                // The fingerprinted copy is cancellable (and keeps the job heart-beating).
-                let watch = crate::refmod_jobs::watch_job_cancel(api, settings, job_id);
-                let decoded =
-                    decode_video(source, index, job_id, &watch.flag, cancel_message, context).await;
-                drop(watch);
-                match decoded {
-                    Err(WorkerError::Canceled(message)) if settle_cancel => {
-                        crate::mark_job_canceled(api, job_id, &message).await?;
-                        return Err(WorkerError::Canceled(message));
-                    }
-                    decoded => decoded?,
+                _ => {
+                    let source = source.clone();
+                    let flag = watch.flag.clone();
+                    let message = cancel_message.to_owned();
+                    let decode = decode_image.clone();
+                    crate::load_progress::spawn_blocking(move || decode(&source, &flag, &message))
+                        .await
+                        .map_err(|error| crate::task_join_error("refmod source decode", error))??
                 }
-            }
-            _ => {
-                let source = source.clone();
-                crate::load_progress::spawn_blocking(move || decode_image_source(&source))
-                    .await
-                    .map_err(|error| crate::task_join_error("refmod source decode", error))??
-            }
-        };
-        sources.push(decoded);
-    }
-    let mask = match &request.mask {
-        None => None,
-        Some(mask) => {
-            let spec = mask.spec.clone();
-            let images = mask.images.clone();
-            Some(
-                crate::load_progress::spawn_blocking(move || decode_masks(&spec, &images))
+            };
+            sources.push(decoded);
+        }
+        check_cancel().await?;
+        let mask = match &request.mask {
+            None => None,
+            Some(mask) => {
+                let spec = mask.spec.clone();
+                let images = mask.images.clone();
+                let flag = watch.flag.clone();
+                let message = cancel_message.to_owned();
+                Some(
+                    crate::load_progress::spawn_blocking(move || {
+                        decode_masks(&spec, &images, &flag, &message)
+                    })
                     .await
                     .map_err(|error| crate::task_join_error("refmod mask decode", error))??,
-            )
+                )
+            }
+        };
+        check_cancel().await?;
+        Ok(RefModDecodedMedia { sources, mask })
+    }
+    .await;
+    drop(watch);
+    if let Err(WorkerError::Canceled(message)) = &result {
+        if settle_cancel {
+            crate::mark_job_canceled(api, job_id, message).await?;
         }
-    };
-    Ok(RefModDecodedMedia { sources, mask })
+    }
+    result
+}
+
+fn check_decode_cancel(cancel: &gen_core::CancelFlag, message: &str) -> WorkerResult<()> {
+    if cancel.is_cancelled() {
+        Err(WorkerError::Canceled(message.to_owned()))
+    } else {
+        Ok(())
+    }
 }
 
 /// The refusal for a file whose bytes no longer have the digest the job recorded.
@@ -226,11 +273,26 @@ pub(crate) fn to_decode_size(
 }
 
 /// A still, or an animated GIF's planned frames.
+#[cfg(test)]
 pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<RefModSource> {
+    decode_image_source_with_cancel(
+        source,
+        &gen_core::CancelFlag::new(),
+        "RefMod decode canceled.",
+    )
+}
+
+fn decode_image_source_with_cancel(
+    source: &RefModExtractSource,
+    cancel: &gen_core::CancelFlag,
+    message: &str,
+) -> WorkerResult<RefModSource> {
+    check_decode_cancel(cancel, message)?;
     let probe = &source.probe;
     let bytes = read_fingerprinted(&source.path, &source.sha256, &source.label)?;
+    check_decode_cancel(cancel, message)?;
     if source.format == RefModSourceFormat::Gif && probe.info.kind == RefModMediaKind::Video {
-        return decode_gif_frames(source, bytes);
+        return decode_gif_frames(source, bytes, cancel, message);
     }
     let decoded = crate::image_decode::decode_image_bytes_any(&bytes)
         .map_err(|error| decode_failure(source, error))?;
@@ -246,19 +308,28 @@ pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<
             ),
         ));
     }
+    check_decode_cancel(cancel, message)?;
     let image = to_decode_size(source, decoded.to_rgb8())?;
+    check_decode_cancel(cancel, message)?;
     Ok(RefModSource::image(&source.label, image))
 }
 
-fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResult<RefModSource> {
+fn decode_gif_frames(
+    source: &RefModExtractSource,
+    bytes: Vec<u8>,
+    cancel: &gen_core::CancelFlag,
+    message: &str,
+) -> WorkerResult<RefModSource> {
     use image::AnimationDecoder;
     let probe = &source.probe;
     let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
         .map_err(|error| decode_failure(source, error))?;
     let mut wanted = probe.frame_indices.iter().copied().peekable();
     let mut frames = Vec::with_capacity(probe.frame_indices.len());
-    for (index, frame) in decoder.into_frames().enumerate() {
-        let Some(&next) = wanted.peek() else {
+    let mut decoded = decoder.into_frames().enumerate();
+    while let Some(&next) = wanted.peek() {
+        check_decode_cancel(cancel, message)?;
+        let Some((index, frame)) = decoded.next() else {
             break;
         };
         let frame = frame.map_err(|error| decode_failure(source, error))?;
@@ -270,6 +341,7 @@ fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResu
         let rgb = image::DynamicImage::ImageRgba8(frame.into_buffer()).to_rgb8();
         frames.push(to_decode_size(source, rgb)?);
     }
+    check_decode_cancel(cancel, message)?;
     if frames.is_empty() {
         return Err(decode_failure(source, "the GIF produced no frames"));
     }
@@ -515,14 +587,20 @@ pub(crate) fn decode_mask(image: &RefModExtractMaskImage) -> WorkerResult<RefMod
     })
 }
 
-pub(crate) fn decode_masks(
+fn decode_masks(
     spec: &RefModMaskSpec,
     images: &[RefModExtractMaskImage],
+    cancel: &gen_core::CancelFlag,
+    message: &str,
 ) -> WorkerResult<RefModMaskInput> {
     let masks = images
         .iter()
-        .map(decode_mask)
+        .map(|image| {
+            check_decode_cancel(cancel, message)?;
+            decode_mask(image)
+        })
         .collect::<WorkerResult<Vec<_>>>()?;
+    check_decode_cancel(cancel, message)?;
     Ok(match spec {
         RefModMaskSpec::Broadcast { .. } => {
             RefModMaskInput::Broadcast(masks.into_iter().next().ok_or_else(|| {

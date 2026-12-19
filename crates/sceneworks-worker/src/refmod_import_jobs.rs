@@ -6,7 +6,7 @@
 //! never a whole-repo snapshot — a RefMod repo may also hold ~150 MB RefLoRA bundles), and
 //! `download_source_url` for a URL (private/loopback hosts refused, per-host credentials, HEAD
 //! size check against the RefMod bound, resumable partials and completion verification). Files
-//! land in `<data>/cache/refmod-downloads/<job id>/<item>/`, are validated by the inference reader
+//! land in `<data>/cache/refmod-downloads/<job id>/<item>/<source identity>/`, are validated by the inference reader
 //! (`prepare_refmod_import`), and published atomically under the API-minted id in the job's
 //! library (`publish_refmod_artifact_staged`). The API registrar catalogs each published file on
 //! completion (collision naming under the manifest lock), so the worker never writes a catalog.
@@ -159,6 +159,75 @@ fn refused_transfer(error: &WorkerError) -> Option<RefModImportRefusal> {
     }
 }
 
+/// Keep cached bytes apart when a retry resolves a branch to a different commit, or names a
+/// different source. A raw URL follows the shared URL downloader's existing resume semantics;
+/// store only its hash in the directory name, which also keeps URL credentials out of paths.
+fn source_work_dir(work_dir: &Path, source_identity: Value) -> PathBuf {
+    work_dir.join(sceneworks_core::hashing::sha256_bytes(
+        source_identity.to_string().as_bytes(),
+    ))
+}
+
+/// Adopt only a terminal failed attempt from the same retry lineage and library. The atomic
+/// move means competing retries cannot both inherit the same partial file. The per-source
+/// directory names prevent a changed resolved revision from ever reusing the old bytes.
+async fn adopt_retry_work(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    items: &[RefModImportItem],
+    base_dir: &Path,
+    work_root: &Path,
+) {
+    if let Ok(true) = tokio::fs::try_exists(work_root).await {
+        return;
+    }
+    let mut parent = job.source_job_id.clone();
+    let mut attempts = job.attempts;
+    let cache_root = settings.data_dir.join(REFMOD_DOWNLOAD_CACHE_DIR);
+    while let Some(id) = parent {
+        if !sceneworks_core::ids::is_safe_id(&id) {
+            return;
+        }
+        let previous: JobSnapshot = match api.get_json(&format!("/api/v1/jobs/{id}")).await {
+            Ok(job) => job,
+            Err(error) => {
+                tracing::warn!(jobId = %job.id, sourceJobId = %id, detail = %error, "RefMod retry cache lineage unavailable; downloading into a fresh directory");
+                return;
+            }
+        };
+        if previous.id != id
+            || previous.job_type != JobType::RefModImport
+            || previous.status != JobStatus::Failed
+            || previous.project_id != job.project_id
+            || previous.attempts.checked_add(1) != Some(attempts)
+            || !parse_ref_mod_import_items(&previous.payload)
+                .is_ok_and(|prior| prior.as_slice() == items)
+            || !crate::refmod_jobs::refmod_job_base_dir(settings, &previous.payload)
+                .is_ok_and(|prior| prior.as_path() == base_dir)
+        {
+            return;
+        }
+        let prior_root = cache_root.join(safe_download_dir(&id));
+        match tokio::fs::symlink_metadata(&prior_root).await {
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                match tokio::fs::rename(&prior_root, work_root).await {
+                    Ok(()) => return,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        tracing::warn!(jobId = %job.id, sourceJobId = %id, detail = %error, "RefMod retry cache could not be moved; downloading into a fresh directory");
+                        return;
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return,
+        }
+        attempts = previous.attempts;
+        parent = previous.source_job_id;
+    }
+}
+
 /// Download one item into `work_dir`; `Ok(Err(refusal))` when the file cannot be a RefMod (absent
 /// from the repo, too large), `Err` for a transfer failure (the job fails and can resume).
 async fn download_item(
@@ -175,6 +244,10 @@ async fn download_item(
             let sidecar = sidecar_path(file);
             let commit =
                 resolve_hf_commit(context.client, context.settings, repo, revision).await?;
+            let work_dir = source_work_dir(
+                work_dir,
+                json!({"repo": repo, "commit": commit, "file": file}),
+            );
             let snapshot = HuggingFaceSnapshot::resolve(
                 context.client,
                 context.settings,
@@ -217,9 +290,9 @@ async fn download_item(
                 selected.total_bytes(),
                 progress_report_interval(context.settings),
             );
-            download_snapshot(context, work_dir, &selected, &mut progress).await?;
-            let main_path = safe_join(work_dir, file)?;
-            let sidecar_path = safe_join(work_dir, &sidecar)?;
+            download_snapshot(context, &work_dir, &selected, &mut progress).await?;
+            let main_path = safe_join(&work_dir, file)?;
+            let sidecar_path = safe_join(&work_dir, &sidecar)?;
             let mut origin = JsonObject::new();
             origin.insert("repo".to_owned(), json!(repo));
             // The commit the bytes came from; the branch or tag the request named rides beside it.
@@ -235,6 +308,7 @@ async fn download_item(
             )))
         }
         RefModRemoteSource::Url(url) => {
+            let work_dir = source_work_dir(work_dir, json!({"url": url}));
             let file_name = sceneworks_core::lora_url::lora_source_url_file_name(url)
                 .map_err(|error| WorkerError::InvalidPayload(error.message().to_owned()))?;
             if !sceneworks_core::refmod::is_refmod_file_name(&file_name) {
@@ -243,7 +317,7 @@ async fn download_item(
                     format!("'{file_name}' is not a .safetensors file."),
                 )));
             }
-            match download_source_url(context, url, work_dir, "RefMod", REFMOD_MAX_IMPORT_BYTES)
+            match download_source_url(context, url, &work_dir, "RefMod", REFMOD_MAX_IMPORT_BYTES)
                 .await
             {
                 Ok(()) => {}
@@ -384,6 +458,7 @@ pub(crate) async fn run_ref_mod_import_job(
         ),
     )
     .await?;
+    adopt_retry_work(api, settings, job, &items, &base_dir, &work_root).await;
     let context = DownloadContext {
         api,
         client: http_client,
