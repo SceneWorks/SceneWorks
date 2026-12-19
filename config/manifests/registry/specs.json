@@ -59893,9 +59893,6 @@
           "footprint": {
             "diskSizeBytes": 5385840183
           },
-          "platforms": [
-            "macos"
-          ],
           "provider": "huggingface",
           "repo": "SceneWorks/realvisxl-mlx",
           "revision": "e40202d63baef826c7df95a639a811698c1178d2",
@@ -59909,9 +59906,6 @@
           "footprint": {
             "diskSizeBytes": 3911656467
           },
-          "platforms": [
-            "macos"
-          ],
           "provider": "huggingface",
           "repo": "SceneWorks/realvisxl-mlx",
           "revision": "e40202d63baef826c7df95a639a811698c1178d2",
