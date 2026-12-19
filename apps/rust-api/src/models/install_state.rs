@@ -1689,6 +1689,14 @@ fn ideogram46_row_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheHeal
 /// installed, nothing to repair) when the pinned snapshot was never downloaded, as
 /// `huggingface_cache_health` treats a repository with no cache.
 fn pinned_tier_cache_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheHealth {
+    pinned_row_cache_health(row, data_dir, |_| true)
+}
+
+fn pinned_row_cache_health(
+    row: &Value,
+    data_dir: &FsPath,
+    require_weights: impl Fn(&str) -> bool,
+) -> HuggingFaceCacheHealth {
     let files = string_array_field(row, "files");
     let (Some(repo), Some(revision)) = (
         row.get("repo").and_then(Value::as_str),
@@ -1715,7 +1723,8 @@ fn pinned_tier_cache_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheH
     let on_disk = snapshot_files(&snapshot);
     let mut missing = Vec::new();
     for pattern in &files {
-        let Some(folder) = whole_subdir_glob_tier(pattern) else {
+        let Some(folder) = whole_subdir_glob_tier(pattern).filter(|folder| require_weights(folder))
+        else {
             continue;
         };
         let in_folder = on_disk
@@ -1794,22 +1803,57 @@ fn breaking_row_cache_health(
             .then(|| model.get("id").and_then(Value::as_str))
             .flatten();
         let receipts = receipt_file_sets(&managed, repo, model_id);
-        return if receipts.iter().any(|receipt| {
+        let family_complete = (!is_co_requisite_download(row))
+            .then(|| model_family_tier_predicate(model))
+            .flatten();
+        if receipts.iter().any(|receipt| {
             receipt.revision.as_deref() == Some(revision)
-                && receipt_files_present(
-                    data_dir,
-                    repo,
-                    receipt,
-                    model_family_tier_predicate(model),
-                )
+                && receipt_files_present(data_dir, repo, receipt, family_complete)
         }) {
-            HuggingFaceCacheHealth::installed()
+            return HuggingFaceCacheHealth::installed();
+        }
+        let current = receipts
+            .iter()
+            .filter(|receipt| receipt.revision.as_deref() == Some(revision));
+        if current.clone().next().is_none() {
+            return HuggingFaceCacheHealth::absent(vec![format!("{repo}@{revision}")]);
+        }
+        let missing = receipted_files_missing_from_pin(data_dir, repo, Some(row), &[], &receipts);
+        return HuggingFaceCacheHealth::missing(if missing.is_empty() {
+            // A recorded pin is repairable even when the entire snapshot or a shard omitted
+            // from a legacy backfill is gone.
+            current
+                .flat_map(|receipt| receipt.files.iter().cloned())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
         } else {
-            HuggingFaceCacheHealth::absent(vec![format!("{repo}@{revision}")])
-        };
+            missing
+        });
     }
-    let health = pinned_tier_cache_health(row, data_dir);
-    if !health.installed {
+    // Apply the safetensors-specific completeness check only to actual weight tier/component
+    // directories. Other declared globs (tokenizers, schedulers, processors, voice assets) are
+    // certified by the exact filtered snapshot and its ordinary format-specific checks.
+    let primary = !is_co_requisite_download(row);
+    let variant = row.get("variant").and_then(Value::as_str);
+    let health = pinned_row_cache_health(row, data_dir, |folder| {
+        variant.is_some_and(|tier| folder.split(['-', '_']).any(|part| part == tier))
+            || matches!(
+                folder,
+                "transformer"
+                    | "transformer_diffusers"
+                    | "text_encoder"
+                    | "condition_encoder"
+                    | "vae"
+                    | "vae_diffusers"
+                    | "gemma"
+                    | "enhancer"
+                    | "audio_vae"
+                    | "audio_tokenizer"
+                    | "audio_token_detokenizer"
+            )
+    });
+    if !health.installed || !primary {
         return health;
     }
     // Check family-specific completeness inside this exact revision, not in an older complete tier.

@@ -1637,6 +1637,37 @@ fn breaking_revision_requires_current_tier_without_invalidating_ordinary_sibling
 }
 
 #[test]
+fn breaking_tokenizer_only_corequisite_accepts_the_exact_non_weight_snapshot() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let repo = "SceneWorks/breaking-tokenizer";
+    let revision = "b".repeat(40);
+    let download = json!({"provider":"huggingface", "repo":repo, "revision":revision,
+        "files":["tokenizer/*"], "coRequisite":true, "breaking":true});
+    let write = |revision: &str| {
+        let path = huggingface_repo_cache_path(data.path(), repo)
+            .unwrap()
+            .join("snapshots")
+            .join(revision)
+            .join("tokenizer/tokenizer.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"{}").unwrap();
+    };
+    write(&"a".repeat(40));
+    assert!(
+        !co_requisite_cache_health(data.path(), &download)
+            .unwrap()
+            .installed
+    );
+    write(&revision);
+    assert!(
+        co_requisite_cache_health(data.path(), &download)
+            .unwrap()
+            .installed
+    );
+}
+
+#[test]
 fn breaking_single_download_and_dependency_require_exact_revisions() {
     let _env = isolate_hf_cache();
     let data = tempfile::tempdir().unwrap();

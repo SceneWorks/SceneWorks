@@ -1187,12 +1187,17 @@ pub fn selected_portable_model_artifact_closure_resolved(
 }
 
 fn validate_breaking_revision_selection(current: &Value, selected: &Value) -> Result<(), String> {
-    for row in selected
+    let current_rows = current
         .get("downloads")
         .and_then(Value::as_array)
         .into_iter()
-        .flatten()
-    {
+        .flatten();
+    let selected_rows = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for row in selected_rows.clone() {
         let revision = row.get("revision").and_then(Value::as_str);
         let immutable =
             revision.is_some_and(|value| super::validate_immutable_revision(value).is_ok());
@@ -1221,11 +1226,8 @@ fn validate_breaking_revision_selection(current: &Value, selected: &Value) -> Re
                 && candidate.get("componentId").is_none()
                 && row.get("componentId").is_none()
         };
-        let superseded = current
-            .get("downloads")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let superseded = current_rows
+            .clone()
             .filter(|candidate| {
                 matches_slot(candidate) && breaking_revision_required(current, candidate)
             })
@@ -1234,7 +1236,30 @@ fn validate_breaking_revision_selection(current: &Value, selected: &Value) -> Re
                     || candidate.get("repo") != row.get("repo")
                     || !immutable
             });
-        if superseded || (breaking_revision_required(selected, row) && !immutable) {
+        // Anonymous co-requisites have no persisted component id. If the frozen source no
+        // longer has any current match and an unmatched mandatory replacement exists in the
+        // same variant, require a new request. An unchanged sibling is already reconciled.
+        let unresolved_replacement = is_co_requisite_download(row)
+            && row.get("componentId").is_none()
+            && !current_rows.clone().any(matches_slot)
+            && current_rows.clone().any(|candidate| {
+                is_supported_model_download(candidate)
+                    && is_co_requisite_download(candidate)
+                    && candidate.get("componentId").is_none()
+                    && variant(candidate) == variant(row)
+                    && breaking_revision_required(current, candidate)
+                    && !selected_rows.clone().any(|other| {
+                        is_co_requisite_download(other)
+                            && other.get("componentId").is_none()
+                            && variant(other) == variant(candidate)
+                            && other.get("repo") == candidate.get("repo")
+                            && other.get("files") == candidate.get("files")
+                    })
+            });
+        if superseded
+            || unresolved_replacement
+            || (breaking_revision_required(selected, row) && !immutable)
+        {
             return Err(format!("{} ({}) requires its current immutable download because an older revision was marked unusable. Download the current tier and start a new job.",
                 row.get("repo").and_then(Value::as_str).unwrap_or("model"), variant(row)));
         }
@@ -2781,6 +2806,33 @@ mod tests {
             selected.requirements[0].files,
             vec![PathBuf::from("model-v1.safetensors")]
         );
+    }
+
+    #[test]
+    fn breaking_anonymous_dependency_rejects_unreconciled_frozen_source() {
+        let historical = json!({"id":"ltx", "downloads":[
+            {"provider":"huggingface","repo":"owner/base","revision":REV_A,"files":["model.safetensors"]},
+            {"provider":"huggingface","repo":"owner/te","revision":REV_A,"files":["gemma/*"],"coRequisite":true},
+            {"provider":"huggingface","repo":"owner/other","revision":REV_A,"files":["encoder/*"],"coRequisite":true}
+        ]});
+        let mut current = historical.clone();
+        current["downloads"][1]["revision"] = json!(REV_B);
+        current["downloads"][1]["files"] = json!(["gemma-4/*"]);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_ok());
+        current["downloads"][1]["breaking"] = json!(true);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
+        current["downloads"][1]["repo"] = json!("owner/te-new");
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
+        assert!(validate_breaking_revision_selection(&current, &current).is_ok());
+        let mut sibling = historical.clone();
+        sibling["downloads"].as_array_mut().unwrap().remove(1);
+        assert!(validate_breaking_revision_selection(&current, &sibling).is_ok());
+        current["downloads"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("breaking");
+        current["breaking"] = json!(true);
+        assert!(validate_breaking_revision_selection(&current, &historical).is_err());
     }
 
     #[test]
