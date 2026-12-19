@@ -2373,16 +2373,16 @@ mod tests {
     /// Block until the worker reports 0 resident bytes AFTER having reported a resident model: the
     /// idle-timeout (or explicit) eviction event. A stale pre-load 0 (`discard_entry` on an empty
     /// slot) is skipped because it precedes the resident report.
-    fn wait_for_reported_eviction(reports: &mpsc::Receiver<u64>) {
-        let mut saw_resident = false;
+    fn wait_for_reported_eviction(reports: &mpsc::Receiver<u64>) -> u64 {
+        let mut resident_bytes = None;
         loop {
             let bytes = reports
                 .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("cache worker reports idle eviction");
             if bytes != 0 {
-                saw_resident = true;
-            } else if saw_resident {
-                return;
+                resident_bytes = Some(bytes);
+            } else if let Some(resident_bytes) = resident_bytes {
+                return resident_bytes;
             }
         }
     }
@@ -5659,7 +5659,7 @@ mod tests {
         // Wait for the worker's own eviction report without sending anything on `tx`: a job queued
         // before the idle `recv_timeout` fires is returned as `Ok` and resets the idle window, so
         // probing early (or polling) can only delay the eviction this test is waiting for.
-        wait_for_reported_eviction(&reports);
+        assert_eq!(wait_for_reported_eviction(&reports), 1);
         let (reply_tx, reply_rx) = mpsc::channel();
         tx.send(Box::new(move |cache: &mut GeneratorCache| {
             reply_tx.send(cache.is_empty()).expect("send cache state");
@@ -6469,6 +6469,8 @@ mod tests {
                 Default::default(),
             );
         });
+        // Force at least one empty idle interval, as can happen before scheduling a load.
+        assert_reports(&idle_reports, &[0]);
         with_cached_generator_for_request_after_cold_admission_using_on(
             &idle_tx,
             no_transform_eviction(),
@@ -6490,7 +6492,12 @@ mod tests {
         )
         .await
         .expect("idle load succeeds");
-        assert_reports(&idle_reports, &[0, 10, 0]);
+        let resident_bytes = wait_for_reported_eviction(&idle_reports);
+        assert_eq!(resident_bytes, 10 * BYTES_PER_GIB_U64);
+        assert_eq!(
+            reclaimable_pool_gb_with_cached_bytes(gpu, resident_bytes),
+            10.0
+        );
         // The worker reported the eviction, so the probe must find the slot empty.
         let (ack_tx, ack_rx) = mpsc::channel();
         idle_tx
