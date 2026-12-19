@@ -37027,6 +37027,74 @@
       }
     },
     {
+      "id": "regime:sd3_5_large:candle:q8:base:base:optimized:sd35-large-candle-resident-staged-v1:imc-9e471eb6ebb2681013ad",
+      "modelQuantId": "sd3_5_large:candle:q8",
+      "modelId": "sd3_5_large",
+      "modelFamily": "sd3",
+      "route": "sd3_5_large",
+      "provider": "sd3_5_large",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/sd3-5-large-q8-candle-optimized-evidence.json",
+        "sha256": "310dece2fb01de6c1089879488fa38ec5c5587fdff99d306db1db1a8d59a8e84",
+        "recordId": "imc-9e471eb6ebb2681013ad",
+        "calibrationFingerprint": "sd35-large-candle-resident-staged-v1",
+        "loaderClosureDigest": "a056d004789785a5529d3956ff3ac0520d2aff3cd9379d9885c3b10f223e8b0a"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 13579059200,
+        "denoise": 13547601920,
+        "decode": 5595201536
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 13579059200,
+        "denoise": 13547601920,
+        "decode": 5595201536
+      },
+      "overallAllocatorEnvelopeBytes": 13579059200,
+      "componentBytes": {
+        "conditioning": 18021432864,
+        "transformer": 13050003109,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 38,
+        "headDim": 64,
+        "transformerBlocks": 38,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_large:candle:q8:base:base:resident:sd35-large-candle-resident-staged-v1:imc-c3fe1d4e08906b5e09bd",
       "modelQuantId": "sd3_5_large:candle:q8",
       "modelId": "sd3_5_large",
