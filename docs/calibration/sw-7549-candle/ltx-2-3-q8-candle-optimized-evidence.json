@@ -1,0 +1,261 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/ltx-2.3-candle",
+        "resolvedRevision": "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+        "variant": "q8"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q8-i2v-v1",
+      "capturedAt": "2026-12-19T18:06:24Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 45612,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101668880384,
+        "gpu": "0",
+        "observedAt": "2026-12-19T18:02:55.308Z",
+        "requirementBytes": null,
+        "requirementSource": "no packaged anchor or manifest memory figure",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 503316480,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 31061966848
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 6500122624
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 6298796032
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 31061966848
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "ltx-2-3-i2v-candle-q8-768x512-f97-fps24-seed22737-optimized",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-4a602fe5629e1b2055f3",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/ltx-2.3-candle@b308ef3423d6320f325a2ef52333e7c2f7fc6591:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-a980cb762c436d6340ba",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 31061966848,
+          "allocatorBytes": 31061966848,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 6298796032,
+          "allocatorBytes": 6298796032,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 6500122624,
+          "allocatorBytes": 6500122624,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 31061966848,
+          "allocatorBytes": 31061966848,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 32682016768,
+        "decode": 6643777536,
+        "denoise": 6845104128,
+        "overall": 32682016768
+      },
+      "quality": {
+        "contract": "registered route single-render capture; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "a7ce55aed8d2bba4f48c8e27082271e3104536637625defa228ba923a8a0a3bf",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:8b0b6ad311c9a610441da858796136c007b1a116",
+          "revision": "b4df11c4249e2279cb5e6cf832df6934835959a5"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 32682016768,
+          "name": "exact_fit",
+          "predictedBytes": 32682016768,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route ltx_2_3_distilled (image_to_video) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 16777216,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 192,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              16777216
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              192
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 16777216,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 192,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 97,
+          "height": 512,
+          "width": 768
+        },
+        "mode": "image_to_video",
+        "modelId": "ltx_2_3",
+        "overlay": "none",
+        "provider": "ltx_2_3_distilled",
+        "referenceCount": 1,
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
