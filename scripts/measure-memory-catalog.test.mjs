@@ -111,6 +111,7 @@ import {
   classifyAnchor,
   provisionIdeogram46Campaign,
   validateCampaignPlan,
+  applyArtifactPreflightFailures,
   validateCanonicalCampaignPlan,
   requiredComponentsFor,
   artifactRootSuffix,
@@ -459,6 +460,9 @@ test("artifact contract preflight validates both endpoint roles before capture",
     validated: 3, artifactValidated: 1,
     failures: [{ key: optimized[0], reason: "installed artifact lacks the planned capability" }],
   });
+  const preflightRows = applyArtifactPreflightFailures(rows, result.failures);
+  assert.deepEqual(preflightRows.filter(row => row.status === "runnable"), rows.slice(1));
+  assert.deepEqual(preflightRows[0], { ...rows[0], status: "artifact_preflight_refused", reason: result.failures[0].reason });
 });
 
 const execFileAsync = promisify(execFile);

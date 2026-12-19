@@ -6868,7 +6868,14 @@ async function assertNativeCampaignPlan(rows, args, plan) {
   if (failures.length) fail(`native calibration plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
 }
 
-async function assertArtifactCampaignPlan(rows, args, plan) {
+export function applyArtifactPreflightFailures(rows, failures) {
+  const refused = new Map(failures.map(({ key, reason }) => [key, reason]));
+  return rows.map(row => refused.has(row.key)
+    ? { ...row, status: "artifact_preflight_refused", reason: refused.get(row.key) }
+    : row);
+}
+
+async function preflightArtifactCampaignPlan(rows, args, plan) {
   const hardware = rows.some(row => row.status === "runnable")
     ? await probeAdapter(providerCommand(args.adapter), { wiredLimitRequired: args.backend === "mlx" })
     : null;
@@ -6876,7 +6883,7 @@ async function assertArtifactCampaignPlan(rows, args, plan) {
     ...args, artifactProgress: (key, result) => process.stdout.write(`Artifact preflight ${key}: ${result}\n`),
   }, plan, run, true, hardware);
   process.stdout.write(`Native artifact plan validation: ${artifactValidated}/${validated} case(s) validated against installed artifact admission; ${validated - artifactValidated} use the loaded check; ${failures.length} failed\n`);
-  if (failures.length) fail(`native artifact plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
+  return applyArtifactPreflightFailures(rows, failures);
 }
 
 async function assertCanonicalCampaignPlan(catalog, args, plan) {
@@ -6981,7 +6988,7 @@ export async function main(argv = process.argv.slice(2)) {
       ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned?.roots, nativeRoots: native?.roots }));
     }
     await assertNativeCampaignPlan(rows, args, plan);
-    await assertArtifactCampaignPlan(rows, args, plan);
+    rows = await preflightArtifactCampaignPlan(rows, args, plan);
     await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity });
   } finally {
     if (identity) {
@@ -6995,6 +7002,9 @@ export async function main(argv = process.argv.slice(2)) {
 
 async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity }) {
   const provisioningFailures = rows.flatMap(row => {
+    if (row.status === "artifact_preflight_refused") {
+      return [{ key: row.key, status: row.status, seconds: 0, reason: row.reason }];
+    }
     if (args.skipCurrent && row.current) return [];
     if (row.nativeProvision && row.status === "weights_missing") {
       return [{ key: row.key, status: "weights_missing", seconds: 0, reason: native?.failures.get(row.nativeProvision.coordinate) ?? row.reason }];

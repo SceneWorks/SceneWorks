@@ -1319,6 +1319,7 @@ first five:
 | `runtime_budget_exceeded` | the probe ran out of its WALL-CLOCK budget and was stopped (below), **having measured nothing** — so no bound is recorded and the cell classifies `runnable` again. Its own outcome since sc-22738's run 34356681566, not folded in with `capture_failed`; still a walk failure (exit 2). The reason names the budget in its own seconds, the backstop's later deadline as itself, this backend's longest completed capture and the cell it was read from, and the `--probe-budget-minutes <lane>=N` re-run that raises this lane alone | clean |
 | `capture_failed` | the capture died for a reason that is NEITHER a footprint stop, a wall-clock stop, a wired-limit refusal nor a pinned-artifact refusal (or is a ceiling the row cannot bind an artifact for), **or** it is the second consecutive Metal refusal, which halts the walk | clean |
 | `check_failed` | the bundle failed `harness check` | clean |
+| `artifact_preflight_refused` | installed-artifact plan validation failed before capture. The row is excluded from the walk, other independently validated rows can proceed, and the campaign exits 2 | clean |
 | `ingest_failed` | a post-capture step failed; the tree was rolled back to HEAD | clean |
 
 A cell can also end before it starts. `--list` classifies an anchor whose store already carries a
