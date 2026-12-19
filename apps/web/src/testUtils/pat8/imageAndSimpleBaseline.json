@@ -47,7 +47,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide) — not on this model21:9 (Ultrawide) — not on this model",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -79,6 +79,11 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide) — not on this model",
+                "disabled": true
               },
               {
                 "id": "21:9",
@@ -473,7 +478,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide) — not on this model21:9 (Ultrawide) — not on this model",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -505,6 +510,11 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide) — not on this model",
+                "disabled": true
               },
               {
                 "id": "21:9",
@@ -882,7 +892,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -914,6 +924,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -1324,7 +1338,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -1356,6 +1370,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -1617,7 +1635,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -1649,6 +1667,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -1944,7 +1966,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -1976,6 +1998,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -2301,7 +2327,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -2333,6 +2359,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -2594,7 +2624,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -2626,6 +2656,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -3047,7 +3081,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide)21:9 (Ultrawide)",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -3079,6 +3113,10 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide)"
               },
               {
                 "id": "21:9",
@@ -3330,7 +3368,7 @@
           },
           {
             "role": "combobox",
-            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)9:21 (Portrait Ultrawide) — not on this model21:9 (Ultrawide) — not on this model",
             "value": "1:1",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -3362,6 +3400,11 @@
               {
                 "id": "16:9",
                 "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "9:21",
+                "label": "9:21 (Portrait Ultrawide) — not on this model",
+                "disabled": true
               },
               {
                 "id": "21:9",

@@ -123,6 +123,7 @@ fn assert_h3_quant_matrix_completeness(model_id: &str, partition: &str, flat_bf1
         let receipt = ReceiptFileSet {
             files: files.to_vec(),
             revision: Some("abc123".into()),
+            variant: None,
         };
         assert!(
             receipt_files_present(
@@ -1568,6 +1569,148 @@ fn variant_download_selector_picks_the_right_tier() {
             .and_then(|d| d.get("variant").and_then(Value::as_str).map(str::to_owned)),
         Some("q4".to_owned())
     );
+}
+
+#[test]
+fn breaking_revision_requires_current_tier_without_invalidating_ordinary_siblings() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let repo = "SceneWorks/breaking-fixture";
+    let old = "a".repeat(40);
+    let current = "b".repeat(40);
+    let mut model = quant_matrix_model(repo);
+    for row in model["downloads"].as_array_mut().unwrap() {
+        row["revision"] = json!(current);
+    }
+    let cache = huggingface_repo_cache_path(data.path(), repo).unwrap();
+    let write = |revision: &str, file: &str| {
+        let path = cache.join("snapshots").join(revision).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"data").unwrap();
+    };
+    write(&old, "q4/model.safetensors");
+    // A revision bump is normally compatible, even when its newer snapshot is incomplete.
+    write(&current, "q4/config.json");
+    let managed = data.path().join("models").join(safe_download_dir(repo));
+    std::fs::create_dir_all(&managed).unwrap();
+    std::fs::write(
+        managed.join(".sceneworks-download-complete.json"),
+        json!({
+            "repo":repo,"modelId":"matrix_model","variant":"q4","snapshotRevision":old,
+            "resolvedFiles":["q4/model.safetensors"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let variant = |entry: &Value, tier: &str| {
+        model_variant_states(entry, data.path())
+            .into_iter()
+            .find(|row| row.variant == tier)
+            .unwrap()
+    };
+    let top = |entry: &Value| {
+        install_state_for(model_download_context(entry).unwrap(), entry, data.path())
+    };
+    assert!(variant(&model, "q4").installed);
+    assert!(top(&model).installed);
+
+    model["downloads"][0]["breaking"] = json!(true);
+    assert!(!variant(&model, "q4").installed);
+    assert!(!top(&model).installed);
+    assert!(
+        top(&model).update_available,
+        "older receipt should offer replacement"
+    );
+    // Even with no current q4 snapshot or receipt, an independent compatible sibling is usable.
+    write(&old, "q8/model.safetensors");
+    assert!(variant(&model, "q8").installed);
+    assert!(!variant(&model, "q4").installed);
+    assert!(top(&model).installed);
+    write(&current, "q4/model.safetensors");
+    assert!(variant(&model, "q4").installed);
+    assert!(top(&model).installed);
+
+    // The model-wide switch applies to all tier rows, including the previously compatible q8.
+    model["breaking"] = json!(true);
+    assert!(!variant(&model, "q8").installed);
+    assert!(variant(&model, "q4").installed);
+}
+
+#[test]
+fn breaking_tokenizer_only_corequisite_accepts_the_exact_non_weight_snapshot() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let repo = "SceneWorks/breaking-tokenizer";
+    let revision = "b".repeat(40);
+    let download = json!({"provider":"huggingface", "repo":repo, "revision":revision,
+        "files":["tokenizer/*"], "coRequisite":true, "breaking":true});
+    let write = |revision: &str| {
+        let path = huggingface_repo_cache_path(data.path(), repo)
+            .unwrap()
+            .join("snapshots")
+            .join(revision)
+            .join("tokenizer/tokenizer.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"{}").unwrap();
+    };
+    write(&"a".repeat(40));
+    assert!(
+        !co_requisite_cache_health(data.path(), &download)
+            .unwrap()
+            .installed
+    );
+    write(&revision);
+    assert!(
+        co_requisite_cache_health(data.path(), &download)
+            .unwrap()
+            .installed
+    );
+}
+
+#[test]
+fn breaking_single_download_and_dependency_require_exact_revisions() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let old = "a".repeat(40);
+    let current = "b".repeat(40);
+    let repo = "SceneWorks/breaking-single";
+    let dependency = "SceneWorks/breaking-dependency";
+    let mut model = json!({"id":"single","downloads":[
+        {"provider":"huggingface","repo":repo,"revision":current,"files":["model.safetensors"]},
+        {"provider":"huggingface","repo":dependency,"revision":current,"files":["encoder.safetensors"],"coRequisite":true,"breaking":true}
+    ]});
+    let write = |repo: &str, revision: &str, file: &str| {
+        let path = huggingface_repo_cache_path(data.path(), repo)
+            .unwrap()
+            .join("snapshots")
+            .join(revision)
+            .join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"data").unwrap();
+    };
+    write(repo, &old, "model.safetensors");
+    write(dependency, &old, "encoder.safetensors");
+    assert!(
+        !co_requisite_cache_health(data.path(), &model["downloads"][1])
+            .unwrap()
+            .installed
+    );
+    let state = |entry: &Value| {
+        install_state_for(model_download_context(entry).unwrap(), entry, data.path())
+    };
+    assert!(
+        !state(&model).installed,
+        "old breaking dependency must not satisfy a compatible primary"
+    );
+    write(dependency, &current, "encoder.safetensors");
+    assert!(state(&model).installed);
+    model["downloads"][0]["breaking"] = json!(true);
+    assert!(
+        !state(&model).installed,
+        "old primary and its receipt must not satisfy an exact pin"
+    );
+    write(repo, &current, "model.safetensors");
+    assert!(state(&model).installed);
 }
 
 #[test]

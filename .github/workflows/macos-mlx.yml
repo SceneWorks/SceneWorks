@@ -1299,7 +1299,7 @@ jobs:
         with:
           repository: SceneWorks/inference
           ref: ${{ inputs.inference_revision }}
-          token: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || github.token }}
+          token: ${{ github.token }}
           path: .calibration/inference
           persist-credentials: false
       # The two capture steps below build the adapter with `--release`, and pmetal-mlx-sys links a

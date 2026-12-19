@@ -194,6 +194,30 @@ fn one_item() -> Value {
     json!([{ "caption": { "text": "a red square" } }])
 }
 
+#[test]
+fn iris_depth_parent_catalog_admission_uses_the_generation_resources() {
+    let _env = iris_env("256");
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    let target = crate::builtin_training_targets()
+        .targets
+        .into_iter()
+        .find(|target| target.base_model == "iris_3b_depth")
+        .unwrap();
+    let parent_status = || {
+        let mut model = json!({"id": "iris_3b_depth", "installState": "missing"});
+        crate::training::annotate_training_base_statuses(
+            &mut model,
+            std::slice::from_ref(&target),
+            &settings.data_dir,
+        );
+        model["trainingBaseStatuses"][&target.id]["depthParent"].clone()
+    };
+    assert_eq!(parent_status()["state"], "coRequisiteMissing");
+    seed_iris_generation_files(&settings.data_dir, true, true);
+    assert_eq!(parent_status()["state"], "ready");
+}
+
 /// S7: generation training is judged on ITS OWN install — the pinned root backbone and the Qwen3-VL
 /// text encoder — at plan-check and at submit, with typed refusals. A depth export alone (which the
 /// repo-wide marker counted as installed) and an encoder without its backbone are both refused.

@@ -118,6 +118,39 @@ where
     decode(&out)
 }
 
+/// Crop away outer rows and columns whose every pixel is fully transparent (padding added to reach a
+/// canvas shape). Only edges go: transparency inside the picture stays, and an image with no alpha,
+/// no such edge, or nothing visible at all is returned unchanged.
+pub fn trim_transparent_edges(image: DynamicImage) -> DynamicImage {
+    if !image.color().has_alpha() {
+        return image;
+    }
+    let bounds = match image.as_rgba8() {
+        Some(pixels) => visible_bounds(pixels),
+        None => visible_bounds(&image.to_rgba8()),
+    };
+    match bounds {
+        Some((x, y, width, height)) if (width, height) != (image.width(), image.height()) => {
+            image.crop_imm(x, y, width, height)
+        }
+        _ => image,
+    }
+}
+
+/// The `(x, y, width, height)` box holding every pixel that is not fully transparent.
+fn visible_bounds(pixels: &image::RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        if pixel[3] != 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        }
+    }
+    (left != u32::MAX).then(|| (left, top, right - left + 1, bottom - top + 1))
+}
+
 /// Explicit resource and format policy for untrusted dataset/catalog bytes. The native decoder
 /// keeps its source pixels/orientation; network and prepared-bundle policy remains caller-owned.
 #[derive(Debug, Clone, Copy)]
@@ -232,6 +265,37 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             assert_eq!(decode_image_any(&path).unwrap().width(), 3);
             assert_eq!(decode_image_bytes_any(&bytes).unwrap().height(), 2);
+        }
+    }
+
+    #[test]
+    fn only_fully_transparent_edges_are_trimmed() {
+        let clear = image::Rgba([0, 0, 0, 0]);
+        // A 21x9 canvas with a 5x8 picture at (8, 1): a hole inside it, one barely visible corner.
+        let mut padded = image::RgbaImage::from_pixel(21, 9, clear);
+        for (x, y) in (8..13).flat_map(|x| (1..9).map(move |y| (x, y))) {
+            padded.put_pixel(x, y, image::Rgba([x as u8, y as u8, 7, 255]));
+        }
+        padded.put_pixel(10, 4, clear);
+        padded.put_pixel(8, 1, image::Rgba([8, 1, 7, 1]));
+        let expected = image::imageops::crop_imm(&padded, 8, 1, 5, 8).to_image();
+        let trimmed = trim_transparent_edges(DynamicImage::ImageRgba8(padded.clone()));
+        assert_eq!(trimmed.to_rgba8(), expected);
+        // Any alpha layout trims, not just RGBA8.
+        let wide = DynamicImage::ImageRgba16(DynamicImage::ImageRgba8(padded).to_rgba16());
+        assert_eq!(trim_transparent_edges(wide).to_rgba8(), expected);
+
+        // Opaque black bars are part of the picture, and an empty image has nothing to keep.
+        for untouched in [
+            DynamicImage::ImageRgb8(image::RgbImage::new(21, 9)),
+            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                21,
+                9,
+                image::Rgba([0, 0, 0, 255]),
+            )),
+            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(21, 9, clear)),
+        ] {
+            assert_eq!(trim_transparent_edges(untouched.clone()), untouched);
         }
     }
 

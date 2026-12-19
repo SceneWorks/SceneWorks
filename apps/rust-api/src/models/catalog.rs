@@ -2594,6 +2594,8 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     let builtin_model_ids_for_sweep = builtin_model_ids.clone();
     let local_artifacts_for_sweep = local_artifacts.clone();
 
+    let training_targets = crate::training::effective_training_targets().targets;
+
     // sc-14530: each model's install-state resolution is independent but may spend seconds
     // waiting on network-volume metadata. Dispatch bounded blocking tasks per primary-repo group
     // so that latency overlaps instead of accumulating serially across the full catalog, while
@@ -2602,14 +2604,20 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
         work_group
             .into_iter()
             .map(|(model, download_context)| {
-                apply_model_catalog_entry(
+                let mut entry = apply_model_catalog_entry(
                     model,
                     download_context,
                     &data_dir_for_sweep,
                     &user_model_ids_for_sweep,
                     &builtin_model_ids_for_sweep,
                     &local_artifacts_for_sweep,
-                )
+                )?;
+                crate::training::annotate_training_base_statuses(
+                    &mut entry,
+                    &training_targets,
+                    &data_dir_for_sweep,
+                );
+                Ok(entry)
             })
             .collect::<Result<Vec<_>, _>>()
     });

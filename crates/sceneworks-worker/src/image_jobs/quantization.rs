@@ -4,6 +4,7 @@ use super::is_dense_te_tier;
 use super::nvfp4_host_eligible;
 use super::nvfp4_selected;
 use super::tier_static_name;
+use super::uses_standard_tier_layout;
 use super::ImageRequest;
 use super::Quant;
 #[cfg(not(target_os = "macos"))]
@@ -83,26 +84,36 @@ pub(super) fn resolve_quant_gated(
     if nvfp4_selected(request, nvfp4_host, tier_dir) {
         return (Some(Quant::Nvfp4), None);
     }
-    let raw = request.resolved_quant_bits().or_else(|| {
-        request
-            .model_manifest_entry
-            .get("mlx")
-            .and_then(|mlx| mlx.get("quantize"))
-            .and_then(quant_int)
-    });
-    match crate::payload::tier_for_bits(raw, "q8") {
+    match requested_bit_tier(request) {
         "bf16" => (None, None),
         "q4" => (Some(Quant::Q4), Some(4)),
         _ => (Some(Quant::Q8), Some(8)),
     }
 }
 
+/// The pre-resolution tier for ordinary image quantization and fallback sizing.
+fn requested_bit_tier(request: &ImageRequest) -> &'static str {
+    if uses_standard_tier_layout(request) {
+        if let Some(tier) = request.standard_tier_preference() {
+            return tier;
+        }
+    }
+    let bits = request.resolved_quant_bits().or_else(|| {
+        request
+            .model_manifest_entry
+            .get("mlx")
+            .and_then(|mlx| mlx.get("quantize"))
+            .and_then(quant_int)
+    });
+    crate::payload::tier_for_bits(bits, "q8")
+}
+
 /// The transformer-tier bit count a dense-TE turnkey (FLUX.2-klein — a declared
 /// `mlx.denseTextEncoderTier` entry) actually asked for, derived from `advanced.mlxQuantize` the SAME
 /// way [`standard_tier_subdir`]
-/// picks its `bf16`/`q8`/`q4` tier (no explicit pick → `q8`; `<=0 → bf16`; `>4 → q8`; else `q4`).
+/// picks its `bf16`/`q8`/`q4` tier (declared default when unselected; `<=0 → bf16`; `>4 → q8`; else `q4`).
 /// Returns the recipe bit count of the REQUESTED tier: `None` (bf16) / `Some(8)` / `Some(4)`. Kept in
-/// lockstep with the q8 default (sc-10726) so a straight default dense-TE job that resolves the q8 tier
+/// lockstep with standard tier selection so a straight default dense-TE job that resolves its declared tier
 /// isn't mis-reported as a bf16/q4→q8 tier change by [`reconcile_resolved_tier_quant`].
 ///
 /// sc-9362 (F-018 follow-up): [`resolve_quant`] returns `(None, None)` for every dense-TE job (the
@@ -119,7 +130,7 @@ pub(super) fn resolve_quant_gated(
 /// layout), alongside [`tier_quant_from_resolved_dir`].
 #[cfg(target_os = "macos")]
 pub(super) fn dense_te_requested_tier_bits(request: &ImageRequest) -> Option<i64> {
-    match crate::payload::tier_for_bits(request.resolved_quant_bits(), "q8") {
+    match request.standard_tier_preference().unwrap_or("q8") {
         "bf16" => None,
         "q4" => Some(4),
         _ => Some(8),
@@ -206,14 +217,7 @@ pub(super) fn gate_tier_key_resolved(
             true,
         );
     }
-    let bits = request.resolved_quant_bits().or_else(|| {
-        request
-            .model_manifest_entry
-            .get("mlx")
-            .and_then(|mlx| mlx.get("quantize"))
-            .and_then(crate::payload::quant_int)
-    });
-    crate::payload::tier_for_bits(bits, "q8")
+    requested_bit_tier(request)
 }
 
 #[cfg(native_lane)]

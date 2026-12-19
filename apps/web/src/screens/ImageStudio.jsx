@@ -931,11 +931,6 @@ export function ImageStudio() {
   // downloaded checkpoints, and WHICH ONE applies is decided by the request rather than by a
   // picker: references attached ⇒ the editing rewriter, none ⇒ the text-to-image one. The catalog
   // ids mirror `crates/sceneworks-worker/src/qwen_prompt_rewrite.rs`'s `Rewriter::catalog_id`.
-  // Name an asset the way the rest of this screen does, for the ordered-reference rail.
-  const assetLabelFor = useCallback(
-    (id) => editImageAssets.find((asset) => asset.id === id)?.name ?? id,
-    [editImageAssets],
-  );
   const catalogTextEncoderOptions = selectedModel?.textEncoderOptions ?? [];
   // A replayed/saved authored id remains a real control value even if the refreshed catalog can no
   // longer advertise this surface. Keep it visible and submit it unchanged so the server rejects a
@@ -3658,12 +3653,11 @@ export function ImageStudio() {
                   // sc-6211: FLUX.2-dev multi-reference edit — pick 1–N reference images that the
                   // model combines/edits (Conditioning::MultiReference). Sends the plural
                   // `referenceAssetIds`; a single pick reduces to the normal single-reference edit.
-                  <div className="span-2 studio-input-cell"><ImageEditSourcePickerField
+                  <div className="span-full studio-input-cell"><ImageEditSourcePickerField
                     assets={editImageAssets}
                     buttonLabel="Select images"
                     changeLabel="Edit references"
                     characters={characters}
-                    emptyLabel="No reference images selected"
                     importAsset={importAsset}
                     label={
                       maxStudioReferences != null
@@ -3675,25 +3669,28 @@ export function ImageStudio() {
                     projectId={activeProject?.id}
                     values={referenceAssetIds}
                     reuseDatasetSources
+                    // sc-24113: the ORDER of these references is part of the request for a model
+                    // whose template numbers them, so each card shows its ordinal and carries the
+                    // controls that move, remove or name it. Instance owners keep removal available
+                    // through the last reference and the explicit empty state.
+                    renderSelection={(assetFor) => (
+                      <OrderedReferenceList
+                        assetFor={assetFor}
+                        assetIds={referenceAssetIds}
+                        emptyLabel="No reference images selected"
+                        itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}
+                        onMove={flux3LayoutAvailable ? moveFlux3Reference : undefined}
+                        onRemove={flux3LayoutAvailable ? removeFlux3Reference
+                          : (index) => changeReferenceAssetIds(referenceAssetIds.filter((_, at) => at !== index))}
+                        onChange={changeReferenceAssetIds}
+                        // SW-7101: MiniMax-H3-Image names each reference `<Picture N>` in its prompt.
+                        tokenFor={(index) => referencePromptToken(selectedModel, index)}
+                        onInsertToken={promptTokenInsertion.insert}
+                      />
+                    )}
                   /></div>
                 ) : null}
-                {/* sc-24113: the ORDER of these references is part of the request for a model whose
-                    template numbers them, so show it and let the user change it. Instance owners
-                    keep removal available through the last reference and the explicit empty state. */}
-                {datasetBatchMode || mossEdit || isIdeogram46(model) ? null : multiReference ? (
-                  <div className="span-2 studio-input-cell"><OrderedReferenceList
-                    assetIds={referenceAssetIds}
-                    itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}
-                    onMove={flux3LayoutAvailable ? moveFlux3Reference : undefined}
-                    onRemove={flux3LayoutAvailable ? removeFlux3Reference
-                      : (index) => changeReferenceAssetIds(referenceAssetIds.filter((_, at) => at !== index))}
-                    labelFor={assetLabelFor}
-                    onChange={changeReferenceAssetIds}
-                    // SW-7101: MiniMax-H3-Image names each reference `<Picture N>` in its prompt.
-                    tokenFor={(index) => referencePromptToken(selectedModel, index)}
-                    onInsertToken={promptTokenInsertion.insert}
-                  /></div>
-                ) : (
+                {datasetBatchMode || mossEdit || isIdeogram46(model) || multiReference ? null : (
                   <>
                     <div className="studio-input-cell"><ImageEditSourcePickerField
                       assets={editImageAssets}
