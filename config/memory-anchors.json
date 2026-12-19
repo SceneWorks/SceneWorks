@@ -29157,6 +29157,81 @@
       }
     },
     {
+      "id": "regime:ltx_2_3:candle:q8:base:base:optimized:sc-20772-ltx-2-3-candle-q8-i2v-v1:imc-4a602fe5629e1b2055f3",
+      "modelQuantId": "ltx_2_3:candle:q8",
+      "modelId": "ltx_2_3",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_3_distilled",
+      "provider": "ltx_2_3_distilled",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "image_to_video",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/ltx-2-3-q8-candle-optimized-evidence.json",
+        "sha256": "a6a1331764afd19a13cd52584f71244e96880c34be31bf4064ac029be206949f",
+        "recordId": "imc-4a602fe5629e1b2055f3",
+        "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q8-i2v-v1",
+        "loaderClosureDigest": "d825740cc4f137d7224ba78639fe53ecfe44a82dc85c5b7669fe640b0b845d64"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "frames": 97,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 31061966848,
+        "denoise": 6500122624,
+        "decode": 6298796032
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 31061966848,
+        "denoise": 6500122624,
+        "decode": 6298796032
+      },
+      "overallAllocatorEnvelopeBytes": 31061966848,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 26427894918,
+        "transformer": 28528381283,
+        "decoder": 1200000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 520000000,
+        "first_last_frame": 520000000,
+        "replace_person": 520000000,
+        "video_bridge": 520000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
       "modelQuantId": "ltx_2_3:mlx:bf16",
       "modelId": "ltx_2_3",
