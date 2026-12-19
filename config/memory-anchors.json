@@ -24667,6 +24667,79 @@
       }
     },
     {
+      "id": "regime:ideogram_4:mlx:bf16:base:base:optimized:ideogram-4-bf16-mlx-shared-ladder-v1:imc-3347e1a21bbca6ae67d1",
+      "modelQuantId": "ideogram_4:mlx:bf16",
+      "modelId": "ideogram_4",
+      "modelFamily": "ideogram",
+      "route": "ideogram_4",
+      "provider": "ideogram_4",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-mlx/ideogram-4-bf16-mlx-optimized-evidence.json",
+        "sha256": "2bf78f91e0274326c497403a4cbe4215f1f1c27607a9689535cd045890d97f4b",
+        "recordId": "imc-3347e1a21bbca6ae67d1",
+        "calibrationFingerprint": "ideogram-4-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "e7ef8feed7dd8ec57a28cad1a11d3c27fbeaf5f1cbea8055bffc78c18ea90e1b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15921868172,
+        "denoise": 7803768938,
+        "decode": 9375449738
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15921868172,
+        "denoise": 7803768938,
+        "decode": 9375449738
+      },
+      "overallAllocatorEnvelopeBytes": 15921868172,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 19048851046,
+        "transformer": 35376437658,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ideogram_4_6_dev:candle:bf16:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16:imc-f57efeb16f9cf9a4db15",
       "modelQuantId": "ideogram_4_6_dev:candle:bf16",
       "modelId": "ideogram_4_6_dev",
