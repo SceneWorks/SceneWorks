@@ -17143,9 +17143,19 @@
       "route": "iris_3b",
       "backend": "candle",
       "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
+      "basis": "measured_envelope",
+      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
+      "evidence": {
+        "repo": null,
+        "revision": null,
+        "path": "docs/calibration/sw-7549-candle/iris-3b-q4-candle-evidence.json",
+        "sha256": "a6dfa6e53544b521bf0250cefdfaefcc4bbb59f1b1c6364c8d549c3dabb71f85",
+        "recordId": "imc-c1174918b2091e1ee610",
+        "envelopeBytes": 8622440448,
+        "values": {
+          "provider": "iris_3b"
+        }
+      }
     },
     {
       "id": "analytic:iris_3b:candle:q8",
@@ -25672,6 +25682,72 @@
         "decode": 15828254720
       },
       "overallAllocatorEnvelopeBytes": 18453889024,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:iris_3b:candle:q4:base:base:resident:iris-3b-q4-candle-derived-2026-10-12-v1:imc-c1174918b2091e1ee610",
+      "modelQuantId": "iris_3b:candle:q4",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/iris-3b-q4-candle-evidence.json",
+        "sha256": "a6dfa6e53544b521bf0250cefdfaefcc4bbb59f1b1c6364c8d549c3dabb71f85",
+        "recordId": "imc-c1174918b2091e1ee610",
+        "calibrationFingerprint": "iris-3b-q4-candle-derived-2026-10-12-v1",
+        "loaderClosureDigest": "b329c21e65d9d4a24d611200521367afc5da90b7b74a9b7367927b3ccbe99152"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8622440448,
+        "denoise": 8622440448,
+        "decode": 6063915008
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8622440448,
+        "denoise": 8622440448,
+        "decode": 6063915008
+      },
+      "overallAllocatorEnvelopeBytes": 8622440448,
       "componentBytes": {
         "conditioning": 8882829131,
         "transformer": 11950114087,
