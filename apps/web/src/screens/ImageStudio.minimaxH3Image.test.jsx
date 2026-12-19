@@ -121,7 +121,7 @@ describe("ImageStudio — MiniMax-H3-Image (SW-7100)", () => {
     // Ratio + megapixels, up to its declared 24 MP ceiling (`limits.maxPixels`); every published
     // shape is a standard ratio, so the menu adds none of its own.
     expect([...field(container, "Aspect").options].map((option) => option.value)).toEqual(
-      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "9:21", "21:9"],
     );
     expect(field(container, "Aspect").value).toBe("1:1");
     expect(imageSize(container)).toBe("2048x2048");
