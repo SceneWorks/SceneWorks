@@ -415,6 +415,38 @@ test("native catalog preflight visits all canonical Candle endpoints regardless 
   assert.deepEqual(result, { validated: keys.length, failures: [] });
 });
 
+test("MLX FLUX.1 BF16 plans use the deepest strategy available on the pinned sharded snapshots", async () => {
+  const plan = await readPlan();
+  for (const model of ["flux_dev", "flux_schnell", "pulid_flux_dev"]) {
+    const dense = planAnchor(plan, `${model}:bf16:mlx:optimized`);
+    assert.equal(dense.strategy.rung, "bounded_attention");
+    assert.equal(dense.strategy.parameters.transformerWindowSize, undefined);
+    for (const tier of ["q4", "q8"]) {
+      const packed = planAnchor(plan, `${model}:${tier}:mlx:optimized`);
+      assert.equal(packed.strategy.rung, "bounded_transformer_residency");
+      assert.equal(packed.strategy.parameters.transformerWindowSize, 1);
+    }
+  }
+});
+
+test("artifact contract preflight rejects an invalid installed optimized composition before capture", async () => {
+  const plan = await readPlan();
+  const optimized = ["flux_dev:bf16:mlx:optimized", "flux_dev:q4:mlx:optimized", "flux_dev:q8:mlx:optimized"];
+  const rows = [...optimized, "flux_dev:bf16:mlx"].map(key => ({ key, status: "runnable", env: {} }));
+  const result = await validateCampaignPlan(rows, { adapter: "memory-mlx-adapter" }, plan,
+    async (_command, _args, { input }) => {
+      const request = JSON.parse(input);
+      assert.equal(request.action, "validate_artifact_plan");
+      assert.equal(request.planned.target.anchorRegime, "optimized");
+      if (request.planned.target.tier === "bf16") throw new Error("installed artifact lacks the planned capability");
+      return { stdout: JSON.stringify({ valid: true, artifactContract: request.planned.target.tier === "q4" ? "validated" : "deferred" }) };
+    }, true);
+  assert.deepEqual(result, {
+    validated: 2, artifactValidated: 1,
+    failures: [{ key: optimized[0], reason: "installed artifact lacks the planned capability" }],
+  });
+});
+
 const execFileAsync = promisify(execFile);
 const REVISION = "0123456789abcdef0123456789abcdef01234567";
 const UPSTREAM = "fedcba9876543210fedcba9876543210fedcba98";

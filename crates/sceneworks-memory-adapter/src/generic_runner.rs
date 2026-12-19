@@ -9,7 +9,8 @@ use gen_core::{
     AudioTrack, AudioTransform, GenerationOutput, GenerationRequest, Generator, Image, LoadPhase,
     LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryPhase, MemoryProviderContract,
     MemoryRunContext, MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
-    Modality, OffloadPolicy, Progress, RenderPlan, Transform, VideoRenderPlan,
+    Modality, OffloadPolicy, Progress, RenderPlan, RouteBlockStackMemorySpec, Transform,
+    VideoRenderPlan,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -598,8 +599,12 @@ fn validate_contract_fields(
         }
     }
     if let Err(reason) = contract.validate_selection(selection) {
+        let boundary = match stage {
+            ContractValidationStage::WeightsFreePreflight => "before load",
+            ContractValidationStage::Loaded => "against the production contract",
+        };
         return Err(PreflightContractRejection::ParameterRejection(format!(
-            "pinned provider rejected planned parameters before load: {reason}"
+            "pinned provider rejected planned parameters {boundary}: {reason}"
         )));
     }
     Ok(())
@@ -666,6 +671,55 @@ pub fn validate_registered_plan_with_env(
     )
     .map_err(PreflightContractRejection::into_reason)?;
     Ok(json!({ "valid": true }))
+}
+
+/// A static declaration can advertise streaming while a particular installed artifact cannot
+/// provide it (for example, a sharded snapshot). Before starting an optimized capture, ask routes
+/// that declare an artifact-dependent block stack for their production contract using the same
+/// prepared load spec as execution. The loaded check remains mandatory.
+pub fn validate_registered_artifact_plan(
+    hooks: &dyn BackendAdapterHooks,
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+) -> Result<Value, String> {
+    let env_keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .collect();
+    let env = |name: &str| std::env::var(name).ok();
+    let plan = resolve_planned_route_with_env_keys(catalog, request, &env, Some(&env_keys))?;
+    let registry = catalog
+        .registry(plan.dispatch.lane())
+        .ok_or_else(|| format!("catalog missing {:?} lane", plan.dispatch.lane()))?;
+    let Some(route) = registry.route_record(plan.dispatch.route_id()) else {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    };
+    let Some(memory) = route.structure.memory_contract.as_ref() else {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    };
+    if route.bindings.memory.runtime_facts.is_none()
+        || !matches!(
+            memory.block_stack,
+            RouteBlockStackMemorySpec::Streamable { .. }
+                | RouteBlockStackMemorySpec::StreamableWhenMarkerFile { .. }
+        )
+    {
+        return Ok(json!({ "valid": true, "artifactContract": "deferred" }));
+    }
+    if !plan.artifact.weights_exist() {
+        return Err(format!("{} artifact is missing", plan.target.model_id));
+    }
+    let mut spec = plan.load_spec.clone();
+    if let Some(load_route) = plan.dispatch.load_route_id() {
+        hooks.prepare_load_spec(load_route, &mut spec)?;
+    }
+    let contract = registry
+        .memory_contract_for_route(route.route_id, &spec)
+        .map_err(|error| format!("resolve {} artifact contract: {error}", route.route_id))?
+        .ok_or_else(|| format!("{} omitted its declared artifact contract", route.route_id))?;
+    validate_plan_against_contract(&plan, Some(&contract), ContractValidationStage::Loaded)
+        .map_err(PreflightContractRejection::into_reason)?;
+    attested_strategy(request, &plan.selection, Some(&contract))?;
+    Ok(json!({ "valid": true, "artifactContract": "validated" }))
 }
 
 #[derive(Clone, Debug)]

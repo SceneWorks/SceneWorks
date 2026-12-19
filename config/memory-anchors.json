@@ -2077,7 +2077,7 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": true,
+        "transformerWindowed": false,
         "staged": true,
         "attentionChunked": true
       },
@@ -2491,7 +2491,7 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": true,
+        "transformerWindowed": false,
         "staged": true,
         "attentionChunked": true
       },
@@ -21378,7 +21378,7 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": true,
+        "transformerWindowed": false,
         "staged": true,
         "attentionChunked": true
       },
@@ -22070,7 +22070,7 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": true,
+        "transformerWindowed": false,
         "staged": true,
         "attentionChunked": true
       },

@@ -5856,21 +5856,18 @@
       "calibrationFingerprint": "flux1-dev-bf16-mlx-shared-ladder-v1",
       "fixture": "flux1-dev-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_transformer_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -6018,21 +6015,18 @@
       "calibrationFingerprint": "flux1-schnell-bf16-mlx-shared-ladder-v1",
       "fixture": "flux1-schnell-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_transformer_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7040,21 +7034,18 @@
       "calibrationFingerprint": "pulid-flux-dev-bf16-mlx-shared-ladder-v1",
       "fixture": "pulid-flux-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_transformer_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
           "bounded_decode",
-          "bounded_attention",
-          "bounded_transformer_residency"
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "dit"
+          "attentionChunkSize": 67108864
         }
       }
     },

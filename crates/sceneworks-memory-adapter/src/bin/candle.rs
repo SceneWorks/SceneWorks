@@ -24,8 +24,8 @@ use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
-    run_registered_route, validate_registered_plan, BackendAdapterHooks, CaptureTelemetrySession,
-    ObservedPhaseMemory, PhaseMemorySample,
+    run_registered_route, validate_registered_artifact_plan, validate_registered_plan,
+    BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory, PhaseMemorySample,
 };
 use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
@@ -679,6 +679,15 @@ fn main() {
         "assess_batch" => assess_batch(&request),
         "validate_plan" => build_catalog()
             .and_then(|catalog| validate_registered_plan(&catalog_ref(&catalog), &request)),
+        "validate_artifact_plan" => (|| {
+            let closures = packaged_anchor_loader_closures()?;
+            let hooks = CandleAdapterHooks {
+                store: None,
+                closures: &closures,
+            };
+            let catalog = build_catalog()?;
+            validate_registered_artifact_plan(&hooks, &catalog_ref(&catalog), &request)
+        })(),
         "endpoint_capture" | "sdxl_endpoint" => run_endpoint_capture(&request),
         "endpoint_probe" | "sdxl_endpoint_probe" => probe_endpoint(),
         "inspect_output" | "sdxl_inspect_output" => inspect_output(&request),

@@ -6790,29 +6790,39 @@ function canProvisionIdeogramAffine(row, skipCurrent) {
 }
 
 /** Exercise the native adapter's own weights-free contract check on the actual campaign cases. */
-export async function validateCampaignPlan(rows, args, plan, invoke = run) {
+export async function validateCampaignPlan(rows, args, plan, invoke = run, artifactContracts = false) {
   const [command, ...argv] = providerCommand(args.adapter);
   const failures = [];
   let validated = 0;
+  let artifactValidated = 0;
   for (const row of rows) {
     if (row.status !== "runnable") continue;
+    if (artifactContracts && parseAnchorKey(row.key).regime !== "optimized") continue;
     const planned = planAnchor(plan, row.key);
-    const request = { action: "validate_plan", planned };
+    const request = { action: artifactContracts ? "validate_artifact_plan" : "validate_plan", planned };
     if (row.ltx25SnapshotRoot) {
       request.weightsRoot = path.join(row.ltx25TierSnapshotRoot ?? row.ltx25SnapshotRoot,
         planned.target.transformerVariant ?? "distilled", planned.target.tier);
     }
     try {
       const { stdout } = await invoke(command, argv, {
-        input: JSON.stringify(request), env: { ...process.env, ...row.env }, timeoutMs: 30_000,
+        input: JSON.stringify(request), env: { ...process.env, ...row.env },
+        timeoutMs: artifactContracts ? 600_000 : 30_000,
       });
-      if (JSON.parse(stdout).valid !== true) throw new Error("native adapter did not validate the planned case");
+      const result = JSON.parse(stdout);
+      if (result.valid !== true) throw new Error("native adapter did not validate the planned case");
+      if (artifactContracts) {
+        if (!['validated', 'deferred'].includes(result.artifactContract)) {
+          throw new Error("native adapter omitted artifact contract validation disposition");
+        }
+        if (result.artifactContract === "validated") artifactValidated += 1;
+      }
       validated += 1;
     } catch (error) {
       failures.push({ key: row.key, reason: failureReason(error) });
     }
   }
-  return { validated, failures };
+  return { validated, failures, ...(artifactContracts ? { artifactValidated } : {}) };
 }
 
 /** Check every canonical endpoint with the native adapter, even if its weights are absent or
@@ -6836,6 +6846,12 @@ async function assertNativeCampaignPlan(rows, args, plan) {
   const { validated, failures } = await validateCampaignPlan(rows, args, plan);
   process.stdout.write(`Native plan validation: ${validated} runnable case(s) passed; ${failures.length} failed\n`);
   if (failures.length) fail(`native calibration plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
+}
+
+async function assertArtifactCampaignPlan(rows, args, plan) {
+  const { validated, artifactValidated, failures } = await validateCampaignPlan(rows, args, plan, run, true);
+  process.stdout.write(`Native artifact plan validation: ${artifactValidated}/${validated} optimized case(s) validated against an installed artifact contract; ${validated - artifactValidated} use the loaded check; ${failures.length} failed\n`);
+  if (failures.length) fail(`native artifact plan preflight refused dispatch:\n${table(failures, ["key", "reason"])}`);
 }
 
 async function assertCanonicalCampaignPlan(catalog, args, plan) {
@@ -6940,6 +6956,7 @@ export async function main(argv = process.argv.slice(2)) {
       ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned?.roots, nativeRoots: native?.roots }));
     }
     await assertNativeCampaignPlan(rows, args, plan);
+    await assertArtifactCampaignPlan(rows, args, plan);
     await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity });
   } finally {
     if (identity) {
