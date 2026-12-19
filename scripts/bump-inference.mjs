@@ -29,9 +29,9 @@
 import { execFileSync } from "node:child_process";
 import { SECURITY_BACKPORT } from "./ci/zip9-source-overrides.mjs";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isDeepStrictEqual } from "node:util";
@@ -473,8 +473,9 @@ export function verifyLicenseAudit(io = {}) {
 // ---------------------------------------------------------------------------
 
 /**
- * Run `use` with a local inference checkout at `sha` — the caller's `--repo`, else a shallow fetch
- * into a temp dir that is removed as soon as `use` returns or throws. The bump used to leave that
+ * Run `use` with a local inference checkout at `sha` — the caller's `--repo`, else a temporary
+ * checkout populated from the persistent exact-revision source cache. The checkout is removed
+ * as soon as `use` returns or throws. The bump used to leave that
  * clone behind on every run: 19 of them held 63 GB of the dev Mac's disk on 2026-09-16. A caller's
  * `--repo` is never removed.
  */
@@ -519,17 +520,123 @@ export function withRevisionWorktree(repo, sha, use) {
   }
 }
 
+/** Use the existing managed host cache when provisioned, otherwise the OS/user cache. */
+function inferenceSnapshotCacheRoot() {
+  const managed = process.env.DEV_HOST_ROOT;
+  if (managed) {
+    if (!isAbsolute(managed) || !existsSync(join(managed, ".dev-host-root"))) {
+      throw new Error("DEV_HOST_ROOT is not an initialized managed host root");
+    }
+    const host = (process.platform === "darwin"
+      ? execFileSync("scutil", ["--get", "LocalHostName"], { encoding: "utf8" }).trim()
+      : hostname()).replace(/[^A-Za-z0-9._-]/g, "_");
+    const hostRoot = join(managed, "hosts", host);
+    if (!existsSync(hostRoot)) throw new Error(`managed host directory does not exist: ${hostRoot}`);
+    return join(hostRoot, "cache", "sceneworks", "inference-pin-snapshots");
+  }
+  const configured = process.env.XDG_CACHE_HOME || (process.platform === "win32" ? process.env.LOCALAPPDATA : undefined);
+  const root = configured && isAbsolute(configured) ? configured : (process.platform === "win32"
+    ? join(homedir(), "AppData", "Local")
+    : process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache"));
+  return join(root, "sceneworks", "inference-pin-snapshots");
+}
+
+function snapshotGit(repo, ...args) {
+  return execFileSync("git", ["-C", repo, ...args], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+/** A bare store owns exact immutable refs. No worktree or derived digest is cached. */
+function openInferenceSnapshotCache(cacheRoot, origin) {
+  mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+  const repo = join(cacheRoot, "inference.git");
+  if (!existsSync(repo)) {
+    const stage = mkdtempSync(join(cacheRoot, "initializing-"));
+    try {
+      snapshotGit(stage, "init", "--bare", "--quiet");
+      snapshotGit(stage, "remote", "add", "origin", origin);
+      try {
+        renameSync(stage, repo);
+      } catch (error) {
+        // Another bump may have atomically published its initialized store first.
+        if (!existsSync(repo)) throw error;
+      }
+    } finally {
+      rmSync(stage, { recursive: true, force: true });
+    }
+  }
+  if (snapshotGit(repo, "rev-parse", "--is-bare-repository") !== "true" ||
+      snapshotGit(repo, "config", "--get", "remote.origin.url") !== origin) {
+    throw new Error(`inference source cache has the wrong repository or origin: ${repo}`);
+  }
+  return repo;
+}
+
+function verifySnapshotRef(repo, ref, sha) {
+  let resolved;
+  try {
+    resolved = snapshotGit(repo, "rev-parse", "--verify", "--quiet", ref);
+  } catch (error) {
+    if (error.status === 1) return false;
+    throw error;
+  }
+  if (resolved !== sha || snapshotGit(repo, "cat-file", "-t", sha) !== "commit") {
+    throw new Error(`inference source cache ref ${ref} does not identify commit ${sha}`);
+  }
+  // The commit's tree must be available for the digest derivation. All requested blobs
+  // are then read by the existing closure and source-audit code.
+  snapshotGit(repo, "cat-file", "-e", `${sha}^{tree}`);
+  return true;
+}
+
+/** Fetch one exact source revision, reusing a verified local Git object cache across bumps. */
+export function fetchInferenceSnapshot(repo, sha, {
+  cacheRoot = inferenceSnapshotCacheRoot(),
+  origin = INFERENCE_GIT,
+} = {}) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`invalid exact inference revision: ${sha}`);
+  const cache = openInferenceSnapshotCache(cacheRoot, origin);
+  const ref = `refs/sceneworks-pin-cache/${sha}`;
+  if (verifySnapshotRef(cache, ref, sha)) {
+    console.log(`bump-inference: using cached inference ${sha.slice(0, 12)}…`);
+  } else {
+    console.log(`bump-inference: fetching inference ${sha.slice(0, 12)}… into persistent source cache`);
+    // A shared shallow store may serialize the fetch/refs update in Git. Wait on that
+    // Git-owned lock briefly; never remove a lock file or replace someone else's ref.
+    for (let attempt = 0; ; attempt += 1) {
+      if (verifySnapshotRef(cache, ref, sha)) break;
+      try {
+        snapshotGit(cache, "fetch", "--quiet", "--depth=1", "--no-tags",
+          "--update-shallow", "--no-write-fetch-head", "origin", `${sha}:${ref}`);
+        break;
+      } catch (error) {
+        const detail = String(error.stderr || error.message);
+        if (attempt >= 59 || !/shallow\.lock|cannot lock ref|another git process/i.test(detail)) {
+          throw new Error(`could not fetch exact inference revision ${sha}: ${detail}`, { cause: error });
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      }
+    }
+    if (!verifySnapshotRef(cache, ref, sha)) throw new Error(`fetch did not verify inference revision ${sha}`);
+  }
+  // The temporary repository is self-contained. A subsequent cache cleanup cannot
+  // invalidate an active checkout (unlike Git alternates or a linked worktree).
+  snapshotGit(repo, "fetch", "--quiet", "--depth=1", "--no-tags", "--update-shallow", cache, ref);
+  if (snapshotGit(repo, "rev-parse", "FETCH_HEAD^{commit}") !== sha) {
+    throw new Error(`local inference fetch did not resolve ${sha}`);
+  }
+}
+
 function shallowFetchInference(sha, dir) {
-  console.log(`bump-inference: shallow-fetching inference ${sha.slice(0, 12)}… -> ${dir}`);
-  execFileSync("git", ["init", "-q", dir], { stdio: "pipe" });
-  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe" });
-  git("remote", "add", "origin", INFERENCE_GIT);
-  git("fetch", "-q", "--depth=1", "origin", sha);
-  git("checkout", "-q", "FETCH_HEAD");
+  snapshotGit(dir, "init", "--quiet");
+  snapshotGit(dir, "remote", "add", "origin", INFERENCE_GIT);
+  fetchInferenceSnapshot(dir, sha);
+  snapshotGit(dir, "checkout", "--quiet", "--detach", sha);
 }
 
 /** Re-derive the per-provider closure digests and every captured digest keyed to them. */
-function deriveInferenceClosures(sha, repo) {
+function deriveInferenceClosures(sha, repo, cacheMissingRevisions) {
   // `--revision` is passed explicitly and deliberately. It DEFAULTS to the pin currently on disk,
   // which during a bump is the old one, so omitting it re-derives the revision being replaced and
   // prints a cheerful "wrote … at <old sha>". That silent-wrong-answer cost a debugging round the
@@ -574,11 +681,15 @@ function deriveInferenceClosures(sha, repo) {
       } catch {
         // Fetch only revisions absent from the supplied checkout.
       }
-      try {
-        execFileSync("git", ["-C", repo, "fetch", "-q", "--depth=1", "origin", rev], { stdio: "pipe" });
-      } catch {
-        // A caller-supplied --repo may already have it, or may be a full clone with no `origin`.
-        // Let the backfill judge: it fails loudly on a revision it genuinely cannot resolve.
+      if (cacheMissingRevisions) {
+        fetchInferenceSnapshot(repo, rev);
+      } else {
+        try {
+          execFileSync("git", ["-C", repo, "fetch", "-q", "--depth=1", "origin", rev], { stdio: "pipe" });
+        } catch {
+          // Preserve the supplied checkout's origin behavior. The backfill refuses an
+          // exact revision it cannot resolve in that checkout.
+        }
       }
     }
   }
@@ -1782,7 +1893,7 @@ function main() {
       const producerManifest = execFileSync("git", ["-C", repo, "show", `${sha}:Cargo.toml`], { encoding: "utf8" });
       const root = manifests.find((entry) => entry.path === ROOT_MANIFEST);
       root.bumped = prepareCandleNnPatch(root.bumped, producerManifest, sha);
-      deriveInferenceClosures(sha, repo);
+      deriveInferenceClosures(sha, repo, !explicitRepo);
       verifyInferenceClosures(sha);
       for (const m of manifests) {
         if (m.bumped === m.current) {
