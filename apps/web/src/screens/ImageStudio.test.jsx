@@ -57,7 +57,6 @@ function baseContext(overrides = {}) {
     gpuOptions: [],
     imageModels: [Z_IMAGE],
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

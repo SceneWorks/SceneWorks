@@ -243,8 +243,8 @@ fn sensenova_backbone_present(dir: &Path) -> bool {
 /// `<tier>/*` glob are both a no-op for them: a torn tier reads `installed` in the catalog and
 /// short-circuits the worker's tier chain, then dies at load (sc-14432 — the "complete but unloadable
 /// tier" class). A tier is complete when the NEO-unify backbone is fully present
-/// ([`sensenova_backbone_present`]), its `config.json` is there (`NeoChatConfig::from_dir` errors
-/// without it), and a `tokenizer.json` is resolvable ([`sensenova_tokenizer_resolvable`]: its own, else
+/// (`sensenova_backbone_present`), its `config.json` is there (`NeoChatConfig::from_dir` errors
+/// without it), and a `tokenizer.json` is resolvable (`sensenova_tokenizer_resolvable`: its own, else
 /// a sibling tier's, exactly as the engine resolves it).
 ///
 /// This is the BASE-variant predicate; the distilled `_fast` ids additionally need

@@ -17,7 +17,7 @@
     },
     "advanced.controlnetConditioningScale": {
       "heading": "Identity structure",
-      "text": "How firmly the face geometry of the reference is locked, on models with an identity network (InstantID, PuLID FLUX). On InstantID it runs from 0.3 to 1 and starts lower for an angle set than for a single image, because a softer lock sharpens the off-axis views. PuLID FLUX shows it as **Identity start step** (0 to 8, default 4), the step from which identity is applied."
+      "text": "How firmly the face geometry of the reference is locked on InstantID. It runs from 0.3 to 1 and starts lower for an angle set than for a single image, because a softer lock sharpens the off-axis views."
     },
     "advanced.guidanceScale": "How closely the images follow the prompt. The field shows the model's default as its placeholder; leave it blank to keep that. Models that run without guidance hide it.",
     "image.negativePrompt": "What the images should avoid. It starts with the character panel's default negative wording; edit it to steer away from specific defects. Models that ignore negative prompts hide it.",

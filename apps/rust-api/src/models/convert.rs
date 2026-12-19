@@ -1,12 +1,13 @@
 use super::*;
 
+pub(crate) const QUANTIZE_ONLY_UNSUPPORTED: &str = "Quantize-only MLX conversion is no longer supported. Convert the native checkpoint with quantization instead.";
+
 pub(super) struct ModelConvertJobPayload<'a> {
     pub(super) model: &'a Value,
     pub(super) model_id: &'a str,
     pub(super) mlx: &'a JsonObject,
     pub(super) source_repo: &'a str,
     pub(super) output_dir: &'a FsPath,
-    pub(super) quantize_only: bool,
     pub(super) request: &'a ModelConvertRequest,
 }
 
@@ -85,9 +86,6 @@ pub(super) fn build_model_convert_job_payload(input: ModelConvertJobPayload<'_>)
             Value::String(base_subdir.to_owned()),
         );
     }
-    if input.quantize_only {
-        job_payload.insert("quantizeOnly".to_owned(), Value::Bool(true));
-    }
     if let Some(bits) = input.request.quantize_bits {
         job_payload.insert("quantizeBits".to_owned(), Value::from(bits));
     }
@@ -132,76 +130,66 @@ pub(crate) async fn create_model_convert_job(
         .get("requiresConversion")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let quantize = payload.quantize_bits.is_some();
-    // Two sources: models that require conversion read the native checkpoint (convertSourceRepo);
-    // turnkey MLX models (a pre-converted bf16 `repo`) carried a legacy in-place quantize path. The
-    // native Rust converters don't re-quantize an already-converted dir, so the worker now rejects
-    // `quantize_only` with a clear message (sc-3240) — quantize during native conversion instead.
-    let (source_repo, quantize_only) = if requires_conversion {
-        let repo = mlx
-            .get("convertSourceRepo")
-            .and_then(Value::as_str)
-            .filter(|repo| !repo.trim().is_empty())
-            .ok_or_else(|| ApiError::bad_request("MLX conversion source repo is not configured"))?;
-        (repo.to_owned(), false)
-    } else if quantize {
-        let repo = mlx
-            .get("repo")
-            .and_then(Value::as_str)
-            .filter(|repo| !repo.trim().is_empty())
-            .ok_or_else(|| ApiError::bad_request("Model has no MLX repo to quantize"))?;
-        (repo.to_owned(), true)
-    } else {
+    // Turnkey MLX models are already converted. In-place re-quantization was
+    // removed with the Python converter; reject the request while it can still
+    // be corrected, rather than enqueueing a job that must fail (sc-3240).
+    if !requires_conversion {
+        if payload.quantize_bits.is_some() {
+            return Err(ApiError::bad_request(QUANTIZE_ONLY_UNSUPPORTED));
+        }
         return Err(ApiError::bad_request(
             "Model does not require MLX conversion",
         ));
-    };
+    }
+    let source_repo = mlx
+        .get("convertSourceRepo")
+        .and_then(Value::as_str)
+        .filter(|repo| !repo.trim().is_empty())
+        .ok_or_else(|| ApiError::bad_request("MLX conversion source repo is not configured"))?
+        .to_owned();
     // Pre-flight the source weights (sc-14708 follow-up). The worker resolves the same HF snapshot and
     // fails the job when the checkpoint is absent, which reads as a defect to the user: the three Anima
     // variants share `circlestone-labs/Anima`, their per-variant downloads are serialized, and the
     // sibling cards flip to *downloaded* the moment THEIR files land — so converting the variant whose
     // 4 GB DiT is still streaming produced a bare "Anima source DiT is missing." Refuse it here, while
-    // the request can still carry an explanation. Only `requiresConversion` reads a native checkpoint;
-    // the legacy quantize-only path has its own worker-side rejection.
-    if requires_conversion {
-        if let Some(download) = store_call(state.clone(), {
-            let model_id = model_id.clone();
-            move |store, _timeout| store.find_active_model_download_job(&model_id)
-        })
-        .await?
-        {
-            let model_name = model
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(model_id.as_str());
-            return Err(ApiError::conflict(format!(
-                "{model_name} is still downloading ({percent}%). Wait for the download to finish \
-                 before converting it.",
-                percent = (download.progress.as_f64().unwrap_or(0.0) * 100.0).round() as i64,
-            )));
-        }
-        if let Some(source_file) = mlx
-            .get("convertSourceFile")
+    // the request can still carry an explanation.
+    if let Some(download) = store_call(state.clone(), {
+        let model_id = model_id.clone();
+        move |store, _timeout| store.find_active_model_download_job(&model_id)
+    })
+    .await?
+    {
+        let model_name = model
+            .get("name")
             .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-        {
-            match sceneworks_core::hf_snapshot::convert_source_state(
-                &state.settings.data_dir,
-                &source_repo,
-                source_file,
-            ) {
-                sceneworks_core::hf_snapshot::ConvertSourceState::Ready => {}
-                sceneworks_core::hf_snapshot::ConvertSourceState::RepoNotCached => {
-                    return Err(ApiError::conflict(format!(
-                        "{source_repo} is not downloaded yet. Download it before converting."
-                    )));
-                }
-                sceneworks_core::hf_snapshot::ConvertSourceState::FileMissing => {
-                    return Err(ApiError::conflict(format!(
-                        "{source_file} has not finished downloading from {source_repo}. Wait for \
-                         the download to complete, then convert."
-                    )));
-                }
+            .unwrap_or(model_id.as_str());
+        return Err(ApiError::conflict(format!(
+            "{model_name} is still downloading ({percent}%). Wait for the download to finish \
+             before converting it.",
+            percent = (download.progress.as_f64().unwrap_or(0.0) * 100.0).round() as i64,
+        )));
+    }
+    if let Some(source_file) = mlx
+        .get("convertSourceFile")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        match sceneworks_core::hf_snapshot::convert_source_state(
+            &state.settings.data_dir,
+            &source_repo,
+            source_file,
+        ) {
+            sceneworks_core::hf_snapshot::ConvertSourceState::Ready => {}
+            sceneworks_core::hf_snapshot::ConvertSourceState::RepoNotCached => {
+                return Err(ApiError::conflict(format!(
+                    "{source_repo} is not downloaded yet. Download it before converting."
+                )));
+            }
+            sceneworks_core::hf_snapshot::ConvertSourceState::FileMissing => {
+                return Err(ApiError::conflict(format!(
+                    "{source_file} has not finished downloading from {source_repo}. Wait for \
+                     the download to complete, then convert."
+                )));
             }
         }
     }
@@ -212,7 +200,6 @@ pub(crate) async fn create_model_convert_job(
         mlx,
         source_repo: &source_repo,
         output_dir: &output_dir,
-        quantize_only,
         request: &payload,
     });
 

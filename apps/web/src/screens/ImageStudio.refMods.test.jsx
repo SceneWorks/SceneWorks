@@ -107,7 +107,6 @@ function baseContext(overrides = {}) {
     imageModels: [H3_IMAGE, OTHER],
     models: [H3_IMAGE, OTHER],
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

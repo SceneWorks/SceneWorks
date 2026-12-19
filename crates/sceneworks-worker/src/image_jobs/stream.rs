@@ -1,7 +1,9 @@
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::model_repo;
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 use super::artifact_resolution::resolve_weights_dir;
+#[cfg(target_os = "macos")]
+use super::conditioning::ResolvedImageExecution;
 #[cfg(target_os = "macos")]
 use super::mlx_model;
 #[cfg(target_os = "macos")]
@@ -1211,17 +1213,35 @@ where
 /// `resolve_weights_dir`); the candle lane's narrower twin is `candle_weights_gap`
 /// (base.rs, sc-20529), which covers the unconverted convert-at-install class only —
 /// candle has no general tier-completeness probe to mirror the arm above.
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn mlx_weights_gap(request: &ImageRequest, settings: &Settings) -> Option<String> {
+    mlx_model(&request.model)?;
+    mlx_weights_gap_from_resolution(request, &resolve_weights_dir(request, settings))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mlx_weights_gap_for_execution(
+    execution: &ResolvedImageExecution,
+    settings: &Settings,
+) -> Option<String> {
+    mlx_model(&execution.model)?;
+    mlx_weights_gap_from_resolution(execution, execution.base_weights_resolution(settings))
+}
+
+#[cfg(target_os = "macos")]
+fn mlx_weights_gap_from_resolution(
+    request: &ImageRequest,
+    resolution: &WorkerResult<Option<std::path::PathBuf>>,
+) -> Option<String> {
     let model = mlx_model(&request.model)?;
-    match resolve_weights_dir(request, settings) {
+    match resolution {
         Ok(Some(dir)) => {
             // The resolvers fall back to a COMPLETE sibling tier whenever one exists (sc-12279
             // generalized), so reaching here with an incomplete `dir` means NO complete tier is
             // installed for this model — the load would die mid-generation on the first missing file.
             // Turn that into an actionable pre-flight message naming the tier, directing the user to
             // Model Manager or to pick an installed tier, instead of a raw "No such file or directory".
-            if !resolved_tier_is_complete(request, &dir) {
+            if !resolved_tier_is_complete(request, dir) {
                 let tier = dir
                     .file_name()
                     .and_then(|s| s.to_str())

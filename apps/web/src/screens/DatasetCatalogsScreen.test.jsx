@@ -24,6 +24,7 @@ function response(payload, status = 200) {
     ok: status >= 200 && status < 300,
     status,
     json: () => Promise.resolve(payload),
+    text: () => Promise.resolve(JSON.stringify(payload)),
   });
 }
 

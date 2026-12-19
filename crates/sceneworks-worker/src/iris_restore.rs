@@ -14,13 +14,13 @@
 //!   (`gen_core_iris::restoration::plan`) run with no weights, so the UI can show the real
 //!   processing and output dimensions BEFORE submission, labelled honestly when the input budget
 //!   downscaled the source ([`plan_summary`]); the job records the same plan on its result;
-//! * **the install** ([`resolve_restore_export_dir`]) — cache-only resolution of the task's own
+//! * **the install** (`resolve_restore_export_dir`) — cache-only resolution of the task's own
 //!   `upscaler/` export at the pinned revision, with typed missing / incomplete / wrong-task
 //!   refusals before anything loads;
-//! * **admission** ([`admission_error`]) — a declared, unmeasured (`measured: false`) per-lane floor
+//! * **admission** (`admission_error`) — a declared, unmeasured (`measured: false`) per-lane floor
 //!   plus the host-side output canvas on unified memory; it refuses honestly and never changes the
 //!   scale or the budget mode;
-//! * **the run** ([`restore_image_using`]) — the cached transform (see [`crate::transform_cache`]),
+//! * **the run** (`restore_image_using`) — the cached transform (see `crate::transform_cache`),
 //!   per-tile progress, and cancel between tiles (no image, so no partial asset).
 
 #[cfg(test)]

@@ -369,8 +369,9 @@ pub(crate) async fn register_batch_result_items(
         let previous = library
             .entries(state)
             .await?
-            .into_iter()
-            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id.as_str()))
+            .cloned();
         // SW-6062: a staged re-creation replaces the RefMod's file once its record is stored. A
         // queued or running render that selects this RefMod reads the file it pinned, so the swap
         // would pull that file out from under it: the item fails instead (its staged bytes are
@@ -487,8 +488,9 @@ pub(super) async fn register_and_swap<T>(
         let previous = library
             .entries(state)
             .await?
-            .into_iter()
-            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id));
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id))
+            .cloned();
         let registered = register.await?;
         if let Err(failure) = commit_staged(library, ref_mod_id, &sha256).await {
             restore_registration(

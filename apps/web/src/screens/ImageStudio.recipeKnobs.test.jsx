@@ -144,7 +144,6 @@ function baseContext(overrides = {}) {
     imageModels: [EVERY_LANE, OTHER_MODEL, FLUX2_DEV, FLUX3],
     models: [EVERY_LANE, OTHER_MODEL, FLUX2_DEV, FLUX3, PID_CHECKPOINT],
     importAsset: vi.fn(),
-    latestImageAssets: [],
     recentImageAssets: [],
     studioLaunch: null,
     imageLocalJobs: [],

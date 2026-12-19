@@ -37,15 +37,8 @@ use crate::resolved_options::{BindingError, BindingInput, Bound, Origin};
 /// Default model when the payload omits one (matches the Python worker).
 const DEFAULT_MODEL: &str = "z_image_turbo";
 const DEFAULT_MODE: &str = "text_to_image";
-/// Default `stylePreset` when the payload omits one (matches the Python worker, and the
-/// rust-api DTO's `default_style_preset`).
-///
-/// Public because it is the value that means "no preset ran": the API overwrites this field with a
-/// recipe-preset id when one does, so anything still holding this literal names nothing.
-/// [`crate::workflow_resolution::INERT_STYLE_PRESETS`] reads it from here rather than repeating the
-/// literal, because every generated envelope carries it — misreading it as an unresolved preset
-/// would mark every shared image unreplayable.
-pub const DEFAULT_STYLE_PRESET: &str = "cinematic";
+// Shared with the generation wire contract; preserved as a public core import.
+pub use sceneworks_options::generation_contracts::DEFAULT_STYLE_PRESET;
 /// Default fit mode (epic 2551): never distort, cover the frame. Shared with the
 /// video request (sc-6139) so image- and video-conditioned sources normalize identically.
 pub(crate) const DEFAULT_FIT_MODE: &str = "crop";
@@ -84,7 +77,7 @@ pub use sceneworks_options::image_request::BASE_MAX_IMAGE_STEPS;
 /// this value, and the web's mechanically pinned twin is checked by a cross-file drift test.
 pub use sceneworks_options::MAX_JOB_POSES;
 
-/// `defaults.count` from a resolved manifest entry, or `None` for the blanket [`DEFAULT_COUNT`].
+/// `defaults.count` from a resolved manifest entry, or `None` for the blanket `DEFAULT_COUNT`.
 ///
 /// The fifth and last dead `defaults.*` key, and the widest: **29 of the 45** image models declare
 /// `defaults.count: 1` while the API blanket-defaulted to **4**, so a caller that named no count got
@@ -104,11 +97,11 @@ pub use sceneworks_options::MAX_JOB_POSES;
 /// to this default.
 ///
 /// Same never-invent-from-a-typo posture as its siblings: a declared count outside
-/// [`MIN_COUNT`]`..=`[`MAX_COUNT`] is not a batch anyone meant, so it falls back to the blanket.
+/// `MIN_COUNT``..=`[`MAX_COUNT`] is not a batch anyone meant, so it falls back to the blanket.
 pub use sceneworks_options::image_request::default_count;
 
 /// `defaults.resolution` from a resolved manifest entry as `(width, height)`, or `None` for the
-/// blanket [`DEFAULT_DIMENSION`] square.
+/// blanket `DEFAULT_DIMENSION` square.
 ///
 /// The image half of the dead-`defaults.*` sweep (sc-12400 closed the video lane's fps / duration /
 /// resolution). The web honors this key (`ImageStudio.jsx:215`); Rust did not, so a raw API / MCP
@@ -117,7 +110,7 @@ pub use sceneworks_options::image_request::default_count;
 /// resolution, on the text/infographic family where pixels are the point) and `chroma1_flash` at
 /// `768x768`. (Those ids were retired in SW-F408; Infographic V3 / V3 fast still declare `2048x2048`.)
 ///
-/// Same never-invent-from-a-typo posture as its video twin; see [`declared_resolution`].
+/// Same never-invent-from-a-typo posture as its video twin; see [`sceneworks_options::payload_util::declared_resolution`].
 pub use sceneworks_options::image_request::default_resolution;
 
 /// The two caller-selectable PiD checkpoint fields; filename confinement remains a native
@@ -2409,6 +2402,26 @@ mod tests {
     }
 
     #[test]
+    fn typed_and_worker_requests_share_the_no_style_default() {
+        use sceneworks_options::generation_contracts::ImageJobRequest;
+
+        for (wire, expected) in [
+            (json!({"projectId": "p"}), "none"),
+            (
+                json!({"projectId": "p", "stylePreset": "preset_noir"}),
+                "preset_noir",
+            ),
+        ] {
+            let typed: ImageJobRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(typed.style_preset, expected);
+            assert_eq!(
+                ImageRequest::from_payload(&payload(wire)).style_preset,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn defaults_when_payload_is_minimal() {
         let request = ImageRequest::from_payload(&payload(json!({ "projectId": "proj_1" })));
         assert_eq!(request.project_id, "proj_1");
@@ -2417,7 +2430,7 @@ mod tests {
         assert_eq!(request.count, 4);
         assert_eq!(request.width, 1024);
         assert_eq!(request.height, 1024);
-        assert_eq!(request.style_preset, "cinematic");
+        assert_eq!(request.style_preset, "none");
         assert!(request.style_id.is_none());
         assert_eq!(request.fit_mode, "crop");
         assert_eq!(request.prompt, "");

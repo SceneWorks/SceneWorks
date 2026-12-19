@@ -53,7 +53,7 @@ pub(super) fn validate_vace_fun_capability(
 use super::wan::ClipFramePosition;
 #[cfg(target_os = "macos")]
 use super::wan::{
-    generate_video, resolve_wan_model_dir, resolve_wan_vace_adapters, wan_load_quant, VideoGenInput,
+    generate_video, resolve_wan_candidate, resolve_wan_vace_adapters, wan_load_quant, VideoGenInput,
 };
 #[cfg(native_lane)]
 use crate::image_jobs::load_reference_image;
@@ -109,12 +109,38 @@ pub(super) fn replacement_mode_from(value: &str) -> ReplacementMode {
     }
 }
 
+/// A diffusers transformer needs its config and all explicitly indexed shards.
+/// Old unindexed snapshots retain the native loader's visible safetensors layout.
+#[cfg(target_os = "macos")]
+fn vace_transformer_dir_is_complete(dir: &Path) -> bool {
+    if !dir.join("config.json").is_file() {
+        return false;
+    }
+    for index in [
+        "diffusion_pytorch_model.safetensors.index.json",
+        "model.safetensors.index.json",
+    ] {
+        let path = dir.join(index);
+        if path.is_file() {
+            return sceneworks_core::safetensors::indexed_shards_are_present(dir, &path);
+        }
+    }
+    sceneworks_core::mlx_tier_completeness::dir_has_visible_file_ending(dir, ".safetensors")
+}
+
+#[cfg(target_os = "macos")]
+fn vace_expert_is_complete(root: &Path, component: &str, consolidated: &str) -> bool {
+    let dir = root.join(component);
+    dir.join("config.json").is_file()
+        && (root.join(consolidated).is_file() || vace_transformer_dir_is_complete(&dir))
+}
+
 /// Whether `dir` is a load-ready assembled Wan-VACE snapshot — the diffusers VACE
 /// `transformer/` plus the shared base-Wan UMT5/VAE/tokenizer that `crate::inference_runtime::load("wan_vace")`
 /// reads (sc-3467 `assemble_wan_vace_snapshot` layout).
 #[cfg(target_os = "macos")]
 pub(super) fn wan_vace_dir_is_complete(dir: &Path) -> bool {
-    dir.join("transformer").join("config.json").is_file()
+    vace_expert_is_complete(dir, "transformer", "model.safetensors")
         && dir.join("t5_encoder.safetensors").is_file()
         && dir.join("vae.safetensors").is_file()
         && dir.join("tokenizer.json").is_file()
@@ -151,11 +177,14 @@ fn wan_vace_base_dir_from(roots: impl IntoIterator<Item = PathBuf>) -> Option<Pa
 /// The base-Wan 14B component dir for a VACE assembly: T2V-A14B first, then I2V-A14B.
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_wan_vace_base_dir(settings: &Settings) -> Option<PathBuf> {
-    wan_vace_base_dir_from(
-        ["wan_2_2_t2v_14b", "wan_2_2_i2v_14b"]
-            .into_iter()
-            .filter_map(|model| resolve_wan_model_dir(settings, model, model).ok()),
-    )
+    ["wan_2_2_t2v_14b", "wan_2_2_i2v_14b"]
+        .into_iter()
+        .find_map(|model| {
+            resolve_wan_candidate(settings, model, |root| {
+                wan_vace_base_dir_from([root.to_path_buf()])
+            })
+            .ok()
+        })
 }
 
 /// Resolve (assembling on first use) the converted Wan-VACE snapshot dir. Env override
@@ -186,7 +215,7 @@ pub(super) fn resolve_wan_vace_model_dir(settings: &Settings) -> WorkerResult<Pa
     let vace_repo = "Wan-AI/Wan2.1-VACE-1.3B-diffusers";
     let transformer_dir = huggingface_snapshot_dir(&settings.data_dir, vace_repo)
         .map(|snapshot| snapshot.join("transformer"))
-        .filter(|dir| dir.join("config.json").is_file())
+        .filter(|dir| vace_transformer_dir_is_complete(dir))
         .ok_or_else(|| {
             WorkerError::InvalidPayload(format!(
                 "replace_person: the Wan-VACE transformer ({vace_repo}) is not downloaded — \
@@ -223,8 +252,8 @@ pub(super) fn resolve_wan_vace_model_dir(settings: &Settings) -> WorkerResult<Pa
 /// `assemble_wan_vace_fun_snapshot` layout).
 #[cfg(target_os = "macos")]
 fn wan_vace_fun_dir_is_complete(dir: &Path) -> bool {
-    dir.join("transformer").join("config.json").is_file()
-        && dir.join("transformer_2").join("config.json").is_file()
+    vace_expert_is_complete(dir, "transformer", "high_noise_model.safetensors")
+        && vace_expert_is_complete(dir, "transformer_2", "low_noise_model.safetensors")
         && dir.join("t5_encoder.safetensors").is_file()
         && dir.join("vae.safetensors").is_file()
         && dir.join("tokenizer.json").is_file()
@@ -264,7 +293,7 @@ fn resolve_wan_vace_fun_model_dir(settings: &Settings) -> WorkerResult<PathBuf> 
     })?;
     let high = snapshot.join("transformer");
     let low = snapshot.join("transformer_2");
-    if !high.join("config.json").is_file() || !low.join("config.json").is_file() {
+    if !vace_transformer_dir_is_complete(&high) || !vace_transformer_dir_is_complete(&low) {
         return Err(WorkerError::InvalidPayload(format!(
             "wan_2_2_vace_fun_14b: the {vace_repo} download is incomplete (missing transformer/ or \
              transformer_2/) — re-fetch it via the model manager."
@@ -1170,7 +1199,10 @@ pub(super) async fn generate_wan_vace_extend_bridge(
 
 #[cfg(all(test, target_os = "macos"))]
 mod vace_base_dir_tests {
-    use super::{wan_vace_base_dir_from, WAN_VACE_SHARED_FILES};
+    use super::{
+        wan_vace_base_dir_from, wan_vace_dir_is_complete, wan_vace_fun_dir_is_complete,
+        WAN_VACE_SHARED_FILES,
+    };
     use std::path::Path;
 
     fn write_shared(dir: &Path) {
@@ -1178,6 +1210,32 @@ mod vace_base_dir_tests {
         for name in WAN_VACE_SHARED_FILES {
             std::fs::write(dir.join(name), name).expect("file");
         }
+    }
+
+    #[test]
+    fn assembled_vace_requires_every_declared_transformer_shard() {
+        let temp = tempfile::tempdir().expect("temp root");
+        let root = temp.path();
+        write_shared(root);
+        let transformer = root.join("transformer");
+        std::fs::create_dir_all(&transformer).unwrap();
+        std::fs::write(transformer.join("config.json"), "{}").unwrap();
+        assert!(!wan_vace_dir_is_complete(root));
+        std::fs::write(
+            transformer.join("diffusion_pytorch_model.safetensors.index.json"),
+            r#"{"weight_map":{"a":"part-1.safetensors","b":"part-2.safetensors"}}"#,
+        )
+        .unwrap();
+        std::fs::write(transformer.join("part-1.safetensors"), "one").unwrap();
+        assert!(!wan_vace_dir_is_complete(root));
+        std::fs::write(transformer.join("part-2.safetensors"), "two").unwrap();
+        assert!(wan_vace_dir_is_complete(root));
+        let low = root.join("transformer_2");
+        std::fs::create_dir_all(&low).unwrap();
+        std::fs::write(low.join("config.json"), "{}").unwrap();
+        assert!(!wan_vace_fun_dir_is_complete(root));
+        std::fs::write(low.join("diffusion_pytorch_model.safetensors"), "low").unwrap();
+        assert!(wan_vace_fun_dir_is_complete(root));
     }
 
     /// A tier-only turnkey install (only `q4/*` downloaded, no flat root files) supplies the shared

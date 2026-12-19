@@ -97,7 +97,6 @@ fn convert_payload_derives_provenance_cost_only_from_the_catalog() {
         mlx: calibrated["mlx"].as_object().expect("mlx"),
         source_repo: "owner/source",
         output_dir: data.path(),
-        quantize_only: false,
         request: &request,
     });
     assert_eq!(
@@ -117,7 +116,6 @@ fn convert_payload_derives_provenance_cost_only_from_the_catalog() {
         mlx: uncalibrated["mlx"].as_object().expect("mlx"),
         source_repo: "owner/source",
         output_dir: data.path(),
-        quantize_only: false,
         request: &spoofed,
     });
     assert_eq!(

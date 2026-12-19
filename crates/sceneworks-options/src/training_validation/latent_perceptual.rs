@@ -7,11 +7,11 @@
 //! - **VAE anchor** (`vaeAnchor*`): the model's x0 prediction is decoded with the family's tiny
 //!   decoder and re-encoded by a frozen FLUX.2 VAE encoder; its multi-scale encoder features are
 //!   compared (per-level `1 − cos`) with the training image's, cached once per image. Needs the
-//!   family's tiny x0 decoder ([`super::depth_anchoring::x0_decoder_for_trainer`]) and the FLUX.2
-//!   VAE ([`FLUX2_VAE_MODEL`]).
+//!   family's tiny x0 decoder ([`crate::training_validation::depth_anchoring::x0_decoder_for_trainer`]) and the FLUX.2
+//!   VAE ([`crate::training_validation::latent_perceptual::FLUX2_VAE_MODEL`]).
 //! - **E-LatentLPIPS** (`latentLpips*`): a learned perceptual metric run directly on the x0
 //!   latent, with the weights calibrated for the trainer's latent family
-//!   ([`latent_lpips_model_for_trainer`]); a family with no published weights cannot use it.
+//!   ([`crate::training_validation::latent_perceptual::latent_lpips_model_for_trainer`]); a family with no published weights cannot use it.
 //!
 //! Both default to upstream's (ai-toolkit-perceptual) schedule once given a weight: noise window
 //! `[0, 0.5]`, added to the diffusion loss on every in-window step (`every = 1`).
@@ -93,7 +93,7 @@ pub const LATENT_LOSSES: [LatentLossSpec; 2] = [VAE_ANCHOR, LATENT_LPIPS];
 
 /// Builtin targets whose trainer declares the VAE anchor (`techniques.vae_anchor_loss`) — on both
 /// platforms (technique flags are static per target, sc-24830): every target whose trainer has an x0
-/// decoder ([`super::depth_anchoring::x0_decoder_for_trainer`]) and drives the shared aux-loss
+/// decoder ([`crate::training_validation::depth_anchoring::x0_decoder_for_trainer`]) and drives the shared aux-loss
 /// builder, i.e. exactly the depth-anchoring targets. A worker test pins this to the descriptors.
 pub const VAE_ANCHOR_TARGETS: [&str; 16] = [
     "z_image_turbo_lora",
@@ -116,7 +116,7 @@ pub const VAE_ANCHOR_TARGETS: [&str; 16] = [
 
 /// Builtin targets whose trainer declares E-LatentLPIPS (`techniques.latent_lpips_loss`) on both
 /// platforms: the trainers whose latent family has published weights
-/// ([`latent_lpips_model_for_trainer`]). No decoder is involved.
+/// ([`crate::training_validation::latent_perceptual::latent_lpips_model_for_trainer`]). No decoder is involved.
 pub const LATENT_LPIPS_TARGETS: [&str; 7] = [
     "z_image_turbo_lora",
     "sdxl_lora",
@@ -179,7 +179,7 @@ fn capitalized(label: &str) -> String {
 
 /// The FLUX.2 VAE whose encoder the VAE anchor runs — the VAE inside the existing
 /// `SceneWorks/flux2-dev-mlx` catalog repo (identical float VAE in every tier); the `flux2_vae`
-/// component entry downloads just this directory, and any installed FLUX.2 [dev] tier satisfies it
+/// component entry downloads just this directory, and any installed FLUX.2 `dev` tier satisfies it
 /// too (see [`FLUX2_VAE_TIER_DIRS`]).
 pub const FLUX2_VAE_MODEL: AuxTrainingModel = AuxTrainingModel {
     id: "flux2_vae",

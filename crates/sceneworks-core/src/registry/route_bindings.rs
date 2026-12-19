@@ -209,7 +209,9 @@ pub const TRAINER_TARGET_BINDINGS: &[(&str, &str, &str)] = &[
 
 /// Canonical `(backend, kernel, base_model)` -> inference trainer `id` mapping.
 ///
-/// Mirrors `sceneworks-worker/src/training_jobs.rs::engine_trainer_id_for`.
+/// Used by worker dispatch and portable admission through `training_engine`. This table also
+/// builds in the standalone registry build script, so native descriptor constants are verified
+/// by the `training_engine` tests rather than imported into the build script.
 #[allow(dead_code)]
 pub fn trainer_engine_id(backend: &str, kernel: &str, base_model: &str) -> Option<&'static str> {
     match kernel {

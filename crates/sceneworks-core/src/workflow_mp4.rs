@@ -66,9 +66,9 @@
 //! * a box that declares a size larger than the file is refused, not trusted;
 //! * [`MAX_WORKFLOW_TEXT_BYTES`] caps the payload actually read out of a `data` box, so a header
 //!   claiming 2 GiB costs a bounded read and a typed error;
-//! * [`MAX_BOX_DEPTH`] bounds nesting, so a hand-built file of ten thousand nested `udta` boxes
+//! * `MAX_BOX_DEPTH` bounds nesting, so a hand-built file of ten thousand nested `udta` boxes
 //!   terminates;
-//! * [`MAX_BOXES_SCANNED`] bounds the total walk, so a file of a million empty boxes does too.
+//! * `MAX_BOXES_SCANNED` bounds the total walk, so a file of a million empty boxes does too.
 //!
 //! Parsing goes through [`crate::workflow_share::parse_workflow_share_json`] and nothing else, so
 //! the sc-15946 allow-list sanitizer runs on the way in exactly as it does for a PNG.

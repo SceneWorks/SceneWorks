@@ -280,7 +280,6 @@ export function ImageStudio() {
     jobs = [],
     backgroundImageBatch,
     importAsset,
-    latestImageAssets,
     recentImageAssets,
     studioLaunch,
     imageLocalJobs = [],
@@ -342,16 +341,14 @@ export function ImageStudio() {
     () => downloadOffersFor(models, visionCaptionModelUsable, macCapabilities),
     [models, macCapabilities],
   );
-  // Recent Assets list (sc-2088). When the new context value is available, use
-  // the bounded 20-most-recent list; fall back to the legacy single-generation
-  // list for test contexts that haven't migrated. The existing useGenerationStudio
+  // Recent Assets list (sc-2088). The existing useGenerationStudio
   // selectStackedJobs() machinery collapses a completed job out of the stack as
   // soon as its assets surface here, so the worker card disappearing matches the
   // spec ("when the current worker completes its assets are added to recent
   // assets, the worker disappears").
   const latestAssets = useMemo(
-    () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
-    [recentImageAssets, latestImageAssets],
+    () => recentImageAssets.filter((asset) => !asset.status?.trashed),
+    [recentImageAssets],
   );
   const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = imageLocalJobs;
@@ -2582,7 +2579,7 @@ export function ImageStudio() {
     }),
   });
 
-  useStudioSettingsWriter("image", activeProject?.id ?? null, {
+  const persistedSettings = useMemo(() => ({
     mode,
     prompt,
     mossImage,
@@ -2690,7 +2687,31 @@ export function ImageStudio() {
     usePid,
     pidTarget,
     decoder,
-  },
+  }), [
+    mode, prompt, mossImage, mossImageEdit, mossImageAdvanced, mossPromptBatch,
+    mossDmdSteps, mossOrdinarySampling, styleId, appearance.selection, caption,
+    promptMode, promptTool, magicPromptBackend, count, settingsTab, model,
+    textEncoderModel, seed, negativePromptDraft, resolution, sizeRequest, widthOverride,
+    heightOverride, fitMode, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId,
+    img2imgStrength, faceRestore, h3BatchUseSizes, selectedPoseIds, workflowPoses,
+    controlMode, controlImageAssetId, controlImagePassthrough, controlScale,
+    controlOverlayId, textStyleGain, referenceAssetIds, referenceDimensionIntent,
+    orderedCharacterReferences, characterId, characterLookId, referenceAssetId,
+    flux3Layout, flux3ReferenceSlots, ideogram46, ipAdapterScale, controlnetScale,
+    trueCfgScale, viewAngle, upscaleEnabled, upscaleFactor, upscaleEngine,
+    upscaleSoftness, upscaleCreativity, upscaleKandinsky, upscaleRestore,
+    hiresFixEnabled, hiresFixSteps, hiresFixDenoisingStrength, hiresFixUpscaleBy,
+    hiresFixCfgScale, selectedLoraIds, loraWeights, refModState.selections,
+    refModState.composition, multiPhaseEnabled, multiPhasePhases, selectedPresetId,
+    generalStackIds, batchMode, datasetBatchState.datasetId, batchPromptsText,
+    batchNegativePrompts, batchTagsText, batchVariableValues, batchName, batchScope,
+    loadedBatchId, sampler, scheduler, schedulerShift, schedulerShiftExplicit,
+    cfgInterval, captionOverflow, h3ImageSampler, pag, nag, lowResStart,
+    chainedDenoisePasses, guidanceMethod, stepsOverride, guidanceOverride, flashAttn,
+    lossyAttention, enhancePrompt, transparentBackground, usePid, pidTarget, decoder,
+  ]);
+
+  useStudioSettingsWriter("image", activeProject?.id ?? null, persistedSettings,
   // Suppress the live writer until the model catalog has loaded (sc-11962), so a
   // transient defaults-reset during the restart-restore/settle window can't be
   // persisted over the restored snapshot. When there are no models the studio shows

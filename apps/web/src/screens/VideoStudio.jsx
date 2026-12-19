@@ -67,7 +67,7 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
-import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
+import { minStepsForModel, normalizeRefModSelections, referenceCaps, videoResolutionOptions } from "../videoModelLimits.js";
 import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition as composeOutgoingRefMods, unnamedAxisRefModMessage } from "../refModComposition.js";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
@@ -122,7 +122,6 @@ export function VideoStudio() {
     purgeAsset,
     gpuOptions,
     importAsset,
-    latestVideoAssets,
     recentVideoAssets,
     studioLaunch,
     loras = [],
@@ -157,12 +156,10 @@ export function VideoStudio() {
     () => models.find((entry) => entry.id === PROMPT_REFINE_MODEL_ID),
     [models],
   );
-  // Recent Assets (sc-2089) — 20 most recent video assets in the active
-  // project. Falls back to the legacy single-generation list for test
-  // contexts that haven't migrated.
+  // Recent Assets (sc-2089) — 20 most recent video assets in the active project.
   const latestAssets = useMemo(
-    () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
-    [recentVideoAssets, latestVideoAssets],
+    () => recentVideoAssets.filter((asset) => !asset.status?.trashed),
+    [recentVideoAssets],
   );
   const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;
@@ -1044,7 +1041,7 @@ export function VideoStudio() {
     setSourceClipAssetId(asset.id);
     // Render at the supported geometry closest to the clip's own, so the guide is not cropped.
     const target = videoModels.find((item) => item.id === continuationModel);
-    const match = pickClosestResolution(asset.file?.width, asset.file?.height, target?.limits?.resolutions);
+    const match = pickClosestResolution(asset.file?.width, asset.file?.height, videoResolutionOptions(target));
     if (match) {
       setResolution(match);
       setH3ContinuationNotice(
@@ -1100,13 +1097,13 @@ export function VideoStudio() {
   const durationOptions = selectedModel?.limits?.durations ?? [4, 6, 8, 10];
   const resolutionOptions = useMemo(
     () =>
-      selectedModel?.limits?.resolutions ?? [
+      videoResolutionOptions(selectedModel, [
         "768x512",
         "640x640",
         "1280x720",
         "720x1280",
-      ],
-    [selectedModel?.limits?.resolutions],
+      ]),
+    [selectedModel],
   );
 
   // Effective inputs once the general-preset stack folds in (epic 11949); drives the live

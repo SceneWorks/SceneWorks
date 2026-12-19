@@ -1201,7 +1201,7 @@ impl std::fmt::Display for LibraryRelocationError {
 pub struct LibraryReplacementPlan {
     /// The physical directory the plan was computed on. Part of what the operator approves: the
     /// same lists on a different volume are a different replacement. The client echoes it back, so
-    /// it travels in the form a JavaScript client can round-trip (see [`plan_identity_wire`]).
+    /// it travels in the form a JavaScript client can round-trip (see `plan_identity_wire`).
     #[serde(with = "plan_identity_wire")]
     pub library_identity: ExternalLibraryPhysicalIdentity,
     /// Recorded models the chosen library fully carries; they stay installed.

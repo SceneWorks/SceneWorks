@@ -424,6 +424,10 @@ jobs:
       # cannot reach it. Its Candle twin is guarded on windows-candle.yml.
       - name: Clippy the MLX memory adapter (memory-mlx-adapter)
         run: cargo clippy -p sceneworks-memory-adapter --features mlx --all-targets -- -D warnings
+      - name: Strict Rustdoc (macOS MLX workspace)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps --workspace --exclude sceneworks-desktop --features sceneworks-memory-adapter/mlx
       # ... and for the same reason the workspace test step below cannot reach its unit tests
       # either: `cargo test` covers default members only. Until sc-18250 this binary's tests ran in
       # NO lane, so reverting the sc-18104 dispatch-refusal fix merged green. Twin of
@@ -1295,7 +1299,7 @@ jobs:
         with:
           repository: SceneWorks/inference
           ref: ${{ inputs.inference_revision }}
-          token: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || github.token }}
+          token: ${{ github.token }}
           path: .calibration/inference
           persist-credentials: false
       # The two capture steps below build the adapter with `--release`, and pmetal-mlx-sys links a

@@ -747,6 +747,7 @@ export function SettingsScreen({
             embedWorkflow={embedWorkflow}
             gpu={gpu}
             modelLibraryFromEnvironment={modelLibraryFromEnvironment}
+            modelLibraryFilesystemNotice={storageSetup?.hfHomeFilesystemNotice}
             modelLibraryNotice={modelLibraryNotice}
             modelLibraryPath={modelLibraryPath}
             newHost={newHost}

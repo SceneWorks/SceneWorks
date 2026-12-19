@@ -790,11 +790,20 @@ fn instantid_tier_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
 /// `character_image` mode with a reference face whose SDXL base resolves locally. ALL InstantID
 /// modes are now native (sc-3345 identity + angle set; sc-3381 pose mode + face-restore via the
 /// #193 engine). Mirrors `jobs_store::instantid_mlx_eligible` so the worker and the router agree.
-pub(super) fn instantid_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn instantid_available(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
+) -> bool {
     request.model == INSTANTID_MODEL
         && request.mode == "character_image"
         && non_empty(&request.reference_asset_id)
-        && matches!(resolve_instantid_sdxl_base(request, settings), Ok(Some(_)))
+        && execution.map_or_else(
+            || matches!(resolve_instantid_sdxl_base(request, settings), Ok(Some(_))),
+            |execution| {
+                execution.specialized_base_weights_available(settings, resolve_instantid_sdxl_base)
+            },
+        )
 }
 
 /// The number of images an InstantID job produces: `n` for a pose set, the active angle
@@ -927,13 +936,12 @@ fn instantid_raw_settings(
     angle_set: bool,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        Some(Some(guidance)),
+        Some(quant_bits),
     );
     raw.remove("mlxQuantizeRequested");
     raw.remove("mlxQuantizeApplied");
@@ -1281,20 +1289,11 @@ pub(super) async fn generate_instantid_stream(
     request
         .reject_chained_denoise_passes("InstantID")
         .map_err(WorkerError::InvalidPayload)?;
-    let sdxl_base = resolve_instantid_sdxl_base(request, settings)?.ok_or_else(|| {
-        WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
-    })?;
-    // Candle InstantID's admitted numeric tier is dense. A cache containing only MLX packed
-    // siblings cannot satisfy that route, even though the shared SDXL UNet loader can read them.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    if !sdxl_base
-        .join("unet/diffusion_pytorch_model.fp16.safetensors")
-        .is_file()
-    {
-        return Err(WorkerError::InvalidPayload(
-            "InstantID on Candle requires the full-precision (bf16) RealVisXL variant. Install or repair that variant in Model Manager.".to_owned(),
-        ));
-    }
+    let sdxl_base = plan
+        .base_weights_dir_with(request, settings, resolve_instantid_sdxl_base)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
+        })?;
     let reference_id = request
         .reference_asset_id
         .as_deref()

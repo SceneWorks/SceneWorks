@@ -89,7 +89,7 @@ pub(crate) async fn manifest_location_if_present(
     manifest_path: PathBuf,
     not_found: impl Fn() -> ApiError,
 ) -> Result<ManifestWriteLocation, ApiError> {
-    let entries = load_manifest_entries(state, &manifest_path, manifest_field).await?;
+    let entries = load_manifest_snapshot(state, &manifest_path, manifest_field).await?;
     if entries.iter().any(|entry| entry_has_id(entry, entity_id)) {
         Ok(ManifestWriteLocation {
             scope: scope.to_owned(),

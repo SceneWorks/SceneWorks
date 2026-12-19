@@ -2615,7 +2615,7 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
     );
     assert!(
         VACE.contains(
-            "generate_video, resolve_wan_model_dir, resolve_wan_vace_adapters, wan_load_quant,"
+            "generate_video, resolve_wan_candidate, resolve_wan_vace_adapters, wan_load_quant,"
         ) && VACE.contains("VideoGenInput,"),
         "VACE macOS implementation must import generation and MLX-only Wan resolvers separately"
     );
@@ -3227,6 +3227,25 @@ fn available_disk_bytes_reports_real_free_space_on_windows() {
         free <= total,
         "available {free} must not exceed total {total}"
     );
+}
+
+#[test]
+fn video_preflight_refuses_geometry_below_the_declared_minimum() {
+    let payload = |width, height| {
+        request(json!({
+            "projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p",
+            "width": width, "height": height,
+            "modelManifestEntry": { "limits": { "minDimension": 480, "requiresDimensionsMultipleOf": 32 } }
+        }))
+    };
+    for (width, height) in [(448, 832), (832, 448)] {
+        let Err(WorkerError::InvalidPayload(message)) = video_preflight(&payload(width, height))
+        else {
+            panic!("invalid geometry must be refused before native load");
+        };
+        assert!(message.contains("480 pixels per side"));
+    }
+    assert!(video_preflight(&payload(832, 480)).is_ok());
 }
 
 /// sc-12297: the worker's backstop refuses a clip past the model's declared
@@ -21168,6 +21187,105 @@ fn shared_mlx_family_dirs_preserve_override_managed_and_snapshot_resolution() {
             },
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn wan_and_scail2_complete_snapshot_selection_skips_partial_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: temp.path().join("data"),
+        ..offline_settings()
+    };
+    let hub = temp.path().join("hub");
+    let broken_wan = temp.path().join("broken-wan");
+    let broken_scail = temp.path().join("broken-scail");
+    for root in [&broken_wan, &broken_scail] {
+        std::fs::create_dir_all(root.join("q4")).unwrap();
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+    }
+    let cache_root = |repo: &str| {
+        let cache = hub.join(format!("models--{}", repo.replace('/', "--")));
+        let revision = "b".repeat(40);
+        let snapshot = cache.join("snapshots").join(&revision);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(cache.join("refs")).unwrap();
+        std::fs::write(cache.join("refs/main"), revision).unwrap();
+        snapshot
+    };
+    let wan_root = cache_root(WAN_TI2V_5B_REPO);
+    let wan_q4 = wan_root.join("q4");
+    std::fs::create_dir_all(&wan_q4).unwrap();
+    for file in WAN_TI2V_5B_TIER_FILES {
+        std::fs::write(wan_q4.join(file), "{}").unwrap();
+    }
+    let scail_root = cache_root(SCAIL2_REPO);
+    write_complete_scail2_tier(&scail_root, "q4");
+    let wan_managed = settings.data_dir.join("models/mlx/wan_2_2");
+    let scail_managed = settings.data_dir.join("models/mlx/scail2");
+    for root in [&wan_managed, &scail_managed] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+    }
+    temp_env_vars(
+        &[
+            ("SCENEWORKS_MLX_WAN5B_DIR", broken_wan.to_str().unwrap()),
+            ("SCENEWORKS_MLX_SCAIL2_DIR", broken_scail.to_str().unwrap()),
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ],
+        || {
+            let wan =
+                request(json!({"projectId":"p", "model":"wan_2_2", "advanced":{"mlxQuantize":4}}));
+            let scail = request(
+                json!({"projectId":"p", "model":"scail2_14b", "advanced":{"mlxQuantize":4}}),
+            );
+            assert_eq!(
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b").unwrap(),
+                (wan_q4.clone(), None)
+            );
+            assert_eq!(
+                resolve_scail2_tier_dir_and_quant(&settings, &scail).unwrap(),
+                (scail_root.join("q4"), None)
+            );
+
+            // The complete managed legacy flat layout still takes precedence over HF tiers.
+            for file in WAN_TI2V_5B_TIER_FILES {
+                std::fs::write(wan_managed.join(file), "{}").unwrap();
+            }
+            for file in sceneworks_core::mlx_tier_completeness::SCAIL2_TIER_FILES {
+                std::fs::write(scail_managed.join(file), "{}").unwrap();
+            }
+            let (wan_dir, quant) =
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b").unwrap();
+            assert_eq!(wan_dir, wan_managed);
+            assert_eq!(
+                quant,
+                wan_load_quant("wan2_2_ti2v_5b", &wan, false).unwrap()
+            );
+            assert_eq!(
+                resolve_scail2_tier_dir_and_quant(&settings, &scail).unwrap(),
+                (scail_managed.clone(), resolve_scail2_quant(&scail))
+            );
+
+            // No complete candidate means an actionable failure, not an incomplete flat fallback.
+            std::fs::remove_file(wan_managed.join("vae.safetensors")).unwrap();
+            std::fs::remove_file(wan_q4.join("vae.safetensors")).unwrap();
+            std::fs::remove_file(scail_managed.join("clip.safetensors")).unwrap();
+            std::fs::remove_file(scail_root.join("q4/clip.safetensors")).unwrap();
+            assert!(
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("complete turnkey")
+            );
+            assert!(resolve_scail2_tier_dir_and_quant(&settings, &scail)
+                .unwrap_err()
+                .to_string()
+                .contains("complete turnkey"));
+        },
+    );
 }
 
 /// Filesystem-only regression: every video adapter family preserves the exact selection token

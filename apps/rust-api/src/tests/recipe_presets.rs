@@ -1680,3 +1680,29 @@ fn preset_resolution_follows_the_models_declared_size_envelope() {
         assert!(validate_recipe_preset_resolution(&models, &preset(model, "128x128")).is_err());
     }
 }
+
+#[test]
+fn duplicate_preset_suffixes_choose_the_first_free_name_and_id() {
+    use crate::recipe_presets::{next_duplicate_preset_id, next_duplicate_preset_name};
+    let base = json!({ "id": "preset", "name": "Preset" });
+    let first = json!({ "id": "preset_copy", "name": "Preset Copy" });
+    let second = json!({ "id": "preset_copy_2", "name": "Preset Copy 2" });
+    let third = json!({ "id": "preset_copy_3", "name": "Preset Copy 3" });
+    assert_eq!(next_duplicate_preset_id(&[], "preset"), "preset_copy");
+    assert_eq!(next_duplicate_preset_name(&[], "Preset"), "Preset Copy");
+    let gap = [base.clone(), first.clone(), third.clone()];
+    assert_eq!(
+        next_duplicate_preset_id(&gap, "preset_copy"),
+        "preset_copy_2"
+    );
+    assert_eq!(next_duplicate_preset_name(&gap, "Preset"), "Preset Copy 2");
+    let occupied = [first, second, third];
+    assert_eq!(
+        next_duplicate_preset_id(&occupied, "preset"),
+        "preset_copy_4"
+    );
+    assert_eq!(
+        next_duplicate_preset_name(&occupied, "Preset"),
+        "Preset Copy 4"
+    );
+}

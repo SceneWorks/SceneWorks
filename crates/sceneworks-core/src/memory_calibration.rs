@@ -811,7 +811,7 @@ pub struct Phase {
     /// MLX `get_peak_memory()` / CUDA `nvidia-smi memory.used` delta — the peak live residency.
     pub active_bytes: u64,
     /// Derived: `active_bytes + reclaimable_bytes`, an upper bound on co-existence across two
-    /// instants. [`validate_phase_metrics`] enforces the identity.
+    /// instants. `validate_phase_metrics` enforces the identity.
     pub allocator_bytes: u64,
     /// MLX `get_cache_memory()` at the phase boundary / CUDA 0 — elastic, never charged as wired.
     pub reclaimable_bytes: u64,

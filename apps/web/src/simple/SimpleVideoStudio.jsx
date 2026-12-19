@@ -19,7 +19,7 @@ import { buildSimpleVideoRequest } from "./simpleJobs.js";
 import { describeResolution, resolutionSummary } from "./aspect.js";
 import { preferredDuration, preferredVideoResolution } from "../studioDefaults.js";
 import { useSimpleRefine } from "./useSimpleRefine.js";
-import { formatDurationSeconds } from "../videoModelLimits.js";
+import { formatDurationSeconds, videoResolutionOptions } from "../videoModelLimits.js";
 import { ModelAttribution } from "../components/ModelAttribution.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
@@ -149,9 +149,10 @@ export function SimpleVideoStudio() {
     applyPromptBuilderResult(result);
   });
 
-  const resolutions = selectedModel?.limits?.resolutions?.length
-    ? selectedModel.limits.resolutions
-    : DEFAULT_RESOLUTIONS;
+  const resolutions = useMemo(
+    () => videoResolutionOptions(selectedModel, DEFAULT_RESOLUTIONS),
+    [selectedModel],
+  );
   const durations = selectedModel?.limits?.durations?.length
     ? selectedModel.limits.durations
     : DEFAULT_DURATIONS;

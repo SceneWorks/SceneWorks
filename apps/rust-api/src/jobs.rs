@@ -3394,6 +3394,16 @@ async fn validate_raw_job_payload(
 ) -> Result<(), ApiError> {
     sceneworks_core::request_validation::reject_retired_model_job(job_type, payload)
         .map_err(retired_model_error)?;
+    if matches!(job_type, JobType::ModelConvert)
+        && payload
+            .get("quantizeOnly")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Err(ApiError::bad_request(
+            crate::models::QUANTIZE_ONLY_UNSUPPORTED,
+        ));
+    }
     if matches!(
         job_type,
         JobType::ImageDetail

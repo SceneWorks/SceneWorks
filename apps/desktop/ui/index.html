@@ -201,6 +201,7 @@
             <input id="hf-home" type="text" spellcheck="false" aria-label="AI model cache folder" />
             <button class="browse" id="hf-home-browse" type="button">Browse…</button>
           </div>
+          <p class="field-help" id="hf-home-filesystem-notice" role="status" hidden></p>
         </div>
 
         <button id="storage-continue" type="button">Continue</button>
@@ -223,6 +224,21 @@
       const provisionEl = document.getElementById("provision");
       const dataDirEl = document.getElementById("data-dir");
       const hfHomeEl = document.getElementById("hf-home");
+      const filesystemNoticeEl = document.getElementById("hf-home-filesystem-notice");
+      let filesystemNoticeRequest = 0;
+
+      async function refreshFilesystemNotice() {
+        const request = ++filesystemNoticeRequest;
+        const path = hfHomeEl.value.trim();
+        filesystemNoticeEl.hidden = true;
+        filesystemNoticeEl.textContent = "";
+        const notice = await invoke("get_model_library_filesystem_notice", { path }).catch(() => null);
+        if (request === filesystemNoticeRequest && path === hfHomeEl.value.trim() && notice) {
+          filesystemNoticeEl.textContent = notice;
+          filesystemNoticeEl.hidden = false;
+        }
+      }
+
       const continueEl = document.getElementById("storage-continue");
 
       const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
@@ -243,6 +259,7 @@
         dataDirEl.value = setup.dataDir || setup.dataDirDefault || "";
         hfHomeEl.value = setup.hfHome || setup.hfHomeDefault || "";
         storageEl.classList.add("visible");
+        refreshFilesystemNotice();
       }
 
       async function browse(targetEl) {
@@ -250,6 +267,7 @@
           const picked = await invoke("choose_folder");
           if (picked) {
             targetEl.value = picked;
+            if (targetEl === hfHomeEl) refreshFilesystemNotice();
           }
         } catch (err) {
           showError(String(err));
@@ -312,6 +330,11 @@
         retryEl.addEventListener("click", start);
         document.getElementById("data-dir-browse").addEventListener("click", () => browse(dataDirEl));
         document.getElementById("hf-home-browse").addEventListener("click", () => browse(hfHomeEl));
+        hfHomeEl.addEventListener("blur", refreshFilesystemNotice);
+        hfHomeEl.addEventListener("input", () => {
+          ++filesystemNoticeRequest;
+          filesystemNoticeEl.hidden = true;
+        });
         continueEl.addEventListener("click", saveAndStart);
 
         let setup = null;

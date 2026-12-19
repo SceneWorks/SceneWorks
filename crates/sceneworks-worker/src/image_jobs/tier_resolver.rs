@@ -640,24 +640,15 @@ pub(super) fn control_raw_settings(
     engine: Option<&str>,
 ) -> sceneworks_core::contracts::JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".into(), Value::Bool(true));
-    raw.insert("repo".into(), Value::String(repo.into()));
-    raw.insert("numInferenceSteps".into(), serde_json::json!(steps));
+    let (guidance, quantize) = match backend {
+        #[cfg(target_os = "macos")]
+        ControlBackend::Mlx(bits) => (Some(guidance), Some(bits)),
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        ControlBackend::Candle => (guidance.map(Some), None),
+    };
+    super::sampling::insert_native_sampling(&mut raw, repo, steps, guidance, quantize);
     raw.insert("controlScale".into(), serde_json::json!(scale));
     raw.insert("poseCount".into(), serde_json::json!(poses));
-    match backend {
-        #[cfg(target_os = "macos")]
-        ControlBackend::Mlx(bits) => {
-            raw.insert("mlxQuantize".into(), serde_json::json!(bits));
-            raw.insert("guidanceScale".into(), serde_json::json!(guidance));
-        }
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        ControlBackend::Candle => {
-            if let Some(guidance) = guidance {
-                raw.insert("guidanceScale".into(), serde_json::json!(guidance));
-            }
-        }
-    }
     if let Some(engine) = engine {
         raw.insert("controlEngine".into(), Value::String(engine.into()));
     }

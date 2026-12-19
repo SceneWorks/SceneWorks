@@ -4,7 +4,7 @@
 //! SceneWorks does not ship or download that program or NVIDIA's DLL. This is the only place a
 //! folder can be chosen, with a native picker and a native confirmation, so neither the webview nor
 //! a LAN request can name the program that runs. The folder reaches the worker in its spawn
-//! environment, only after the files, signature, driver and card pass [`evaluate`].
+//! environment, only after the files, signature, driver and card pass `evaluate`.
 //!
 //! The decision is pure and tested on every host; reading the machine is Windows only.
 

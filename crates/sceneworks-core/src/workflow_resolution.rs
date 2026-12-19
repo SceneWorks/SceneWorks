@@ -30,7 +30,7 @@
 //! What stays in core is everything that must not drift between callers: the matching ORDER (a
 //! Hugging Face repo id before a display name, because a repo id is unambiguous and a name is
 //! not; then the display name before the catalog id, because the envelope's `name` IS a display
-//! name), the rule that an ambiguous pass resolves to NOTHING (see [`unique_match`]), the name
+//! name), the rule that an ambiguous pass resolves to NOTHING (see `unique_match`), the name
 //! normalization ([`normalized_label`]), the mapping from (known, installed, fetchable) to a
 //! state, and the sentences.
 //!
@@ -244,7 +244,7 @@ pub trait WorkflowCatalogs {
     /// Whether MORE THAN ONE row claims `repo` — the question [`Self::lora_by_repo`] cannot
     /// answer, because "nothing matched" and "several matched" reduce to the same `None`.
     ///
-    /// It is asked because [`classify_lora`] falls back to the display-name pass when the repo
+    /// It is asked because `classify_lora` falls back to the display-name pass when the repo
     /// matched nothing, and an ambiguous repo has to send that fallback somewhere NARROWER than a
     /// plain miss does. It does not switch the fallback off: see
     /// [`Self::lora_by_name_in_repo`] for where it goes instead, and why.
@@ -266,7 +266,7 @@ pub trait WorkflowCatalogs {
     fn lora_by_name(&self, name: &str) -> Option<CatalogEntry>;
 
     /// The same display-name lookup as [`Self::lora_by_name`], but over ONLY the rows claiming
-    /// `repo` — the tie-break [`classify_lora`] runs when [`Self::lora_repo_ambiguous`] said yes.
+    /// `repo` — the tie-break `classify_lora` runs when [`Self::lora_repo_ambiguous`] said yes.
     ///
     /// Why a restricted pass rather than either extreme. Refusing the name outright makes the
     /// ordinary case unresolvable: **both parties installing the same multi-adapter pack is the
@@ -297,7 +297,7 @@ pub trait WorkflowCatalogs {
 ///
 /// Name matching goes through [`normalized_label`] in TWO passes — display name first, catalog id
 /// only if no row matched by name — and a pass that matches more than one row resolves to nothing.
-/// See [`unique_match`] for why.
+/// See `unique_match` for why.
 #[derive(Debug, Clone, Default)]
 pub struct StaticCatalogs {
     pub models: Vec<CatalogEntry>,
@@ -781,14 +781,13 @@ impl ResolutionReport {
 /// `stylePreset` is only a recipe-preset id when a preset actually ran — the API overwrites the
 /// field with the preset id in `apply_recipe_preset_to_image_payload`. With no preset it keeps the
 /// wire default [`DEFAULT_STYLE_PRESET`] that `ImageRequest::from_payload` fills in, which means
-/// EVERY generated envelope carries it (`crates/sceneworks-worker/src/image_jobs.rs` writes
-/// `request.style_preset` into the asset facts the builder reads). Older sidecars wrote the
-/// literal `"none"` for the same "no preset" state.
+/// the worker records it in the asset facts. Historical sidecars also used
+/// `"cinematic"` for the same "no preset" state.
 ///
 /// Looking either up in the preset catalog would fail for every shared image and mark all of them
 /// unreplayable, which is not an honest answer — the field names no preset, so there is nothing to
 /// resolve and nothing to report.
-pub const INERT_STYLE_PRESETS: &[&str] = &[DEFAULT_STYLE_PRESET, "none"];
+pub const INERT_STYLE_PRESETS: &[&str] = &[DEFAULT_STYLE_PRESET, "cinematic"];
 
 /// Whether a `stylePreset` value names a preset at all.
 fn names_a_preset(value: &str) -> bool {
@@ -1406,6 +1405,7 @@ mod tests {
     fn the_inert_style_presets_name_no_preset() {
         assert!(!names_a_preset(DEFAULT_STYLE_PRESET));
         assert!(!names_a_preset("None"));
+        assert!(!names_a_preset("cinematic"));
         assert!(!names_a_preset("   "));
         assert!(names_a_preset("preset_noir"));
     }

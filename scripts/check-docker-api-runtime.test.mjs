@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { waitForHealth } from "./check-docker-api-runtime.mjs";
+import { prepareSmokeConfig, waitForHealth } from "./check-docker-api-runtime.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
@@ -126,4 +128,22 @@ test("waitForHealth enforces its deadline when a request never responds", async 
 
   assert.ok(elapsedMs >= 150, `deadline fired too early after ${elapsedMs}ms`);
   assert.ok(elapsedMs < 1_000, `hung request escaped the deadline (${elapsedMs}ms)`);
+});
+
+
+test("Docker smoke configuration writes stay in the temporary copy", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "sceneworks-config-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const scratch = path.join(root, "scratch");
+  await mkdir(path.join(source, "manifests"), { recursive: true });
+  await mkdir(scratch);
+  const original = path.join(source, "manifests", "user.jsonc");
+  await writeFile(original, "original");
+  const copied = await prepareSmokeConfig(scratch, source);
+  const manifest = path.join(copied, "manifests", "user.jsonc");
+  assert.equal(copied, path.join(scratch, "config"));
+  assert.equal(await readFile(manifest, "utf8"), "original");
+  await writeFile(manifest, "container update");
+  assert.equal(await readFile(original, "utf8"), "original");
 });

@@ -1147,6 +1147,94 @@ fn unified_gpu_memory_limit_bytes(fraction: Option<f32>) -> Result<Option<u64>, 
     Ok(Some(bytes))
 }
 
+#[cfg(target_os = "macos")]
+const MODEL_LIBRARY_FILESYSTEM_NOTICE: &str = "This volume does not support native macOS extended attributes. macOS may create hidden ._ companion files alongside your model files. SceneWorks ignores them; they are harmless and can reappear after deletion. APFS supports native extended attributes.";
+
+/// Ask the volume, rather than guessing from a network filesystem's name. A FAT volume
+/// may not report capability validity, so fall back to its known filesystem type.
+#[cfg(target_os = "macos")]
+fn model_library_filesystem_notice(path: &Path) -> Option<&'static str> {
+    use nix::libc;
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut candidate = path;
+    let path = loop {
+        match candidate.canonicalize() {
+            Ok(path) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                candidate = candidate.parent()?;
+            }
+            Err(_) => return None,
+        }
+    };
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    #[repr(C)]
+    struct VolumeCapabilities {
+        length: u32,
+        attributes: libc::vol_capabilities_attr_t,
+    }
+    // SAFETY: both structures contain only integers. Darwin fills the output buffer on success.
+    let mut attributes: libc::attrlist = unsafe { std::mem::zeroed() };
+    attributes.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    attributes.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES;
+    let mut capability: VolumeCapabilities = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::getattrlist(
+            path.as_ptr(),
+            (&mut attributes as *mut libc::attrlist).cast(),
+            (&mut capability as *mut VolumeCapabilities).cast(),
+            std::mem::size_of::<VolumeCapabilities>(),
+            0,
+        )
+    };
+    if result == 0 && capability.length as usize >= std::mem::size_of::<VolumeCapabilities>() {
+        let index = libc::VOL_CAPABILITIES_INTERFACES;
+        let xattr = libc::VOL_CAP_INT_EXTENDED_ATTR;
+        if capability.attributes.valid[index] & xattr != 0 {
+            return filesystem_notice_from_capability(
+                Some(capability.attributes.capabilities[index] & xattr != 0),
+                b"",
+            );
+        }
+    }
+    // SAFETY: statfs fills this integer/character structure on success, including a
+    // null-terminated filesystem type name.
+    let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut filesystem) } != 0 {
+        return None;
+    }
+    let name = unsafe { CStr::from_ptr(filesystem.f_fstypename.as_ptr()) };
+    filesystem_notice_from_capability(None, name.to_bytes())
+}
+
+#[cfg(target_os = "macos")]
+fn filesystem_notice_from_capability(
+    native_xattrs: Option<bool>,
+    filesystem_type: &[u8],
+) -> Option<&'static str> {
+    let lacks_native_xattrs = native_xattrs
+        .map(|supported| !supported)
+        .unwrap_or_else(|| matches!(filesystem_type, b"exfat" | b"msdos"));
+    lacks_native_xattrs.then_some(MODEL_LIBRARY_FILESYSTEM_NOTICE)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn model_library_filesystem_notice(_path: &Path) -> Option<&'static str> {
+    None
+}
+
+#[tauri::command]
+pub async fn get_model_library_filesystem_notice(path: String) -> Option<&'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = storage_override_path(&path, false).unwrap_or_else(shared_huggingface_home);
+        model_library_filesystem_notice(&path)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// First-run storage state for the splash Step 1 + the in-app wizard gate. The
 /// `*Default` fields let the splash pre-fill the pickers with the locations the
 /// app would use today so a new user can just continue.
@@ -1165,6 +1253,7 @@ pub struct StorageSetup {
     /// True when an ambient `HF_HOME` is what decides `hf_home_active`; the persisted override is
     /// then inert and Settings says so instead of offering a change that would not take effect.
     hf_home_from_environment: bool,
+    hf_home_filesystem_notice: Option<&'static str>,
     storage_configured: bool,
     setup_completed: bool,
     gpu_setup_error: Option<String>,
@@ -1187,6 +1276,7 @@ fn get_storage_setup_blocking(app: &AppHandle) -> Result<StorageSetup, String> {
         hf_home_default: shared_huggingface_home().to_string_lossy().into_owned(),
         hf_home_active: hf_home_active.to_string_lossy().into_owned(),
         hf_home_from_environment,
+        hf_home_filesystem_notice: model_library_filesystem_notice(&hf_home_active),
         storage_configured: settings.storage_configured,
         setup_completed: settings.setup_completed,
         gpu_setup_error: crate::setup::gpu_setup_error(app)
@@ -1219,9 +1309,16 @@ fn save_storage_setup_blocking(
     let data_dir = storage_override_input("SceneWorks data directory", &data_dir)?;
     let hf_home = storage_override_input("Hugging Face cache directory", &hf_home)?
         .map(|hf_home| hf_home_from_picked_folder(&hf_home));
-    let body = format!("Workspace directory: {:?}\nModel cache home: {:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.",
+    let cache_home = hf_home
+        .clone()
+        .unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned());
+    let mut body = format!("Workspace directory: {:?}\nModel cache home: {:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.",
         data_dir.clone().unwrap_or_else(|| default_data_dir().to_string_lossy().into_owned()),
-        hf_home.clone().unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned()));
+        cache_home);
+    if let Some(notice) = model_library_filesystem_notice(Path::new(&cache_home)) {
+        body.push_str("\n\n");
+        body.push_str(notice);
+    }
     confirm_storage_action_with(|| {
         confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
@@ -1347,7 +1444,11 @@ pub async fn set_model_library(app: AppHandle, path: String) -> Result<AppSettin
 
 fn set_model_library_blocking(app: AppHandle, path: String) -> Result<AppSettings, String> {
     let path = model_library_override_for(&path, cfg!(all(unix, not(target_os = "macos"))))?;
-    let body = format!("Model cache home: {path:?}\n\nThis changes where SceneWorks reads and writes model files. Continue only if you started this change in SceneWorks.");
+    let mut body = format!("Model cache home: {path:?}\n\nThis changes where SceneWorks reads and writes model files. Continue only if you started this change in SceneWorks.");
+    if let Some(notice) = model_library_filesystem_notice(Path::new(&path)) {
+        body.push_str("\n\n");
+        body.push_str(notice);
+    }
     confirm_storage_action_with(|| {
         confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
@@ -2020,6 +2121,22 @@ fn get_gpu_info_blocking() -> GpuInfo {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn model_library_notice_respects_volume_xattr_capability_and_known_fat_fallback() {
+        use super::filesystem_notice_from_capability as notice;
+        assert!(notice(Some(true), b"smbfs").is_none());
+        assert!(notice(Some(false), b"smbfs").is_some());
+        assert!(notice(Some(false), b"nfs").is_some());
+        assert!(notice(None, b"smbfs").is_none());
+        assert!(notice(None, b"apfs").is_none());
+        for filesystem in [b"exfat".as_slice(), b"msdos".as_slice()] {
+            let warning = notice(None, filesystem).unwrap();
+            assert!(warning.contains("._ companion files"));
+            assert!(warning.contains("APFS"));
+        }
+    }
+
     /// SW-7032: the settings response always carries the GPU memory target, `null` when the user
     /// set none (including a settings file written before the key existed), so the web can show
     /// the served value instead of holding a default of its own.

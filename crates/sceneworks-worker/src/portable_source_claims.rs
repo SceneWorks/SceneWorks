@@ -2655,6 +2655,10 @@ mod tests {
         std::fs::create_dir_all(&install).unwrap();
         std::fs::write(install.join("model.safetensors"), b"full pass weights").unwrap();
         let mut settings = Settings::for_test(data);
+        let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            settings.data_dir.clone(),
+            temp.path().join("empty-hub"),
+        );
         settings.config_dir = temp.path().join("config");
         std::fs::create_dir_all(settings.config_dir.join("manifests")).unwrap();
         std::fs::write(
@@ -2792,6 +2796,10 @@ mod tests {
     fn app_managed_probe_finds_cross_root_bytes_and_refuses_substitution() {
         let temp = tempfile::tempdir().unwrap();
         let settings = Settings::for_test(temp.path().join("worker-data"));
+        let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            settings.data_dir.clone(),
+            temp.path().join("empty-hub"),
+        );
         let selected = settings.data_dir.join("different/tree/clip");
         std::fs::create_dir_all(&selected).unwrap();
         std::fs::write(selected.join("model.safetensors"), b"frozen clip bytes").unwrap();

@@ -243,11 +243,17 @@ describe("SimpleModelManager memory label", () => {
   });
 
   it("shows the cheapest measured tier as a FLOOR when the model is not installed", async () => {
-    // Nothing on disk, so the client cannot know which tier Download will fetch (the catalog omits the
-    // manifest `default` flag). "from" states the entry cost without claiming a specific tier.
+    // A legacy response with no default variant still states the entry cost as a floor.
     await render(root, { models: [zImage()] });
     expect(metaText(container)).toEqual(["from 22 GB"]);
     expect(container.textContent).not.toContain("48 GB");
+  });
+
+  it("shows the measured default download tier instead of a generic entry floor", async () => {
+    const model = zImage();
+    model.variants[0].default = true;
+    await render(root, { models: [model] });
+    expect(metaText(container)).toEqual(["needs 22 GB"]);
   });
 
   it("opens cleanup-only complete and partial tombstones in Manage, never Download", async () => {

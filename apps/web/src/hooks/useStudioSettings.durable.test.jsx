@@ -66,6 +66,18 @@ describe("advanced studio settings are durable (sc-15425)", () => {
     root = createRoot(container);
   });
 
+  it("reuses serialization on an unrelated render with the same settings snapshot", async () => {
+    const toJSON = vi.fn(() => ({ prompt: "unchanged" }));
+    const settings = { toJSON };
+    await render(<Harness settings={settings} />);
+    const calls = toJSON.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    await render(<Harness settings={settings} />);
+    expect(toJSON).toHaveBeenCalledTimes(calls);
+    await render(<Harness settings={{ prompt: "changed" }} />);
+    expect(lastSentMap()["ws-1"].image.prompt).toBe("changed");
+  });
+
   it("mirrors a studio snapshot into the durable map, keyed by workspace", async () => {
     await render(<Harness settings={{ prompt: "a fox", model: "z_image" }} />);
     expect(lastSentMap()["ws-1"].image).toMatchObject({ prompt: "a fox", model: "z_image" });

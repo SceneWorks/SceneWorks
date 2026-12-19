@@ -2616,7 +2616,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,
@@ -2675,7 +2675,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,
@@ -4215,7 +4215,7 @@
         "referenceAssetIds": [],
         "seed": 101,
         "sourceAssetId": null,
-        "stylePreset": "cinematic",
+        "stylePreset": "none",
         "width": 1024
       },
       "progress": 0.0,
@@ -4368,7 +4368,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 1.0,
@@ -4652,6 +4652,7 @@
       "variants": [
         {
           "cacheState": "missing",
+          "default": true,
           "downloadSizeBytes": 536870912,
           "footprint": null,
           "installState": "missing",
@@ -6220,6 +6221,7 @@
       "variants": [
         {
           "cacheState": "missing",
+          "default": true,
           "downloadSizeBytes": 5909406487,
           "footprint": {
             "diskSizeBytes": 5909406487,
@@ -6237,6 +6239,7 @@
         },
         {
           "cacheState": "missing",
+          "default": false,
           "downloadSizeBytes": 10998523666,
           "footprint": {
             "diskSizeBytes": 10998523666,
@@ -6253,6 +6256,7 @@
         },
         {
           "cacheState": "missing",
+          "default": false,
           "downloadSizeBytes": 20538406851,
           "footprint": {
             "diskSizeBytes": 20538406851,
@@ -7220,7 +7224,9 @@
           ],
           "hardMaxDuration": 8,
           "maxPixels": 901120,
+          "minDimension": 480,
           "recommendedMaxDuration": 7,
+          "requiresDimensionsMultipleOf": 32,
           "resolutions": [
             "832x480",
             "1280x704",
@@ -7819,7 +7825,7 @@
       "referenceAssetIds": [],
       "seed": 101,
       "sourceAssetId": null,
-      "stylePreset": "cinematic",
+      "stylePreset": "none",
       "width": 1024
     },
     "progress": 0.0,

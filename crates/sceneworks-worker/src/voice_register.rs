@@ -3,7 +3,7 @@
 //! A single blocking entry point, [`embed_reference_clip`], that the rust-api calls when a user
 //! registers a saved voice: it resolves the Chatterbox-VE speaker-encoder weights from the local HF
 //! cache, decodes the chosen reference clip to PCM-16, and runs the embedder
-//! ([`crate::inference_runtime::load_voice_embedder`]) to produce the raw 256-d speaker vector. That
+//! (`crate::inference_runtime::load_voice_embedder`) to produce the raw 256-d speaker vector. That
 //! vector is stored as the voice's identity and consumed by the registry's near-duplicate detection
 //! (`sceneworks_core::voice_store`) — it is NOT fed into the clone Generator (VoiceEmbedding-only
 //! errors at S3Gen; both clone paths drive off the reference AUDIO clip, sc-13412).

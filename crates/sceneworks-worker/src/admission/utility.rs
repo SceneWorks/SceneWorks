@@ -546,8 +546,8 @@ pub struct LlmVlmComposition {
     /// admitted as a droppable speed rung (`true` in resident composition, `false` in optimized
     /// composition so batch size drops cleanly to `1`).
     pub allow_batched_speculation: bool,
-    /// Decoder-layer residency strategy (`SW-7428` / `OPT-1`): [`LayerResidency::Resident`] when
-    /// the resident anchor fits, [`LayerResidency::Sequential`] when admission selects the
+    /// Decoder-layer residency strategy (`SW-7428` / `OPT-1`): `LayerResidency::Resident` when
+    /// the resident anchor fits, `LayerResidency::Sequential` when admission selects the
     /// optimized composition.
     pub layer_residency: gen_core::core_llm::LayerResidency,
     /// KV cache compression policy requested of `core_llm`: `Qualified` in the optimized
@@ -588,8 +588,8 @@ impl LlmVlmComposition {
 ///
 /// When a model quant records both a resident anchor and an optimized anchor, returning the
 /// resident anchor's measured peak lets [`select_llm_vlm_admission`] select
-/// [`LayerResidency::Sequential`] for budgets between the optimized and resident anchors while
-/// keeping [`LayerResidency::Resident`] whenever the resident anchor fits.
+/// `LayerResidency::Sequential` for budgets between the optimized and resident anchors while
+/// keeping `LayerResidency::Resident` whenever the resident anchor fits.
 pub fn llm_vlm_resident_peak_bytes(
     minimum: Option<&ComputedMinimum>,
     store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
@@ -614,10 +614,10 @@ pub fn llm_vlm_resident_peak_bytes(
 
 /// Apply decoder-layer residency (`SW-7428` / `OPT-1`) to a `core_llm::LoadSpec`.
 ///
-/// Selects [`LayerResidency::Sequential`] when admission chose sequential residency AND the load
+/// Selects `LayerResidency::Sequential` when admission chose sequential residency AND the load
 /// is a safetensors snapshot without an external LoRA adapter (both `mlx-llm` and `candle-llm`
 /// refuse `Sequential` on `.gguf` files and LoRA-adapted loads). Keeps
-/// [`LayerResidency::Resident`] whenever the resident anchor fits or sequential streaming is
+/// `LayerResidency::Resident` whenever the resident anchor fits or sequential streaming is
 /// unsupported by the source.
 pub fn apply_llm_layer_residency(
     spec: gen_core::core_llm::LoadSpec,

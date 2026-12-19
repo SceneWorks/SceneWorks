@@ -23,16 +23,16 @@
 //!   never copies it. The run record gains only a [`TakeReviewSummary`] index entry: a path and
 //!   some counts, no observed values.
 //! * **uncertainty never becomes a fact.** An answer the backend hedged, or could not give, is
-//!   [`Verdict::Unobserved`] and carries no value ([`sceneworks_core::film_review`] holds that
+//!   [`Verdict::Unobserved`](sceneworks_core::film_review::Verdict::Unobserved) and carries no value ([`sceneworks_core::film_review`] holds that
 //!   invariant). In particular an unobserved parcel handoff is flagged `unobserved`, never recorded
 //!   as completed.
 //! * **observed state never conditions anything.** Nothing in this module writes
 //!   `ShotRunRecord::intended` or `ConditioningAssets`; those are derived from the plan and the
-//!   reference pack in [`super::Session::ensure_shot_records`] and nowhere else. The only thing
+//!   reference pack in `super::Session::ensure_shot_records` and nowhere else. The only thing
 //!   that moves a selected take is a human decision recorded through [`decide_take`] or
 //!   [`super::replace_take`].
 //!
-//! The human loop is three commands, all of which record a [`ProductionDecision`]:
+//! The human loop is three commands, all of which record a [`ProductionDecision`](sceneworks_core::film_plan::ProductionDecision):
 //!
 //! * [`decide_take`] with [`Decision::Accept`] — the person looked and is happy. Clears the shot's
 //!   own `needsReview` flags; touches no other shot.

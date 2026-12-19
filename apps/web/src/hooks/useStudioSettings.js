@@ -1,6 +1,6 @@
 import { upgradeCarrier, UpgradeError } from "../requestUpgrade.js";
 import upgradeMetadata from "../optionUpgradeMetadata.json";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { persistNavigationPreferences } from "../uiPreferences.js";
 
 // Per-workspace "last used" settings for the Image / Video studios, so leaving a
@@ -288,7 +288,7 @@ function persistToServer(touchedWorkspace) {
 // opened before then would persist its catalog defaults over the durable copy before anything
 // had read it. Callers pass `preferencesHydrated && <their catalog gate>`.
 export function useStudioSettingsWriter(studio, workspaceId, settings, ready = true) {
-  const serialized = JSON.stringify(settings);
+  const serialized = useMemo(() => ready ? JSON.stringify(settings) : "", [settings, ready]);
   // A studio normally mounts from the same cache it is about to write. Track that
   // first settled pass so it does not issue a redundant durable PUT, while retaining
   // the important ready=false -> true transition as a deliberate first persistence.

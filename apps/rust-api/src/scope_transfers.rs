@@ -163,7 +163,7 @@ pub(crate) async fn lock_job_payload(
 }
 
 pub(crate) async fn ensure_lora_not_promoted(state: &AppState, id: &str) -> Result<(), ApiError> {
-    let entries = load_manifest_entries(
+    let entries = load_manifest_snapshot(
         state,
         &state.settings.config_dir.join("manifests/user.loras.jsonc"),
         "loras",
@@ -439,9 +439,9 @@ pub(crate) async fn promote_lora(
     let _progress_guard = state.progress_side_effects_lock.lock().await;
     ensure_no_lora_writers(&state, &project_id, &lora_id).await?;
     drop(_progress_guard);
-    let original = load_manifest_entries(&state, &source_manifest, "loras").await?;
-    let global = load_manifest_entries(&state, &global_manifest, "loras").await?;
-    let builtin = load_manifest_entries(
+    let original = load_manifest_snapshot(&state, &source_manifest, "loras").await?;
+    let global = load_manifest_snapshot(&state, &global_manifest, "loras").await?;
+    let builtin = load_manifest_snapshot(
         &state,
         &state
             .settings
@@ -630,7 +630,7 @@ pub(crate) async fn promote_lora(
         ));
     }
     let mut global = load_manifest_entries(&state, &global_manifest, "loras").await?;
-    let builtin = load_manifest_entries(
+    let builtin = load_manifest_snapshot(
         &state,
         &state
             .settings
@@ -641,7 +641,7 @@ pub(crate) async fn promote_lora(
     .await?;
     if global
         .iter()
-        .chain(&builtin)
+        .chain(builtin.iter())
         .any(|value| value.get("id").and_then(Value::as_str) == Some(&lora_id))
         || published_directory.exists()
     {

@@ -626,7 +626,7 @@ describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
       if (path.endsWith("/files/ticket")) return response({ ticket: "media-ticket", expiresInSeconds: 300 });
       if (path === SESSIONS_PATH) {
         if (token !== "remote-token") {
-          return { ok: false, status: 401, json: async () => ({ detail: "SceneWorks access token required", authRequired: true }) };
+          return new Response(JSON.stringify({ detail: "SceneWorks access token required", authRequired: true }), { status: 401 });
         }
         return response({ promptBuilderSessions: { "advanced-image": session("man", 200) } });
       }

@@ -382,6 +382,39 @@ fn claim_candidates_sql() -> &'static str {
     })
 }
 
+fn queued_jobs_exist(connection: &Connection) -> JobsStoreResult<bool> {
+    Ok(connection
+        .prepare_cached("select exists(select 1 from jobs where status = 'queued')")?
+        .query_row([], |row| row.get(0))?)
+}
+
+fn old_queued_jobs_exist(connection: &Connection, cutoff: &str) -> JobsStoreResult<bool> {
+    Ok(connection
+        .prepare_cached(
+            "select exists(select 1 from jobs where status = 'queued' and created_at < ?1)",
+        )?
+        .query_row(params![cutoff], |row| row.get(0))?)
+}
+
+fn live_mlx_worker_exists(connection: &Connection, cutoff: &str) -> JobsStoreResult<bool> {
+    Ok(connection
+        .prepare_cached("select exists(select 1 from workers where gpu_id = 'mlx' and status != 'offline' and last_seen_at >= ?1)")?
+        .query_row(params![cutoff], |row| row.get(0))?)
+}
+
+fn live_candle_worker_exists(connection: &Connection, cutoff: &str) -> JobsStoreResult<bool> {
+    let mut statement = connection.prepare_cached(
+        "select capabilities_json from workers where status != 'offline' and last_seen_at >= ?1",
+    )?;
+    let capabilities = statement.query_map(params![cutoff], |row| row.get::<_, String>(0))?;
+    for encoded in capabilities {
+        if encoded_worker_has_capability(&encoded?, "candle") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The sole queued-to-failed sweep transition. Callers own eligibility, grace
 /// windows and diagnostics; this helper owns guarded writes and affected IDs.
 fn fail_queued_jobs(
@@ -796,12 +829,10 @@ pub struct JobsStore {
     /// `list_jobs`); the separate worker PROCESS keeps its own connection, so
     /// cross-process access and WAL semantics are unchanged.
     lock: Mutex<Option<Connection>>,
-    /// A long-lived READ connection for [`Self::mark_stale_workers_interrupted`]'s probe, which
-    /// runs on nearly every queue, worker and claim request and almost always finds nothing.
-    /// Probing here, off [`Self::lock`], keeps those requests from queueing behind every slow
-    /// writer just to learn no worker is stale; a fresh connection per probe would cost more
-    /// than the query (~2 ms to open and configure). Opened lazily like the write connection.
-    stale_worker_probe: Mutex<Option<Connection>>,
+    /// Long-lived READ connection for no-op maintenance probes (worker liveness and queued
+    /// candidates). These almost always find no work. Keep the probe off the writer mutex;
+    /// actual state changes recheck their predicates in the write transaction.
+    maintenance_probe: Mutex<Option<Connection>>,
     /// Deterministic, per-store evidence for the last claim's selection work.
     /// This is deliberately a count, rather than a duration: a large queue must
     /// not be able to turn a claim's JSON/snapshot work into an untestable timing
@@ -1106,7 +1137,7 @@ impl JobsStore {
         Self {
             db_path: db_path.into(),
             lock: Mutex::new(None),
-            stale_worker_probe: Mutex::new(None),
+            maintenance_probe: Mutex::new(None),
             last_claim_hydration: Mutex::new(ClaimHydrationStats::default()),
             last_platform_reachability_sweep: Mutex::new(PlatformReachabilitySweepStats::default()),
             portable_claim_cache: Mutex::new(HashMap::new()),
@@ -1117,7 +1148,7 @@ impl JobsStore {
     }
 
     /// Override how long this store's connections wait for a competing writer
-    /// (default [`crate::store_util::SQLITE_BUSY_TIMEOUT`], 5 s). Production keeps
+    /// (default `crate::store_util::SQLITE_BUSY_TIMEOUT`, 5 s). Production keeps
     /// the default. Cross-store contention tests take a longer wait: SQLite's busy
     /// handler polls rather than queueing, so on an oversubscribed host a waiter can
     /// lose the write lock to back-to-back writers for the whole 5 s and fail after
@@ -3522,7 +3553,7 @@ impl JobsStore {
     }
 
     /// Bulk-cancel every PENDING (not-yet-worker-owned) job — the fleet analog of the
-    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`cancel_job`] (issue: "cancel ALL
+    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`Self::cancel_job`] (issue: "cancel ALL
     /// pending jobs"). Optionally scoped to one project (matching the queue's project
     /// filter); omitted / `None` cancels every project's pending jobs. Each matching
     /// row goes straight to terminal `canceled` in one UPDATE — no worker owns it to
@@ -3532,7 +3563,7 @@ impl JobsStore {
     ///
     /// Deliberately scoped to the API-owned pending states ([`PENDING_STATUSES`])
     /// ONLY. An active (worker-owned) job needs cooperative acknowledgement and is
-    /// left untouched — cancel those one at a time via [`cancel_job`] so the owning
+    /// left untouched — cancel those one at a time via [`Self::cancel_job`] so the owning
     /// worker self-terminates; already-terminal jobs never match either. The
     /// `pending_caption` guarded promotion (sc-9120) only ever advances a row that is
     /// STILL `pending_caption`, so flipping it to `canceled` here can't be resurrected
@@ -4034,7 +4065,7 @@ impl JobsStore {
 
     /// Soft-hide a single terminal job from the queue (sc-12231, issue #1556) —
     /// the per-card "×" dismiss, the individual-item twin of
-    /// [`clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
+    /// [`Self::clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
     /// `list_jobs` / `queue_summary` while staying in the table for Generation
     /// Stats, and returns the updated snapshot.
     ///
@@ -4773,31 +4804,22 @@ impl JobsStore {
         if !mlx_required {
             return Ok(Vec::new());
         }
-        let mut guard = self.lock.lock();
-        let connection = self.write_connection(&mut guard)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_unix_seconds();
         let grace = i64::try_from(grace_seconds.max(1)).unwrap_or(i64::MAX);
         let cutoff = format_unix_seconds(now.saturating_sub(grace));
-
-        // A live `mlx` worker (not offline, heartbeat within the window) means MLX-eligible
-        // jobs should wait for it — it may simply be busy. Only when none has checked in
-        // within the window do we treat MLX as unavailable and fail the stranded jobs.
-        let live_mlx_worker = transaction
-            .query_row(
-                "
-                select 1 from workers
-                 where gpu_id = 'mlx'
-                   and status != 'offline'
-                   and last_seen_at >= ?1
-                 limit 1
-                ",
-                params![cutoff],
-                |_row| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if live_mlx_worker {
+        // Most polls have no expired queued jobs, or a live MLX worker. Check those
+        // no-op conditions without waiting for the write mutex. A negative probe is
+        // rechecked under the write transaction before any jobs are failed.
+        if self.probe_maintenance(|connection| {
+            Ok(!old_queued_jobs_exist(connection, &cutoff)?
+                || live_mlx_worker_exists(connection, &cutoff)?)
+        })? {
+            return Ok(Vec::new());
+        }
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if live_mlx_worker_exists(&transaction, &cutoff)? {
             return Ok(Vec::new());
         }
 
@@ -4850,7 +4872,7 @@ impl JobsStore {
         mlx_required: bool,
         enforce: bool,
     ) -> JobsStoreResult<Vec<(JobSnapshot, UnsupportedReason)>> {
-        if !mlx_required || !enforce {
+        if !mlx_required || !enforce || !self.probe_maintenance(queued_jobs_exist)? {
             return Ok(Vec::new());
         }
         let mut guard = self.lock.lock();
@@ -4895,7 +4917,7 @@ impl JobsStore {
     ///
     /// "Live candle worker" = a worker advertising the exact `candle` marker capability that is not
     /// offline and has a heartbeat within `grace_seconds`. Capabilities are decoded through the same
-    /// typed parser as [`row_to_worker`], rather than substring-matching JSON.
+    /// typed parser as `row_to_worker`, rather than substring-matching JSON.
     /// While one exists (even merely busy) this is a no-op and candle-eligible jobs wait, so a
     /// transient candle crash the supervisor restarts inside the window never fails a job. Off
     /// (`!candle_required`) it returns immediately, leaving normal capability routing unaffected.
@@ -4909,32 +4931,22 @@ impl JobsStore {
         if !candle_required {
             return Ok(Vec::new());
         }
-        let mut guard = self.lock.lock();
-        let connection = self.write_connection(&mut guard)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_unix_seconds();
         let grace = i64::try_from(grace_seconds.max(1)).unwrap_or(i64::MAX);
         let cutoff = format_unix_seconds(now.saturating_sub(grace));
-
-        // A live candle worker means candle-eligible jobs should wait for it — it may simply be
-        // busy. Only when none has checked in within the window do we treat candle as unavailable
-        // and fail the stranded jobs.
-        let live_candle_worker = {
-            let mut statement = transaction.prepare(
-                "
-                select capabilities_json from workers
-                 where status != 'offline'
-                   and last_seen_at >= ?1
-                ",
-            )?;
-            let capabilities = statement
-                .query_map(params![cutoff], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            capabilities
-                .iter()
-                .any(|encoded| encoded_worker_has_capability(encoded, "candle"))
-        };
-        if live_candle_worker {
+        // Most polls have no expired queued jobs, or a live Candle worker. Check those
+        // no-op conditions without waiting for the write mutex. A negative probe is
+        // rechecked under the write transaction before any jobs are failed.
+        if self.probe_maintenance(|connection| {
+            Ok(!old_queued_jobs_exist(connection, &cutoff)?
+                || live_candle_worker_exists(connection, &cutoff)?)
+        })? {
+            return Ok(Vec::new());
+        }
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if live_candle_worker_exists(&transaction, &cutoff)? {
             return Ok(Vec::new());
         }
 
@@ -4992,7 +5004,7 @@ impl JobsStore {
     /// macOS it is inert by construction ([`video_request_is_claimable_on_platform`] returns `true`
     /// there unconditionally), so no Mac-served pair is touched.
     ///
-    /// Scoped to the four video job types via [`video_job_is_platform_unreachable`] — the same
+    /// Scoped to the four video job types via `video_job_is_platform_unreachable` — the same
     /// range `create_video_job` enqueues — so it can never reach an image, training or upscale job.
     /// Returns the jobs it failed so the caller can emit the structured event and publish updates.
     pub fn fail_platform_unreachable_jobs(
@@ -5005,28 +5017,35 @@ impl JobsStore {
                 PlatformReachabilitySweepStats::default();
             return Ok(Vec::new());
         }
+        // Test the same durable candidate predicate without serializing idle workers
+        // behind a writer. The writer query rechecks it before hydration and failure.
+        let predicate = format!(
+            "status = 'queued'
+             and type in ({video_types})
+             and claim_candle_eligible = 0
+             and claim_facts_version = ?1
+             and claim_payload_revision = payload_revision",
+            video_types = platform_reachability_video_job_types_sql(),
+        );
+        if !self.probe_maintenance(|connection| {
+            Ok(connection
+                .prepare_cached(&format!(
+                    "select exists(select 1 from jobs where {predicate})"
+                ))?
+                .query_row(params![CLAIM_ROUTING_FACTS_VERSION], |row| {
+                    row.get::<_, bool>(0)
+                })?)
+        })? {
+            *self.last_platform_reachability_sweep.lock() =
+                PlatformReachabilitySweepStats::default();
+            return Ok(Vec::new());
+        }
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_unix_seconds();
-
-        // Claim facts are written atomically with every supported enqueue and
-        // backfilled during initialize. On an off-Mac host, a current video
-        // row is unreachable exactly when its persisted Candle eligibility is
-        // false. Filter on those compact headers before hydrating a snapshot:
-        // an idle worker may poll behind an arbitrarily large queue, but that
-        // must not deserialize reachable or non-video payloads on each poll.
         let mut statement = transaction.prepare(&format!(
-            "
-            select * from jobs
-             where status = 'queued'
-               and type in ({video_types})
-               and claim_candle_eligible = 0
-               and claim_facts_version = ?1
-               and claim_payload_revision = payload_revision
-             order by created_at asc, rowid asc
-            ",
-            video_types = platform_reachability_video_job_types_sql(),
+            "select * from jobs where {predicate} order by created_at asc, rowid asc",
         ))?;
         let candidates =
             collect_jobs(statement.query_map(params![CLAIM_ROUTING_FACTS_VERSION], row_to_job)?)?;
@@ -5073,7 +5092,7 @@ impl JobsStore {
         candle_required: bool,
         enforce: bool,
     ) -> JobsStoreResult<Vec<(JobSnapshot, UnsupportedReason)>> {
-        if !candle_required || !enforce {
+        if !candle_required || !enforce || !self.probe_maintenance(queued_jobs_exist)? {
             return Ok(Vec::new());
         }
         let mut guard = self.lock.lock();
@@ -7027,19 +7046,26 @@ impl JobsStore {
             .expect("write connection was just initialized"))
     }
 
-    /// Whether any live worker was last seen before `cutoff`, read without the write lock.
-    fn any_worker_stale(&self, cutoff: &str) -> JobsStoreResult<bool> {
-        let mut probe = self.stale_worker_probe.lock();
+    fn probe_maintenance<T>(
+        &self,
+        inspect: impl FnOnce(&Connection) -> JobsStoreResult<T>,
+    ) -> JobsStoreResult<T> {
+        let mut probe = self.maintenance_probe.lock();
         if probe.is_none() {
             *probe = Some(self.open_connection()?);
         }
-        let connection = probe.as_ref().expect("stale-worker probe was just opened");
-        let stale = connection
-            .prepare_cached(
-                "select exists (select 1 from workers where status != 'offline' and last_seen_at < ?1)",
-            )?
-            .query_row(params![cutoff], |row| row.get(0))?;
-        Ok(stale)
+        inspect(probe.as_ref().expect("maintenance probe was just opened"))
+    }
+
+    /// Whether any live worker was last seen before `cutoff`, read without the write lock.
+    fn any_worker_stale(&self, cutoff: &str) -> JobsStoreResult<bool> {
+        self.probe_maintenance(|connection| {
+            Ok(connection
+                .prepare_cached(
+                    "select exists (select 1 from workers where status != 'offline' and last_seen_at < ?1)",
+                )?
+                .query_row(params![cutoff], |row| row.get(0))?)
+        })
     }
 
     fn open_connection(&self) -> JobsStoreResult<Connection> {
