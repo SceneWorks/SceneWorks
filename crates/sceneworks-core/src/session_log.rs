@@ -84,7 +84,7 @@ fn lane_for_level(level: &str) -> usize {
 }
 
 /// A thread-safe set of bounded ring buffers of [`LogEntry`], partitioned by
-/// severity (see [`LANE_COUNT`]) and sharing one monotonic seq.
+/// severity (see `LANE_COUNT`) and sharing one monotonic seq.
 pub struct SessionLog {
     inner: Mutex<Inner>,
 }

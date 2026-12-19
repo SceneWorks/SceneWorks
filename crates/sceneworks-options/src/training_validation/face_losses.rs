@@ -1,6 +1,6 @@
 //! **Face losses** (epic 2123, sc-24831) — the product-side contract of the native trainer's two
 //! decoded-x0 face losses: the ArcFace **identity loss** and the MediaPipe FaceMesh **landmark
-//! loss**. Like depth anchoring ([`super::depth_anchoring`]): the `advanced` keys, their bounds
+//! loss**. Like depth anchoring ([`crate::training_validation::depth_anchoring`]): the `advanced` keys, their bounds
 //! (the web form enforces the identical bounds — a parity test pins them, E6), the one strict
 //! parser the API (submit-time field errors) and the worker (preflight + engine mapping) share,
 //! the per-target support flags, and the auxiliary catalog models the losses load.
@@ -11,7 +11,7 @@
 //! loss shape is identical (512-d embedding cosine), and the native loader reads any IResNet depth
 //! from the checkpoint keys, so a converted `w600k_r50` would load unchanged.
 //!
-//! The landmark loss runs MediaPipe's FaceMesh-v2 from [`FACEMESH_V2_MODEL`] — upstream's
+//! The landmark loss runs MediaPipe's FaceMesh-v2 from [`crate::training_validation::face_losses::FACEMESH_V2_MODEL`] — upstream's
 //! `py-feat/mp_facemesh_v2` onnx2torch checkpoint lowered to the native fx-program format (inference
 //! `crates/media/mlx-gen/tools/convert_mp_facemesh_v2.py`) and rehosted at a pinned revision.
 

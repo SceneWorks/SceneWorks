@@ -1961,7 +1961,7 @@ fn krea_control_target() -> TrainingTarget {
 }
 
 /// Upgrades a stored Krea 2 ControlNet plan's retired optimizer choice to `adamw` on retry or
-/// duplicate. SW-7507 narrowed [`krea_control_target`]'s advertised optimizers to `["adamw"]`; before
+/// duplicate. SW-7507 narrowed `krea_control_target`'s advertised optimizers to `["adamw"]`; before
 /// that it offered `adamw8bit` (the default), `adam`, `prodigyopt` and `rose`. The control trainer
 /// never read the choice and always ran AdamW, so rewriting a stored choice keeps the run identical
 /// while letting it pass validation against the current catalog. Only a choice the caller left as

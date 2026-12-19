@@ -794,7 +794,10 @@ pub(super) fn validate_sdxl_imported_hires_scheduler(
     scheduler: Option<&str>,
     hires_fix: Option<HiresRefinement>,
 ) -> WorkerResult<()> {
-    if hires_fix.is_some() && scheduler == Some("discrete") {
+    if cfg!(all(not(target_os = "macos"), feature = "backend-candle"))
+        && hires_fix.is_some()
+        && scheduler == Some("discrete")
+    {
         return Err(WorkerError::InvalidPayload(format!(
             "{engine_id}: Imported SDXL Hires.fix is not supported with the \"discrete\" scheduler; select a curated scheduler instead"
         )));

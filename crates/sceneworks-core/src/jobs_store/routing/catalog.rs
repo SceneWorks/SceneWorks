@@ -81,7 +81,7 @@ pub(crate) fn probe_payload(model: &str, entries: &[(&str, Value)]) -> Map<Strin
 /// UI gating support for a model id of the given catalog `model_type` ("image" / "video" / other).
 /// Non-image/video types (utility/infra: upscalers, captioners) are reported `supported` — their
 /// Capability-specific *actions* are gated by [`mac_capabilities`] at the job-type level, not by hiding
-/// the model from a picker. Same source of truth as [`mac_rust_supported`].
+/// the model from a picker. Same source of truth as [`crate::jobs_store::mac_rust_supported`].
 ///
 /// `family` is the model's catalog-declared architecture family (`None` for a builtin whose routing
 /// is purely id-keyed). It cannot by itself select an imported loader: this core-level probe is
@@ -249,7 +249,7 @@ pub(crate) fn video_model_mac_support(model: &str) -> ModelMacSupport {
 ///
 /// It lives HERE, in core, because three call sites need the SAME mapping and a re-typed copy is
 /// the false-green shape this epic keeps hitting: `create_video_job` (which builds the real job),
-/// [`video_mode_probe_payload`] (which builds the synthetic one the UI-gating probes ask the claim
+/// `video_mode_probe_payload` (which builds the synthetic one the UI-gating probes ask the claim
 /// predicates about), and any future caller that must reach a claim predicate from a `(model, mode)`
 /// pair. If the API's mapping and the probe's mapping ever disagree, the gating oracle answers a
 /// question about a job type that is never enqueued — the gate reads green and the user still hangs.
@@ -341,11 +341,11 @@ pub(crate) fn video_mode_probe_payload(model: &str, mode: &str) -> Map<String, V
     payload
 }
 
-/// UI-facing per-model CANDLE (Windows/Linux) support — the off-Mac twin of [`ModelMacSupport`]
+/// UI-facing per-model CANDLE (Windows/Linux) support — the off-Mac twin of `ModelMacSupport`
 /// (sc-19570), derived from the same claim predicates the candle worker's `worker_supports_job`
 /// arm consults, so what the UI hides off-Mac can never drift from what routing refuses there.
 ///
-/// **Why it had to exist.** [`ModelMacSupport`] had no sibling, so off-Mac
+/// **Why it had to exist.** `ModelMacSupport` had no sibling, so off-Mac
 /// `videoModelServesMode` collapsed to `capabilities.includes(mode)` — the manifest declaration
 /// alone, with nothing asking whether a lane exists on that platform. Every MLX-only,
 /// candle-unclaimable, Windows/Linux-installable pair was therefore offered as a Video Studio tab
@@ -354,7 +354,7 @@ pub(crate) fn video_mode_probe_payload(model: &str, mode: &str) -> Map<String, V
 /// worker's own gate refuses it, and both enforce sweeps default to **warn**.
 ///
 /// Scoped to `videoModes`, which is the whole of the measured gap: the block is emitted for video
-/// models and reports nothing about image features. `supported: false` means no [`VIDEO_UI_MODES`]
+/// models and reports nothing about image features. `supported: false` means no `VIDEO_UI_MODES`
 /// entry is candle-claimable for this model at all, so the model itself is hidden off-Mac rather
 /// than shown with every tab disabled.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -911,7 +911,7 @@ fn legacy_test_routed_families(backend: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether `id` names a builtin image model (a row in [`IMAGE_MODEL_CAPS`]). The route-by-family
+/// Whether `id` names a builtin image model (a row in `IMAGE_MODEL_CAPS`). The route-by-family
 /// path applies only to non-builtin (imported/user) ids, so a builtin's id-keyed routing is never
 /// overridden by its family (sc-14019).
 pub fn is_builtin_image_model(id: &str) -> bool {
@@ -1260,7 +1260,7 @@ pub(crate) fn plan_backed_minimax_h3_video_eligible(
 }
 
 /// Per-mode Mac support for an imported, plan-backed video entry (sc-26680) — the
-/// [`video_model_mac_support`] twin that asks the REAL MLX claim predicate with the entry forwarded,
+/// `video_model_mac_support` twin that asks the REAL MLX claim predicate with the entry forwarded,
 /// exactly as a submitted job forwards it. The id-keyed form cannot answer for an imported model:
 /// its probe carries no entry, so every plan-backed predicate answers `false` and the Video Studio
 /// would hide a model the lane serves.

@@ -24,7 +24,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio as StdStdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,7 +55,7 @@ use super::media_jobs::{
     candidate_people, concat_file_contents, crossfade_duration, ffmpeg_execution_deadline,
     ffmpeg_execution_timeout_from, output_dimensions, plan_segments, run_ffmpeg,
     run_ffmpeg_capture_stderr_with_timeout, run_ffmpeg_probe_command_with_timeout,
-    run_ffmpeg_with_stdin_chunks_and_timeout, FfmpegContext, FFMPEG_EXECUTION_TIMEOUT_MAX,
+    run_ffmpeg_test_command, FfmpegContext, FFMPEG_EXECUTION_TIMEOUT_MAX,
 };
 #[cfg(native_lane)]
 use super::media_jobs::{

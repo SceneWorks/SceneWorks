@@ -1015,7 +1015,7 @@ const MOCHI_MIN_FRAMES: u32 = 7;
 /// Mochi 1 temporal stride: the AsymmVAE's 6× temporal ratio makes `t_lat` equal to
 /// `1 + (frames − 1) / 6`, so the engine's `validate_request` hard-rejects anything but
 /// `frames ≡ 1 (mod 6)`. Frames snap to the NEAREST `6k + 1` (ties → lower), minimum
-/// [`MOCHI_MIN_FRAMES`] — the LTX rule, deliberately NOT Wan's floor: flooring the shipped
+/// `MOCHI_MIN_FRAMES` — the LTX rule, deliberately NOT Wan's floor: flooring the shipped
 /// 5s @ 30fps default (150) would give 145, which the runtime happily accepts
 /// (`145 % 6 == 1`) while silently rendering 4.83s instead of the requested 5s. Nearest
 /// gives 151 (`1 + 6·25`), the frame count the manifest documents for the 5s default.
@@ -1048,14 +1048,14 @@ pub fn is_mochi_model(model: &str) -> bool {
 
 /// `limits.hardMaxDuration` (seconds) from a resolved manifest entry, or `None` for **no cap**.
 ///
-/// The second constraint key core reads, after B3's [`dimension_multiple_of`] (sc-11993). It had
+/// The second constraint key core reads, after B3's `dimension_multiple_of` (sc-11993). It had
 /// ten declarations and zero readers — in Rust *and* in the web — for as long as it has existed
 /// (sc-12297): the word "hard" promised an enforcement that was never written, so every video
 /// model accepted any duration the blanket `1..=30` clamp allowed.
 ///
 /// Absent ⇒ no cap, so a model that declares nothing is byte-identical to before this key had a
 /// reader. Same never-block-without-evidence posture as `mlx_fit_gate`'s `fit_decision`, and the
-/// same typo'd-manifest tolerance as [`max_pixels_of`]: a non-positive or non-finite cap is not a
+/// same typo'd-manifest tolerance as `max_pixels_of`: a non-positive or non-finite cap is not a
 /// constraint anyone could satisfy (it would reject *every* request, including the model's own
 /// `defaults.duration`), so it falls back to no cap rather than bricking the model.
 pub use sceneworks_options::video_request::{
@@ -1430,7 +1430,7 @@ pub fn vae_full_res_channels(model: &str, _lane: VideoLane) -> Option<u32> {
 }
 
 /// The most **output frames** `model`'s VAE can decode in one pass at `width`×`height` before its
-/// widest full-resolution write exceeds [`MAX_WRITABLE_ELEMS`] — gen-core's
+/// widest full-resolution write exceeds `MAX_WRITABLE_ELEMS` — gen-core's
 /// `VaeTiling::writable_frame_cap`, `MAX_WRITABLE_ELEMS / (full_res_channels * out_h * out_w)`.
 /// `None` when the family's VAE is unmodelled (see [`vae_full_res_channels`]).
 ///

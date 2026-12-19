@@ -166,7 +166,7 @@ const SUMMARY_RAW_ADAPTER_SETTINGS_KEYS: [&str; 6] = [
 /// Drop the replay-only bulk from a listed envelope, in place.
 ///
 /// Removed: top-level and `recipe.modelProvenance`, `recipe.loras`, every
-/// `recipe.rawAdapterSettings` key outside [`SUMMARY_RAW_ADAPTER_SETTINGS_KEYS`] (linked
+/// `recipe.rawAdapterSettings` key outside `SUMMARY_RAW_ADAPTER_SETTINGS_KEYS` (linked
 /// takes also keep their effective tier for continuing from a catalog entry),
 /// and the embedded generation set's `recipe` / `prompt` / `negativePrompt`
 /// (the set's identity — id, jobId, mode, model, count, createdAt — stays).

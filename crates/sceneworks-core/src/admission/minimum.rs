@@ -2456,7 +2456,7 @@ pub fn extract_llm_vlm_scale_request(
 ///
 /// Resolution order (zero model-file reads, zero currency checks — `E7`):
 /// 1. Measured LLM/VLM anchor in `store.llm_vlm_anchors` (scaled to prompt+output tokens, image
-///    tokens, and batch via [`LlmVlmAnchor::scale_optimized_peak`]).
+///    tokens, and batch via [`crate::memory_anchor::LlmVlmAnchor::scale_optimized_peak`]).
 /// 2. Measured SenseNova-U1 unified anchor in `store.anchors` / `store.regime_anchors` (for
 ///    `ImageVqa` and `ImageInterleave`, scaled cross-mode via `E2`).
 /// 3. Catalog floor (`minMemoryGbByTier` / `vramGbByTier` / `minMemoryGb`, basis `Floor`,
@@ -2651,14 +2651,14 @@ impl MinimumProvider for LlmVlmMinimumProvider {
 /// Audio-lane [`MinimumProvider`] (`SW-7423` / `MMA-7`, `E1`, `E2`, `E7`).
 ///
 /// Covers:
-/// - YuE (`family == "yue"` / `yue_*`): measured optimized [`AudioMemoryAnchor`] scaled linearly in
+/// - YuE (`family == "yue"` / `yue_*`): measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled linearly in
 ///   tokens, falling back to the catalog-only staged-residency floor until MMA-9 captures anchors.
-/// - YuE2 (`payload.yue2`, non-transcription): measured optimized [`AudioMemoryAnchor`] scaled
+/// - YuE2 (`payload.yue2`, non-transcription): measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled
 ///   linearly in tokens, falling back to the catalog-only optimized-controls floor.
 /// - YuE2 cover transcription (`payload.yue2.kind == "transcribe"`, SheetSage2 + MERT-v2-FullSong):
-///   measured optimized [`AudioMemoryAnchor`] scaled linearly in window tokens/duration, falling
+///   measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled linearly in window tokens/duration, falling
 ///   back to the catalog-only host/unified floor.
-/// - Any other audio model carrying a measured optimized [`AudioMemoryAnchor`] in `ctx.store`.
+/// - Any other audio model carrying a measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] in `ctx.store`.
 pub struct AudioMinimumProvider;
 
 impl MinimumProvider for AudioMinimumProvider {

@@ -872,7 +872,7 @@ pub enum ReserveCharge<'p> {
     EveryCandidate,
     /// The reserve is subtracted from the pool only for candidates the predicate does NOT name;
     /// a named candidate's peak already carries the structural pad and compares against the
-    /// unreserved pool ([`Budget::unreserved_gb`]).
+    /// unreserved pool (`Budget::unreserved_gb`).
     ExceptPadCarrying(&'p dyn Fn(&Candidate<'_>) -> bool),
 }
 

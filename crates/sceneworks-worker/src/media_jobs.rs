@@ -4253,6 +4253,28 @@ where
     };
     let mut command = Command::new(sceneworks_core::media_process::ffmpeg_program(program));
     command.args(arguments);
+    run_ffmpeg_command_with_stderr(
+        command,
+        context,
+        stdin_chunks,
+        execution_timeout,
+        read_stderr,
+    )
+    .await
+}
+
+async fn run_ffmpeg_command_with_stderr<G, H, S>(
+    command: Command,
+    context: Option<FfmpegContext<'_>>,
+    stdin_chunks: Option<Vec<Vec<u8>>>,
+    execution_timeout: Duration,
+    read_stderr: G,
+) -> WorkerResult<S>
+where
+    G: FnOnce(tokio::process::ChildStderr) -> H,
+    H: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
+    S: AsRef<[u8]> + Send + 'static,
+{
     let control = async {
         let Some(context) = context else {
             return std::future::pending::<WorkerError>().await;
@@ -4523,15 +4545,21 @@ pub(crate) async fn run_ffmpeg_capture_stderr_with_timeout(
 }
 
 #[cfg(test)]
-pub(crate) async fn run_ffmpeg_with_stdin_chunks_and_timeout(
-    args: Vec<String>,
-    chunks: Vec<Vec<u8>>,
+pub(crate) async fn run_ffmpeg_test_command(
+    command: Command,
     context: Option<FfmpegContext<'_>>,
+    stdin_chunks: Option<Vec<Vec<u8>>>,
     execution_timeout: Duration,
-) -> WorkerResult<()> {
-    run_ffmpeg_capture_stderr_inner(args, context, Some(chunks), execution_timeout)
-        .await
-        .map(|_| ())
+) -> WorkerResult<String> {
+    let stderr = run_ffmpeg_command_with_stderr(
+        command,
+        context,
+        stdin_chunks,
+        execution_timeout,
+        sceneworks_core::media_process::read_stderr_tail,
+    )
+    .await?;
+    Ok(String::from_utf8_lossy(&stderr).into_owned())
 }
 
 #[cfg(test)]

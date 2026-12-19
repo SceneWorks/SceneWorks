@@ -118,7 +118,7 @@ pub fn text_encoder_options_for_adapter(adapter: &str, data_dir: &Path) -> Vec<T
     Vec::new()
 }
 
-/// API-only / no-native-runtime fallback for [`image_text_encoder_options_for_catalog`]: without
+/// API-only / no-native-runtime fallback for `image_text_encoder_options_for_catalog`: without
 /// a linked native provider registry there are no provider-advertised encoder contracts.
 pub fn image_text_encoder_options_for_catalog_without_native_runtime(
     catalog: &[Value],
@@ -126,12 +126,12 @@ pub fn image_text_encoder_options_for_catalog_without_native_runtime(
     vec![Vec::new(); catalog.len()]
 }
 
-/// API-only / no-native-runtime fallback for [`image_text_encoder_options`].
+/// API-only / no-native-runtime fallback for `image_text_encoder_options`.
 pub fn image_text_encoder_options_without_native_runtime() -> Vec<ImageTextEncoderOption> {
     Vec::new()
 }
 
-/// API-only / no-native-runtime fallback for [`resolve_image_text_encoder_selection`]:
+/// API-only / no-native-runtime fallback for `resolve_image_text_encoder_selection`:
 /// `"default"` resolves to `Ok(None)`, while any explicit alternate selection refuses identically
 /// to a non-native worker build.
 pub fn resolve_image_text_encoder_selection_without_native_runtime(
