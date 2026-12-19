@@ -347,38 +347,63 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn finish_stream_with_output_abandons_wedged_blocking_producer_on_handler_error() {
         let cancel = gen_core::CancelFlag::new();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let producer = tokio::task::spawn_blocking(move || -> WorkerResult<()> {
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _ = ready_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(30));
+            let _ = done_tx.send(());
             Ok(())
         });
+        // Aborting a queued spawn_blocking task is legitimately different from abandoning a
+        // running one. Wait for the real closure before starting the lifecycle grace clocks.
+        tokio::time::timeout(Duration::from_secs(30), ready_rx)
+            .await
+            .expect("blocking producer must start")
+            .expect("producer signals readiness");
         let (_tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
         let supervisor =
             StreamSupervisor::new(cancel.clone(), producer, Duration::from_secs(60), None)
                 .with_error_join_deadlines(Duration::from_millis(25), Duration::from_millis(25));
 
-        let started = std::time::Instant::now();
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let outcome = {
+            let finish = supervisor.finish_stream_with_output(
+                Err(WorkerError::Engine("heartbeat failed".into())),
+                &mut rx,
+            );
+            tokio::pin!(finish);
+            // A running blocking task prevents Tokio's paused-clock auto-advance. Drive each
+            // grace timer explicitly while the underlying closure remains blocked on release.
+            assert!(futures_util::poll!(&mut finish).is_pending());
+            tokio::time::advance(Duration::from_millis(30)).await;
+            assert!(futures_util::poll!(&mut finish).is_pending());
+            tokio::time::advance(Duration::from_millis(30)).await;
+            futures_util::poll!(&mut finish)
+        };
+        let elapsed = started.elapsed();
+        tokio::time::resume();
+        let _ = release_tx.send(());
+        tokio::time::timeout(Duration::from_secs(30), done_rx)
+            .await
+            .expect("released producer must drain")
+            .expect("producer signals completion");
         let StreamFinishOutcome {
             canceled,
             joined,
             handling,
             grace_exceeded,
-        } = tokio::time::timeout(
-            Duration::from_secs(2),
-            supervisor.finish_stream_with_output(
-                Err(WorkerError::Engine("heartbeat failed".into())),
-                &mut rx,
-            ),
-        )
-        .await
-        .expect("finish_stream_with_output must abandon wedged blocking producer promptly");
-
-        // Release the background blocking thread cleanly now that teardown returned.
-        let _ = release_tx.send(());
-
+        } = match outcome {
+            std::task::Poll::Ready(outcome) => outcome,
+            std::task::Poll::Pending => {
+                panic!("both grace deadlines elapsed without abandoning the producer")
+            }
+        };
         assert!(canceled);
         assert!(cancel.is_cancelled());
         assert!(handling.is_err());
@@ -388,9 +413,8 @@ mod tests {
             "wedged blocking producer should be abandoned after grace + abandon, got {joined:?}"
         );
         assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "expected bounded teardown, elapsed={:?}",
-            started.elapsed()
+            elapsed >= Duration::from_millis(50) && elapsed < Duration::from_secs(1),
+            "bounded logical teardown elapsed={elapsed:?}"
         );
     }
 

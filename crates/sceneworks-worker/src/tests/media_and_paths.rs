@@ -1059,37 +1059,79 @@ async fn ffmpeg_runner_surfaces_bounded_stderr_from_failing_process() {
     }
 }
 
-fn synthetic_ffmpeg_sleep_args() -> Vec<String> {
-    if cfg!(windows) {
-        vec![
-            "cmd".to_owned(),
-            "/C".to_owned(),
-            "ping -n 6 127.0.0.1 >NUL".to_owned(),
-        ]
-    } else {
-        vec!["sh".to_owned(), "-c".to_owned(), "sleep 5".to_owned()]
-    }
+const FFMPEG_LIFECYCLE_IO_GUARD: Duration = Duration::from_secs(30);
+const FFMPEG_LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
+
+fn ffmpeg_lifecycle_helper_command(dir: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([
+            "--exact",
+            "tests::ffmpeg_timeout_helper_child",
+            "--nocapture",
+        ])
+        .env(FFMPEG_TIMEOUT_HELPER_ENV, "1")
+        .env(FFMPEG_TIMEOUT_HELPER_DIR_ENV, dir);
+    command
+}
+
+async fn wait_ffmpeg_helper_started(dir: &Path) -> u32 {
+    tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(dir.join("started"))
+                .ok()
+                .and_then(|value| value.parse().ok())
+            {
+                if std::fs::metadata(dir.join("heartbeat")).is_ok_and(|meta| meta.len() > 0) {
+                    return pid;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the real helper started and emitted a heartbeat")
+}
+
+async fn assert_ffmpeg_helper_stopped(dir: &Path, pid: u32) {
+    #[cfg(unix)]
+    assert!(
+        !sceneworks_core::process::pid_alive_u32(pid),
+        "helper {pid} must already be reaped"
+    );
+    let beats = || std::fs::metadata(dir.join("heartbeat")).map_or(0, |meta| meta.len());
+    let before = beats();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        beats(),
+        before,
+        "helper {pid} continued to run after lifecycle teardown"
+    );
+}
+
+#[test]
+#[ignore = "subprocess helper for normal FFmpeg lifecycle completion"]
+fn ffmpeg_normal_completion_child() {
+    eprintln!("ffmpeg-normal-completion");
 }
 
 fn synthetic_ffmpeg_success_args() -> Vec<String> {
-    if cfg!(windows) {
-        vec![
-            "cmd".to_owned(),
-            "/C".to_owned(),
-            "echo ffmpeg-normal-completion 1>&2".to_owned(),
-        ]
-    } else {
-        vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            "printf 'ffmpeg-normal-completion\\n' >&2".to_owned(),
-        ]
-    }
+    vec![
+        std::env::current_exe()
+            .expect("test binary")
+            .to_string_lossy()
+            .into_owned(),
+        "--exact".into(),
+        "tests::ffmpeg_normal_completion_child".into(),
+        "--ignored".into(),
+        "--nocapture".into(),
+    ]
 }
 
 #[derive(Clone)]
 struct FfmpegLifecycleStubState {
-    cancel_requested: bool,
+    cancel_requested: Arc<AtomicBool>,
+    fail_heartbeat: Arc<AtomicBool>,
     heartbeats: Arc<AtomicUsize>,
     busy_heartbeat: Arc<tokio::sync::Notify>,
     progress: Arc<std::sync::Mutex<Vec<Value>>>,
@@ -1098,7 +1140,8 @@ struct FfmpegLifecycleStubState {
 impl FfmpegLifecycleStubState {
     fn new(cancel_requested: bool) -> Self {
         Self {
-            cancel_requested,
+            cancel_requested: Arc::new(AtomicBool::new(cancel_requested)),
+            fail_heartbeat: Arc::new(AtomicBool::new(false)),
             heartbeats: Arc::new(AtomicUsize::new(0)),
             busy_heartbeat: Arc::default(),
             progress: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -1114,6 +1157,13 @@ async fn spawn_ffmpeg_lifecycle_stub(state: FfmpegLifecycleStubState) -> String 
         Json(heartbeat): Json<WorkerHeartbeatRequest>,
     ) -> Response {
         state.heartbeats.fetch_add(1, Ordering::SeqCst);
+        if state.fail_heartbeat.load(Ordering::SeqCst) {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({"detail":"fixture heartbeat failure"})),
+            )
+                .into_response();
+        }
         if heartbeat.status == WorkerStatus::Busy && heartbeat.current_job_id.is_some() {
             state.busy_heartbeat.notify_one();
         }
@@ -1123,7 +1173,11 @@ async fn spawn_ffmpeg_lifecycle_stub(state: FfmpegLifecycleStubState) -> String 
         State(state): State<FfmpegLifecycleStubState>,
         axum::extract::Path(job_id): axum::extract::Path<String>,
     ) -> Response {
-        Json(job_snapshot_json(&job_id, state.cancel_requested)).into_response()
+        Json(job_snapshot_json(
+            &job_id,
+            state.cancel_requested.load(Ordering::SeqCst),
+        ))
+        .into_response()
     }
     async fn progress_route(
         State(state): State<FfmpegLifecycleStubState>,
@@ -1131,14 +1185,21 @@ async fn spawn_ffmpeg_lifecycle_stub(state: FfmpegLifecycleStubState) -> String 
         Json(payload): Json<Value>,
     ) -> Response {
         state.progress.lock().expect("progress lock").push(payload);
-        Json(job_snapshot_json(&job_id, state.cancel_requested)).into_response()
+        Json(job_snapshot_json(
+            &job_id,
+            state.cancel_requested.load(Ordering::SeqCst),
+        ))
+        .into_response()
     }
     let app = Router::new()
         .route(
             "/api/v1/workers/:worker_id/heartbeat",
             post(heartbeat_route),
         )
-        .merge(crate::test_api_stub::job_progress_routes(job_route, progress_route))
+        .merge(crate::test_api_stub::job_progress_routes(
+            job_route,
+            progress_route,
+        ))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -1174,25 +1235,32 @@ fn ffmpeg_runner_deadline_configuration_is_finite_and_fail_closed() {
 
 #[tokio::test]
 async fn ffmpeg_runner_context_free_timeout_cleans_blocked_stdin_and_is_typed() {
-    let started = std::time::Instant::now();
-    let error = run_ffmpeg_with_stdin_chunks_and_timeout(
-        synthetic_ffmpeg_sleep_args(),
-        // Larger than a normal pipe buffer, so the writer is still pending when teardown runs.
-        vec![vec![0_u8; 2 * 1024 * 1024]],
+    let temp = tempdir().expect("helper directory");
+    let run = run_ffmpeg_test_command(
+        ffmpeg_lifecycle_helper_command(temp.path()),
         None,
-        Duration::from_millis(150),
-    )
-    .await
-    .expect_err("a context-free FFmpeg child must hit its execution deadline");
-
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "timeout cleanup must not wait for the synthetic five-second child"
+        // The started helper never reads stdin; this cannot fit into the pipe buffer.
+        Some(vec![vec![0_u8; 2 * 1024 * 1024]]),
+        FFMPEG_LIFECYCLE_DEADLINE,
     );
-    match error {
-        WorkerError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::TimedOut),
-        other => panic!("expected a typed TimedOut I/O error, got {other:?}"),
-    }
+    tokio::pin!(run);
+    let pid = tokio::select! {
+        result = &mut run => panic!("helper exited before its readiness signal: {result:?}"),
+        pid = wait_ffmpeg_helper_started(temp.path()) => pid,
+    };
+    // Advance the actual lifecycle deadline only after the real child is running. Cleanup/reaping
+    // runs in real time; the I/O guard is independent of the deadline semantics under test.
+    tokio::time::pause();
+    tokio::time::advance(FFMPEG_LIFECYCLE_DEADLINE).await;
+    tokio::time::resume();
+    let error = tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, run)
+        .await
+        .expect("bounded cleanup")
+        .expect_err("a context-free FFmpeg child must hit its execution deadline");
+    assert!(
+        matches!(error, WorkerError::Io(ref error) if error.kind() == std::io::ErrorKind::TimedOut)
+    );
+    assert_ffmpeg_helper_stopped(temp.path(), pid).await;
 }
 
 #[tokio::test]
@@ -1206,38 +1274,35 @@ async fn ffmpeg_runner_job_context_timeout_keeps_heartbeat_and_is_typed() {
     let api = ApiClient::new(&settings);
     let context = FfmpegContext::new(&api, &settings, "job-21742", "cancel fixture");
 
-    // The sleeper is a single process so killing it also closes its pipes on Windows.
-    let args = if cfg!(windows) {
-        vec![
-            "powershell.exe".to_owned(),
-            "-NoProfile".to_owned(),
-            "-NonInteractive".to_owned(),
-            "-Command".to_owned(),
-            "Start-Sleep -Seconds 60".to_owned(),
-        ]
-    } else {
-        vec!["sleep".to_owned(), "60".to_owned()]
-    };
-    let deadline = Duration::from_secs(30);
-    let io_guard = Duration::from_secs(10);
-    let run = run_ffmpeg_capture_stderr_with_timeout(args, Some(context), deadline);
+    let temp = tempdir().expect("helper directory");
+    let run = run_ffmpeg_test_command(
+        ffmpeg_lifecycle_helper_command(temp.path()),
+        Some(context),
+        None,
+        FFMPEG_LIFECYCLE_DEADLINE,
+    );
     tokio::pin!(run);
-    // Let real loopback I/O complete before expiring the execution deadline. The guard is
-    // shorter than the heartbeat interval so only the immediate tick can satisfy the test.
-    tokio::select! {
-        result = &mut run => panic!("FFmpeg finished before sending a Busy heartbeat: {result:?}"),
-        received = tokio::time::timeout(io_guard, state.busy_heartbeat.notified()) => {
-            received.expect("the immediate lifecycle tick must send a Busy heartbeat");
-        }
-    }
+    let ready = async {
+        let (pid, heartbeat) = tokio::join!(
+            wait_ffmpeg_helper_started(temp.path()),
+            tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, state.busy_heartbeat.notified()),
+        );
+        heartbeat.expect("the immediate lifecycle tick must send a Busy heartbeat");
+        pid
+    };
+    let pid = tokio::select! {
+        result = &mut run => panic!("FFmpeg finished before child readiness and Busy heartbeat: {result:?}"),
+        pid = ready => pid,
+    };
     tokio::time::pause();
-    tokio::time::advance(deadline).await;
-    // Reaping the real child uses real time.
+    tokio::time::advance(FFMPEG_LIFECYCLE_DEADLINE).await;
     tokio::time::resume();
-    let error = tokio::time::timeout(io_guard, run)
+    let error = tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, run)
         .await
         .expect("the elapsed execution deadline must stop FFmpeg")
         .expect_err("a job-context FFmpeg child must hit the same deadline");
+    assert_ffmpeg_helper_stopped(temp.path(), pid).await;
+    assert!(state.heartbeats.load(Ordering::SeqCst) >= 1);
     match error {
         WorkerError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::TimedOut),
         other => panic!("expected a typed TimedOut I/O error, got {other:?}"),
@@ -1256,13 +1321,13 @@ async fn ffmpeg_runner_job_context_preserves_normal_completion_and_explicit_canc
     let stderr = run_ffmpeg_capture_stderr_with_timeout(
         synthetic_ffmpeg_success_args(),
         Some(normal_context),
-        Duration::from_secs(3),
+        FFMPEG_LIFECYCLE_DEADLINE,
     )
     .await
     .expect("normal job-context completion stays successful");
     assert!(stderr.contains("ffmpeg-normal-completion"));
 
-    let cancel_state = FfmpegLifecycleStubState::new(true);
+    let cancel_state = FfmpegLifecycleStubState::new(false);
     let cancel_base = spawn_ffmpeg_lifecycle_stub(cancel_state.clone()).await;
     let mut cancel_settings = test_settings(cancel_base.clone(), None);
     cancel_settings.api_url = cancel_base;
@@ -1273,13 +1338,24 @@ async fn ffmpeg_runner_job_context_preserves_normal_completion_and_explicit_canc
         "job-cancel",
         "FFmpeg canceled by test.",
     );
-    let error = run_ffmpeg_capture_stderr_with_timeout(
-        synthetic_ffmpeg_sleep_args(),
+    let temp = tempdir().expect("helper directory");
+    let run = run_ffmpeg_test_command(
+        ffmpeg_lifecycle_helper_command(temp.path()),
         Some(cancel_context),
-        Duration::from_secs(3),
-    )
-    .await
-    .expect_err("an explicit cancel still wins before the deadline");
+        None,
+        FFMPEG_LIFECYCLE_DEADLINE,
+    );
+    tokio::pin!(run);
+    let pid = tokio::select! {
+        result = &mut run => panic!("helper exited before cancellation: {result:?}"),
+        pid = wait_ffmpeg_helper_started(temp.path()) => pid,
+    };
+    cancel_state.cancel_requested.store(true, Ordering::SeqCst);
+    let error = tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, run)
+        .await
+        .expect("bounded cancellation cleanup")
+        .expect_err("an explicit cancel still wins before the deadline");
+    assert_ffmpeg_helper_stopped(temp.path(), pid).await;
     assert!(matches!(
         error,
         WorkerError::Canceled(ref message) if message == "FFmpeg canceled by test."
@@ -1298,25 +1374,29 @@ async fn ffmpeg_runner_job_context_preserves_normal_completion_and_explicit_canc
 
 #[tokio::test]
 async fn ffmpeg_runner_heartbeat_failure_is_preserved_and_cleans_the_child() {
-    let base_url = spawn_failing_heartbeat_stub().await;
+    let state = FfmpegLifecycleStubState::new(false);
+    let base_url = spawn_ffmpeg_lifecycle_stub(state.clone()).await;
     let mut settings = test_settings(base_url.clone(), None);
     settings.api_url = base_url;
     let api = ApiClient::new(&settings);
     let context = FfmpegContext::new(&api, &settings, "job-heartbeat", "not canceled");
-    let started = std::time::Instant::now();
-
-    let error = run_ffmpeg_capture_stderr_with_timeout(
-        synthetic_ffmpeg_sleep_args(),
+    let temp = tempdir().expect("helper directory");
+    let run = run_ffmpeg_test_command(
+        ffmpeg_lifecycle_helper_command(temp.path()),
         Some(context),
-        Duration::from_secs(3),
-    )
-    .await
-    .expect_err("the heartbeat failure must propagate before the execution deadline");
-
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "heartbeat cleanup must not wait for the synthetic five-second child"
+        None,
+        FFMPEG_LIFECYCLE_DEADLINE,
     );
+    tokio::pin!(run);
+    let pid = tokio::select! {
+        result = &mut run => panic!("helper exited before the heartbeat failure: {result:?}"),
+        pid = wait_ffmpeg_helper_started(temp.path()) => pid,
+    };
+    state.fail_heartbeat.store(true, Ordering::SeqCst);
+    let error = tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, run)
+        .await
+        .expect("bounded heartbeat cleanup")
+        .expect_err("the heartbeat failure must propagate before the execution deadline");
     assert!(matches!(
         error,
         WorkerError::Api {
@@ -1324,14 +1404,17 @@ async fn ffmpeg_runner_heartbeat_failure_is_preserved_and_cleans_the_child() {
             ..
         }
     ));
+    assert_ffmpeg_helper_stopped(temp.path(), pid).await;
 }
+
+const FFMPEG_OPEN_PIPE_DIR_ENV: &str = "SCENEWORKS_FFMPEG_OPEN_PIPE_DIR";
 
 #[test]
 #[ignore = "subprocess helper invoked explicitly by the open-pipe lifecycle regression"]
 fn ffmpeg_open_pipe_parent_child() {
-    // The direct child exits immediately after launching a grandchild that inherits stderr. That is
-    // the exact pipe shape that used to leave `stderr_task.await` hanging after `child.wait()` had
-    // already succeeded.
+    let dir = PathBuf::from(std::env::var_os(FFMPEG_OPEN_PIPE_DIR_ENV).expect("fixture directory"));
+    std::fs::write(dir.join("parent-pid"), std::process::id().to_string()).unwrap();
+    // The direct child exits after spawning a holder that inherits stderr.
     let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "--exact",
@@ -1350,42 +1433,96 @@ fn ffmpeg_open_pipe_parent_child() {
 #[test]
 #[ignore = "subprocess helper invoked explicitly by the open-pipe lifecycle regression"]
 fn ffmpeg_open_pipe_holder_child() {
-    std::thread::sleep(Duration::from_secs(2));
+    let dir = PathBuf::from(std::env::var_os(FFMPEG_OPEN_PIPE_DIR_ENV).expect("fixture directory"));
+    std::fs::write(dir.join("holder-pid"), std::process::id().to_string()).unwrap();
+    // Real inherited stderr remains open until the test explicitly releases it, even if the host
+    // delays the parent's startup or the test itself. Dropping the fixture dir also releases it.
+    for _ in 0..2_400 {
+        if !dir.is_dir() || dir.join("release").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::write(dir.join("holder-done"), b"done");
+}
+
+async fn wait_ffmpeg_fixture_marker(path: &Path) -> u32 {
+    tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.parse::<u32>().ok())
+            {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("fixture process published its PID")
 }
 
 #[tokio::test]
 async fn ffmpeg_runner_deadline_covers_an_inherited_open_stderr_pipe_after_child_exit() {
-    let args = vec![
-        std::env::current_exe()
-            .expect("test binary")
-            .to_string_lossy()
-            .into_owned(),
-        "--exact".to_owned(),
-        "tests::ffmpeg_open_pipe_parent_child".to_owned(),
-        "--ignored".to_owned(),
-        "--nocapture".to_owned(),
-    ];
-    let started = std::time::Instant::now();
-    let error = run_ffmpeg_capture_stderr_with_timeout(args, None, Duration::from_secs(1))
+    let temp = tempdir().expect("fixture directory");
+    let mut command = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([
+            "--exact",
+            "tests::ffmpeg_open_pipe_parent_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(FFMPEG_OPEN_PIPE_DIR_ENV, temp.path());
+    let run = run_ffmpeg_test_command(command, None, None, FFMPEG_LIFECYCLE_DEADLINE);
+    tokio::pin!(run);
+    let ready = async {
+        let parent_pid = wait_ffmpeg_fixture_marker(&temp.path().join("parent-pid")).await;
+        let holder_pid = wait_ffmpeg_fixture_marker(&temp.path().join("holder-pid")).await;
+        assert_ne!(parent_pid, holder_pid);
+        tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, async {
+            while tokio::task::spawn_blocking(move || {
+                sceneworks_core::process::pid_alive_u32(parent_pid)
+            })
+            .await
+            .expect("probe direct child")
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
         .await
+        .expect("direct child must exit while holder keeps stderr open");
+    };
+    tokio::select! {
+        result = &mut run => panic!("runner finished before inherited pipe became the sole live work: {result:?}"),
+        _ = ready => {},
+    }
+    tokio::time::pause();
+    tokio::time::advance(FFMPEG_LIFECYCLE_DEADLINE).await;
+    tokio::time::resume();
+    let result = tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, run).await;
+    // Release the deliberately inherited holder even if the lifecycle assertion fails.
+    std::fs::write(temp.path().join("release"), b"go").unwrap();
+    tokio::time::timeout(FFMPEG_LIFECYCLE_IO_GUARD, async {
+        while !temp.path().join("holder-done").is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("inherited holder drained");
+    let error = result
+        .expect("bounded stderr join")
         .expect_err("an inherited open stderr pipe must not outlive the execution deadline");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the stderr join must share the child execution deadline"
-    );
     match error {
         WorkerError::Io(error) => {
             assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
             assert!(
                 !error.to_string().contains("cleanup also failed"),
-                "an already-exited direct child is a safe race, not a cleanup failure: {error}"
+                "already-exited direct child cleanup: {error}"
             );
         }
         other => panic!("expected a typed open-pipe timeout, got {other:?}"),
     }
-    // Let the deliberately inherited holder exit before the regression itself returns, so the test
-    // suite never leaks its synthetic grandchild into a later test.
-    tokio::time::sleep(Duration::from_millis(2_200)).await;
 }
 
 const FFMPEG_TIMEOUT_HELPER_ENV: &str = "SCENEWORKS_FFMPEG_TIMEOUT_HELPER";
