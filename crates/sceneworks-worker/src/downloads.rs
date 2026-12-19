@@ -1252,6 +1252,7 @@ async fn download_file_with_verdict(
         label,
         progress,
         &DownloadTransport::HuggingFace,
+        DownloadResumeState::new()?,
     )
     .await?;
     if streamed_digest.is_some() || is_partial_path(dest) {
@@ -1637,6 +1638,7 @@ impl DownloadTransport<'_> {
 /// Download a single file to `dest` (resumable via HTTP Range), reporting transfer
 /// progress and rejecting a truncated response. `label` names the file in the
 /// size-mismatch error.
+#[allow(clippy::too_many_arguments)]
 async fn download_file_inner(
     context: &DownloadContext<'_>,
     url: &str,
@@ -1645,6 +1647,7 @@ async fn download_file_inner(
     label: &str,
     progress: &mut DownloadProgress<'_>,
     transport: &DownloadTransport<'_>,
+    mut resume: DownloadResumeState,
 ) -> WorkerResult<Option<String>> {
     let mut expected_size = expected_size;
     let mut restarted_after_416 = false;
@@ -1654,7 +1657,6 @@ async fn download_file_inner(
     let mut carried_hash: Option<(Sha256, u64)> = None;
     // A fresh download discards any earlier partial first, so every byte a resume below continues
     // from was written by this download.
-    let mut resume = DownloadResumeState::new()?;
     if context.fresh_download {
         let removed_bytes = remove_incomplete_download(dest, expected_size).await?;
         if removed_bytes > 0 {
@@ -2488,6 +2490,7 @@ pub(crate) async fn download_source_url(
         source_label,
         &mut progress,
         &transport,
+        DownloadResumeState::new()?,
     )
     .await
     .map_err(|error| redact_source_url_error("sourceUrl transfer failed", error))?;
@@ -3623,6 +3626,138 @@ mod atomic_cache_publication_tests {
             axum::serve(listener, app).await.expect("serve fixture");
         });
         (format!("http://{address}/component"), task)
+    }
+
+    #[tokio::test]
+    async fn source_url_resumes_a_live_stream_without_meaningful_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = Arc::new((0..512).map(|i| (i % 251) as u8).collect::<Vec<_>>());
+        let offsets = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let app = Router::new().route(
+            "/component",
+            get({
+                let bytes = bytes.clone();
+                let offsets = offsets.clone();
+                move |headers: HeaderMap| {
+                    let bytes = bytes.clone();
+                    let offsets = offsets.clone();
+                    async move {
+                        let offset = headers.get(reqwest::header::RANGE).map(|range| {
+                            range
+                                .to_str()
+                                .unwrap()
+                                .strip_prefix("bytes=")
+                                .unwrap()
+                                .strip_suffix('-')
+                                .unwrap()
+                                .parse::<usize>()
+                                .unwrap()
+                        });
+                        offsets.lock().unwrap().push(offset);
+                        if let Some(offset) = offset {
+                            assert!(offset > 0 && offset < bytes.len());
+                            return Response::builder()
+                                .status(StatusCode::PARTIAL_CONTENT)
+                                .header(CONTENT_LENGTH, (bytes.len() - offset).to_string())
+                                .header(
+                                    reqwest::header::CONTENT_RANGE,
+                                    format!("bytes {offset}-{}/{}", bytes.len() - 1, bytes.len()),
+                                )
+                                .body(Body::from(bytes[offset..].to_vec()))
+                                .unwrap();
+                        }
+                        let total = bytes.len();
+                        let stream = futures_util::stream::unfold(
+                            (bytes, 0usize),
+                            |(bytes, index)| async move {
+                                if index == bytes.len() {
+                                    return None;
+                                }
+                                if index > 0 {
+                                    tokio::time::sleep(Duration::from_millis(10)).await;
+                                }
+                                let byte =
+                                    axum::body::Bytes::copy_from_slice(&bytes[index..index + 1]);
+                                Some((Ok::<_, std::io::Error>(byte), (bytes, index + 1)))
+                            },
+                        );
+                        Response::builder()
+                            .header(CONTENT_LENGTH, total.to_string())
+                            .body(Body::from_stream(stream))
+                            .unwrap()
+                    }
+                }
+            }),
+        );
+        let source = crate::test_api_stub::serve(app).await + "/component";
+        let stamp = "2026-12-18T00:00:00Z";
+        let (api_url, _) = crate::test_api_stub::smoke_api(
+            crate::test_api_stub::smoke_job("job-1", "download", None, None, "worker-1", stamp),
+            crate::test_api_stub::smoke_worker("worker-1", "job-1", stamp),
+            None,
+        )
+        .await;
+        let settings = Settings {
+            api_url,
+            allow_private_lora_urls: true,
+            worker_id: "worker-1".into(),
+            ..test_settings(dir.path().to_owned())
+        };
+        let api = ApiClient::new(&settings);
+        let client = source_url_client_for_request(&settings, &source)
+            .await
+            .unwrap();
+        let context = DownloadContext {
+            api: &api,
+            client: &client,
+            settings: &settings,
+            job_id: "job-1",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let target = dir.path().join("component.partial");
+        let length = bytes.len() as u64;
+        let mut progress =
+            DownloadProgress::new("source", 0, Some(length), Duration::from_millis(25));
+        let transport = DownloadTransport::Source {
+            client: &client,
+            bearer: None,
+            max_bytes: length,
+        };
+        let resume = DownloadResumeState {
+            stall_timeout: Some(Duration::from_millis(250)),
+            ..DownloadResumeState::new().unwrap()
+        };
+        let digest = tokio::time::timeout(
+            Duration::from_secs(4),
+            download_file_inner(
+                &context,
+                &source,
+                &target,
+                Some(length),
+                "source",
+                &mut progress,
+                &transport,
+                resume,
+            ),
+        )
+        .await
+        .expect("watchdog must resume before the trickle can finish")
+        .unwrap();
+        {
+            let history = offsets.lock().unwrap();
+            assert_eq!(history.len(), 2);
+            assert_eq!(history[0], None);
+            assert!(history[1].is_some_and(|offset| offset > 0 && offset < bytes.len()));
+        }
+        assert_eq!(
+            tokio::fs::read(&target).await.unwrap(),
+            bytes.as_ref().as_slice()
+        );
+        assert_eq!(
+            digest,
+            Some(format!("{:x}", Sha256::digest(bytes.as_ref())))
+        );
     }
 
     async fn publish_fixture(target: &Path, url: &str, bytes: &[u8]) -> WorkerResult<PathBuf> {

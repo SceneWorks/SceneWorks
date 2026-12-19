@@ -3703,5 +3703,51 @@
       "sharedContractFileCount": 325,
       "lockedPackageCount": 204
     }
+  },
+  "catalogSemantic": {
+    "candle:semanticEmbedding": {
+      "crate": "crates/media/candle-gen/candle-gen-clip",
+      "digest": "bbc348f41ef60356b2e68fedd1a51fc9695d5b605bf3045ba9fd0176a723cded",
+      "routingSources": [
+        "crates/bundles/runtime-catalog/Cargo.toml",
+        "crates/bundles/runtime-catalog/src/lib.rs",
+        "crates/bundles/runtime-cuda/Cargo.toml",
+        "crates/bundles/runtime-cuda/src/lib.rs",
+        "crates/media/candle-gen/candle-gen-catalog/Cargo.toml",
+        "crates/media/candle-gen/candle-gen-catalog/src/lib.rs"
+      ]
+    },
+    "candle:visionLanguage": {
+      "crate": "crates/llm/candle-llm",
+      "digest": "491872d6731ed01cf1d6ae66b40f5a99d26f9467bcad4206eaa5bbd7c6c876d1",
+      "routingSources": [
+        "crates/bundles/runtime-catalog/Cargo.toml",
+        "crates/bundles/runtime-catalog/src/lib.rs",
+        "crates/bundles/runtime-cuda/Cargo.toml",
+        "crates/bundles/runtime-cuda/src/lib.rs"
+      ]
+    },
+    "mlx:semanticEmbedding": {
+      "crate": "crates/media/mlx-gen/mlx-gen-clip",
+      "digest": "14e676cb84d4dec54e15c9ddbef4bccfe3717c26232659910c5e0241dddc4106",
+      "routingSources": [
+        "crates/bundles/runtime-catalog/Cargo.toml",
+        "crates/bundles/runtime-catalog/src/lib.rs",
+        "crates/bundles/runtime-macos/Cargo.toml",
+        "crates/bundles/runtime-macos/src/lib.rs",
+        "crates/media/mlx-gen/mlx-gen-catalog/Cargo.toml",
+        "crates/media/mlx-gen/mlx-gen-catalog/src/lib.rs"
+      ]
+    },
+    "mlx:visionLanguage": {
+      "crate": "crates/llm/mlx-llm",
+      "digest": "216849a78231f0e109242f633f332e0556ba67faa925d96b7254b0121da77238",
+      "routingSources": [
+        "crates/bundles/runtime-catalog/Cargo.toml",
+        "crates/bundles/runtime-catalog/src/lib.rs",
+        "crates/bundles/runtime-macos/Cargo.toml",
+        "crates/bundles/runtime-macos/src/lib.rs"
+      ]
+    }
   }
 }

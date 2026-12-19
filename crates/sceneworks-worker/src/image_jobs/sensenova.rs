@@ -1,6 +1,5 @@
 use super::artifact_resolution::is_sensenova_model;
 use super::artifact_resolution::model_repo;
-use super::artifact_resolution::resolve_weights_dir;
 use super::conditioning::load_reference_image;
 use super::conditioning::stage_likeness;
 use super::conditioning::EditGrouping;
@@ -19,7 +18,6 @@ use super::stream::drive_gen_items_scored;
 use super::stream::start_cached_gen_stream;
 use super::CancelFlag;
 use super::Conditioning;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -40,10 +38,13 @@ use serde_json::json;
 /// resolve. Plain T2I (no reference) is NOT routed here — it rides the base `mlx_available` path.
 /// Reuses [`qwen_edit_reference_ids`] (the generic `ref = referenceAssetId or sourceAssetId-if-edit`
 /// rule, not Qwen-specific).
-pub(super) fn sensenova_edit_available(request: &ImageRequest, settings: &Settings) -> bool {
+pub(super) fn sensenova_edit_available(
+    request: &ImageRequest,
+    weights_available: impl FnOnce() -> bool,
+) -> bool {
     is_sensenova_model(&request.model)
         && !qwen_edit_reference_ids(request).is_empty()
-        && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Snap a dimension to SenseNova's 32-pixel cell (the engine rejects off-cell sizes), clamped to
@@ -101,18 +102,15 @@ fn sensenova_edit_raw_settings(
     reference_count: usize,
 ) -> JsonObject {
     let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".to_owned(), json!(scale));
-    }
+    super::sampling::insert_native_sampling(
+        &mut raw,
+        repo,
+        steps,
+        guidance.map(Some),
+        Some(quant_bits),
+    );
     raw.insert("imageGuidanceScale".to_owned(), json!(img_cfg));
     raw.insert("schedulerShift".to_owned(), json!(timestep_shift));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
     raw.insert(
         "editEngine".to_owned(),
         Value::String("sensenova_u1".to_owned()),
@@ -209,23 +207,14 @@ pub(super) fn sensenova_edit_generate_one_with_nag(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("SenseNova edit generation failed", error))?;
     let nag = completed.generation.nag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("SenseNova edit produced no image".to_owned())
-            })?;
-            Ok((
-                image.width,
-                image.height,
-                image.pixels,
-                completed.execution,
-                nag,
-            ))
-        }
-        _ => Err(WorkerError::Engine(
-            "SenseNova edit returned non-image output".to_owned(),
-        )),
-    }
+    let image = super::render::single_rgb_image(completed.generation.output, "SenseNova edit")?;
+    Ok((
+        image.width,
+        image.height,
+        image.pixels,
+        completed.execution,
+        nag,
+    ))
 }
 
 /// Real SenseNova-U1 it2i generation: load the unified model once (base or distilled `_fast`),
@@ -250,7 +239,8 @@ pub(super) async fn generate_sensenova_edit_stream(
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let engine_id = model.engine_id();
-    let weights_dir = resolve_weights_dir(request, settings)?
+    let weights_dir = plan
+        .base_weights_dir(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);

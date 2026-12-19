@@ -776,6 +776,48 @@ export function assertProviderIsDeclaredInCrate({ repo, revision, provider, crat
   }
 }
 
+// Catalog results depend on the complete analyzer provider closure, including the shared
+// contracts that the calibration-specific currency deliberately factors out. Hash the shipping
+// bundle and registry routes without traversing the bundle's unrelated model dependencies.
+const CATALOG_SEMANTIC_ANALYZERS = Object.freeze(Object.fromEntries(
+  [["mlx", "macos"], ["candle", "cuda"]].flatMap(([backend, platform]) => {
+    const bundle = `crates/bundles/runtime-${platform}`;
+    const catalog = `crates/media/${backend}-gen/${backend}-gen-catalog`;
+    const runtime = "crates/bundles/runtime-catalog";
+    const routing = [bundle, runtime].flatMap((dir) => [`${dir}/Cargo.toml`, `${dir}/src/lib.rs`]);
+    return [
+      [`${backend}:visionLanguage`, { crate: `crates/llm/${backend}-llm`, routing }],
+      [`${backend}:semanticEmbedding`, {
+        crate: `crates/media/${backend}-gen/${backend}-gen-clip`,
+        routing: [...routing, `${catalog}/Cargo.toml`, `${catalog}/src/lib.rs`],
+      }],
+    ];
+  }),
+));
+
+export function catalogSemanticDigests({
+  repo, revision, analyzers = CATALOG_SEMANTIC_ANALYZERS, readBodies, runGit = git,
+}) {
+  const providers = Object.fromEntries(Object.entries(analyzers).map(([key, analyzer]) => [key, analyzer.crate]));
+  const digests = digestsAtRevision({ repo, revision, providers, readBodies, runGit });
+  const blobs = treeBlobs(repo, revision, { runGit });
+  return Object.fromEntries(Object.keys(analyzers).sort().map((key) => {
+    const { crate, routing } = analyzers[key];
+    const closure = digests.get(key);
+    const routingSources = [...routing].sort();
+    const routingHashes = routingSources.map((file) => {
+      const oid = blobs.get(file);
+      if (!oid) throw new Error(`catalog analyzer ${key} lost routing source ${file}`);
+      return `${fileContentHash(file, oid, readFileAt(repo, revision, file, runGit))} ${file}`;
+    });
+    return [key, {
+      crate,
+      digest: sha256(["catalog semantic closure v1", closure.digest, closure.sharedContractDigest, ...routingHashes].join("\n")),
+      routingSources,
+    }];
+  }));
+}
+
 export const CLOSURE_CONFIG_PATH = "config/inference-provider-closures.json";
 
 /** Build the checked-in config body for one revision. */
@@ -817,6 +859,7 @@ export function buildClosureConfig({ repo, revision, declared, runGit = git }) {
     digestVersion: CLOSURE_DIGEST_VERSION,
     inferenceRevision: revision,
     providers,
+    catalogSemantic: catalogSemanticDigests({ repo, revision, runGit }),
   };
 }
 

@@ -272,25 +272,29 @@ pub(super) fn resolve_krea_control_base(
 /// `advanced.poses`, not edit mode, whose dense base resolves locally. The MLX mirror of
 /// `krea_control_candle_available`; the overlay weights are NOT part of the gate (resolved on first use).
 pub(super) fn krea_control_available(request: &ImageRequest, settings: &Settings) -> bool {
-    krea_control_available_with_pose_count(request, settings, pose_entries(request).len())
+    krea_control_available_with_pose_count(request, pose_entries(request).len(), || {
+        matches!(resolve_krea_control_base(request, settings), Ok(Some(_)))
+    })
 }
 
 pub(super) fn krea_control_available_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
     settings: &Settings,
 ) -> bool {
-    krea_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+    krea_control_available_with_pose_count(execution, execution.pose_source_count(), || {
+        execution.specialized_base_weights_available(settings, resolve_krea_control_base)
+    })
 }
 
 fn krea_control_available_with_pose_count(
     request: &ImageRequest,
-    settings: &Settings,
     pose_count: usize,
+    weights_available: impl FnOnce() -> bool,
 ) -> bool {
     is_krea_control_model(&request.model)
         && request.mode != "edit_image"
         && pose_count > 0
-        && matches!(resolve_krea_control_base(request, settings), Ok(Some(_)))
+        && weights_available()
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → default (8).
@@ -549,11 +553,13 @@ pub(super) async fn generate_krea_control_stream(
     request
         .reject_active_nag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
-    let weights_dir = resolve_krea_control_base(request, settings)?.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Krea 2 Turbo base (krea/Krea-2-Turbo) weights not found".to_owned(),
-        )
-    })?;
+    let weights_dir = plan
+        .base_weights_dir_with(request, settings, resolve_krea_control_base)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "Krea 2 Turbo base (krea/Krea-2-Turbo) weights not found".to_owned(),
+            )
+        })?;
     let (control_weights, verified_default_overlay) =
         ensure_krea_control_weights(api, settings, job, request).await?;
     // User LoRA/LoKr adapters ride additively on the frozen base DiT (mlx-gen sc-11720, the MLX twin of the

@@ -86,6 +86,7 @@ describe("SettingsScreen model library location", () => {
             // persisted override, then the default. The mock mirrors that (no ambient here).
             hfHomeActive: appSettings.hfHome ?? "/Users/me/.cache/huggingface",
             hfHomeFromEnvironment: false,
+            hfHomeFilesystemNotice: appSettings.hfHomeFilesystemNotice ?? null,
             storageConfigured: true,
             setupCompleted: true,
           };
@@ -124,6 +125,20 @@ describe("SettingsScreen model library location", () => {
     expect(container.textContent).toContain("Model library (Hugging Face cache)");
     expect(container.textContent).toContain("/Users/me/.cache/huggingface");
     expect(container.textContent).not.toContain("Default location/Users/me/.cache");
+  });
+
+  it("shows the native filesystem warning without blocking model library controls", async () => {
+    appSettings = {
+      hfHome: "/Volumes/Models/huggingface",
+      hfHomeFilesystemNotice: "macOS may create hidden ._ companion files. APFS supports native extended attributes.",
+    };
+    await render({ onChangeModelLibrary: vi.fn() });
+    expect(container.textContent).toContain(appSettings.hfHomeFilesystemNotice);
+    const change = [...container.querySelectorAll("button")].filter(
+      (button) => button.textContent.trim() === "Change…",
+    );
+    expect(change).toHaveLength(2);
+    expect(change[1].disabled).toBe(false);
   });
 
   it("shows the persisted override and reveals it", async () => {

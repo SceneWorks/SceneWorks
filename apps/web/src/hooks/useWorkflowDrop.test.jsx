@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // the endpoint's `{ status, workflow, resolution }` body and its typed `ApiError`s, and pinning
 // it to a FormData round trip would test axum's multipart rather than this hook.
 const inspectWorkflowFile = vi.fn();
+const validateChainedDenoiseImport = vi.fn();
+vi.mock("../workflowChainedImportValidation.js", () => ({
+  validateChainedDenoiseImport: (...args) => validateChainedDenoiseImport(...args),
+}));
 vi.mock("../api.js", async () => {
   const actual = await vi.importActual("../api.js");
   return { ...actual, inspectWorkflowFile: (...args) => inspectWorkflowFile(...args) };
@@ -98,6 +102,7 @@ describe("useWorkflowDrop", () => {
   beforeEach(() => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
     inspectWorkflowFile.mockReset();
+    validateChainedDenoiseImport.mockReset();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -302,6 +307,43 @@ describe("useWorkflowDrop", () => {
     expect(replaySeed).toBe("4242");
     expect(recipe.normalizedSettings.count).toBe(1);
     expect(hook.offer).toBeNull();
+  });
+
+  it("does not use a former substitute's refusal while the current substitute is being validated", async () => {
+    const chained = {
+      version: 1,
+      passes: [{ pass_role: "base", steps: 12, denoise: 1.0 }],
+    };
+    const body = workflowBody();
+    body.workflow = { ...body.workflow, schemaVersion: 2, model: "missing_model", advanced: { chainedDenoisePasses: chained } };
+    body.resolution.model = { slug: "missing_model", state: "missing" };
+    inspectWorkflowFile.mockResolvedValue(body);
+    const refused = { state: "invalid", refusal: { field: "advanced.chainedDenoisePasses" } };
+    let resolveCompatible;
+    const compatible = new Promise((resolve) => { resolveCompatible = resolve; });
+    validateChainedDenoiseImport.mockImplementation((_share, options) => {
+      if (options.substituteModelId === "former") return Promise.resolve(refused);
+      if (options.substituteModelId === "compatible") return compatible;
+      return Promise.resolve(null);
+    });
+    const models = ["former", "compatible"].map((id) => ({ id, features: { chained_denoise_passes: true } }));
+    const launchRecipe = vi.fn(async () => true);
+    await render({ launchRecipe, models });
+    await act(async () => { await hook.handleDroppedFile(pngFile()); });
+    await act(async () => { hook.missing.onSubstituteModel("former"); });
+    await act(async () => { await vi.waitFor(() => expect(hook.missing.chainedValidation).toEqual(refused)); });
+    await act(async () => { hook.missing.onSubstituteModel("compatible"); });
+    expect(hook.missing.chainedValidation).toBeNull();
+    let launched;
+    await act(async () => {
+      launched = hook.useWorkflow();
+      await vi.waitFor(() => expect(validateChainedDenoiseImport).toHaveBeenCalledWith(body.workflow, expect.objectContaining({ substituteModelId: "compatible" })));
+    });
+    expect(launchRecipe).not.toHaveBeenCalled();
+    await act(async () => { resolveCompatible({ state: "valid" }); await launched; });
+    expect(launchRecipe).toHaveBeenCalledTimes(1);
+    expect(launchRecipe.mock.calls[0][0].recipe.model).toBe("compatible");
+    expect(launchRecipe.mock.calls[0][0].recipe.rawAdapterSettings.chainedDenoisePasses).toEqual(chained);
   });
 
   it("hands source-only FLUX3 workflow geometry intent and its picked source to the launch", async () => {

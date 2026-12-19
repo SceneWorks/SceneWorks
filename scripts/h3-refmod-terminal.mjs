@@ -496,8 +496,7 @@ export class OwnedApp {
    * command): the in-process CPU utility worker loops ON (`SCENEWORKS_RUN_UTILITY_INPROCESS`,
    * read at apps/rust-api/src/server.rs `run_utility_inprocess`, started by
    * apps/rust-api/src/lib.rs `spawn_inprocess_utility_worker`) and loopback trusted. No worker id
-   * or GPU id: the utility loops take their own (`rust-utility-worker`, gpu `cpu`), and giving the
-   * API the GPU worker's id would register both under one id.
+   * or GPU id: the utility loops take their own (`rust-utility-worker-inprocess-*`, gpu `cpu`).
    */
   apiEnv() {
     return { SCENEWORKS_RUN_UTILITY_INPROCESS: "true", SCENEWORKS_TRUST_LOOPBACK: "true" };

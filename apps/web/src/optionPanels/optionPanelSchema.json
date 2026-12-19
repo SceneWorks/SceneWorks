@@ -3005,20 +3005,6 @@
       }
     },
     {
-      "id": "advanced.timestepToStartCfg",
-      "shape": "integer",
-      "default": {
-        "literal": "4"
-      },
-      "appliesWhen": {
-        "adapter": "pulid_flux"
-      },
-      "ui": {
-        "label": "timestepToStartCfg",
-        "renderer": "number"
-      }
-    },
-    {
       "id": "advanced.openPoseScale",
       "shape": "number",
       "default": {

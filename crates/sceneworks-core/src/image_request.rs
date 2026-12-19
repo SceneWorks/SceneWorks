@@ -37,15 +37,8 @@ use crate::resolved_options::{BindingError, BindingInput, Bound, Origin};
 /// Default model when the payload omits one (matches the Python worker).
 const DEFAULT_MODEL: &str = "z_image_turbo";
 const DEFAULT_MODE: &str = "text_to_image";
-/// Default `stylePreset` when the payload omits one (matches the Python worker, and the
-/// rust-api DTO's `default_style_preset`).
-///
-/// Public because it is the value that means "no preset ran": the API overwrites this field with a
-/// recipe-preset id when one does, so anything still holding this literal names nothing.
-/// [`crate::workflow_resolution::INERT_STYLE_PRESETS`] reads it from here rather than repeating the
-/// literal, because every generated envelope carries it — misreading it as an unresolved preset
-/// would mark every shared image unreplayable.
-pub const DEFAULT_STYLE_PRESET: &str = "cinematic";
+// Shared with the generation wire contract; preserved as a public core import.
+pub use sceneworks_options::generation_contracts::DEFAULT_STYLE_PRESET;
 /// Default fit mode (epic 2551): never distort, cover the frame. Shared with the
 /// video request (sc-6139) so image- and video-conditioned sources normalize identically.
 pub(crate) const DEFAULT_FIT_MODE: &str = "crop";
@@ -2409,6 +2402,26 @@ mod tests {
     }
 
     #[test]
+    fn typed_and_worker_requests_share_the_no_style_default() {
+        use sceneworks_options::generation_contracts::ImageJobRequest;
+
+        for (wire, expected) in [
+            (json!({"projectId": "p"}), "none"),
+            (
+                json!({"projectId": "p", "stylePreset": "preset_noir"}),
+                "preset_noir",
+            ),
+        ] {
+            let typed: ImageJobRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(typed.style_preset, expected);
+            assert_eq!(
+                ImageRequest::from_payload(&payload(wire)).style_preset,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn defaults_when_payload_is_minimal() {
         let request = ImageRequest::from_payload(&payload(json!({ "projectId": "proj_1" })));
         assert_eq!(request.project_id, "proj_1");
@@ -2417,7 +2430,7 @@ mod tests {
         assert_eq!(request.count, 4);
         assert_eq!(request.width, 1024);
         assert_eq!(request.height, 1024);
-        assert_eq!(request.style_preset, "cinematic");
+        assert_eq!(request.style_preset, "none");
         assert!(request.style_id.is_none());
         assert_eq!(request.fit_mode, "crop");
         assert_eq!(request.prompt, "");

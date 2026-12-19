@@ -13,7 +13,7 @@ This is a **reference-driven** model: it only runs in the "With character" flow 
 - **Identity comes from the reference image, not the prompt.** Do *not* describe the person's face, hair color, or features — the model takes those from the reference. Describing appearance only fights the reference.
 - **The prompt drives the scene:** setting, action, pose, framing, wardrobe, lighting, and style.
 - **Reference strength** (`idWeight`) controls how hard identity is pinned. 1.0 is the recommended photoreal baseline; lower values (0.6–0.8) loosen identity for more prompt-driven editability but the face drifts.
-- **Identity start step** (`timestepToStartCfg`) controls *when* identity is injected during denoise. Lower = earlier = stronger identity but less editable. Higher = later = more editable but weaker identity. The upstream guidance: **4 for photoreal**, **0–1 for stylized**.
+- PuLID-FLUX uses distilled guidance in SceneWorks. A CFG start step saved in an older recipe is retained for compatibility and is inactive in the current generator.
 
 ## Choose A Good Reference
 
@@ -48,7 +48,6 @@ FLUX-dev is photoreal by default; you can dial in cinematic looks with descripto
 ## Knobs
 
 - **Reference strength (idWeight)** — Default **1.0**. Higher (up to 1.5) tightens identity; lower (0.6–0.8) loosens for more prompt freedom but the face drifts.
-- **Identity start step (timestepToStartCfg)** — Default **4** (photoreal). Drop to 0–1 for stylized/artistic scenes where you want PuLID to influence early structure too; raise above 4 if identity feels too tight and you want more editability.
 - **Steps** — Default **30**. The PuLID spike validated 30; lower steps may underdevelop the FLUX render.
 - **Guidance scale** — Default **4.0**. FLUX-dev's distilled guidance — between 3.0 and 5.0 reads cleanly.
 
