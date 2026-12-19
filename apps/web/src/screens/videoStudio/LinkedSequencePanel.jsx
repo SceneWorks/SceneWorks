@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { assetsApi } from "../../api/assetsResources.js";
+import { videoApi } from "../../api/videoResources.js";
 import { assetUrl } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { errorMessage } from "../../errorMessage.js";
@@ -25,8 +25,8 @@ export function LinkedSequencePanel({
   const tip = selectable.find((asset) => asset.id === tipId);
   const ltx = Boolean(ltxSavedContinuity(tip));
   const samplesPerMillisecond = ltx ? LTX23_AUDIO_RATE / 1000 : 32;
-  const loadSequence = ltx ? assetsApi.ltxSequence : assetsApi.h3Sequence;
-  const startExport = ltx ? assetsApi.exportLtxSequence : assetsApi.exportH3Sequence;
+  const loadSequence = ltx ? videoApi.ltxSequence : videoApi.h3Sequence;
+  const startExport = ltx ? videoApi.exportLtxSequence : videoApi.exportH3Sequence;
   const replacedId = savedLinkedContinuity(tip)?.replacesAssetId ??
     tip?.recipe?.normalizedSettings?.[ltx ? "ltxContinuity" : "h3Continuity"]?.replacesAssetId;
   const featherSamples = featherMs !== "" && Number.isInteger(Number(featherMs)) && Number(featherMs) >= 0 && Number(featherMs) <= 1000

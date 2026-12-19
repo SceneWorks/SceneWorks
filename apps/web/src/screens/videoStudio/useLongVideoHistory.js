@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { projectsApi } from "../../api/projectsResources.js";
+import { videoApi } from "../../api/videoResources.js";
 import { mergeFreshJobs } from "../../appHelpers.js";
 import { errorMessage } from "../../errorMessage.js";
 import { terminalStatuses } from "../../jobTypes.js";
@@ -20,7 +20,7 @@ export function useLongVideoHistory(projectId, token, queueJobs) {
   useEffect(() => {
     if (!projectId) return;
     const controller = new AbortController();
-    projectsApi.longVideoHistory(projectId, token, { signal: controller.signal }).then(
+    videoApi.longVideoHistory(projectId, token, { signal: controller.signal }).then(
       (page) => {
         if (controller.signal.aborted) return;
         setHistory((previous) => {
@@ -48,7 +48,7 @@ export function useLongVideoHistory(projectId, token, queueJobs) {
   useEffect(() => {
     if (!projectId || !before) return;
     const controller = new AbortController();
-    projectsApi.longVideoHistory(projectId, token, { before, signal: controller.signal }).then(
+    videoApi.longVideoHistory(projectId, token, { before, signal: controller.signal }).then(
       (page) => {
         if (controller.signal.aborted) return;
         setHistory((previous) => ({

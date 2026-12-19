@@ -1,7 +1,7 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { useCallback, useMemo } from "react";
 import { assetSeed } from "../assetSeed.js";
-import { recipeVideoWindows } from "../recipeFields.js";
+import { recipeVideoWindows } from "../videoRecipeFields.js";
 import { editModelForAsset, workflowModelType } from "../presetUtils.js";
 import { upsertJobNewest } from "../sorters.js";
 import { ADVANCED_MODE, SIMPLE_MODE } from "../simple/uiMode.js";

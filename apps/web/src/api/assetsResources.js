@@ -1,13 +1,5 @@
 import { apiFetch } from "../api.js";
 
-const sequencePath = (projectId, tipId, family) =>
-  `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(tipId)}/${family}-sequence`;
-
-const loadSequence = (family) => (projectId, tipId, audioFeatherSamples, token, options = {}) =>
-  apiFetch(`${sequencePath(projectId, tipId, family)}?audioFeatherSamples=${encodeURIComponent(audioFeatherSamples)}`, token, options);
-const exportSequence = (family) => (projectId, tipId, audioFeatherSamples, token) =>
-  apiFetch(sequencePath(projectId, tipId, family), token, { method: "POST", body: JSON.stringify({ audioFeatherSamples }) });
-
 // assets route ownership. Dynamic path identifiers are encoded as single segments;
 // serialized query suffixes and RequestInit (including multipart and abort) stay intact.
 export const assetsApi = {
@@ -31,10 +23,6 @@ export const assetsApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-library`, token, options),
   moveToCharacter: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/move-to-character`, token, options),
-  h3Sequence: loadSequence("h3"),
-  exportH3Sequence: exportSequence("h3"),
-  ltxSequence: loadSequence("ltx"),
-  exportLtxSequence: exportSequence("ltx"),
   item: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, token, options),
   purge: (projectId, assetId, token, options = {}) =>
