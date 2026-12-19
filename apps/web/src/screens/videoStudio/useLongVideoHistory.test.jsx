@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { expect, it, vi } from "vitest";
-import { projectsApi } from "../../api/projectsResources.js";
+import { videoApi } from "../../api/videoResources.js";
 import { MAX_TERMINAL_JOBS } from "../../sorters.js";
 import { click, mountRoot, unmountRoot } from "../../testUtils/dom.js";
 import { useLongVideoHistory } from "./useLongVideoHistory.js";
@@ -24,7 +24,7 @@ it("keeps explicitly loaded attempts beyond the Queue terminal limit", async () 
     status: "completed",
     createdAt: new Date(Date.UTC(2026, 0, 1) - index * 1000).toISOString(),
   }));
-  const request = vi.spyOn(projectsApi, "longVideoHistory").mockImplementation(async (_project, _token, { before }) => {
+  const request = vi.spyOn(videoApi, "longVideoHistory").mockImplementation(async (_project, _token, { before }) => {
     const start = before ? saved.findIndex((job) => job.id === before) + 1 : 0;
     const jobs = saved.slice(start, start + 100);
     return { jobs, ...(start + jobs.length < saved.length ? { nextBefore: jobs.at(-1).id } : {}) };

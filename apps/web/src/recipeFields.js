@@ -9,11 +9,6 @@
 
 import { isFlux3ImageModel } from "./modelEligibility.js";
 
-export function recipeVideoWindows(recipe) {
-  const settings = recipe?.normalizedSettings?.videoWindows ?? recipe?.rawAdapterSettings?.videoWindows;
-  return settings && typeof settings === "object" && !Array.isArray(settings) ? settings : null;
-}
-
 export function finiteRecipeNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;

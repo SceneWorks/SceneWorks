@@ -30,7 +30,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 }));
 
 import { assetsApi } from "../api/assetsResources.js";
-import { projectsApi } from "../api/projectsResources.js";
+import { videoApi } from "../api/videoResources.js";
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
@@ -755,7 +755,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
           result: { assetIds: [output.id], renderPath: "staged/not-the-catalog-path.mp4" },
         }],
       });
-      const preview = vi.spyOn(assetsApi, "h3Sequence").mockResolvedValue({
+      const preview = vi.spyOn(videoApi, "h3Sequence").mockResolvedValue({
         plan: {
           width: 1344, height: 768, frameCount: 192, audioSampleCount: 256000,
           takes: [{ assetId: tip.id, videoFrames: [0, 192], audioSamples: [0, 256000], hasAudio: true }],
@@ -868,7 +868,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
         } },
         result: { longVideo: { status: "paused", windowCount: 3, previewWindow: 1 } },
       };
-      const history = vi.spyOn(projectsApi, "longVideoHistory").mockResolvedValue({ jobs: [paused] });
+      const history = vi.spyOn(videoApi, "longVideoHistory").mockResolvedValue({ jobs: [paused] });
       const context = baseContext({ videoModels: [tieredH3], jobs: [paused] });
       try {
         await render(context, { openTab: false });
