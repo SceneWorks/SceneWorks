@@ -1075,6 +1075,18 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-evidence.json"
