@@ -416,7 +416,7 @@ pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_star
 
 /// Every name [`WorkflowShare::omitted`] may hold, and nothing else.
 ///
-/// The marker exists because the drop-vs-truncate doctrine [`over_cap`] documents rested
+/// The marker exists because the drop-vs-truncate doctrine `over_cap` documents rested
 /// on a premise that is empirically false. It argued a reader "cannot tell a plausible subset from
 /// the real thing but can tell an absence" — and an absence is exactly what it cannot tell:
 /// `loras` carries `skip_serializing_if = "Vec::is_empty"`, so an over-cap LoRA envelope whose LoRAs were
@@ -435,12 +435,12 @@ pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_star
 /// cap that would have to compose with the rest.
 ///
 /// Emitted in BOTH directions. On the build side it is the difference between a silently lost
-/// 70-pose selection ([`MAX_SHARE_POSES`]) and a visible one, which is the only thing standing
+/// 70-pose selection (`MAX_SHARE_POSES`) and a visible one, which is the only thing standing
 /// between our own writer and the silent-loss failure this epic exists to prevent.
 ///
 /// Scoped to collections, and to entries that had something shareable to say. A `loras` entry
 /// carrying only a local `id` is not an omission — the id was never going to travel and the entry
-/// declared nothing else — where an entry count over [`MAX_SHARE_LORAS`] is, because the recipe
+/// declared nothing else — where an entry count over `MAX_SHARE_LORAS` is, because the recipe
 /// named LoRAs and the envelope records none of them.
 pub const OMITTED_FIELDS: &[&str] = &[
     OMITTED_LOW_RES_START,
@@ -1310,7 +1310,7 @@ pub fn advanced_key_rule(key: &str) -> Option<&'static AdvancedKeyRule> {
 /// * a multi-segment relative POSIX path (`assets/images/x.png`) — three or more segments and
 ///   no URL scheme. Two segments is a Hugging Face repo id (`acme/mira`) and stays, and a slash
 ///   written with a space beside it is a human list separator, not a path separator (see
-///   [`relative_tree_segments`]);
+///   `relative_tree_segments`);
 /// * `file://`, including percent-encoded (`file%3A%2F%2FD%3A%2Fx`).
 ///
 /// Deliberately NOT applied to the six authored prose fields (`prompt`, `negativePrompt`,
@@ -2179,7 +2179,7 @@ fn sanitize_loras(value: Option<&Value>) -> Vec<WorkflowLora> {
 // Value-level reduction (shared by build and parse)
 // ---------------------------------------------------------------------------
 
-/// The input kinds, in the order [`describe_inputs`] emits them. An `inputs[].kind` outside this
+/// The input kinds, in the order `describe_inputs` emits them. An `inputs[].kind` outside this
 /// set is not something a reader can act on, so it does not survive a parse.
 ///
 /// The last two are the video lane's (sc-15956), and they arrive here for the same reason the first
@@ -2299,8 +2299,8 @@ const MAX_SHARE_POSE_SLOTS: usize = 16 * (18 + 42 + 68) * 3;
 /// |------|-------|---------------------|
 /// | `prompt` + `negativePrompt` | 32,000 | `MAX_PROMPT_CHARS` (4,000) x 4 bytes, twice |
 /// | `advanced` | 65,536 | `MAX_ADVANCED_JSON_BYTES`, the API's ceiling on the serialized map |
-/// | `loras` | 16,500 | [`MAX_SHARE_LORAS`] x (name + repo at [`LABEL_MAX_CHARS`] x 4 + weight) |
-/// | labels + `upscale` + `producer` + scalars | ~15,000 | [`LABEL_MAX_CHARS`] x 4, per field |
+/// | `loras` | 16,500 | `MAX_SHARE_LORAS` x (name + repo at `LABEL_MAX_CHARS` x 4 + weight) |
+/// | labels + `upscale` + `producer` + scalars | ~15,000 | `LABEL_MAX_CHARS` x 4, per field |
 /// | | **~122,200** | |
 ///
 /// 160 KiB leaves 34% headroom over that, which the measured real cases make look enormous: the

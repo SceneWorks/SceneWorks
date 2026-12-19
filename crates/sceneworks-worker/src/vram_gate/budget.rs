@@ -106,8 +106,21 @@ pub(crate) fn requested_tier_key(
         sceneworks_core::payload_util::QuantSelection::Explicit(bits)
         | sceneworks_core::payload_util::QuantSelection::Bound(bits) => Some(bits),
         _ => None,
+    };
+    if raw.is_none()
+        && manifest_entry
+            .get("mlx")
+            .and_then(|mlx| mlx.get("standardTierLayout"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        if let Some(tier) =
+            sceneworks_core::image_request::declared_standard_image_default_tier(manifest_entry)
+        {
+            return tier;
+        }
     }
-    .or_else(|| {
+    let raw = raw.or_else(|| {
         manifest_entry
             .get("mlx")
             .and_then(|mlx| mlx.get("quantize"))

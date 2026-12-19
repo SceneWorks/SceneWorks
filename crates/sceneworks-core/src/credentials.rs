@@ -103,7 +103,7 @@ pub enum LegacyMigration {
 /// Move a pre-sc-16540 `<config_dir>/credentials.json` to the resolved credentials dir.
 ///
 /// Called by the rust-api at startup because the API is the store's sole writer. The
-/// migration goes through [`CredentialFileStore::load`]/[`CredentialFileStore::save`]
+/// migration goes through [`CredentialFileStore::load`]/`CredentialFileStore::save`
 /// rather than copying bytes, so a corrupt legacy file surfaces as an error (and is
 /// left in place) instead of being faithfully reproduced at the new path, and so the
 /// new file is created `0600` with the same atomic-rename + fsync guarantees as any

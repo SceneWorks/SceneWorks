@@ -8,8 +8,8 @@ const fail = (message) => { throw new Error(`terminal memory: ${message}`); };
 const positive = (value, name) => { if (!Number.isSafeInteger(value) || value <= 0) fail(`invalid ${name}`); return value; };
 
 export function validateMemorySample(sample, pids) {
-  positive(sample.total_bytes, "host total"); positive(sample.available_bytes, "host available");
-  if (sample.available_bytes > sample.total_bytes || !Number.isFinite(Date.parse(sample.observed_at))) fail("invalid host sample");
+  positive(sample.total_bytes, "host total");
+  if (!Number.isSafeInteger(sample.available_bytes) || sample.available_bytes < 0 || sample.available_bytes > sample.total_bytes || !Number.isFinite(Date.parse(sample.observed_at))) fail("invalid host sample");
   if (!pids.length || new Set(pids).size !== pids.length || !Array.isArray(sample.processes) || sample.processes.length !== pids.length || pids.some((pid) => sample.processes.filter((item) => item.pid === pid).length !== 1)) fail("an owned process is unobservable");
   for (const item of sample.processes) positive(item.rss_bytes, "OS process RSS");
   return sample;
@@ -23,12 +23,24 @@ export async function observeTerminalMemory(service, { platform = process.platfo
   let sample;
   if (platform === "darwin") {
     const total = Number(await shell("sysctl", ["-n", "hw.memsize"]));
-    const vm = await shell("vm_stat", []), page = Number(vm.match(/page size of (\d+) bytes/)?.[1]);
-    const names = ["free", "inactive", "speculative"];
-    const pages = Object.fromEntries(names.map((name) => [name, Number(vm.match(new RegExp(`Pages ${name}:\\s+(\\d+)\\.`))?.[1])]));
-    const available = names.reduce((sum, name) => sum + pages[name], 0) * page;
+    const [vm, internal] = await Promise.all([
+      shell("vm_stat", []),
+      shell("sysctl", ["-n", "vm.page_pageable_internal_count"]),
+    ]);
+    const page = positive(Number(vm.match(/page size of (\d+) bytes/)?.[1]), "vm_stat page size");
+    const pages = {
+      pageable_internal: /^\d+$/.test(internal) ? Number(internal) : NaN,
+      wired: Number(vm.match(/Pages wired down:\s+(\d+)\./)?.[1]),
+      compressed: Number(vm.match(/Pages occupied by compressor:\s+(\d+)\./)?.[1]),
+      purgeable: Number(vm.match(/Pages purgeable:\s+(\d+)\./)?.[1] ?? 0),
+    };
+    if (Object.values(pages).some((count) => !Number.isSafeInteger(count) || count < 0)) fail("invalid macOS memory counter");
+    // Match the worker's SW-7512 Activity Monitor accounting. Inactive and anonymous
+    // vm_stat counters can exceed physical memory under load on macOS 27.
+    const app = Math.max(0, pages.pageable_internal - pages.purgeable);
+    const available = total - (app + pages.wired + pages.compressed) * page;
     const rows = await shell("ps", ["-o", "pid=,rss=", "-p", pids.join(",")]);
-    sample = { total_bytes: total, available_bytes: available, processes: rows.split(/\r?\n/).filter(Boolean).map((row) => { const [pid, rss] = row.trim().split(/\s+/).map(Number); return { pid, rss_bytes: rss * 1024 }; }), method: "ps RSS KiB; vm_stat (free+inactive+speculative)*page_size; inactive pages treated as reclaimable", raw_host: { page_size: page, pages } };
+    sample = { total_bytes: total, available_bytes: available, processes: rows.split(/\r?\n/).filter(Boolean).map((row) => { const [pid, rss] = row.trim().split(/\s+/).map(Number); return { pid, rss_bytes: rss * 1024 }; }), method: "ps RSS KiB; physical memory minus (max(0, sysctl vm.page_pageable_internal_count - vm_stat purgeable) + vm_stat wired + pages occupied by compressor)*page_size", raw_host: { page_size: page, pages: { ...pages, app } } };
   } else if (platform === "win32") {
     // IDs are validated integers; emit only memory fields, never command lines or environment.
     const script = `$ErrorActionPreference='Stop'; $m=Get-CimInstance Win32_OperatingSystem; $p=@(Get-Process -Id ${pids.join(",")} | ForEach-Object { @{pid=$_.Id; rss_bytes=$_.WorkingSet64} }); @{total_bytes=[long]$m.TotalVisibleMemorySize*1KB; available_bytes=[long]$m.FreePhysicalMemory*1KB; processes=$p} | ConvertTo-Json -Depth 4 -Compress`;

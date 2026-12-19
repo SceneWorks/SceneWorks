@@ -576,6 +576,13 @@ pub fn validate(
                 if request.prompt.trim().is_empty() {
                     return Err(ValidationRefusal::new("prompt", "prompt must be between 1 and 4000 characters"));
                 }
+                let (width, height) = crate::video_request::normalized_dimensions(
+                    payload.get("width"), payload.get("height"), entry,
+                );
+                check(
+                    "width",
+                    crate::video_request::min_dimension_error(model, width, height, entry),
+                )?;
                 let auto = crate::video_request::normalize_ltx25_generation_controls(
                     model,
                     &mut payload.clone(),
@@ -847,5 +854,50 @@ mod vector_workflow_tests {
         malformed.remove("sampling");
         malformed.insert("unrecognizedAuthorField".into(), json!(1));
         assert!(validate_shape("vector", &malformed).is_err());
+    }
+}
+
+#[cfg(test)]
+mod video_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn wan_5b_minimum_dimension_is_checked_before_enqueue() {
+        let entry = json!({
+            "id": "wan_2_2", "type": "video",
+            "optionRouteFacts": {"videoMlxRouted": true, "candleVideoRouted": true},
+            "limits": {"minDimension": 480, "requiresDimensionsMultipleOf": 32, "maxPixels": 901120},
+            "defaults": {"resolution": "832x480"}
+        }).as_object().unwrap().clone();
+        let mut payload = json!({"projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "a landscape"})
+            .as_object()
+            .unwrap()
+            .clone();
+        validate("video", &payload, &entry).expect("valid Wan 5B geometry");
+        for (w, h) in [(448, 832), (832, 448)] {
+            payload.insert("width".into(), json!(w));
+            payload.insert("height".into(), json!(h));
+            let refusal = validate("video", &payload, &entry).unwrap_err();
+            assert!(
+                refusal.detail.contains("480 pixels per side"),
+                "{refusal:?}"
+            );
+        }
+        // Fit a wide on-grid request under the area cap; the effective short edge falls below the floor.
+        payload.insert("width".into(), json!(1920));
+        payload.insert("height".into(), json!(480));
+        let (width, height) = crate::video_request::normalized_dimensions(
+            payload.get("width"),
+            payload.get("height"),
+            &entry,
+        );
+        assert!(width < 480 || height < 480);
+        assert!(validate("video", &payload, &entry)
+            .unwrap_err()
+            .detail
+            .contains("480 pixels per side"));
+        payload.insert("width".into(), json!(1280));
+        payload.insert("height".into(), json!(704));
+        validate("video", &payload, &entry).expect("valid Wan 5B geometry");
     }
 }

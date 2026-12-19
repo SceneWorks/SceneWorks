@@ -53,15 +53,20 @@ on:
       - "crates/sceneworks-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "docker/rust.Dockerfile"
+      - "package.json"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
       - "vendor/glib-0.18.5/**"
       - "scripts/check-glib-variant-iter.mjs"
       - "scripts/fixtures/glib-variant-iter.rs"
       - ".github/workflows/desktop-linux-check.yml"
   workflow_dispatch:
 
+# Preserve each main commit's verdict, while cancelling superseded PR runs.
 concurrency:
-  group: desktop-linux-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-linux-check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Supplies the path filter the triggers above gave up so `check-linux` could become a required check.
@@ -96,6 +101,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
+          components: clippy
       # Save only on `main` — see the note on the `parity-rust` cache step in check.yml.
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
@@ -134,3 +140,7 @@ jobs:
 
       - name: Check desktop Rust lint (Linux)
         run: npm run desktop:check
+      - name: Strict Rustdoc (desktop)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps -p sceneworks-desktop

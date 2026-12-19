@@ -11,7 +11,7 @@
 //! * [`resolve_ref_mods`] runs the engine resolver ([`gen_core::refmod::resolve_composition`]) —
 //!   the same function both engines pack from and admission prices — so the API's submission
 //!   check, the preview endpoint and the worker cannot disagree with the render;
-//! * curve previews ([`gen_core::refmod::preview_frame_curve`] / [`preview_step_curve`]), presets
+//! * curve previews ([`gen_core::refmod::preview_frame_curve`] / [`gen_core::refmod::preview_step_curve`]), presets
 //!   ([`import_curve_preset`], [`export_curve_preset_png`]) and prompt hints
 //!   ([`gen_core::refmod::prompt_hint`]) are the engine's functions over SceneWorks' data;
 //! * the native reference tokens a preview adds to the total come from the engine's own H3 layout

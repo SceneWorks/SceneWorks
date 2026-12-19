@@ -23,7 +23,7 @@
 //!   pointed at the plan directory and take `plan.jsonc` with it.
 //! * **Provenance rides with the plate.** Every generated entry carries `generated: true` plus the
 //!   model, tier, backend, prompt, negative prompt, seed, job id, asset id and sha256 it came from,
-//!   and [`super::Session::import_reference`] carries the same block onto the imported asset. The
+//!   and `super::Session::import_reference` carries the same block onto the imported asset. The
 //!   flag changes nothing else: a generated reference is imported, tagged and conditioned on
 //!   exactly like a supplied one, and `approved` remains the only gate on conditioning.
 //!

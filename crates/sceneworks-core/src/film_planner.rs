@@ -1,4 +1,4 @@
-//! Turning a brief into a [`ProductionPlan`](crate::film_plan::ProductionPlan) with a LOCAL
+//! Turning a brief into a [`ProductionPlan`] with a LOCAL
 //! planner (epic 22708, sc-22713).
 //!
 //! This module is the pure half of the planner: it owns the brief document, the capability
@@ -848,7 +848,7 @@ pub fn planner_reply_schema() -> Value {
 ///
 /// Strict where it matters: an unknown or misspelled field is still refused outright, because a
 /// field the schema does not know is data the plan would silently lose. Lenient where the model's
-/// mistake carries no ambiguity ([`normalize_draft`]).
+/// mistake carries no ambiguity (`normalize_draft`).
 ///
 /// A failure names the FIELD PATH (`shots[3].startState`) rather than a line and column. The
 /// consumer of this message is a local 8B model being asked to correct itself: it never sees the
@@ -1572,7 +1572,7 @@ fn labelled_draft_text(shot: &DraftShot) -> Vec<(&'static str, &str)> {
 /// label it was shown, which is exactly what this path guards and the hand-authored path cannot
 /// produce. (The one piece of free text where a label is refused on EVERY path is `audio`, because
 /// the compiler repeats that one into the prompt inside its own inserted text, which nothing reads
-/// back — see [`labelled_draft_text`].)
+/// back — see `labelled_draft_text`.)
 pub fn anchoring_findings(draft: &PlannerDraft) -> Vec<PlanDiagnostic> {
     let mut findings = Vec::new();
     for shot in &draft.shots {

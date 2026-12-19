@@ -78,8 +78,7 @@ on:
 # macos-mlx.yml and desktop-windows.yml both spell out: GitHub keeps at most ONE
 # pending run per group and evicts it when a newer one queues, so a shared main group
 # drops the middle commit of a merge burst and that commit carries no macOS desktop
-# verdict at all. Per-SHA groups cannot evict each other. (The Linux sibling still
-# uses the plain `github.ref` form; this is the pattern the repo argues for.)
+# verdict at all. Per-SHA groups cannot evict each other.
 concurrency:
   group: desktop-macos-check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -139,3 +138,7 @@ jobs:
 
       - name: Check desktop Rust lint (macOS)
         run: npm run desktop:check
+      - name: Strict Rustdoc (desktop)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps -p sceneworks-desktop

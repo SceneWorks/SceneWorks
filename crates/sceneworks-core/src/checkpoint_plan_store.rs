@@ -43,7 +43,7 @@ pub const CHECKPOINTS_DIR: &str = "checkpoints";
 pub const APPROVED_ROOTS_FILE: &str = "approved-roots.json";
 pub const INVENTORY_FILE: &str = "inventory.json";
 pub const PLANS_DIR: &str = "plans";
-/// The prefix every inspector-emitted `plan_id` carries; see [`validate_plan_id`].
+/// The prefix every inspector-emitted `plan_id` carries; see `validate_plan_id`.
 pub const PLAN_ID_PREFIX: &str = "checkpoint-plan-";
 pub const BINDINGS_DIR: &str = "bindings";
 /// Schema version of the per-plan `bindings/<planId>.json` document.
@@ -265,14 +265,14 @@ impl StoreClockV1 {
 /// other native Unix filesystems (`ctime`), and NTFS (`ChangeTime`, non-zero). On filesystems that
 /// synthesize inode numbers or `ctime` (exFAT and FAT, some SMB mounts) such a replacement is NOT
 /// detected by the stamp. On Windows a zero change time marks such a volume and the stamp reports
-/// itself weak ([`Self::is_weak`]), so callers hash instead of trusting it; on Unix there is no
+/// itself weak (`Self::is_weak`), so callers hash instead of trusting it; on Unix there is no
 /// equivalent signal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceStampV1 {
     /// The store's clock reading at the instant this stamp was sampled, on the same timeline as
     /// `modified_nanos`. Not part of the file's identity — it dates the OBSERVATION, and is what
-    /// [`Self::is_racy`] measures the file's mtime against. `None` on a v1 stamp read back from
+    /// `Self::is_racy` measures the file's mtime against. `None` on a v1 stamp read back from
     /// disk, which is therefore never trustworthy.
     #[serde(default)]
     pub observed_nanos: Option<i64>,
@@ -1202,7 +1202,7 @@ pub fn derive_root_id(canonical_path: &Path) -> String {
 /// Exposed so a caller can fail fast on a malformed path (an API request, a UI form) using the
 /// SAME rules `compile_linked` will apply, rather than a second, drifting copy of them. It is a
 /// lexical check only: whether the path's canonical target actually stays inside the root is
-/// decided later by [`confined_root_join`], on the path that is opened.
+/// decided later by `confined_root_join`, on the path that is opened.
 pub fn validate_linked_relative_path(relative_path: &str) -> Result<(), CheckpointPlanError> {
     validate_portable_relative_path(relative_path).map(|_| ())
 }
@@ -2005,7 +2005,7 @@ impl CheckpointPlanStore {
     /// with the compile state of everything already persisted under it (AC1).
     ///
     /// Read-only with respect to the library. Discovery reads container headers, and each
-    /// candidate's path is re-confined with [`confined_root_join`] — the same primitive a later
+    /// candidate's path is re-confined with `confined_root_join` — the same primitive a later
     /// compile uses to open it — so a candidate whose canonical target escapes the root is dropped
     /// with a `PathEscapesRoot` diagnostic instead of being offered (AC2).
     pub fn scan_root(&self, root_id: &str) -> Result<LinkedRootScanV1, CheckpointPlanError> {

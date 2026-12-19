@@ -421,8 +421,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/moss-training-acceptance.yml
-    secrets:
-      SCENEWORKS_INFERENCE_READ_TOKEN: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN }}
     with:
       workflowSource: ${{ github.sha }}
       inference_sha: ${{ inputs.inference_sha }}
