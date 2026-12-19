@@ -3362,7 +3362,7 @@ fn sdxl_imported_load_spec_pins_pid_checkpoint_without_double_counting_candle_fl
 
 #[cfg(native_lane)]
 #[test]
-fn sdxl_imported_hires_refuses_discrete_scheduler_with_invalid_payload() {
+fn sdxl_imported_hires_discrete_scheduler_matches_backend_support() {
     let hires = HiresRefinement {
         produced_reference: gen_core::ProducedReference {
             from_pass: 0,
@@ -3376,15 +3376,12 @@ fn sdxl_imported_hires_refuses_discrete_scheduler_with_invalid_payload() {
     };
     validate_sdxl_imported_hires_scheduler("sdxl", Some("discrete"), None)
         .expect("non-Hires requests keep the discrete scheduler");
-    let direct_refusal =
-        validate_sdxl_imported_hires_scheduler("sdxl", Some("discrete"), Some(hires))
-            .expect_err("Hires.fix must refuse discrete scheduler");
+    let direct = validate_sdxl_imported_hires_scheduler("sdxl", Some("discrete"), Some(hires));
+    #[cfg(target_os = "macos")]
+    direct.expect("MLX supports Hires.fix with the discrete scheduler");
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     assert!(
-        matches!(
-            direct_refusal,
-            WorkerError::InvalidPayload(ref message) if message.contains("discrete")
-        ),
-        "expected InvalidPayload refusal for discrete scheduler, got {direct_refusal:?}"
+        matches!(direct, Err(WorkerError::InvalidPayload(message)) if message.contains("discrete"))
     );
 
     let fixture = tempfile::tempdir().unwrap();
@@ -3401,22 +3398,25 @@ fn sdxl_imported_hires_refuses_discrete_scheduler_with_invalid_payload() {
         scheduler: Some("discrete".into()),
         ..Default::default()
     };
-    let prepare_refusal = PreparedSdxlHires::prepare(
+    let prepared = PreparedSdxlHires::prepare(
         crate::inference_runtime::media(),
         "sdxl",
         spec,
         first,
         hires,
         PromptEnhance::default(),
-    )
-    .err()
-    .expect("PreparedSdxlHires::prepare must refuse discrete scheduler before load");
+    );
+    #[cfg(target_os = "macos")]
+    {
+        let prepared = prepared.expect("MLX compiles both discrete Hires.fix passes before load");
+        let (base, refined) = prepared.passes();
+        assert_eq!(base.output_size(), (512, 512));
+        assert_eq!(refined.output_size(), (1024, 1024));
+        assert_eq!(refined.reference_count(), 1);
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     assert!(
-        matches!(
-            prepare_refusal,
-            WorkerError::InvalidPayload(ref message) if message.contains("discrete")
-        ),
-        "expected InvalidPayload refusal from PreparedSdxlHires::prepare, got {prepare_refusal:?}"
+        matches!(prepared, Err(WorkerError::InvalidPayload(message)) if message.contains("discrete"))
     );
 }
 
