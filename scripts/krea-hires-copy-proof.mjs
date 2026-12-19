@@ -57,7 +57,7 @@ export function bindHiresCopyOverlay(original, side) {
 
 export function hiresCopyReceipt(log, side, postedMonotonicMs, events) {
   assert.ok(["base", "head"].includes(side));
-  const rows = kreaWorkerLogEvents(log).filter(({ digest, event }) => digest === CHECKPOINT_SHA256 && event.startsWith("sw7263_"));
+  const rows = kreaWorkerLogEvents(log).filter(({ digest, event }) => digest === `sha256:${CHECKPOINT_SHA256}` && event.startsWith("sw7263_"));
   assert.ok(rows.length && rows.every(({ bytes, elapsed_ns }) => bytes === CHECKPOINT_BYTES && Number.isSafeInteger(elapsed_ns) && elapsed_ns > 0), "exact source verification timing is missing or invalid");
   const original = rows.filter(({ event }) => event === "sw7263_source_verify");
   const copies = rows.filter(({ event }) => event === "sw7263_private_copy");

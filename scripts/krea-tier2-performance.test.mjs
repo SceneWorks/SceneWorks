@@ -141,7 +141,8 @@ test("Hires copy comparison admits only the adjacent exact commits and stages on
 });
 
 test("Hires copy receipt requires actual checkpoint copy bytes, verification and admission", () => {
-  const digest = "78bbf8f4165eda19cea3cb06c78089221932a39e2eed8af9da741f942c47ffb3";
+  // PortableArtifactFile includes the hash algorithm prefix in worker logs.
+  const digest = "sha256:78bbf8f4165eda19cea3cb06c78089221932a39e2eed8af9da741f942c47ffb3";
   const common = { digest, bytes: 26283332608, elapsed_ns: 1e9 };
   const original = { ...common, event: "sw7263_source_verify", reused: true };
   const copied = { ...common, event: "sw7263_private_copy" };
@@ -157,4 +158,5 @@ test("Hires copy receipt requires actual checkpoint copy bytes, verification and
   assert.throws(() => hiresCopyReceipt(log(original, copied), "base", 1000, events), /verified before publication/);
   assert.throws(() => hiresCopyReceipt(log(original, copied), "head", 1000, events), /copy count/);
   assert.throws(() => hiresCopyReceipt(log(original), "head", 1000, []), /admission event/);
+  assert.throws(() => hiresCopyReceipt(log({ ...original, digest: digest.slice(7) }), "head", 1000, events), /exact source verification timing/);
 });
