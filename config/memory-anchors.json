@@ -20345,6 +20345,79 @@
       }
     },
     {
+      "id": "regime:flux3_klein:candle:fp8r:base:base:optimized:flux3-klein-candle-derived-2026-10-15-v1-fp8r:imc-ac2488a9796c8210f88f",
+      "modelQuantId": "flux3_klein:candle:fp8r",
+      "modelId": "flux3_klein",
+      "modelFamily": "flux3",
+      "route": "flux3_klein",
+      "provider": "flux3_klein",
+      "backend": "candle",
+      "tier": "fp8r",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/flux3-klein-fp8r-candle-optimized-evidence.json",
+        "sha256": "1cb3ad2f316e024211a192ab8f3bbbcb1750056c7c5a35b9b460f0326965d1a1",
+        "recordId": "imc-ac2488a9796c8210f88f",
+        "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-fp8r",
+        "loaderClosureDigest": "aca53a235c1d91bdaaa868c6a576357aa6caf3575a9a88067d312dd684c83a6b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8746172416,
+        "denoise": 8746172416,
+        "decode": 6198132736
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8746172416,
+        "denoise": 8746172416,
+        "decode": 6198132736
+      },
+      "overallAllocatorEnvelopeBytes": 8746172416,
+      "componentBytes": {
+        "conditioning": 19341947377,
+        "transformer": 23640157905,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux3_klein:candle:fp8r:base:base:resident:flux3-klein-candle-derived-2026-10-15-v1-fp8r:imc-643d4adb32de79ebdd8e",
       "modelQuantId": "flux3_klein:candle:fp8r",
       "modelId": "flux3_klein",
