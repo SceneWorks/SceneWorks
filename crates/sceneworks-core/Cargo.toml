@@ -82,7 +82,7 @@ remove_dir_all = "=0.8.4"
 # cache uses volume + file index to distinguish atomic replacement.
 winapi-util = "0.1"
 # Windows source identity stamps and handle-relative atomic replacement.
-windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
 
 [target.'cfg(all(target_arch = "aarch64", target_vendor = "apple"))'.dependencies]
 # ARMv8 SHA-2 instructions for the resolved-cache closure verify (sc-21534's load boundary).
