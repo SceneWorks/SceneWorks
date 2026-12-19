@@ -4400,6 +4400,12 @@ pub(crate) fn map_training_progress(
                 format!("Caching training data ({current}/{total})."),
             )
         }
+        TrainingProgress::Resuming { step, total } => (
+            JobStatus::Running,
+            ProgressStage::Training,
+            train_fraction(step, total),
+            format!("Resuming training from checkpoint step {step} of {total}."),
+        ),
         TrainingProgress::Training { step, total, loss } => (
             JobStatus::Running,
             ProgressStage::Training,
@@ -4425,6 +4431,22 @@ pub(crate) fn map_training_progress(
             "Saving adapter.".to_owned(),
         ),
     }
+}
+
+#[cfg(all(test, native_lane))]
+#[test]
+fn resumed_training_progress_has_no_fabricated_loss() {
+    let (status, stage, fraction, message) = map_training_progress(
+        TrainingProgress::Resuming {
+            step: 20,
+            total: 40,
+        },
+        40,
+    );
+    assert_eq!(status, JobStatus::Running);
+    assert_eq!(stage, ProgressStage::Training);
+    assert_eq!(fraction, train_fraction(20, 40));
+    assert_eq!(message, "Resuming training from checkpoint step 20 of 40.");
 }
 
 /// Scale a training micro-step into the 0.32–0.92 training band.
