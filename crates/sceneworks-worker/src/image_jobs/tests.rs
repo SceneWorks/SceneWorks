@@ -15357,11 +15357,12 @@ fn sensenova_weights_resolution_takes_the_standard_tier_descent() {
             "mlxQuantize {bits:?} must resolve the {tier} tier"
         );
     }
-    // ...and the default is the shared q8, not the forced dense tier sc-13817 pinned.
+    // The fixture explicitly declares mlx.quantize=4. The shared default resolver honors
+    // that model default on both backends, while every explicit user tier still wins above.
     assert_eq!(
         resolve_weights_dir(&req(None), &settings).unwrap(),
-        Some(snapshot.join("q8")),
-        "the candle sensenova default must be the app-wide q8, not a forced bf16"
+        Some(snapshot.join("q4")),
+        "the candle SenseNova default must honor the model's declared q4 tier"
     );
 }
 
