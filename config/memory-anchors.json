@@ -27170,6 +27170,75 @@
       }
     },
     {
+      "id": "regime:kolors:candle:bf16:base:base:optimized:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-6f19f47c649a109c67c3",
+      "modelQuantId": "kolors:candle:bf16",
+      "modelId": "kolors",
+      "modelFamily": "kolors",
+      "route": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/kolors-bf16-candle-optimized-evidence.json",
+        "sha256": "695da54dcc893d1e4b6d247bcdebbfe97672d041f924f011ecb969f07f3a6460",
+        "recordId": "imc-6f19f47c649a109c67c3",
+        "calibrationFingerprint": "kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1",
+        "loaderClosureDigest": "0d452466e2ef9eeba7fbe26cfd17b64de99e4ed3e949f4e72b12ae15abb197cf"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 26764902400,
+        "denoise": 6097469440,
+        "decode": 12506365952
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 26764902400,
+        "denoise": 6097469440,
+        "decode": 12506365952
+      },
+      "overallAllocatorEnvelopeBytes": 26764902400,
+      "componentBytes": {
+        "conditioning": 9709604045,
+        "transformer": 7944221491,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:kolors:candle:bf16:base:base:resident:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-d7a7e53ab9eb14ab6a41",
       "modelQuantId": "kolors:candle:bf16",
       "modelId": "kolors",
