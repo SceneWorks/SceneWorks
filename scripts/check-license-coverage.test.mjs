@@ -28,6 +28,7 @@ const CHECKER_INPUTS = [
   "scripts/check-license-coverage.mjs", "scripts/scan-inference-provenance.mjs",
   "scripts/lib/jsonc.mjs", "scripts/lib/file-sha256.mjs",
   "config/manifests/builtin.models.jsonc", "config/inference-third-party-source.json",
+  "config/download-pattern-evidence.json", "config/minimax-h3-rehost-notice-evidence.json",
   "config/inference-provenance-candidates.tsv", "config/inference-crate-prefixes.txt",
   "crates/sceneworks-worker/Cargo.toml", "Cargo.toml", "Cargo.lock", "package.json",
   "apps/desktop/licenses", "apps/web/src/data/bundledLicenses.js",
