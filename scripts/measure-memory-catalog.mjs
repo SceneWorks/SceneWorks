@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, ltx25ProviderEnvironment, metalSubmissionsIgnored, parseAnchorKey, planAnchor, plannedAnchorStrategy, prepareLtx25CaptureArtifacts } from "./memory-calibration-harness.mjs";
+import { ENGINES_THAT_ALWAYS_STAGE, logicalCaseId, ltx25ProviderEnvironment, metalSubmissionsIgnored, parseAnchorKey, planAnchor, plannedAnchorStrategy, prepareLtx25CaptureArtifacts, validateRecord } from "./memory-calibration-harness.mjs";
 import { calibrationEndpointKeys, calibrationInventory, loadMemoryCatalog, ltx25CalibrationSuffix } from "./lib/memory-catalog.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -2470,23 +2470,22 @@ export async function readRegimeAnchorCurrency(root = ROOT) {
 }
 
 /**
- * Currency of the TASK-ROUTE cells (sc-25690), keyed like an anchor (`<modelId>:<tier>:<backend>`).
+ * Qualified TASK-ROUTE captures (sc-25690), keyed like an anchor (`<modelId>:<tier>:<backend>`).
  *
  * A task route (`matrix.summary.taskRouteEntries` — the Iris-3B depth and restoration tasks) is a
  * planned, armed, captured cell that sits outside the matrix modalities, so the anchor store never
- * carries a row for it and `readMatrixCurrency` — which publishes only store anchors — could not
- * see its capture: a cell measured minutes earlier at the pinned revision listed `runnable`, and a
- * `--skip-current` run would have booked it again.
+ * carries a row for it. Count authoritative complete records matching the exact planned endpoint
+ * in the coverage inventory while keeping their currency and source record IDs separate.
  *
  * With no store row there is no stamped loader-closure digest to compare, so the rule is the
  * record's own: its `repositories.inference.closureDigest` — the provider crate closure the capture
  * ran under — against the digest `config/inference-provider-closures.json` carries for that
- * `(backend, provider)` at the pin. Any current record keeps the cell current; a record whose
- * provider closure moved is stale and the cell is capturable again. Reported only: nothing reads
- * this at runtime.
+ * `(backend, provider)` at the pin. A qualified current record keeps the cell current; qualified
+ * stale records remain historical measurements. Gated or mismatched records cannot satisfy an
+ * endpoint. Reported only: nothing reads this at runtime.
  */
-export async function readTaskRouteCurrency(root = ROOT) {
-  const current = new Map();
+export async function readTaskRouteEvidence(root = ROOT) {
+  const captures = new Map();
   let ids;
   let providers;
   let campaigns;
@@ -2507,9 +2506,9 @@ export async function readTaskRouteCurrency(root = ROOT) {
     );
     campaigns = await readdir(path.join(root, "docs/calibration"), { withFileTypes: true });
   } catch {
-    return current;
+    return captures;
   }
-  if (ids.size === 0) return current;
+  if (ids.size === 0) return captures;
   const plan = await readPlan(root).catch(() => ({ anchors: {} }));
   for (const campaign of campaigns) {
     if (!campaign.isDirectory()) continue;
@@ -2533,13 +2532,23 @@ export async function readTaskRouteCurrency(root = ROOT) {
         const declared = providers[`${record.backend}:${target.provider}`]?.digest;
         const measured = record.repositories?.inference?.closureDigest;
         const key = recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime, target.transformerVariant, target.decoder);
-        const isCurrent = typeof declared === "string" && declared === measured && captureMatchesPlannedRow(record, plan.anchors[key], record.backend);
-        if (current.get(key) === true && !isCurrent) continue;
-        current.set(key, isCurrent);
+        const planned = plan.anchors[key];
+        if (!planned) continue;
+        const capture = captures.get(key) ?? { current: false, recordIds: [] };
+        captures.set(key, capture);
+        if (record.evidenceScope !== "authoritative" || !["complete", "runtime_complete"].includes(record.status)
+          || record.measurementKind || !captureMatchesPlannedRow(record, planned, record.backend)) continue;
+        try { validateRecord(record); } catch { continue; }
+        if (!capture.recordIds.includes(record.id)) capture.recordIds.push(record.id);
+        capture.current ||= typeof declared === "string" && declared === measured;
       }
     }
   }
-  return current;
+  return captures;
+}
+
+export async function readTaskRouteCurrency(root = ROOT) {
+  return new Map([...(await readTaskRouteEvidence(root))].map(([key, capture]) => [key, capture.current]));
 }
 
 /**
@@ -6897,7 +6906,7 @@ export async function main(argv = process.argv.slice(2)) {
   const catalog = await loadMemoryCatalog();
   const plan = await readPlan();
   const coverage = calibrationInventory(catalog, plan,
-    JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteCurrency());
+    JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteEvidence());
   if (coverage.errors.length && !args.list && !args.dryRun) {
     fail(`calibration catalog reconciliation refused dispatch:\n${table(coverage.errors, ["key", "status", "reason"])}`);
   }
@@ -7036,7 +7045,7 @@ async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir
   const contamination = { streak: 0, signature: null, processes: null };
   const summaryPath = path.join(args.workDir, `summary-${stamp()}.json`);
   const writeSummary = async () => {
-    const coverage = calibrationInventory(await loadMemoryCatalog(), await readPlan(), JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteCurrency());
+    const coverage = calibrationInventory(await loadMemoryCatalog(), await readPlan(), JSON.parse(await readFile(path.join(ROOT, ANCHOR_STORE_PATH), "utf8")), await readTaskRouteEvidence());
     await writeFile(summaryPath, JSON.stringify({ campaign, backend: args.backend, inferencePin, results, commits: state.commits, rows, coverage, identityProvisioningFailures: identity ? Object.fromEntries(identity.failures) : {} }, null, 2));
   };
   await walkAnchors(runnable, {

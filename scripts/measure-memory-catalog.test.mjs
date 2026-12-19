@@ -216,6 +216,7 @@ import {
   MAX_STAGED_FILE_BYTES,
   readExceededBounds,
   readTaskRouteCurrency,
+  readTaskRouteEvidence,
   PROVIDER_CLOSURE_CONFIG_PATH,
   anchorDownloadTargets,
   hfDownloadArgv,
@@ -3010,11 +3011,15 @@ test("the committed exceeded bound keeps its own cell out of the runnable set of
 test("a task-route capture is current while its provider closure is the pinned one", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "catalog-task-route-"));
   const digest = "d".repeat(64);
-  const record = (closureDigest, backend = "mlx") => ({
-    backend,
-    target: { modelId: "iris_3b_depth", tier: "bf16", provider: "iris_3b_depth" },
-    repositories: { inference: { closureDigest } },
-  });
+  const templates = {
+    mlx: JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-evidence.json"), "utf8")).records[0],
+    candle: JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json"), "utf8")).records[0],
+  };
+  const record = (closureDigest, backend = "mlx") => {
+    const evidence = structuredClone(templates[backend]);
+    evidence.repositories.inference.closureDigest = closureDigest;
+    return evidence;
+  };
   const seed = async (records, { taskRoutes = ["iris_3b_depth"], bundle = "sc-1" } = {}) => {
     await mkdir(path.join(root, "config/manifests"), { recursive: true });
     await mkdir(path.join(root, "docs/calibration", bundle), { recursive: true });
@@ -3026,15 +3031,25 @@ test("a task-route capture is current while its provider closure is the pinned o
       path.join(root, PROVIDER_CLOSURE_CONFIG_PATH),
       JSON.stringify({ providers: { "mlx:iris_3b_depth": { digest } } }),
     );
+    await writeFile(path.join(root, PLAN_PATH), JSON.stringify({ anchors: Object.fromEntries(Object.entries(templates).map(([backend, evidence]) => [
+      `iris_3b_depth:bf16:${backend}`, { ...evidence.target, calibrationFingerprint: evidence.calibrationFingerprint,
+        loadShape: evidence.loadShape, strategy: evidence.strategy },
+    ])) }));
     await writeFile(path.join(root, "docs/calibration", bundle, "depth-evidence.json"), JSON.stringify({ records }));
   };
   await seed([record(digest)]);
   assert.deepEqual([...(await readTaskRouteCurrency(root))], [["iris_3b_depth:bf16:mlx", true]]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx").recordIds, [templates.mlx.id]);
   await seed([record("e".repeat(64))]);
   assert.equal(
     (await readTaskRouteCurrency(root)).get("iris_3b_depth:bf16:mlx"), false,
     "a capture under another provider closure is stale",
   );
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx").recordIds, [templates.mlx.id], "stale qualified evidence remains a retained measurement");
+  await seed([{ ...record(digest), status: "gated" }]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx"), { current: false, recordIds: [] });
+  await seed([{ ...record(digest), loadability: { ...templates.mlx.loadability, result: "failed" } }]);
+  assert.deepEqual((await readTaskRouteEvidence(root)).get("iris_3b_depth:bf16:mlx"), { current: false, recordIds: [] });
   await seed([record(digest, "candle")]);
   assert.equal(
     (await readTaskRouteCurrency(root)).get("iris_3b_depth:bf16:candle"), false,
@@ -3048,6 +3063,21 @@ test("a task-route capture is current while its provider closure is the pinned o
   await seed([record(digest)], { taskRoutes: [] });
   assert.equal((await readTaskRouteCurrency(root)).size, 0);
   assert.equal((await readTaskRouteCurrency(await mkdtemp(path.join(tmpdir(), "catalog-empty-")))).size, 0);
+});
+
+test("qualified utility captures satisfy their canonical endpoint without a packaged image anchor", async () => {
+  const catalog = await loadMemoryCatalog();
+  const plan = await readPlan();
+  const store = { anchors: [], regimeAnchors: [] };
+  const evidence = await readTaskRouteEvidence();
+  const inventory = calibrationInventory(catalog, plan, store, evidence);
+  const cell = inventory.models.find(model => model.modelId === "iris_3b_depth").cells.find(cell => cell.key === "iris_3b_depth:bf16:candle");
+  const id = JSON.parse(await readFile(path.join(ROOT, "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json"), "utf8")).records[0].id;
+  assert.ok(cell.residentEvidence.includes(id), "qualified native task capture is retained evidence");
+  assert.equal(cell.resident, true);
+  const missing = calibrationEndpointKeys(catalog, plan, "candle", { missingOnly: true, store, taskRouteEvidence: evidence });
+  assert.ok(!missing.includes("iris_3b_depth:bf16:candle"));
+  assert.equal(missing.includes("iris_3b_depth:bf16:candle:optimized"), !cell.optimized);
 });
 
 // The same question against the committed tree, through the walk: every task-route cell the tree

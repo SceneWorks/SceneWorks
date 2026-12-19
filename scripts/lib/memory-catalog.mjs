@@ -390,25 +390,30 @@ export function calibrationCatalogCells(catalog) {
     });
 }
 
-function plannedEndpoints(catalog, key, planRows) {
+function plannedEndpointRows(catalog, key, planRows) {
   const backend = key.split(":")[2];
   const residentRows = planRows.filter(([slot, row]) => slot.endsWith(":resident") ||
     (slot === key && ((row.strategy?.rung ?? catalog.defaultStrategy?.lanes?.[backend]?.rung) === "resident" ||
       catalog.defaultStrategy?.enginesThatAlwaysStage?.[backend]?.includes(row.provider))));
   return {
-    plannedResident: residentRows.length > 0,
-    plannedOptimized: planRows.some(([slot]) => slot.endsWith(":optimized")) ||
-      residentRows.some(([, row]) => row.residentOnly === true),
+    residentRows,
+    optimizedRows: [...planRows.filter(([slot]) => slot.endsWith(":optimized")),
+      ...residentRows.filter(([, row]) => row.residentOnly === true)],
   };
+}
+
+function plannedEndpoints(catalog, key, planRows) {
+  const { residentRows, optimizedRows } = plannedEndpointRows(catalog, key, planRows);
+  return { plannedResident: residentRows.length > 0, plannedOptimized: optimizedRows.length > 0 };
 }
 
 /** Default campaigns execute one resident and one optimized endpoint per
  * canonical quant. Historical intermediate and optional witnesses remain
  * addressable by explicit key for diagnostics.
  */
-export function calibrationEndpointKeys(catalog, plan, backend, { missingOnly = false, store } = {}) {
+export function calibrationEndpointKeys(catalog, plan, backend, { missingOnly = false, store, taskRouteEvidence } = {}) {
   const cells = missingOnly
-    ? calibrationInventory(catalog, plan, store).models.filter(model => model.status === "canonical").flatMap(model => model.cells)
+    ? calibrationInventory(catalog, plan, store, taskRouteEvidence).models.filter(model => model.status === "canonical").flatMap(model => model.cells)
     : calibrationCatalogCells(catalog).filter(cell => !cell.parentKey);
   const keys = [];
   for (const cell of cells.filter(cell => cell.backend === backend)) {
@@ -591,7 +596,7 @@ function separateCalibrationEvidence(model, catalog, store) {
 
 /** All registered product entries, including those whose weights are components or
  * whose memory evidence lives outside the shared image/video campaign. */
-export function calibrationInventory(catalog, plan, store, taskRouteCurrency = new Map()) {
+export function calibrationInventory(catalog, plan, store, taskRouteEvidence = new Map()) {
   const reconciliation = reconcileCalibrationPlan(catalog, plan);
   const byModel = new Map();
   for (const cell of reconciliation.cells) {
@@ -607,20 +612,22 @@ export function calibrationInventory(catalog, plan, store, taskRouteCurrency = n
     const rows = records.filter(row => matches(row) && isCanonicalAnchorOverlay(row));
     const planRows = Object.entries(plan.anchors).filter(([slot, row]) => (slot === key || slot.startsWith(`${key}:`))
       && (!variant || row.transformerVariant === variant) && (!decoder || row.decoder === decoder));
-    const residentEvidence = rows.filter(row => ["resident", "resident_and_optimized"].includes(row.anchorRole));
-    const optimizedEvidence = rows.filter(row => ["optimized", "resident_and_optimized"].includes(row.anchorRole));
+    const { residentRows, optimizedRows } = plannedEndpointRows(catalog, key, planRows);
+    const taskRecordIds = endpointRows => endpointRows.flatMap(([slot]) => taskRouteEvidence.get(slot)?.recordIds ?? []);
+    const residentEvidence = [...rows.filter(row => ["resident", "resident_and_optimized"].includes(row.anchorRole)).map(row => row.id), ...taskRecordIds(residentRows)];
+    const optimizedEvidence = [...rows.filter(row => ["optimized", "resident_and_optimized"].includes(row.anchorRole)).map(row => row.id), ...taskRecordIds(optimizedRows)];
     return {
       resident: residentEvidence.length > 0,
       optimized: optimizedEvidence.length > 0,
-      residentEvidence: residentEvidence.map(row => row.id),
-      optimizedEvidence: optimizedEvidence.map(row => row.id),
+      residentEvidence,
+      optimizedEvidence,
       ...plannedEndpoints(catalog, key, planRows),
       measuredLowerBounds: (store.exceededBounds ?? []).filter(matches).map(row => row.id),
-      ...((taskRouteCurrency.has(key) || planRows.some(([slot]) => taskRouteCurrency.has(slot))) ? {
-        separateTaskCaptures: planRows.map(([slot]) => ({
-          slot,
-          status: taskRouteCurrency.has(slot) ? (taskRouteCurrency.get(slot) ? "current" : "stale") : "missing",
-        })),
+      ...(planRows.some(([slot]) => taskRouteEvidence.has(slot)) ? {
+        separateTaskCaptures: planRows.map(([slot]) => {
+          const capture = taskRouteEvidence.get(slot);
+          return { slot, status: !capture ? "missing" : capture.current ? "current" : capture.recordIds.length ? "stale" : "unqualified" };
+        }),
       } : {}),
     };
   };
