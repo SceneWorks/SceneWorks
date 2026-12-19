@@ -17045,9 +17045,19 @@
       "route": "flux3_klein_base",
       "backend": "candle",
       "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
+      "basis": "measured_envelope",
+      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
+      "evidence": {
+        "repo": null,
+        "revision": null,
+        "path": "docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-evidence.json",
+        "sha256": "5861203e1c5e7ad28d05c448c952800559c9522b68c0305a4334726a409be7ca",
+        "recordId": "imc-0f2027f5335e3770d3e9",
+        "envelopeBytes": 22505586688,
+        "values": {
+          "provider": "flux3_klein_base"
+        }
+      }
     },
     {
       "id": "analytic:flux3_klein_base:mlx:q4",
@@ -21636,6 +21646,79 @@
         "decode": 20391657472
       },
       "overallAllocatorEnvelopeBytes": 20391657472,
+      "componentBytes": {
+        "conditioning": 19302097291,
+        "transformer": 23591452244,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:flux3_klein_base:candle:q8:base:base:resident:flux3-klein-base-candle-cfg-source-v1-ggml-q8-0:imc-0f2027f5335e3770d3e9",
+      "modelQuantId": "flux3_klein_base:candle:q8",
+      "modelId": "flux3_klein_base",
+      "modelFamily": "flux3",
+      "route": "flux3_klein_base",
+      "provider": "flux3_klein_base",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-evidence.json",
+        "sha256": "5861203e1c5e7ad28d05c448c952800559c9522b68c0305a4334726a409be7ca",
+        "recordId": "imc-0f2027f5335e3770d3e9",
+        "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-ggml-q8-0",
+        "loaderClosureDigest": "b0ee4ca02481d53dd5fc99e049fa1c03890dfb764a5f399193e8a7c38d4d6372"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15624830976,
+        "denoise": 21733834752,
+        "decode": 22505586688
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15624830976,
+        "denoise": 21733834752,
+        "decode": 22505586688
+      },
+      "overallAllocatorEnvelopeBytes": 22505586688,
       "componentBytes": {
         "conditioning": 19302097291,
         "transformer": 23591452244,
