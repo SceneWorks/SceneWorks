@@ -111,6 +111,7 @@ fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
                         .project_loaded_memory_context(
                             "kolors",
                             &resolved.load_spec,
+                            resolved.memory_contract.as_ref(),
                             None,
                             &mut generation,
                             &mut context,
@@ -118,7 +119,29 @@ fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
                         .unwrap();
                     assert_eq!(context.evidence_revision,
                         runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION);
-                    assert!(context.overlay.is_none());
+                    assert_eq!(context.overlay, runtime_cuda::memory_helpers::kolors::memory_strategy::provider_overlay_identity(resolved.memory_contract.as_ref().unwrap()));
+                    // The physical receipt exists even for a base snapshot with no user adapters.
+                    let mut installed = resolved.memory_contract.clone().unwrap();
+                    let physical_receipt = format!("{}{}", runtime_cuda::memory_helpers::kolors::memory_strategy::PHYSICAL_RECEIPT_PREFIX, "1".repeat(64));
+                    installed.formula = runtime_cuda::gen_core::MemoryFormulaKind::ComponentPhaseEnvelope {
+                        phases: vec![], variables: vec![], resident_components: vec![runtime_cuda::gen_core::MemoryResidentComponent {
+                            id: physical_receipt.clone(),
+                            kind: runtime_cuda::gen_core::MemoryComponentKind::TransformerSubStack(runtime_cuda::gen_core::TransformerComponent::Dit),
+                            resident_bytes: 1, bounded_by: None,
+                            residency: runtime_cuda::gen_core::MemoryComponentResidency::WholeRender,
+                        }],
+                    };
+                    hooks
+                        .project_loaded_memory_context(
+                            "kolors",
+                            &resolved.load_spec,
+                            Some(&installed),
+                            None,
+                            &mut generation,
+                            &mut context,
+                        )
+                        .unwrap();
+                    assert_eq!(context.overlay.as_deref(), Some(physical_receipt.as_str()));
                 }
             }
         }
@@ -171,6 +194,7 @@ fn ltx25_dev_admission_carries_the_exact_loaded_refinement_adapter_stack() {
         .project_loaded_memory_context(
             "ltx_2_5_distilled",
             &spec,
+            plan.memory_contract.as_ref(),
             None,
             &mut generation,
             &mut context,
@@ -186,6 +210,7 @@ fn ltx25_dev_admission_carries_the_exact_loaded_refinement_adapter_stack() {
         .project_loaded_memory_context(
             "ltx_2_5_distilled",
             &spec,
+            plan.memory_contract.as_ref(),
             None,
             &mut generation,
             &mut context,
@@ -228,6 +253,7 @@ fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
             .project_loaded_memory_context(
                 "ltx_2_3_distilled",
                 &plan.load_spec,
+                plan.memory_contract.as_ref(),
                 None,
                 &mut generation,
                 &mut context,
@@ -242,6 +268,7 @@ fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
             .project_loaded_memory_context(
                 "ltx_2_3_distilled",
                 &plan.load_spec,
+                plan.memory_contract.as_ref(),
                 None,
                 &mut generation,
                 &mut context

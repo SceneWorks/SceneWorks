@@ -7335,6 +7335,38 @@ fn eros_uses_q4_base_evidence_and_charges_the_pinned_adapter() {
     );
 }
 
+/// MOSS SFT has the same transformer tensor shapes and loaded component layout as Base.
+/// The SFT inference cell must resolve both newly measured canonical endpoints without
+/// installing a separate checkpoint-derived measurement.
+#[test]
+fn moss_sft_uses_both_measured_mlx_base_endpoints() {
+    let store = store();
+    let base = ModelQuantKey::image("moss_image_base", AnchorBackend::Mlx, "default");
+    let sft = ModelQuantKey::image("moss_image_sft", AnchorBackend::Mlx, "default");
+    let pair = store.anchors_for_model_quant(&base);
+    let estimates = store
+        .calibration_estimates(&sft)
+        .expect("SFT has canonical Base evidence");
+    let derived = estimates.anchors();
+    for (base, sft) in [
+        (pair.resident.unwrap(), derived.resident.unwrap()),
+        (pair.optimized.unwrap(), derived.optimized.unwrap()),
+    ] {
+        assert_eq!(sft.id, base.id);
+        assert_eq!(sft.model_id, "moss_image_base");
+        assert_eq!(sft.phase_active_peak_bytes, base.phase_active_peak_bytes);
+        assert_eq!(
+            sft.overall_allocator_envelope_bytes,
+            base.overall_allocator_envelope_bytes
+        );
+        assert_eq!(
+            sft.resolved_component_bytes(),
+            base.resolved_component_bytes()
+        );
+    }
+    assert_ne!(store.cell_minimum(&sft).basis, CellMinimumBasis::Measured);
+}
+
 #[test]
 fn lightning_preserves_executed_overlay_observations_without_promoting_them() {
     let observations = qwen_lightning_candle_observations();

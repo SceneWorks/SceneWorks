@@ -2894,6 +2894,7 @@ mod tests {
                 &self,
                 _: &str,
                 _: &LoadSpec,
+                _: Option<&MemoryProviderContract>,
                 _: Option<&gen_core::MemoryStructuralResidentEvidence>,
                 _: &mut GenerationRequest,
                 context: &mut MemoryRunContext,

@@ -5476,8 +5476,15 @@ test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", a
     },
   ];
   const layout = [[LTX_2_3_REPOSITORY, REVISION, "q4"]];
+  const stageSplitTier = async hub => {
+    const root = snapshotPath(hub, LTX_2_3_REPOSITORY, REVISION, "q4");
+    for (const file of PROVIDER_FAMILIES.ltx_2_3_distilled.requiredTierFiles) {
+      await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "{}");
+    }
+  };
 
   const staged = await fakeHub([...layout, [LTX_2_3_REPOSITORY, REVISION, "gemma"]]);
+  await stageSplitTier(staged);
   const snapshot = snapshotPath(staged, LTX_2_3_REPOSITORY, REVISION);
   for (const [backend, provider] of lanes) {
     const row = await classifyAnchor(`ltx_2_3:q4:${backend}`, { provider }, {
@@ -5506,6 +5513,7 @@ test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", a
   // And a host WITHOUT the sibling is `weights_missing` by name rather than runnable: the load
   // cannot open, so booking a capture there only reproduces the failure this case exists for.
   const holed = await fakeHub(layout);
+  await stageSplitTier(holed);
   for (const [backend, provider] of lanes) {
     const row = await classifyAnchor(`ltx_2_3:q4:${backend}`, { provider }, {
       models, backend, hubs: [holed], current: new Map(), captured: new Map(),
@@ -5513,6 +5521,24 @@ test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", a
     assert.equal(row.status, "weights_missing", `${backend}: ${row.reason}`);
     assert.match(row.reason, /gemma\//, backend);
   }
+});
+
+test("LTX-2.3 Candle partial split tier requires transformer and connector before dispatch", async () => {
+  const tier = "q8";
+  const hub = await fakeHub([[LTX_2_3_REPOSITORY, REVISION, tier], [LTX_2_3_REPOSITORY, REVISION, "gemma"]]);
+  const root = snapshotPath(hub, LTX_2_3_REPOSITORY, REVISION, tier);
+  const missing = ["transformer.safetensors", "connector.safetensors"];
+  for (const file of PROVIDER_FAMILIES.ltx_2_3_distilled.requiredTierFiles.filter(file => !missing.includes(file))) {
+    await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "{}");
+  }
+  const context = { models: [{ id: "ltx_2_3", downloads: [{ repo: LTX_2_3_REPOSITORY, revision: REVISION, variant: tier, files: [`${tier}/*`] }] }], backend: "candle", hubs: [hub], current: new Map(), captured: new Map() };
+  const key = `ltx_2_3:${tier}:candle`;
+  const plan = { provider: "ltx_2_3_distilled" };
+  const partial = await classifyAnchor(key, plan, context);
+  assert.equal(partial.status, "weights_missing");
+  for (const file of missing) assert.ok(partial.reason.includes(file));
+  for (const file of missing) await writeFile(path.join(root, file), tinySafetensors());
+  assert.equal((await classifyAnchor(key, plan, context)).status, "runnable");
 });
 
 // sc-22738 (feature-end round 1). The lane-default anchor composition has ONE spelling.

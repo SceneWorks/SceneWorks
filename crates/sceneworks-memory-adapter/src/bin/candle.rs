@@ -534,6 +534,7 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         &self,
         route_id: &str,
         spec: &LoadSpec,
+        contract: Option<&runtime_cuda::gen_core::MemoryProviderContract>,
         structural_evidence: Option<&MemoryStructuralResidentEvidence>,
         request: &mut GenerationRequest,
         context: &mut MemoryRunContext,
@@ -541,7 +542,14 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         match route_id {
             "instantid" => project_instantid_context(spec, context).map(|_| ()),
             "kolors" => {
-                context.evidence_revision = runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION.to_owned();
+                use runtime_cuda::memory_helpers::kolors::memory_strategy::{
+                    provider_overlay_identity, REQUEST_EVIDENCE_REVISION,
+                };
+                let contract = contract.ok_or_else(|| {
+                    "Kolors requires its actual provider memory contract".to_owned()
+                })?;
+                context.overlay = provider_overlay_identity(contract);
+                context.evidence_revision = REQUEST_EVIDENCE_REVISION.to_owned();
                 Ok(())
             }
             "ltx_2_3_distilled" if context.mode.as_key() == "image_to_video" => {

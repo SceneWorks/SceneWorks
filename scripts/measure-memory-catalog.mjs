@@ -2141,6 +2141,9 @@ export const PROVIDER_FAMILIES = Object.freeze({
   },
   ltx_2_3_distilled: {
     env: "LTX", repo: LTX_2_3_REPOSITORY, arms: ["candle"],
+    requiredTierFiles: ["transformer.safetensors", "quantize_config.json", "connector.safetensors",
+      "vae_decoder.safetensors", "vae_encoder.safetensors", "upsampler.safetensors",
+      "audio_vae.safetensors", "vocoder.safetensors"],
     siblingRoots: [{ env: "LTX_TEXT_ENCODER", dir: "gemma" }],
   },
   // sc-22734. The SenseNova-U1 FAMILY: catalog models the worker routes onto TWO engine ids on

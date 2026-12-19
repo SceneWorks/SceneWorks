@@ -259,6 +259,7 @@ pub trait BackendAdapterHooks {
         &self,
         _route_id: &str,
         _spec: &LoadSpec,
+        _contract: Option<&MemoryProviderContract>,
         _structural_evidence: Option<&gen_core::MemoryStructuralResidentEvidence>,
         _request: &mut GenerationRequest,
         _context: &mut MemoryRunContext,
@@ -791,6 +792,7 @@ pub fn validate_registered_artifact_plan(
             &plan,
             route.route_id,
             &spec,
+            Some(&contract),
             None,
             &mut generation,
             &mut context,
@@ -1913,11 +1915,13 @@ fn run_admission_probes(
 }
 
 /// Prepare the same request identity for installed-artifact admission and the loaded generator.
+#[allow(clippy::too_many_arguments)]
 fn project_registered_generation_context(
     hooks: &dyn BackendAdapterHooks,
     plan: &ResolvedRoutePlan<'_>,
     route_id: &str,
     spec: &LoadSpec,
+    contract: Option<&MemoryProviderContract>,
     structural_evidence: Option<&gen_core::MemoryStructuralResidentEvidence>,
     request: &mut GenerationRequest,
     context: &mut MemoryRunContext,
@@ -1931,7 +1935,14 @@ fn project_registered_generation_context(
         context.has_reference = !geometry.references.is_empty();
         context.reference_resources = geometry.reference_resources();
     }
-    hooks.project_loaded_memory_context(route_id, spec, structural_evidence, request, context)
+    hooks.project_loaded_memory_context(
+        route_id,
+        spec,
+        contract,
+        structural_evidence,
+        request,
+        context,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2025,6 +2036,7 @@ fn execute_loaded_generator(
                 plan,
                 plan_route_id,
                 loaded_spec,
+                loaded_contract.as_ref(),
                 generator.structural_resident_evidence(),
                 req,
                 &mut context,

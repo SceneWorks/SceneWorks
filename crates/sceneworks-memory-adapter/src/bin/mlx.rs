@@ -360,6 +360,7 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         &self,
         route_id: &str,
         spec: &LoadSpec,
+        _contract: Option<&runtime_macos::gen_core::MemoryProviderContract>,
         structural_evidence: Option<&MemoryStructuralResidentEvidence>,
         request: &mut GenerationRequest,
         context: &mut MemoryRunContext,
