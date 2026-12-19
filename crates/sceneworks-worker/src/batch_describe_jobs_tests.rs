@@ -5104,6 +5104,117 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
     assert_eq!(stored_items(&api4).len(), 3);
 }
 
+/// A portrait photo can be stored landscape: sideways with EXIF orientation 6, or centred on a wide
+/// transparent canvas. Both describe paths must hand the describer the photo as it is seen and record
+/// that size, which the prompt batch turns into the image's `[W:H]` line.
+#[tokio::test]
+async fn a_rotated_or_padded_photo_is_described_and_sized_as_seen() {
+    use image::ImageEncoder;
+
+    struct SizeDescriber {
+        chunk: usize,
+        seen: Mutex<Vec<(u32, u32)>>,
+    }
+
+    impl BatchDescriber for SizeDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            self.chunk
+        }
+
+        fn describe(
+            &self,
+            image: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((image.width(), image.height()));
+            Box::pin(async { Ok(Ok(reply(&[("description", json!("a tall scene"))]))) })
+        }
+
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let mut seen = self.seen.lock().unwrap();
+            let replies = images
+                .iter()
+                .map(|image| {
+                    seen.push((image.width(), image.height()));
+                    Ok(reply(&[("description", json!("a tall scene"))]))
+                })
+                .collect();
+            Box::pin(async move { Ok(replies) })
+        }
+    }
+
+    // Little-endian TIFF header and one IFD entry: Orientation (0x0112), SHORT, count 1, value 6.
+    let exif = b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00";
+    let mut bytes = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+    encoder.set_exif_metadata(exif.to_vec()).expect("exif");
+    let stored = image::RgbImage::from_pixel(21, 9, image::Rgb([12, 34, 56]));
+    encoder
+        .write_image(stored.as_raw(), 21, 9, image::ExtendedColorType::Rgb8)
+        .expect("encode the rotated fixture");
+    let padded = image::RgbaImage::from_fn(21, 9, |x, _| {
+        image::Rgba([0, 0, 0, if (8..13).contains(&x) { 255 } else { 0 }])
+    });
+    let mut padded_bytes = std::io::Cursor::new(Vec::new());
+    padded
+        .write_to(&mut padded_bytes, image::ImageFormat::Png)
+        .expect("encode the padded fixture");
+
+    for (bytes, (width, height), chunk) in [
+        (&bytes, (9, 21), 1),
+        (&bytes, (9, 21), TEST_BATCH_DESCRIBE_CHUNK_SIZE),
+        (padded_bytes.get_ref(), (5, 9), 1),
+        (
+            padded_bytes.get_ref(),
+            (5, 9),
+            TEST_BATCH_DESCRIBE_CHUNK_SIZE,
+        ),
+    ] {
+        let (url, api) = spawn_stub_api().await;
+        let stage = stage(url);
+        let path = stage.dataset_root.join("images/photo.png");
+        std::fs::write(&path, bytes).expect("write the fixture");
+        let mut job_payload = payload(&stage, None);
+        job_payload["items"] = (0..2)
+            .map(|i| {
+                json!({
+                    "itemId": format!("photo_{i}"),
+                    "imagePath": path.display().to_string(),
+                    "relativePath": "images/photo.png",
+                    "assetId": Value::Null,
+                })
+            })
+            .collect();
+        let describer = SizeDescriber {
+            chunk,
+            seen: Mutex::new(Vec::new()),
+        };
+        run_job(&stage, job_payload, &describer)
+            .await
+            .expect("the photos are described");
+
+        assert_eq!(*describer.seen.lock().unwrap(), vec![(width, height); 2]);
+        let items = stored_items(&api);
+        assert_eq!(items.len(), 2);
+        for item in items {
+            assert_eq!(
+                (item["width"].clone(), item["height"].clone()),
+                (json!(width), json!(height)),
+                "chunk size {chunk}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn chunked_batch_describe_caps_high_resolution_images_before_retaining_chunk() {
     struct SizeInspectingBatchDescriber {

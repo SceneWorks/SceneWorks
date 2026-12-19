@@ -70,6 +70,7 @@ describe("resolutionFor", () => {
     expect(resolutionFor("3:4", 4, krea)).toBe("1536x2048");
     expect(resolutionFor("16:9", 4, krea)).toBe("2048x1152");
     expect(resolutionFor("21:9", 4, krea)).toBe("2048x880");
+    expect(resolutionFor("9:21", 4, krea)).toBe("880x2048");
     expect(resolutionFor("1:1", 1, krea)).toBe("1024x1024");
     for (const ratio of ASPECT_RATIOS) {
       const [w, h] = resolutionFor(ratio, 99, krea).split("x").map(Number);
@@ -137,6 +138,7 @@ describe("model preset shapes", () => {
   it("disables a ratio the side range cannot draw", () => {
     const zImage = envelopeFor(Z_IMAGE);
     expect(zImage.ratios.find((ratio) => ratio.id === "21:9").available).toBe(false);
+    expect(zImage.ratios.find((ratio) => ratio.id === "9:21").available).toBe(false);
     expect(zImage.ratios.find((ratio) => ratio.id === "16:9").available).toBe(true);
     // SDXL's 896x1152 preset still counts as its 3:4.
     expect(envelopeFor(SDXL).ratios.find((ratio) => ratio.id === "3:4").available).toBe(true);
@@ -152,6 +154,7 @@ describe("model preset shapes", () => {
 
   it("names a grid-aligned ladder size by its nearest standard ratio", () => {
     expect(nearestAspectRatio(1216, 832).id).toBe("3:2");
+    expect(nearestAspectRatio(880, 2048).id).toBe("9:21");
     expect(nearestAspectRatio(1152, 896).id).toBe("4:3");
     expect(nearestAspectRatio(720, 1280).id).toBe("9:16");
   });

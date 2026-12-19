@@ -233,7 +233,8 @@ you can run in [Image Studio](help:image-studio).
   **Describe all again** repeats it. Each row shows the image, its seven fields (**Description**,
   **Pose**, **Style**, **Camera**, **Composition**, **Lighting**, **Environment**) and **Re-run**.
   With **Fit to** on, **Condense for** *model* writes the short prompts and **Condense again**
-  repeats one.
+  repeats one. Photos are read upright and fully transparent borders are ignored, so each prompt's
+  aspect ratio matches the visible picture. Solid black or white borders count as part of it.
 - Name the result in **Prompt batch name**, then **Save prompt batch**; **Open in Image Studio**
   opens it. **Export .json** downloads the rows.
 

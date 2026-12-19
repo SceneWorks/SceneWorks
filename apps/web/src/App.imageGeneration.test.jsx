@@ -1096,7 +1096,7 @@ describe("SceneWorks app shell", () => {
 
     const aspect = field(container, "Aspect");
     const optionValues = [...aspect.querySelectorAll("option")].map((option) => option.value);
-    expect(optionValues).toEqual(["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"]);
+    expect(optionValues).toEqual(["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "9:21", "21:9"]);
     // SenseNova's presets are all ~4 MP, so the carried-over 1024x1024 keeps its square shape and is
     // lifted into the model's band: the 2048x2048 default.
     expect(aspect.value).toBe("1:1");
