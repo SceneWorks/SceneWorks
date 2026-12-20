@@ -8515,10 +8515,10 @@
         // the mlx-gen SDXL loaders packed-detect the UNet + both CLIP tiers (sc-8746) so q4/q8 load
         // packed with no install-time convert. Unlike the `realvisxl` t2i model, the InstantID
         // DEFAULT stays bf16 (dense) because Q4/Q8 measurably drop ArcFace identity — quant is
-        // opt-in via advanced.mlxQuantize; the candle InstantID lane runs dense f16 and always loads
-        // bf16/. The InstantID IdentityNet ControlNet + ip-adapter (~4 GiB) + antelopev2 face pack
-        // stay DENSE (small, precision-sensitive) and are fetched on demand by the adapter, so they
-        // are not listed here. Sizes measured on-disk (shared with the `realvisxl` turnkey).
+        // opt-in via advanced.mlxQuantize on both backends. The IdentityNet ControlNet and optional
+        // OpenPose use their upstream dense artifacts and quantize projections for Q4/Q8 requests.
+        // The IP-Adapter and antelopev2 face networks retain their native precision and are fetched
+        // on demand. Sizes measured on disk (shared with the RealVisXL turnkey).
         {
           "provider": "huggingface",
           "repo": "SceneWorks/realvisxl-mlx",
@@ -8642,8 +8642,6 @@
 
       },
       "candle": {
-        // The candle InstantID stack runs dense f16 only (`resolved_numeric_tier()` is the dense
-        // Bf16 sentinel; the worker always resolves the `bf16/` turnkey tier off-Mac).
 
       },
       "ui": {
