@@ -1496,11 +1496,15 @@ export const MINIMAX_UPSTREAM_ROOT_FILES = Object.freeze([
  * for, and why one flat list could not express it.
  */
 export const MINIMAX_TEXT_ENCODER_CONFIG = "text_encoder/config.json";
+export const MINIMAX_TEXT_ENCODER_FILES = Object.freeze([
+  MINIMAX_TEXT_ENCODER_CONFIG,
+  "text_encoder/model.safetensors.index.json",
+]);
 
 /**
- * The two DiT partitions the loader probes inside the resolved tier root: the base one, and
- * `transformer_ref/` — which is probed as the base partition's SIBLING at load time for EVERY
- * entry, not only for `minimax_h3_ref`, because `ref2va` is a first-class task of the engine.
+ * The base and sibling reference DiT paths required by the MLX worker and the
+ * reference task. The Candle base lane overrides this declaration because its
+ * production loader only opens the base partition for ordinary generation.
  */
 export const MINIMAX_TIER_DIT_FILES = Object.freeze([
   "transformer/config.json",
@@ -1845,14 +1849,32 @@ export const PROVIDER_FAMILIES = Object.freeze({
       env: "MINIMAX_H3_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3",
       // sc-22738: what the load READS in this root, per tier. `bf16` adds the dense text encoder,
       // which is the file this host does not hold and which the classifier called runnable.
-      requiredFiles: { all: MINIMAX_UPSTREAM_ROOT_FILES, bf16: [MINIMAX_TEXT_ENCODER_CONFIG] },
+      requiredFiles: { all: MINIMAX_UPSTREAM_ROOT_FILES, bf16: MINIMAX_TEXT_ENCODER_FILES },
+      requiredTensorComponents: { all: ["vae", "audio_vae"], bf16: ["text_encoder"] },
+      rootsLoad: "transformer",
+      tierComponents: { q4: ["text_encoder"], q8: ["text_encoder"] },
+      inventoryDirs: { all: ["vae", "audio_vae", "tokenizer"], bf16: ["text_encoder"] },
+      inventoryFiles: MINIMAX_UPSTREAM_ROOT_FILES.filter(file => file.startsWith("FL2VA/")),
     },
     // The two DiT partitions live in the tier root on every rehost-backed cell, and `q4`/`q8` take
     // the packed text encoder from it as well (`bf16` takes the dense one from upstream above).
     requiredTierFiles: {
       all: MINIMAX_TIER_DIT_FILES,
-      q4: [MINIMAX_TEXT_ENCODER_CONFIG],
-      q8: [MINIMAX_TEXT_ENCODER_CONFIG],
+      q4: MINIMAX_TEXT_ENCODER_FILES,
+      q8: MINIMAX_TEXT_ENCODER_FILES,
+    },
+    requiredTensorComponents: {
+      all: ["transformer", "transformer_ref"], q4: ["text_encoder"], q8: ["text_encoder"],
+    },
+    lanes: {
+      // Candle's base task loads only its own DiT; the reference task requires
+      // the sibling partition. Do not make a base install require reference weights.
+      candle: {
+        requiredTierFiles: {
+          all: ["transformer/config.json"], q4: MINIMAX_TEXT_ENCODER_FILES, q8: MINIMAX_TEXT_ENCODER_FILES,
+        },
+        requiredTensorComponents: { all: ["transformer"], q4: ["text_encoder"], q8: ["text_encoder"] },
+      },
     },
     artifacts: {
       candle: {
@@ -1875,7 +1897,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     // `bf16` rehost download for `["macos","windows","linux"]` while the base entry's is macOS-only.
     // Dropping the base entry's candle-bf16 override is therefore not a tidy-up: it is the whole
     // difference between the two entries' artifact axes.
-    variants: { minimax_h3_ref: { artifacts: undefined } },
+    variants: { minimax_h3_ref: { artifacts: undefined, lanes: undefined } },
   },
   // MiniMax-H3-Image (SW-7100, feature SW-F363). The load ROOT on every tier is the upstream
   // `MiniMaxAI/MiniMax-H3-Image` snapshot (`vae_diffusers/`, `tokenizer/`), whose own
@@ -3636,7 +3658,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // so which file a root must carry depends on the tier being classified.
   const requiredTierFiles = requiredFilesFor(artifact.requiredTierFiles ?? family.requiredTierFiles, parts.tier);
   const missingTierFiles = [];
-  for (const component of family.requiredTensorComponents ?? []) {
+  for (const component of requiredFilesFor(artifact.requiredTensorComponents ?? family.requiredTensorComponents, parts.tier)) {
     if (!(await hasComponentWeights(path.join(resolved.root, component)))) {
       missingTierFiles.push(`${component}/*.safetensors`);
     }
@@ -3786,6 +3808,11 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         if (!(await stat(path.join(upstreamRoot, file))).isFile()) missingUpstream.push(file);
       } catch { missingUpstream.push(file); }
     }
+    for (const component of requiredFilesFor(family.upstream.requiredTensorComponents, parts.tier)) {
+      const dir = path.join(upstreamRoot, component);
+      if (!(await hasComponentWeights(dir))) missingUpstream.push(`${component}/*.safetensors`);
+      else missingUpstream.push(...(await missingIndexedShards(dir)).map(file => path.join(component, file)));
+    }
     if (missingUpstream.length > 0) {
       return {
         ...row, status: "weights_missing",
@@ -3803,13 +3830,21 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
-    // A family whose engine loads FROM the upstream snapshot and takes the tier's DiT as a staged
-    // component (MiniMax-H3-Image, as the worker's `image_jobs::minimax_h3_image` re-roots it):
-    // the load root is the upstream snapshot and the tier directory's DiT is the component.
+    // Families whose engines load from the upstream snapshot and stage tiered
+    // components mirror the production worker's LoadSpec assembly.
     if (family.upstream.rootsLoad && row.tierRoot && path.resolve(row.tierRoot) !== path.resolve(upstreamRoot)) {
       row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = upstreamRoot;
-      const ditComponent = family.upstream.rootsLoad;
-      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${ditComponent.toUpperCase()}`] = path.join(row.tierRoot, ditComponent);
+      for (const name of [family.upstream.rootsLoad, ...requiredFilesFor(family.upstream.tierComponents, parts.tier)]) {
+        row.env[`SCENEWORKS_ADAPTER_COMPONENT_${name.toUpperCase()}`] = path.join(row.tierRoot, name);
+      }
+      for (const name of requiredFilesFor(family.upstream.inventoryDirs, parts.tier)) {
+        row.sideComponentInventory ??= [];
+        row.sideComponentInventory.push({ label: `upstream ${name}`, root: path.join(upstreamRoot, name) });
+      }
+      if (family.upstream.inventoryFiles?.length) {
+        row.sideComponentInventory ??= [];
+        row.sideComponentInventory.push({ label: "upstream shared config", root: upstreamRoot, files: family.upstream.inventoryFiles });
+      }
     }
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own

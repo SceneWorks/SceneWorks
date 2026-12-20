@@ -193,6 +193,7 @@ import {
   artifactUnsupported,
   MINIMAX_UPSTREAM_ROOT_FILES,
   MINIMAX_TEXT_ENCODER_CONFIG,
+  MINIMAX_TEXT_ENCODER_FILES,
   MINIMAX_TIER_DIT_FILES,
   requiredFilesFor,
   QWEN_EDIT_LIGHTNING_LORA,
@@ -593,17 +594,23 @@ function fakeModels() {
  * calling this, and the one that wants a specific hole omits exactly that file.
  */
 async function stageMinimaxFiles(hub, tier, { omit = [] } = {}) {
+  const family = PROVIDER_FAMILIES.minimax_h3;
   const roots = [
     [snapshotPath(hub, "SceneWorks/minimax-h3-mlx", REVISION, tier),
-      requiredFilesFor({ all: MINIMAX_TIER_DIT_FILES, q4: [MINIMAX_TEXT_ENCODER_CONFIG], q8: [MINIMAX_TEXT_ENCODER_CONFIG] }, tier)],
+      [...requiredFilesFor(family.requiredTierFiles, tier),
+        ...requiredFilesFor(family.requiredTensorComponents, tier).map(name => `${name}/weights.safetensors`)]],
     [snapshotPath(hub, "MiniMaxAI/MiniMax-H3", UPSTREAM),
-      requiredFilesFor({ all: MINIMAX_UPSTREAM_ROOT_FILES, bf16: [MINIMAX_TEXT_ENCODER_CONFIG] }, tier)],
+      [...requiredFilesFor(family.upstream.requiredFiles, tier),
+        ...requiredFilesFor(family.upstream.requiredTensorComponents, tier).map(name => `${name}/weights.safetensors`)]],
   ];
   for (const [root, files] of roots) {
     for (const file of files) {
       if (omit.includes(file)) continue;
       await mkdir(path.join(root, path.dirname(file)), { recursive: true });
-      await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "{}\n");
+      const content = file.endsWith(".safetensors") ? tinySafetensors()
+        : file.endsWith(".safetensors.index.json") ? JSON.stringify({ weight_map: { weight: "weights.safetensors" } })
+        : "{}\n";
+      await writeFile(path.join(root, file), content);
     }
   }
 }
@@ -654,7 +661,7 @@ async function fakeHub(layout, { empty = false } = {}) {
     if (!empty && rest.length === 1) {
       const declared = Object.values(PROVIDER_FAMILIES)
         .filter((family) => family.repo === repo && family.requiredTensorComponents)
-        .flatMap((family) => family.requiredTensorComponents);
+        .flatMap((family) => requiredFilesFor(family.requiredTensorComponents, rest[0]));
       for (const component of new Set(declared)) {
         await mkdir(path.join(root, component), { recursive: true });
         await writeFile(path.join(root, component, "weights.safetensors"), tinySafetensors());
@@ -1635,14 +1642,14 @@ test("a minimax cell whose snapshot is missing a file the loader opens is weight
 
   // Each declared file, one at a time: dropping ANY of them refuses the cell, and no single one of
   // them is load-bearing for the others. A blanket "the snapshot is there" probe passes all of these.
-  for (const file of [...MINIMAX_UPSTREAM_ROOT_FILES, MINIMAX_TEXT_ENCODER_CONFIG]) {
+  for (const file of [...MINIMAX_UPSTREAM_ROOT_FILES, ...MINIMAX_TEXT_ENCODER_FILES]) {
     const hub = await fakeHub(layout);
     await stageMinimaxFiles(hub, "bf16", { omit: [file] });
     const row = await classifyAnchor("minimax_h3:bf16:mlx", planned, context(hub));
     assert.equal(row.status, "weights_missing", `${file}: ${row.reason}`);
     assert.ok(row.reason.includes(file), `${file}: ${row.reason}`);
   }
-  for (const file of [...MINIMAX_TIER_DIT_FILES, MINIMAX_TEXT_ENCODER_CONFIG]) {
+  for (const file of [...MINIMAX_TIER_DIT_FILES, ...MINIMAX_TEXT_ENCODER_FILES]) {
     const hub = await fakeHub(layout);
     await stageMinimaxFiles(hub, "q4", { omit: [file] });
     const row = await classifyAnchor("minimax_h3:q4:mlx", planned, context(hub));
@@ -1659,6 +1666,61 @@ test("a minimax cell whose snapshot is missing a file the loader opens is weight
     assert.equal(row.status, "runnable", `${tier}: ${row.reason}`);
     assert.equal(row.env.SCENEWORKS_MINIMAX_H3_UPSTREAM_ROOT, snapshotPath(whole, "MiniMaxAI/MiniMax-H3", UPSTREAM));
     assert.equal(row.env.SCENEWORKS_MINIMAX_H3_ROOT, snapshotPath(whole, "SceneWorks/minimax-h3-mlx", REVISION, tier));
+    assert.equal(row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, row.env.SCENEWORKS_MINIMAX_H3_UPSTREAM_ROOT);
+    assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_TRANSFORMER, path.join(row.tierRoot, "transformer"));
+    if (tier === "q4") assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER, path.join(row.tierRoot, "text_encoder"));
+    else assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER, undefined);
+  }
+});
+
+test("packed Candle H3 calibration binds the upstream shared VAEs and staged tier components", async t => {
+  const models = await readManifestModels();
+  const repo = "SceneWorks/minimax-h3-candle";
+  const upstreamRepo = "MiniMaxAI/MiniMax-H3";
+  const hub = await mkdtemp(path.join(tmpdir(), "catalog-h3-candle-"));
+  t.after(() => rm(hub, { recursive: true, force: true }));
+  const upstream = snapshotPath(hub, upstreamRepo, tierDownload(models, "minimax_h3", upstreamRepo, "q4").revision);
+  const stage = async (dir, files) => {
+    for (const file of files) {
+      await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+      const content = file.endsWith(".safetensors") ? tinySafetensors()
+        : file.endsWith(".safetensors.index.json") ? JSON.stringify({ weight_map: { weight: "weights.safetensors" } })
+        : "{}";
+      await writeFile(path.join(dir, file), content);
+    }
+  };
+  await stage(upstream, [...MINIMAX_UPSTREAM_ROOT_FILES, "vae/weights.safetensors", "audio_vae/weights.safetensors"]);
+  const context = { models, backend: "candle", hubs: [hub], current: new Map(), captured: new Map() };
+  const resolve = tier => classifyAnchor(`minimax_h3:${tier}:candle:optimized`, { provider: "minimax_h3" }, context);
+  for (const tier of ["q4", "q8"]) {
+    const tierRoot = snapshotPath(hub, repo, tierDownload(models, "minimax_h3", repo, tier).revision, tier);
+    // Production base Candle routing does not require transformer_ref or duplicate VAEs in the pack.
+    await stage(tierRoot, ["transformer/config.json", "transformer/weights.safetensors", ...MINIMAX_TEXT_ENCODER_FILES, "text_encoder/weights.safetensors"]);
+    const resolved = await resolve(tier);
+    assert.equal(resolved.status, "runnable", resolved.reason);
+    assert.equal(resolved.tierRoot, tierRoot);
+    assert.equal(resolved.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, upstream);
+    assert.equal(resolved.env.SCENEWORKS_ADAPTER_COMPONENT_TRANSFORMER, path.join(tierRoot, "transformer"));
+    assert.equal(resolved.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER, path.join(tierRoot, "text_encoder"));
+    assert.equal(resolved.env.SCENEWORKS_ADAPTER_COMPONENT_VAE, undefined);
+    assert.equal(resolved.artifact.repository, repo);
+    // The artifact receipt covers the tier and shared upstream weights actually used.
+    const before = await hashAnchorInventory(resolved);
+    const vae = path.join(upstream, "vae/weights.safetensors");
+    const modified = tinySafetensors();
+    modified[modified.length - 1] = 42;
+    await writeFile(vae, modified);
+    assert.notEqual((await hashAnchorInventory(resolved)).sha256, before.sha256);
+    await rm(vae);
+    const missing = await resolve(tier);
+    assert.equal(missing.status, "weights_missing", missing.reason);
+    assert.match(missing.reason, /vae\/\*\.safetensors/);
+    await stage(upstream, ["vae/weights.safetensors"]);
+    await rm(path.join(tierRoot, "text_encoder/weights.safetensors"));
+    const missingEncoder = await resolve(tier);
+    assert.equal(missingEncoder.status, "weights_missing");
+    assert.match(missingEncoder.reason, /text_encoder/);
+    await stage(tierRoot, ["text_encoder/weights.safetensors"]);
   }
 });
 

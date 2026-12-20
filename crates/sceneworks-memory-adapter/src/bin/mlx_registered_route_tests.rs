@@ -64,6 +64,12 @@ fn empty_env(_: &str) -> Option<String> {
 }
 
 #[test]
+fn packed_h3_calibration_binds_shared_upstream_and_exact_tier_components() {
+    let catalog = build_catalog().unwrap();
+    crate::adapter_test_support::assert_packed_h3_sources(&catalog_ref(&catalog));
+}
+
+#[test]
 fn klein_preflight_does_not_mistake_registry_behavior_for_artifact_calibration() {
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../config/memory-calibration-plan.json");
