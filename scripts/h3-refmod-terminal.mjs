@@ -40,6 +40,7 @@ import {
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
+import { cargoBinary, cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -72,7 +73,7 @@ export function jobEndedError(label, job) {
 // contracts.rs JobStatus: the states a job never leaves (`interrupted` included: retry makes a new job).
 export const TERMINAL_JOB_STATUSES = Object.freeze(["completed", "failed", "canceled", "interrupted"]);
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
-const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
+const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p); // dev-host: allow-path user-supplied path (the operator config and its entries)
 
 /**
  * Read the runner-local private asset config: {asset_root, selection?, lora_files?}. Never logged.
@@ -353,10 +354,10 @@ export async function enforceEvidencePrivacy(dir, secrets = []) {
 export class OwnedApp {
   // `root` is the SceneWorks checkout the app is built and run from: this one for the campaign, the
   // baseline checkout for the `baseline` phase.
-  // `spawnImpl` / `execFileImpl` / `portInUse` / `platform` are seams for tests; the defaults are
-  // Node's own.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, port = PORT, now = Date.now, requestTimeoutMs = 120_000, submitTimeoutMs = SUBMIT_TIMEOUT_MS }) {
-    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, port, now, requestTimeoutMs, submitTimeoutMs, submits: [], backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${port}`, epoch: 0, api: null, worker: null });
+  // `spawnImpl` / `execFileImpl` / `cargoExec` / `portInUse` / `platform` are seams for tests; the
+  // defaults are Node's own (`cargoExec`: the synchronous dev-host/cargo-metadata lookups).
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, cargoExec, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, port = PORT, now = Date.now, requestTimeoutMs = 120_000, submitTimeoutMs = SUBMIT_TIMEOUT_MS }) {
+    Object.assign(this, { spawnImpl, execFileImpl, cargoExec, portInUse, platform, queuedStallSeconds, port, now, requestTimeoutMs, submitTimeoutMs, submits: [], backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${port}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -381,9 +382,12 @@ export class OwnedApp {
   async build() {
     const args = ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--bin", "sceneworks-rust-api", "--message-format=json-render-diagnostics"];
     if (this.backend === "cuda") args.push("--features", "sceneworks-rust-api/backend-candle");
-    const target = path.join(this.work, "target");
-    await this.run("cargo", args, { ...this.env, CARGO_TARGET_DIR: target }, "build");
-    this.binary = path.join(target, "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+    // The checkout's dev-host build slot, else cargo's default build folder. Windows keeps its
+    // persistent work-root build folder until SW-F409 moves it (checkout wipes <repo>\target).
+    const buildEnv = cargoBuildEnv(this.root, { env: this.env, exec: this.cargoExec, windowsTarget: path.join(this.work, "target") }); // dev-host: allow-path Windows work-root build folder until SW-F409
+    const target = cargoTargetDir(this.root, { env: buildEnv, exec: this.cargoExec });
+    await this.run("cargo", args, buildEnv, "build");
+    this.binary = cargoBinary("sceneworks-rust-api", { root: this.root, env: buildEnv, exec: this.cargoExec });
     const built = { command: ["cargo", ...args], binary_sha256: await fileSha256(this.binary) };
     if (this.backend === "mlx") {
       // The release binary carries no compiled-in metallib: bind this build's own mlx-sys output.

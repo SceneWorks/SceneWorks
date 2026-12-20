@@ -98,7 +98,7 @@ jobs:
       LOAD_PROGRESS_MAC_RUNNER: ${{ inputs.mac_runner || 'cv-validation' }}
       LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == 'ltx25_catalog_training') && '400' || '170' }}
       LOAD_PROGRESS_OUTPUT: ${{ github.workspace }}/../load-progress-${{ github.run_id }}-${{ github.run_attempt }}
-      LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }}
+      LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }} # dev-host: allow-path read on Windows only, until SW-7254
       HF_HUB_CACHE: ${{ inputs.hf_hub_cache }}
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
@@ -168,6 +168,16 @@ jobs:
         if: ${{ inputs.backend == 'mlx' }}
         with:
           toolchain: "1.98.0"
+      - name: Use the dev-host build slot
+        if: ${{ inputs.backend == 'mlx' }}
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Prepare Debug MLX library without model execution
         if: ${{ inputs.backend == 'mlx' }}
         shell: bash
@@ -216,6 +226,19 @@ jobs:
           if errorlevel 1 exit /b %errorlevel%
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           if "%BUILD_ONLY%"=="true" (node scripts/load-progress-acceptance.mjs --build-only) else (python -I scripts/ci/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes %LOAD_PROGRESS_CUDA_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts/load-progress-acceptance.mjs)
+      - name: Select verified native Windows CPython for the ORT runtime
+        if: ${{ inputs.backend == 'cpu' && !inputs.build_only }}
+        shell: node {0}
+        run: |
+          require('node:child_process').execFileSync(process.execPath, ['scripts/select-cv-python.mjs'], {stdio: 'inherit'});
+      # SW-7130 (E10): the pinned ONNX Runtime goes into run-owned scratch, never the app data copy.
+      - name: Stage the pinned ONNX Runtime into run-owned scratch
+        if: ${{ inputs.backend == 'cpu' && !inputs.build_only }}
+        shell: powershell
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "load-progress-ort-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          & $env:CV_NATIVE_PYTHON -I -B scripts/provision-ort-runtime.py --output $output
+          if ($LASTEXITCODE -ne 0) { throw 'pinned ONNX Runtime staging failed' }
       - name: Compile then execute only the explicit CPU ORT fixture
         if: ${{ inputs.backend == 'cpu' }}
         shell: cmd

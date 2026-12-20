@@ -8,6 +8,7 @@ import { readFile, readdir, rm, writeFile, appendFile, mkdir, mkdtemp, open, sta
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripJsoncComments } from './lib/jsonc.mjs';
+import { cargoBuildEnv, cargoTargetDir } from './lib/cargo-target-dir.mjs';
 import { assertPins } from './qwen-image-2-1-app-lifecycle.mjs';
 import { enterMacMetalExecution, metalChildOptions } from './lib/apple-metal-execution-lock.mjs';
 const execFile = promisify(execFileCb);
@@ -61,6 +62,16 @@ export function nativeTestEnvironment(env) {
 }
 export const ORT_FILTER = 'model_io::tests::external_initializer_session_creation_acceptance';
 export function ortSmokeRequired(selectedCase, platform) { return selectedCase === 'ort_cpu' && platform === 'win32'; }
+// SW-7130 (E10): the ORT smoke never uses the installed app's runtime in the user's app data. The
+// workflow stages the pinned wheel into run-owned scratch (scripts/provision-ort-runtime.py).
+export function ortRuntimePath(env) {
+  const runtime=env.ORT_DYLIB_PATH;
+  assert(runtime && path.win32.isAbsolute(runtime) && path.win32.basename(runtime).toLowerCase()==='onnxruntime.dll','ORT_DYLIB_PATH must name the CI-provisioned onnxruntime.dll (scripts/provision-ort-runtime.py); no runtime is downloaded here');
+  const resolved=path.win32.resolve(runtime).toLowerCase();
+  for (const root of [env.APPDATA,env.LOCALAPPDATA].filter(Boolean).map(value=>path.win32.join(value,'SceneWorks').toLowerCase()))
+    assert(resolved!==root && !resolved.startsWith(root+'\\'),'ORT_DYLIB_PATH must not point into the SceneWorks app data');
+  return runtime;
+}
 export function ignoredTestRegistration(stdout, filter) {
   const tests=stdout.split(/\r?\n/).map(line=>line.trim()).filter(line=>line.endsWith(': test'));
   assert.deepEqual(tests,[`${filter}: test`],`exact ignored test is not registered: ${filter}`);
@@ -145,14 +156,14 @@ export function workflowEnvironment(env, platform = process.platform) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
   assert.equal(env.DISPATCH_SHA, env.LOAD_PROGRESS_SOURCE_SHA, 'dispatch must match selected source');
   const selected = { ...env };
-  for (const key of ['LOAD_PROGRESS_OUTPUT', 'LOAD_PROGRESS_TARGET_DIR']) {
+  for (const key of ['LOAD_PROGRESS_OUTPUT']) {
     assert(env[key] && paths.isAbsolute(env[key]) && !/[\r\n]/.test(env[key]), `${key} must be absolute`);
     selected[key] = paths.normalize(env[key]);
   }
   assert(['cpu','cuda','mlx'].includes(selected.LOAD_PROGRESS_BACKEND),'explicit workflow backend required');
   admission(selected, platform, { execute: env.BUILD_ONLY !== 'true' });
   return {
-    environment: ['LOAD_PROGRESS_OUTPUT', 'LOAD_PROGRESS_TARGET_DIR'].map(key => `${key}=${selected[key]}\n`).join(''),
+    environment: `LOAD_PROGRESS_OUTPUT=${selected.LOAD_PROGRESS_OUTPUT}\n`,
     // Artifact v7 forbids literal dot/dotdot segments, even in absolute paths.
     output: `directory=${selected.LOAD_PROGRESS_OUTPUT.replaceAll('\\', '/')}\n`,
   };
@@ -176,7 +187,7 @@ export function dispatchOptions(inputs, dispatchedSha) {
   // The hosted selector cannot attest the destination machine. Both runner preflight and the
   // native entry check it on-site. Legacy dev Mac execution still requires the explicit go here.
   const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesTieredDescriberInstall(selected.case) && selected.case !== LTX_CATALOG_CASE;
-  admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval});
+  admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval}); // dev-host: allow-path placeholder for the selector's admission check, never created
   return selected;
 }
 // Exact manifest filenames only: metadata/stat, no recursive scans, hashes or model reads.
@@ -441,10 +452,17 @@ export async function freshOutput(requested, checkout = root) {
   const evidence = path.join(output,'evidence'); await mkdir(evidence);
   return {output,evidence};
 }
-// One CUDA build target, three existing bounded jobs; no matrix or additional model settings.
-export async function runCudaAll(env, options = {}, runCase = run) {
+// Windows keeps its build folder outside the checkout until SW-7254 (SW-F409) moves it to a slot.
+function windowsTarget(env,output){
+  const target=path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output),`sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-win32`)); // dev-host: allow-path Windows folder until SW-7254
+  assert(path.relative(root,target).startsWith(`..${path.sep}`),'build target must be outside checkout');
+  return target;
+}
+// One CUDA build folder (the checkout's dev-host build slot, else cargo's default), three existing
+// bounded jobs; no matrix or additional model settings.
+export async function runCudaAll(env, options = {}, runCase = run, { exec } = {}) {
   const {output,evidence}=await freshOutput(env.LOAD_PROGRESS_OUTPUT);
-  const target=path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output),`sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-win32`));
+  const target=cargoTargetDir(root,{env:cargoBuildEnv(root,{env,exec,...(process.platform==='win32'?{windowsTarget:windowsTarget(env,output)}:{})}),exec});
   const receipt={schemaVersion:1,case:'cuda_all',status:'running',sourceSha:env.LOAD_PROGRESS_SOURCE_SHA,inferenceSha:env.LOAD_PROGRESS_INFERENCE_SHA,startedAt:new Date().toISOString(),requiredCases:CUDA_CASES,target,cases:[]};
   const persist=()=>writeFile(path.join(evidence,'controller.json'),JSON.stringify(receipt,null,2)+'\n');
   await persist();
@@ -453,7 +471,7 @@ export async function runCudaAll(env, options = {}, runCase = run) {
     const selected=options.checkOnly||options.buildOnly?['image_cuda']:CUDA_CASES;
     for(const selectedCase of selected) {
       const caseOutput=path.join(output,selectedCase);
-      const child=await runCase({...env,LOAD_PROGRESS_CASE:selectedCase,LOAD_PROGRESS_OUTPUT:caseOutput,LOAD_PROGRESS_TARGET_DIR:target},options);
+      const child=await runCase({...env,LOAD_PROGRESS_CASE:selectedCase,LOAD_PROGRESS_OUTPUT:caseOutput,...(process.platform==='win32'?{LOAD_PROGRESS_TARGET_DIR:target}:{})},options);
       assert.equal(child.case,selectedCase); assert.equal(child.status,expected);
       assert.equal(child.sourceSha,env.LOAD_PROGRESS_SOURCE_SHA); assert.equal(child.inferenceSha,env.LOAD_PROGRESS_INFERENCE_SHA);
       receipt.cases.push({case:selectedCase,status:child.status,receipt:path.relative(output,path.join(caseOutput,'evidence/controller.json'))});
@@ -471,9 +489,8 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
   const {output,evidence}=await freshOutput(env.LOAD_PROGRESS_OUTPUT);
   const receipt = { schemaVersion:1, case:env.LOAD_PROGRESS_CASE, status:'preflight', sourceSha:env.LOAD_PROGRESS_SOURCE_SHA, inferenceSha:env.LOAD_PROGRESS_INFERENCE_SHA, startedAt:new Date().toISOString(), platform:process.platform, architecture:process.arch, runner:env.RUNNER_NAME ?? null, executionBackend:cpu?'cpu':process.platform==='darwin'?'mlx':'cuda', libtestStackBytes:NATIVE_TEST_STACK_BYTES, test:filter };
   const persist = () => writeFile(path.join(evidence,'controller.json'), JSON.stringify(receipt,null,2)+'\n');
-  const childEnv = childEnvironment(env,path.join(output,'state'),path.join(evidence,'case'));
-  childEnv.CARGO_TARGET_DIR = path.resolve(env.LOAD_PROGRESS_TARGET_DIR ?? path.join(path.dirname(output), `sc27980-target-${env.LOAD_PROGRESS_SOURCE_SHA}-${process.platform}`));
-  assert(path.relative(root,childEnv.CARGO_TARGET_DIR).startsWith(`..${path.sep}`),'build target must be outside checkout');
+  // Cargo builds into the checkout's dev-host build slot, else its default build folder.
+  const childEnv = cargoBuildEnv(root,{env:childEnvironment(env,path.join(output,'state'),path.join(evidence,'case')),...(process.platform==='win32'?{windowsTarget:windowsTarget(env,output)}:{})});
   const git = async (...args) => (await execFile('git',args,{cwd:root})).stdout.trim();
   try {
     assert.equal(await git('rev-parse','HEAD'),env.LOAD_PROGRESS_SOURCE_SHA);
@@ -553,8 +570,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     };
     const ortRequired=ortSmokeRequired(env.LOAD_PROGRESS_CASE,process.platform);
     if (ortRequired && !buildOnly) {
-      const runtime=env.ORT_DYLIB_PATH ?? (env.APPDATA ? path.join(env.APPDATA,'SceneWorks','gpu-runtime','onnxruntime','onnxruntime.dll') : null);
-      assert(runtime && path.isAbsolute(runtime),'existing ORT_DYLIB_PATH or provisioned app runtime required; no runtime is downloaded');
+      const runtime=ortRuntimePath(env);
       const metadata=await stat(runtime); assert(metadata.isFile(),'existing ONNX Runtime DLL required');
       childEnv.ORT_DYLIB_PATH=runtime;
       childEnv.PATH=path.dirname(runtime)+path.delimiter+(childEnv.PATH??'');

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const METAL_LOCK_PROTOCOL = "sceneworks-host-metal-flock-v1";
-export const METAL_LOCK_PATH = "/Users/Shared/SceneWorks/gpu-locks/apple-metal.lock";
+export const METAL_LOCK_PATH = "/Users/Shared/SceneWorks/gpu-locks/apple-metal.lock"; // dev-host: allow-path existing lock path, E1 exception
 export const METAL_LOCK_FD = "SCENEWORKS_METAL_EXECUTION_LOCK_FD";
 const helper = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../ci/metal_execution_lock.py");
 

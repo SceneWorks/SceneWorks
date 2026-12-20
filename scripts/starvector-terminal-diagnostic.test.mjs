@@ -325,6 +325,9 @@ test("diagnostic stops only at three accepted or three rejected across the five 
 test("workflow exposes one fixed Windows diagnostic with offline cleanup and diagnostic-only artifacts", async () => {
   const workflow = await readFile(new URL("../.github/workflows/server-candle-linux.yml", import.meta.url), "utf8");
   const job = workflow.slice(workflow.indexOf("  starvector-diagnostic-candle-1b:"));
+  // `prepare` validates the lease helper path, so the build folder must be resolved before it.
+  const resolveHelper = job.indexOf("node scripts\\lib\\cargo-target-dir.mjs");
+  assert.ok(resolveHelper >= 0 && resolveHelper < job.indexOf("starvector-terminal-diagnostic.mjs prepare"));
   const choices = workflow.match(/starvector_terminal_operation:[\s\S]*?options: \[([^\]]+)\]/)?.[1].split(",").map((choice) => choice.trim());
   assert.ok(choices, "the registered manual operation menu exists");
   const legacy = ["standard", "source", "provision", "readiness", "campaign", "diagnostic-candle-1b"];

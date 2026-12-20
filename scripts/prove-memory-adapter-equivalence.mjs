@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import {
   ANCHOR_PLAN_PATH,
@@ -228,7 +229,7 @@ function parseHubSelection(value) {
   return text.split(/[;\r\n]+/).map((item) => item.trim()).filter(Boolean);
 }
 
-export function resolveEquivalenceConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
+export function resolveEquivalenceConfig(env, { platform = process.platform } = {}) {
   const paths = pathsFor(platform);
   const backend = env.TIER2_AB_BACKEND;
   fact(BACKENDS.includes(backend), `TIER2_AB_BACKEND must be one of ${BACKENDS.join("|")}`);
@@ -270,7 +271,7 @@ export function resolveEquivalenceConfig(env, { platform = process.platform, hom
   }
   const [routeId] = parseRouteSelection(env.TIER2_AB_ROUTES);
   const route = PROOF_ROUTE_SPECS[routeId];
-  const hubs = parseHubSelection(env.TIER2_AB_HUBS) ?? defaultHubs(backend, home, env);
+  const hubs = parseHubSelection(env.TIER2_AB_HUBS) ?? defaultHubs(backend, env);
   fact(
     hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)),
     "every hub root must be an absolute path",
@@ -1536,9 +1537,8 @@ export function adapterBuildArgs(workflowBackend) {
 
 async function buildAdapters(env, cfg, info) {
   const scratch = path.join(cfg.work, "scratch");
-  const target = path.join(scratch, "target");
   const evidence = path.join(cfg.work, "evidence");
-  await mkdir(target, { recursive: true });
+  await mkdir(scratch, { recursive: true });
   await mkdir(evidence, { recursive: true });
 
   const binName = cfg.backend === "mlx" ? "memory-mlx-adapter" : "memory-candle-adapter";
@@ -1551,7 +1551,10 @@ async function buildAdapters(env, cfg, info) {
     const sha = label === "head" ? cfg.headSha : cfg.baseSha;
     const log = path.join(scratch, `adapter-build-${label}.jsonl`);
     const started = Date.now();
-    const cargoEnv = { ...scrubSecrets(env), CARGO_TARGET_DIR: target };
+    // Each checkout builds into its own dev-host build slot (else cargo's default build folder);
+    // the binary and its native libraries are copied out below, before the next build.
+    const cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env), windowsTarget: path.join(scratch, "target") }); // dev-host: allow-path Windows folder until SW-7254
+    const target = cargoTargetDir(dir, { env: cargoEnv });
 
     if (label === "head" && built.base) {
       const { stdout } = await execFile(
@@ -1911,10 +1914,10 @@ export async function executePairedProof(env, cfg, info, signal, deps = {}) {
   };
 }
 
-async function cleanup(env, cfg, { home = os.homedir() } = {}) {
+async function cleanup(env, cfg) {
   const allowedRoots = [env.RUNNER_TEMP, env.GITHUB_WORKSPACE].filter(Boolean);
   fact(allowedRoots.length > 0, "--cleanup requires RUNNER_TEMP or GITHUB_WORKSPACE");
-  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend, home, env)];
+  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend, env)];
   let failed = 0;
   for (const target of [cfg.work, cfg.baseDir, cfg.headDir]) {
     try {
@@ -1943,10 +1946,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   const mode = modes[argv[0]];
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
-  const home = deps.home ?? os.homedir();
   const checkToolVersion = deps.toolVersion ?? toolVersion;
-  const cfg = resolveEquivalenceConfig(env, { platform, home });
-  if (mode === "cleanup") return cleanup(env, cfg, { home });
+  const cfg = resolveEquivalenceConfig(env, { platform });
+  if (mode === "cleanup") return cleanup(env, cfg);
 
   const startedAt = new Date().toISOString();
   const evidenceDir = path.join(cfg.work, "evidence");

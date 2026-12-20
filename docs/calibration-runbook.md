@@ -1696,10 +1696,10 @@ cargo's fetch, died with `fetch-pack: unexpected disconnect`, and started over.
 So `inference.sh` now runs **before** `cargo fetch` and does the only network fetch of that repo the
 job makes:
 
-- **Persistent.** The clone lives at `$INFERENCE_CLONE_DIR` — `D:\memory-catalog-inference` on the
-  CUDA box (set in the job env; `D:` is where that runner already keeps its per-runner caches),
-  `$HOME/memory-catalog-inference` on the Macs (the script's default, because a job-level `env:`
-  cannot expand `$HOME`). Not under `$GITHUB_WORKSPACE` or `$RUNNER_TEMP`: both are wiped between
+- **Persistent.** The clone lives at `$INFERENCE_CLONE_DIR` — `$DEV_HOST_ROOT\cache\memory-catalog-inference`
+  on the CUDA box (set by the job's managed-storage step), and
+  `$DEV_HOST_ROOT/hosts/<host>/cache/sceneworks/memory-catalog-inference` on the Macs (the script's
+  default, derived from `dev-host lock-dir`; refused without `DEV_HOST_ROOT`). Not under `$GITHUB_WORKSPACE` or `$RUNNER_TEMP`: both are wiped between
   jobs, which is what made every dispatch re-pull the repo. A directory that is not a clone of
   `SceneWorks/inference` is discarded and re-initialised rather than fetched into.
 - **Shallow, and only the revisions this walk needs.** `git fetch --depth 1` for the pin **plus**

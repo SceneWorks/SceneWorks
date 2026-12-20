@@ -16,8 +16,8 @@ const load=async file=>JSON.parse(await readFile(file,'utf8'));
 const save=async(file,value)=>writeFile(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
 export const ORIGINAL=Object.freeze({
   sceneworks:'c8815c7cd46feba2f82562a315d1a44a6c88a9e8',inference:'2ff0353820e370d004305ae99a035ab38b93de30',
-  root:'D:/Codex/work/sw-f329-acceptance-42243645213-1',
-  binary:'D:/sc26691-campaign/sc26691-private/42243645213-1-target/release/sceneworks-rust-api.exe',
+  root:'D:/Codex/work/sw-f329-acceptance-42243645213-1', // dev-host: allow-path Windows host path until SW-F409
+  binary:'D:/sc26691-campaign/sc26691-private/42243645213-1-target/release/sceneworks-rust-api.exe', // dev-host: allow-path Windows host path until SW-F409
   binarySha256:'a5e83b704d67b999b1919d7308654d42dc9e1bc2de66347c67b0f07242f9b621',
   buildReceiptSha256:'8ac02a48dd1e1c5c1b523dd45684c6704658402808b357804ef46ca7758a3343',
   licenseSha256:'dd4544529abaf532afb3c2eda712348d190c9f4e65f0233c4cb7424e1697145a',
@@ -151,7 +151,7 @@ export function validateOriginalBuild(receipt,{receiptSha256,binarySha256}){
   assert.equal(receiptSha256,ORIGINAL.buildReceiptSha256);assert.equal(binarySha256,ORIGINAL.binarySha256);
   assert.equal(receipt.sha256,binarySha256);assert.equal(path.win32.resolve(receipt.binary),path.win32.resolve(ORIGINAL.binary));
   assert.equal(receipt.sceneworks,ORIGINAL.sceneworks);assert.equal(receipt.inference,ORIGINAL.inference);assert.equal(receipt.backend,'cuda');
-  const command=['cargo','build','--locked','--profile','release','--manifest-path','D:\\actions-runner-2\\_work\\SceneWorks\\SceneWorks\\sceneworks\\Cargo.toml','-p','sceneworks-rust-api','--bin','sceneworks-rust-api','--features','sceneworks-rust-api/backend-candle','--features','sceneworks-rust-api/h3-memory-proof'];
+  const command=['cargo','build','--locked','--profile','release','--manifest-path','D:\\actions-runner-2\\_work\\SceneWorks\\SceneWorks\\sceneworks\\Cargo.toml','-p','sceneworks-rust-api','--bin','sceneworks-rust-api','--features','sceneworks-rust-api/backend-candle','--features','sceneworks-rust-api/h3-memory-proof']; // dev-host: allow-path Windows host path until SW-F409
   assert.deepEqual(receipt.command,command);assert.deepEqual(receipt.configuration.command,command);
   assert.equal(receipt.configuration.proof_kind,'campaign_native');
   assert.deepEqual(receipt.configuration.flags,{RUSTFLAGS:null,CARGO_ENCODED_RUSTFLAGS:null,CARGO_BUILD_TARGET:null,RUSTUP_TOOLCHAIN:null});
@@ -222,7 +222,7 @@ function events(log){return log.split('\n').flatMap(line=>{try{const e=JSON.pars
 export async function runMatchedResidentControl(p,controllerRoot,inferenceRoot,output){
   validatePlan(p);assert.equal(p.mode,'matched-resident-control');assert.equal(process.platform,'win32');
   assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');assert.equal(process.env.GITHUB_SHA,p.sceneworks);assert.equal(process.env.RUNNER_NAME,p.expectedRunner);
-  campaignCudaEnvironment(p,process.env);assert.ok(path.resolve(output).toLowerCase().startsWith('d:\\codex\\work\\'));
+  campaignCudaEnvironment(p,process.env);assert.ok(path.resolve(output).toLowerCase().startsWith('d:\\codex\\work\\')); // dev-host: allow-path Windows host path until SW-F409
   assert.equal(process.env.H3_CONTROLLER_AUTHORIZED_PAIR,`${p.sceneworks}:${p.inference}`);
   assert.equal(process.env.H3_TERMINAL_AUTHORIZED_PAIR,`${ORIGINAL.sceneworks}:${ORIGINAL.inference}`);
   assert.equal(process.execArgv.length,0,'no unreviewed Node loaders/flags');

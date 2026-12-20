@@ -6,7 +6,7 @@
 # pack in, `plan.json` + `compiled.json` out, then `film-harness validate` over what was written.
 # Everything it touches lives under $SCENEWORKS_SMOKE_DIR (default
 # ./film-harness-runs/plan-smoke-<utc>) except the prompt-refine weights, which come from the
-# ambient HF cache.
+# caller's HF_HUB_CACHE, else HF_HOME/hub, else the models volume's hub.
 #
 #   scripts/film-harness-plan-smoke.sh                    # plan the six-beat courier brief
 #   BRIEF=... REFERENCES=... scripts/film-harness-plan-smoke.sh
@@ -63,13 +63,15 @@ fi
 
 mkdir -p "$SMOKE_DIR/data" "$SMOKE_DIR/config"
 
+TARGET_DIR="$(node "$ROOT/scripts/lib/cargo-target-dir.mjs" --root "$ROOT")"
+: "${TARGET_DIR:?cargo build folder unknown}"
 echo "film-harness-plan-smoke: building sceneworks-rust-api + film-harness ($PROFILE)"
 if [ "$PROFILE" = "release" ]; then
-  cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/release"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/release"
 else
-  cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/debug"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/debug"
 fi
 
 API_PID=""
@@ -92,6 +94,9 @@ trap cleanup EXIT INT TERM
 
 export SCENEWORKS_DATA_DIR="$SMOKE_DIR/data"
 export SCENEWORKS_CONFIG_DIR="$SMOKE_DIR/config"
+export SCENEWORKS_CREDENTIALS_DIR="$SMOKE_DIR/credentials"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
 export SCENEWORKS_API_HOST=127.0.0.1
 export SCENEWORKS_API_PORT="$PORT"
 export SCENEWORKS_TRUST_LOOPBACK=1

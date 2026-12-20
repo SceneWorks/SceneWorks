@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileSha256 } from '../lib/file-sha256.mjs';
 import { inferenceRevision } from '../lib/inference-provenance.mjs';
-import { REQUEST, digest, sourceIdentity, verifyMembers } from './sdxl-exact-replay-proof.mjs';
+import { REQUEST, digest, privateReplayDir, sourceIdentity, verifyMembers } from './sdxl-exact-replay-proof.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Derived from AlphaSchedule/DiscreteModelSampling/Normal 20-step source and
@@ -89,7 +89,7 @@ async function main() {
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim(), '', 'checkout dirty');
   const pin = await inferenceRevision(ROOT);
   stage = 'preparation';
-  const privateDir = path.join(process.env.LOCALAPPDATA, 'SceneWorks', 'sdxl-exact-replay');
+  const privateDir = privateReplayDir();
   const trustedDir = await realpath(privateDir);
   const priorPath = await realpath(input.preparationPath);
   assert.equal(path.dirname(priorPath).toLowerCase(), trustedDir.toLowerCase(), 'preparation escaped private directory');

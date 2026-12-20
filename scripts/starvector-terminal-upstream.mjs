@@ -11,6 +11,7 @@ import { readPlanAndLock, validateTerminalDispatchInputs } from "./starvector-te
 import { terminalGpuBinding, terminalGpuEnvironment } from "./lib/starvector-terminal-gpu.mjs";
 import { loadUpstreamReference, PARITY_SOURCE_INDICES } from "./lib/starvector-terminal-upstream-reference.mjs";
 import { isExecutedModule } from "./starvector-terminal-cli.mjs";
+import { cargoBinary } from "./lib/cargo-target-dir.mjs";
 const execFile = promisify(callback);
 const json = async file => JSON.parse(await readFile(file, "utf8"));
 
@@ -106,7 +107,7 @@ export async function promoteUpstreamManifests(output, operations = {}) {
 export function upstreamOptions(sceneWorksRoot, env = process.env) {
   const root = env.STARVECTOR_TERMINAL_ROOT;
   if (!root || !path.isAbsolute(root)) throw new Error("upstream host root must be absolute");
-  return { sceneWorksRoot, python: env.STARVECTOR_TERMINAL_UPSTREAM_PYTHON ?? path.join(root, "upstream-env", "Scripts", "python.exe"), upstreamRoot: path.join(root, "upstream-source"), componentsRoot: path.join(root, "upstream-components"), weightsRoot: env.STARVECTOR_TERMINAL_WEIGHTS_ROOT ?? path.join(root, "weights"), assetsRoot: env.STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT, sanitizer: env.STARVECTOR_TERMINAL_SANITIZER ?? path.join(sceneWorksRoot, "target", "release", "starvector_terminal_sanitize.exe") };
+  return { sceneWorksRoot, python: env.STARVECTOR_TERMINAL_UPSTREAM_PYTHON ?? path.join(root, "upstream-env", "Scripts", "python.exe"), upstreamRoot: path.join(root, "upstream-source"), componentsRoot: path.join(root, "upstream-components"), weightsRoot: env.STARVECTOR_TERMINAL_WEIGHTS_ROOT ?? path.join(root, "weights"), assetsRoot: env.STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT, sanitizer: env.STARVECTOR_TERMINAL_SANITIZER ?? cargoBinary("starvector_terminal_sanitize", { root: sceneWorksRoot, platform: "win32" }) };
 }
 
 export async function validateUpstreamInputs(options, output, execute = execFile) {

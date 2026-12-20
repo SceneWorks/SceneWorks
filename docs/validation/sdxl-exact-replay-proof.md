@@ -69,7 +69,8 @@ Before any GPU window, dispatch the metadata-only `prepare` phase on the reviewe
 `JSON.stringify({proof:"sdxl-exact-replay",phase:"prepare",ownerGo:false})` in the existing
 `campaign_run_id` input with `starvector_terminal_operation: "standard"`. This Windows job
 does not build or start the API or worker. It writes a version-0 private preparation record
-under the runner user's local app-data directory and uploads a bounded metadata report with
+under `%DEV_HOST_ROOT%\campaigns\sceneworks\sdxl-exact-replay` (never the user's SceneWorks
+app data; the job fails if `DEV_HOST_ROOT` is unset) and uploads a bounded metadata report with
 the record path, source/pin, GPU UUIDs, candidate cache names and driver hash. A version-0
 record is **not** an approved proof plan and cannot pass `validatePlan`; use its host evidence
 to complete the server-issued binding, selected files, provider schedule and loaded runtime

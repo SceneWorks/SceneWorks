@@ -173,7 +173,7 @@ export async function campaignRunRoots(output) {
  * records too. READ-ONLY: these parents are only listed and read, never created, written or cleared.
  */
 export function legacyWeightsRunParents({ platform = process.platform, env = process.env } = {}) {
-  if (platform === 'win32') return [path.win32.join('E:\\', 'huggingface', PRIVATE_PARENT)];
+  if (platform === 'win32') return [path.win32.join('E:\\', 'huggingface', PRIVATE_PARENT)]; // dev-host: allow-path models mount, E2
   if (platform === 'darwin' && env.HF_HOME && path.isAbsolute(env.HF_HOME)) return [path.join(env.HF_HOME, PRIVATE_PARENT)];
   return [];
 }

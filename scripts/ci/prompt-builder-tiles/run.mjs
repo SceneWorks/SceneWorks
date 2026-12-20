@@ -47,7 +47,8 @@
 // runner exports HF_HOME/HF_HUB_CACHE), PB_TILES_WORKER_CAP_GIB
 // (default 80: run 48348776406's worker peaked at 49.8 GiB phys_footprint rendering z_image_turbo at
 // 1024 px on nax-macos-2 and the old 40 GiB cap stopped it after the first tile; the run still
-// refuses to start with less than cap + 10 GiB free), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
+// refuses to start with less than cap + 10 GiB free). Cargo builds into this checkout's dev-host build slot
+// (cargoBuildEnv), else the workspace's default build folder.
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -57,6 +58,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { enterMacMetalExecution, metalChildOptions } from "../../lib/apple-metal-execution-lock.mjs";
+import { cargoBinary, cargoBuildEnv } from "../../lib/cargo-target-dir.mjs";
 
 export const MODEL_ID = "z_image_turbo";
 // The Macs this job may run on: nax-macos-2 (`secondary`, the default) and, only when a dispatch
@@ -98,7 +100,7 @@ export function assertHost({ backend, target, runnerName, platform, arch }) {
  * Everything a run decides before it builds or renders: backend, paths, build command, worker cap
  * and GPU. Pure (platform passed in), so the routing is testable off the host; `--check` prints it.
  */
-export function planRun(env, { platform = process.platform, arch = process.arch, root, home = os.homedir() } = {}) {
+export function planRun(env, { platform = process.platform, arch = process.arch, root } = {}) {
   const p = platform === "win32" ? path.win32 : path.posix;
   const backend = tileBackend(env);
   const target = env.PB_TILES_RUNNER_TARGET || "secondary";
@@ -109,8 +111,6 @@ export function planRun(env, { platform = process.platform, arch = process.arch,
   if (!relative || relative.startsWith("..") || p.isAbsolute(relative)) {
     throw new Error("PB_TILES_OUTPUT must be set and lie under RUNNER_TEMP");
   }
-  const targetDir = env.CARGO_TARGET_DIR || p.join(home, "sceneworks-prompt-builder-tiles-target");
-  const exe = platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const defaultCap = backend === "mlx" && target === "primary" ? PRIMARY_MLX_CAP_GIB : WORKER_CAP_GIB[backend];
   const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || defaultCap);
   if (!Number.isFinite(capGiB) || capGiB <= 0) throw new Error("PB_TILES_WORKER_CAP_GIB must be a positive number");
@@ -123,8 +123,6 @@ export function planRun(env, { platform = process.platform, arch = process.arch,
     masters: p.join(output, "masters"),
     report: p.join(output, "report.json"),
     tileScript: p.join(root, "apps", "web", "scripts", "generate-prompt-builder-tiles.mjs"),
-    targetDir,
-    binary: p.join(targetDir, "release", exe),
     build: [
       "build", "--release", "--locked", "-p", "sceneworks-rust-api",
       ...(backend === "cuda" ? ["--features", "backend-candle"] : []),
@@ -226,7 +224,7 @@ export function assertRunnerTarget(target, runnerName) {
  */
 export function hfCacheSource(env) {
   if (env.PB_TILES_HF_HOME) return "PB_TILES_HF_HOME";
-  return ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"].find((key) => env[key]) ?? "default ~/.cache/huggingface";
+  return ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"].find((key) => env[key]) ?? "default ~/.cache/huggingface"; // dev-host: allow-path huggingface_hub default
 }
 
 /** The API's own `api_listening` announcement (SCENEWORKS_LOG_FORMAT=json) → its base URL. */
@@ -262,6 +260,7 @@ export function apiEnv(env, { state, hfHome = null, backend = "mlx", parentPid =
     ...out,
     SCENEWORKS_DATA_DIR: path.join(state, "data"),
     SCENEWORKS_CONFIG_DIR: path.join(state, "config"),
+    SCENEWORKS_CREDENTIALS_DIR: path.join(state, "credentials"),
     SCENEWORKS_API_HOST: "127.0.0.1",
     SCENEWORKS_API_PORT: "0",
     SCENEWORKS_LOG_FORMAT: "json",
@@ -633,9 +632,19 @@ function hostFacts(backend) {
   };
 }
 
-const cargoBuild = (plan, root, env) => {
-  const build = spawnSync("cargo", plan.build, { cwd: root, env: { ...env, CARGO_TARGET_DIR: plan.targetDir }, stdio: "inherit" });
-  if (build.status !== 0) throw new Error("cargo build failed");
+/**
+ * The cargo environment for this checkout (its dev-host build slot, else cargo's default build
+ * folder) and the API binary the release build leaves there. The --build-only step and the render
+ * step resolve the same slot, so the render finds the binary the build made.
+ */
+export function apiBuild(root, { env = process.env, exec, platform = process.platform } = {}) {
+  const buildEnv = cargoBuildEnv(root, { env, exec, platform });
+  return { env: buildEnv, binary: cargoBinary("sceneworks-rust-api", { root, platform, env: buildEnv, exec }) };
+}
+
+const cargoBuild = (plan, root, build) => {
+  const result = spawnSync("cargo", plan.build, { cwd: root, env: build.env, stdio: "inherit" });
+  if (result.status !== 0) throw new Error("cargo build failed");
 };
 
 async function main(env = process.env, argv = process.argv.slice(2)) {
@@ -650,8 +659,9 @@ async function main(env = process.env, argv = process.argv.slice(2)) {
   const progress = (message) => progressLine(progressLog, message);
 
   if (argv.includes("--build-only")) {
-    cargoBuild(plan, root, env);
-    progress(`built ${path.basename(plan.binary)} (${backend})`);
+    const build = apiBuild(root, { env });
+    cargoBuild(plan, root, build);
+    progress(`built ${path.basename(build.binary)} (${backend})`);
     return 0;
   }
   // A one-tile dry run loads the catalog and the WebAssembly encoder and checks the tile options. It
@@ -686,9 +696,10 @@ async function main(env = process.env, argv = process.argv.slice(2)) {
 
   // 2. Build (MLX; a no-op the second time, under the lease), or reuse the CUDA --build-only build
   // (made under vcvars, outside the GPU lease).
-  if (backend === "mlx") cargoBuild(plan, root, env);
-  else if (!existsSync(plan.binary)) throw new Error(`${plan.binary} is missing; the workflow builds it with --build-only first`);
-  const binary = plan.binary;
+  const build = apiBuild(root, { env });
+  if (backend === "mlx") cargoBuild(plan, root, build);
+  else if (!existsSync(build.binary)) throw new Error(`${build.binary} is missing; the workflow builds it with --build-only first`);
+  const binary = build.binary;
 
   // 3. The GPU lease. CUDA: windows_cuda_execution.py must already hold the physical-GPU lease
   // around this process. MLX: the host Metal lease (re-executes this script under it and returns

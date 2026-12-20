@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm, symlink }
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rustFacadeSource, rustFacadeSources } from "./lib/rust-facade-source.mjs";
@@ -557,9 +557,13 @@ test("argument parsing requires the backend and the out-of-tree work dir, and --
   assert.equal(args.skipCurrent, true);
   assert.equal(args.commit, false);
   assert.equal(hubRoots(["/a"])[0], "/a");
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh" }, "darwin"), ["/Volumes/Models/huggingface/hub"]); // dev-host: allow-path test fixture
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh", HF_HOME: "/hf" }, "darwin"), [path.join("/hf", "hub")]);
+  assert.deepEqual(hubRoots([], { DEV_HOST_ROOT: "/dh", HF_HOME: "/hf", HF_HUB_CACHE: "/hub" }, "darwin"), ["/hub"]);
+  assert.deepEqual(hubRoots([], {}, "darwin"), [path.join(homedir(), ".cache", "huggingface", "hub")]); // dev-host: allow-path test fixture
   assert.equal(parseArgs(["--backend", "mlx", "--list"]).list, true);
   assert.deepEqual(providerCommand('["node", "fixture.mjs", "dir"]'), ["node", "fixture.mjs", "dir"]);
-  assert.deepEqual(providerCommand("target/release/memory-mlx-adapter"), [path.resolve("target/release/memory-mlx-adapter")]);
+  assert.deepEqual(providerCommand("target/release/memory-mlx-adapter"), [path.resolve("target/release/memory-mlx-adapter")]); // dev-host: allow-path test fixture
   assert.throws(() => providerCommand("[1]"), /non-empty array of strings/);
 });
 
@@ -8358,7 +8362,7 @@ test("a contaminated GPU is named by process and aborts the walk after a streak,
   assert.equal(contaminationPids("pure compute processes [] are resident"), null);
   assert.equal(contaminationPids(null), null);
 
-  const csv = "6308, D:\\actions-runner-2\\_work\\SceneWorks\\SceneWorks\\target\\release\\memory-candle-adapter.exe, 12345 MiB\n";
+  const csv = "6308, D:\\actions-runner-2\\_work\\SceneWorks\\SceneWorks\\target\\release\\memory-candle-adapter.exe, 12345 MiB\n"; // dev-host: allow-path test fixture
   const processes = await gpuComputeProcesses({
     runCommand: (command, argv) => {
       assert.equal(command, "nvidia-smi");
@@ -8486,7 +8490,7 @@ test("the GPU preflight records an idle foreign compute co-tenant and starts the
 });
 
 test("the GPU preflight reaps OUR orphaned adapter and then starts the walk", async () => {
-  const orphan = "D:\\actions-runner\\_work\\SceneWorks\\SceneWorks\\target\\release\\memory-candle-adapter.exe";
+  const orphan = "D:\\actions-runner\\_work\\SceneWorks\\SceneWorks\\target\\release\\memory-candle-adapter.exe"; // dev-host: allow-path test fixture
   const host = await fakeGpuHost({
     pmon: [WDDM_DESKTOP_PMON, "    1       6308     C  12345      -    97    41     -     -   memory-candle-a"].join("\n"),
     apps: [WDDM_DESKTOP_APPS, `6308, ${orphan}, 12345 MiB`].join("\n"),

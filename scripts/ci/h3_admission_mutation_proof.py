@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -214,9 +215,9 @@ def run_proof(root: Path, output: Path, cfg: str = "default", *, runner=None) ->
     active_hash = None
     old_handlers = {}
     env = os.environ.copy()
-    cargo = Path.home() / ".cargo/bin/cargo"
-    rustc = Path.home() / ".cargo/bin/rustc"
-    env.update({"PATH": str(cargo.parent) + os.pathsep + env.get("PATH", ""),
+    # rustup's bin folder leads PATH so rust-toolchain.toml governs; cargo and rustc still launch by
+    # name from that PATH, inheriting the job's dev-host CARGO_TARGET_DIR.
+    env.update({"PATH": str(Path.home() / ".cargo" / "bin") + os.pathsep + env.get("PATH", ""), # dev-host: allow-path puts rustup's proxy folder on PATH so cargo launches by name; nothing is built there
                 "CARGO_BUILD_JOBS": "2", "CARGO_NET_OFFLINE": "true", "CARGO_TERM_COLOR": "never",
                 "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0",
                 "CARGO_PROFILE_DEV_STRIP": "false", "CARGO_PROFILE_TEST_STRIP": "false",
@@ -276,7 +277,7 @@ def run_proof(root: Path, output: Path, cfg: str = "default", *, runner=None) ->
         raise InterruptedError(f"signal {signum}")
 
     def cargo_command(name, *, listing=False, exact=False):
-        argv = ["/usr/bin/nice", "-n", "10", str(cargo), "--config", str(profile),
+        argv = ["/usr/bin/nice", "-n", "10", "cargo", "--config", str(profile),
                 "test", "--locked", "-p", "sceneworks-worker", "--lib"]
         if cfg == "candle":
             argv += ["--features", "backend-candle"]
@@ -285,7 +286,8 @@ def run_proof(root: Path, output: Path, cfg: str = "default", *, runner=None) ->
                        ["--format", "pretty", "--test-threads=1" if exact else "--test-threads=2"])
 
     try:
-        if not fake and (os.name != "posix" or not cargo.is_file() or not rustc.is_file()):
+        if not fake and (os.name != "posix" or not shutil.which("cargo", path=env["PATH"])
+                         or not shutil.which("rustc", path=env["PATH"])):
             raise ProofError("authorized POSIX CPU checkout with rustup Cargo/rustc required")
         for sig in (signal.SIGINT, signal.SIGTERM):
             old_handlers[sig] = signal.signal(sig, interrupted)
@@ -314,8 +316,8 @@ def run_proof(root: Path, output: Path, cfg: str = "default", *, runner=None) ->
         clean = command("clean", ["git", "diff", "--exit-code", "HEAD", "--", str(SOURCE), str(TEST_SOURCE), "Cargo.lock", str(SCRIPT)])
         if clean.code:
             raise ProofError("proof inputs differ from committed checkpoint")
-        for label, executable, flag in [("cargo-version", cargo, "--version"), ("rustc-version", rustc, "-vV")]:
-            version = command(label, [str(executable), flag])
+        for label, executable, flag in [("cargo-version", "cargo", "--version"), ("rustc-version", "rustc", "-vV")]:
+            version = command(label, [executable, flag])
             if version.code:
                 raise ProofError("cannot identify toolchain")
             receipt[label] = version.text

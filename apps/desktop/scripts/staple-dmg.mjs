@@ -19,6 +19,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { cargoTargetDir } from "../../../scripts/lib/cargo-target-dir.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(scriptDir, ".."); // apps/desktop
@@ -39,7 +40,7 @@ if (!APPLE_API_ISSUER || !APPLE_API_KEY || !APPLE_API_KEY_PATH) {
 }
 
 // Locate the built DMG(s) under the Tauri bundle dir (normally one per build).
-const dmgDir = join(repoRoot, "target", "release", "bundle", "dmg");
+const dmgDir = join(cargoTargetDir(repoRoot), "release", "bundle", "dmg");
 const dmgs = existsSync(dmgDir)
   ? readdirSync(dmgDir).filter((f) => f.endsWith(".dmg"))
   : [];

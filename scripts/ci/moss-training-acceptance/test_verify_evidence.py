@@ -86,8 +86,8 @@ class StaticContractTests(unittest.TestCase):
         paths = [("/owned/loras/lora_low", "/owned/loras/lora_low/training-config.json"),
                  ("/var/owned/loras/lora_low", "/private/var/owned/loras/lora_low/training-config.json"),
                  ("/private/var/owned/loras/lora_low", "/var/owned/loras/lora_low/training-config.json"),
-                 (r"C:\Users\Michael\loras\lora_low", r"\\?\C:\Users\Michael\loras\lora_low\training-config.json"),
-                 ("C:/Users/Michael/loras/lora_low", r"C:\Users\Michael\loras\lora_low\training-config.json"),
+                 (r"C:\Users\Michael\loras\lora_low", r"\\?\C:\Users\Michael\loras\lora_low\training-config.json"),  # dev-host: allow-path test input path, not state
+                 ("C:/Users/Michael/loras/lora_low", r"C:\Users\Michael\loras\lora_low\training-config.json"),  # dev-host: allow-path test input path, not state
                  ("/owned/loras/lora_low", None)]
         for output_dir, inventory_path in paths:
             ctx, raw = self.refusal_fixture(str(len(list(self.root.iterdir()))), output_dir, inventory_path)
@@ -117,11 +117,11 @@ class StaticContractTests(unittest.TestCase):
                   ("/owned/loras/lora_low", "/owned/loras/lora_other/training-config.json", "lora_low"),
                   ("/owned/loras/lora_other", "/owned/loras/lora_other/training-config.json", "lora_low"),
                   ("/var/owned/loras/lora_low", "/private/other/owned/loras/lora_low/training-config.json", "lora_low"),
-                  (r"C:\owned\loras\lora_low", r"\\?\C:\foreign\loras\lora_low\training-config.json", "lora_low"),
-                  (r"C:\owned\loras\lora_low", r"\\?\D:\owned\loras\lora_low\training-config.json", "lora_low"),
-                  (r"C:\owned\loras\lora_low", r"\\?\UNC\server\owned\loras\lora_low\training-config.json", "lora_low"),
-                  (r"C:\owned\loras\lora_low", r"\\.\C:\owned\loras\lora_low\training-config.json", "lora_low"),
-                  (r"C:\owned\loras\lora_low", r"\\?\C:owned\loras\lora_low\training-config.json", "lora_low"),
+                  (r"C:\owned\loras\lora_low", r"\\?\C:\foreign\loras\lora_low\training-config.json", "lora_low"),  # dev-host: allow-path test input path, not state
+                  (r"C:\owned\loras\lora_low", r"\\?\D:\owned\loras\lora_low\training-config.json", "lora_low"),  # dev-host: allow-path test input path, not state
+                  (r"C:\owned\loras\lora_low", r"\\?\UNC\server\owned\loras\lora_low\training-config.json", "lora_low"),  # dev-host: allow-path test input path, not state
+                  (r"C:\owned\loras\lora_low", r"\\.\C:\owned\loras\lora_low\training-config.json", "lora_low"),  # dev-host: allow-path test input path, not state
+                  (r"C:\owned\loras\lora_low", r"\\?\C:owned\loras\lora_low\training-config.json", "lora_low"),  # dev-host: allow-path test input path, not state
                   ("/owned/loras/lora_low", "/owned/loras/lora_low/training-config.json", "../lora_low")]
         for index, (output_dir, inventory_path, lora_id) in enumerate(values):
             ctx, raw = self.refusal_fixture(str(index), output_dir, inventory_path, lora_id)
@@ -305,7 +305,7 @@ class StaticContractTests(unittest.TestCase):
         self.assertEqual(reference, context.put("synthetic.json", context.read(reference)))
         with self.assertRaises(verifier._normalizer.NormalizationError):
             context.put("synthetic.json", {"changed": True})
-        for path in ("../escaped.json", "/tmp/escaped.json", "C:\\escaped.json"):
+        for path in ("../escaped.json", "/tmp/escaped.json", "C:\\escaped.json"):  # dev-host: allow-path test input path, not state
             with self.assertRaises(verifier._normalizer.NormalizationError):
                 context.path(path, exists=False)
 
@@ -346,7 +346,7 @@ class StaticContractTests(unittest.TestCase):
 
     def test_rebased_artifacts_still_reject_unsafe_paths_and_changed_bytes(self):
         prefix = "capture-mlx/base/lora"
-        for unsafe in ("../../../../escape.json", "..\\escape.json", "C:/escape.json"):
+        for unsafe in ("../../../../escape.json", "..\\escape.json", "C:/escape.json"):  # dev-host: allow-path test input path, not state
             with self.subTest(path=unsafe), self.assertRaises(verifier.EvidenceError):
                 verifier.checked_artifact(self.root, verifier._rebase_artifacts(
                     {"path": unsafe, "sha256": "a" * 64}, prefix))

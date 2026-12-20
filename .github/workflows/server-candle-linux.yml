@@ -453,7 +453,8 @@ jobs:
           cp Cargo.lock "$evidence/Cargo.lock"
           sha256sum Cargo.lock crates/sceneworks-worker/src/video_admission.rs > "$evidence/source-inputs.sha256"
           printf '%s\n' 'cfg=default; Linux parity worker/lib; CPU-only; no model execution' > "$evidence/configuration.txt"
-          mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/torch" "$HOME/SceneWorks/data"
+          # Mount points for the tmpfs masks in the proof step; on this hosted runner they are empty.
+          mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/torch" "$HOME/SceneWorks/data" # dev-host: allow-path hosted-runner mount points for the h3-admission-proof tmpfs masks; nothing real is touched
       - name: Fetch the pinned inference source, never model weights
         env:
           CARGO_NET_OFFLINE: "false"
@@ -471,13 +472,18 @@ jobs:
           # Drop back to the runner user inside a network-less namespace. The read-only host
           # tree exposes no physical GPU devices; only this checkout, Cargo sources and owned
           # temp evidence are writable. Mask real HF/Torch/app-data caches at the OS boundary.
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}" # dev-host: allow-path toolchain install folder (hosted runner)
+          masks=(
+            --tmpfs "$HOME/.cache/huggingface" # dev-host: allow-path hosted-runner tmpfs mask; nothing real is touched
+            --tmpfs "$HOME/.cache/torch" # dev-host: allow-path hosted-runner tmpfs mask; nothing real is touched
+            --tmpfs "$HOME/SceneWorks/data" # dev-host: allow-path h3-admission-proof tmpfs mask over app data; nothing real is touched
+          )
           sudo -E bwrap --unshare-net --unshare-pid --die-with-parent \
             --ro-bind / / \
             --bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" \
             --bind "$RUNNER_TEMP" "$RUNNER_TEMP" \
-            --bind "${CARGO_HOME:-$HOME/.cargo}" "${CARGO_HOME:-$HOME/.cargo}" \
-            --tmpfs "$HOME/.cache/huggingface" --tmpfs "$HOME/.cache/torch" \
-            --tmpfs "$HOME/SceneWorks/data" --proc /proc --dev /dev \
+            --bind "$cargo_home" "$cargo_home" \
+            "${masks[@]}" --proc /proc --dev /dev \
             --setenv HOME "$HOME" --setenv PATH "$PATH" --chdir "$GITHUB_WORKSPACE" \
             -- /usr/sbin/runuser --user "$USER" --preserve-environment -- \
             python3 scripts/ci/h3_admission_mutation_proof.py \
@@ -522,13 +528,21 @@ jobs:
         run: |
           test "$RUNNER_NAME" = nax-macos-2
           echo "H3_PROOF_EVIDENCE=$RUNNER_TEMP/h3-import-mlx-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/h3-import-mlx-target-${{ github.run_id }}" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Fetch source dependencies only, never model weights
         run: cargo fetch --locked
       - name: Explicit guarded H3 model proofs (pruned and W4A8)
@@ -697,11 +711,14 @@ jobs:
       # CUDA kernels and the full link exercises the real Linux/NVIDIA candle wiring.
       - name: Build candle server (rust-api, embed-web + backend-candle)
         run: cargo build -p sceneworks-rust-api --release --features embed-web,backend-candle
+      - name: Resolve the cargo build folder
+        # Outside the checkout when CARGO_TARGET_DIR points at a dev-host build slot.
+        run: node scripts/lib/cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR
       - name: Upload candle server artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sceneworks-api-candle-linux
-          path: target/release/sceneworks-rust-api
+          path: ${{ env.SCENEWORKS_TARGET_DIR }}/release/sceneworks-rust-api
           if-no-files-found: error
 
   # Already registered on main; local reusable calls resolve at THIS caller commit,
@@ -807,10 +824,9 @@ jobs:
     env:
       STARVECTOR_TERMINAL_GPU_ID: "0"
       STARVECTOR_TERMINAL_NO_JOB_DOWNLOADS: "1"
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
-      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\sceneworks-terminal\weights
-      STARVECTOR_TERMINAL_LEASE_ROOT: C:\ProgramData\SceneWorks\terminal-leases
-      STARVECTOR_TERMINAL_LEASE_HELPER: ${{ github.workspace }}\target\release\starvector_terminal_lease.exe
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\sceneworks-terminal\weights # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_LEASE_ROOT: C:\ProgramData\SceneWorks\terminal-leases # dev-host: allow-path existing lock path, E1 exception; Windows host path until SW-F409
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve fixed offline diagnostic inputs
@@ -836,6 +852,9 @@ jobs:
         # inherit MSVC 14.44 and its x64 host compiler.
         shell: cmd
         run: |
+          set "STARVECTOR_TERMINAL_LEASE_HELPER="
+          for /f "delims=" %%d in ('node scripts\lib\cargo-target-dir.mjs') do set "STARVECTOR_TERMINAL_LEASE_HELPER=%%d\release\starvector_terminal_lease.exe"
+          if not defined STARVECTOR_TERMINAL_LEASE_HELPER exit /b 1
           node scripts\starvector-terminal-diagnostic.mjs prepare "%GITHUB_WORKSPACE%" "%STARVECTOR_DIAGNOSTIC_OUTPUT%" "%STARVECTOR_TERMINAL_WEIGHTS_ROOT%" "%STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT%" "%STARVECTOR_DIAGNOSTIC_PERMANENT_PIN%" "%STARVECTOR_DIAGNOSTIC_CORPUS_PIN%" "%GITHUB_SHA%" "%STARVECTOR_TERMINAL_LEASE_ROOT%" "%STARVECTOR_TERMINAL_LEASE_HELPER%" || exit /b 1
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           set "NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64"

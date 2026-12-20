@@ -559,6 +559,12 @@ test("capture planning: CUDA builds the candle feature, Metal runs under the foo
   const envOptions = { caseFilePath: path.join(external, "case.json"), outDir: external, gpuId: 1, base: { CUDA_VISIBLE_DEVICES: "0" } };
   assert.equal(captureEnv({ ...envOptions, backend: "cuda" }).CUDA_VISIBLE_DEVICES, "1");
   assert.equal(captureEnv({ ...envOptions, backend: "metal" }).CUDA_VISIBLE_DEVICES, "0");
+  // Without --data-dir the worker test gets this run's own state folders, never the user's app data (E10).
+  const isolated = captureEnv({ ...envOptions, backend: "metal" });
+  assert.equal(isolated.SCENEWORKS_DATA_DIR, path.join(external, "state", "data"));
+  assert.equal(isolated.SCENEWORKS_CONFIG_DIR, path.join(external, "state", "config"));
+  assert.equal(isolated.SCENEWORKS_CREDENTIALS_DIR, path.join(external, "state", "credentials"));
+  assert.equal(captureEnv({ ...envOptions, dataDir: "/given/app-data", backend: "metal" }).SCENEWORKS_DATA_DIR, "/given/app-data");
 });
 
 test("capture paths stay outside the repo across Windows volumes and exact directory boundaries", () => {

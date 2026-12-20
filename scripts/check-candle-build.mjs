@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -166,7 +167,8 @@ exit 0
  *  success and replays `couldn't read .../affine.ptx` forever — without re-invoking nvcc. The stub
  *  then looks broken when it is fine. Blow the cached build dirs away and the next run re-runs it. */
 function clearCandleKernelsCache() {
-  const roots = [path.join(repoRoot, "target"), path.join(repoRoot, "target", CROSS_TARGET)];
+  const target = cargoTargetDir(repoRoot);
+  const roots = [target, path.join(target, CROSS_TARGET)];
   let cleared = 0;
   for (const root of roots) {
     const buildDir = path.join(root, "debug", "build");

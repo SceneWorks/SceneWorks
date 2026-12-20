@@ -110,9 +110,13 @@ jobs:
       - name: Build Linux candle packages (AppImage + deb)
         run: npm --prefix apps/desktop run build:linux
 
+      - name: Resolve the cargo build folder
+        # Outside the checkout when CARGO_TARGET_DIR points at a dev-host build slot.
+        run: node scripts/lib/cargo-target-dir.mjs --github-env SCENEWORKS_TARGET_DIR
+
       - name: Reject host NVIDIA drivers in finished AppImages
         run: |
-          for appimage in "$GITHUB_WORKSPACE"/target/release/bundle/appimage/*.AppImage; do
+          for appimage in "$SCENEWORKS_TARGET_DIR"/release/bundle/appimage/*.AppImage; do
             npm --prefix apps/desktop run check:linux-drivers -- --appimage "$appimage"
           done
 
@@ -121,8 +125,8 @@ jobs:
         with:
           name: sceneworks-desktop-linux
           path: |
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/deb/*.deb
+            ${{ env.SCENEWORKS_TARGET_DIR }}/release/bundle/appimage/*.AppImage
+            ${{ env.SCENEWORKS_TARGET_DIR }}/release/bundle/deb/*.deb
           if-no-files-found: error
 
   smoke-linux-cpu:

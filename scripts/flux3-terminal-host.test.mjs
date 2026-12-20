@@ -27,9 +27,10 @@ test('typed inputs: the "none" sentinel (what any empty dispatch value becomes) 
 });
 test('wrong-host refusal: the actual runner name must be the dispatched host', () => {
   const dispatch = resolveDispatch(env());
-  assert.equal(hostRoot(dispatch, { RUNNER_NAME: 'nax-macos-2', HOME: '/Users/declared' }), path.join('/Users/declared', 'sc26243-run'));
-  assert.throws(() => hostRoot(dispatch, { RUNNER_NAME: 'nax-macos', HOME: '/Users/declared' }), /dispatched for nax-macos-2 but running on nax-macos/);
-  assert.throws(() => hostRoot(dispatch, { HOME: '/Users/declared' }), /unnamed runner/);
+  assert.equal(hostRoot(dispatch, { RUNNER_NAME: 'nax-macos-2', DEV_HOST_ROOT: '/unit/dev-host' }), path.join('/unit/dev-host', 'campaigns', 'sceneworks', 'sc26243'));
+  assert.throws(() => hostRoot(dispatch, { RUNNER_NAME: 'nax-macos-2', HOME: '/Users/declared' }), /DEV_HOST_ROOT \(absolute\) is required/);
+  assert.throws(() => hostRoot(dispatch, { RUNNER_NAME: 'nax-macos', DEV_HOST_ROOT: '/unit/dev-host' }), /dispatched for nax-macos-2 but running on nax-macos/);
+  assert.throws(() => hostRoot(dispatch, { DEV_HOST_ROOT: '/unit/dev-host' }), /unnamed runner/);
 });
 test('the control file is pinned by the dispatched digest and must name this host, step and source', async t => {
   const root = await temp(t), dispatch = resolveDispatch(env({ FLUX3_TERMINAL_HOST: 'nax-macos' }));

@@ -73,8 +73,8 @@ async function fixture(t, base = tmpdir()) {
 test('only checkout targets and the exact current MOSS attempt are disposable', () => {
   const workspace = resolve('runner/repo/repo');
   const current = resolve(workspace, '../moss-sc-26752/moss-execute-123-2-cuda');
-  const env = { GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', MOSS_ROOT: current, CARGO_TARGET_DIR: resolve('shared/target') };
-  assert.deepEqual(disposableTargets(workspace, env), [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target'), resolve(current, 'target')]);
+  const env = { GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', MOSS_ROOT: current, CARGO_TARGET_DIR: resolve('shared/target') }; // dev-host: allow-path test fixture
+  assert.deepEqual(disposableTargets(workspace, env), [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target'), resolve(current, 'target')]); // dev-host: allow-path test fixture
   for (const bad of [resolve('shared/moss-execute-123-2-cuda'), resolve(workspace, '../moss-sc-26752/moss-execute-123-1-cuda')]) {
     assert.equal(disposableTargets(workspace, { ...env, MOSS_ROOT: bad }).length, 3);
   }
@@ -197,7 +197,7 @@ async function powershell(script, data) {
 }
 
 test('Windows deletion removes only a validated Cargo target and respects active Cargo locks', { skip: process.platform !== 'win32' }, async t => {
-  const root = await fixture(t), target = join(root, 'target');
+  const root = await fixture(t), target = join(root, 'target'); // dev-host: allow-path test fixture
   await mkdir(join(target, 'debug'), { recursive: true });
   await writeFile(join(target, '.rustc_info.json'), '{}');
   await writeFile(join(target, 'debug/.cargo-lock'), '');
@@ -210,7 +210,7 @@ test('Windows deletion removes only a validated Cargo target and respects active
 });
 
 test('Windows guards reject escaped paths, links, recent model writes and other active jobs', { skip: process.platform !== 'win32' }, async t => {
-  const root = await fixture(t), target = join(root, 'target');
+  const root = await fixture(t), target = join(root, 'target'); // dev-host: allow-path test fixture
   await mkdir(target); await writeFile(join(target, '.rustc_info.json'), '{}');
   const data = { root, target };
   assert.equal(await powershell(`try{Remove-StorageLeaf $fixture.target ($fixture.root+'\\other') cargo $true @() 1|Out-Null;throw 'allowed'}catch{if($_.Exception.Message -eq 'allowed'){throw};'blocked'}`, data), 'blocked');
@@ -251,9 +251,9 @@ test('dev-host setup binds a fresh invocation, preserves Cargo consumers and kee
   if (!/^D:[\\/]/i.test(base)) { t.skip('A D: fixture directory is required for the Windows host storage policy'); return; }
   const root = await fixture(t, base), work = join(root, 't/1234abcd'), binary = join(root, 'dev-host.exe');
   await mkdir(work, { recursive: true }); await writeFile(binary, 'fixture');
-  const env = { ...process.env, DEV_HOST_ROOT: root, DEV_HOST_BIN: binary, GITHUB_REPOSITORY: 'SceneWorks/test', GITHUB_WORKSPACE: root, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_JOB: 'proof', RUNNER_NAME: 'runner', GITHUB_ENV: join(root, 'env'), GITHUB_STATE: join(root, 'state'), CARGO_TARGET_DIR: 'existing-target' };
+  const env = { ...process.env, DEV_HOST_ROOT: root, DEV_HOST_BIN: binary, GITHUB_REPOSITORY: 'SceneWorks/test', GITHUB_WORKSPACE: root, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_JOB: 'proof', RUNNER_NAME: 'runner', GITHUB_ENV: join(root, 'env'), GITHUB_STATE: join(root, 'state'), CARGO_TARGET_DIR: 'existing-target' }; // dev-host: allow-path test fixture
   const calls = [];
-  const run = async (_binary, args) => { calls.push(args); return { stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=ignored\nTMPDIR=${work}\nTEMP=${work}\nTMP=${work}\n` }; };
+  const run = async (_binary, args) => { calls.push(args); return { stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=ignored\nTMPDIR=${work}\nTEMP=${work}\nTMP=${work}\n` }; }; // dev-host: allow-path test fixture
   const exports = await prepareDevHost(env, { run, nonce: 'owned-invocation' });
   assert.equal(exports.DEV_HOST_JOB_ROOT, work);
   assert.equal(exports.HF_HOME, 'E:\\huggingface');
@@ -272,9 +272,9 @@ test('dev-host setup binds a fresh invocation, preserves Cargo consumers and kee
   // A rejected call has already claimed its job folder, so each call gets a fresh one.
   const own = join(root, 'hosts/HOST'), hostedWork = join(own, 't/3456abcd'), rejectedWork = join(own, 't/6789abcd'), hostedTarget = join(own, 'build/managed-slot');
   for (const dir of [hostedWork, rejectedWork, hostedTarget]) await mkdir(dir, { recursive: true });
-  const hostedRun = (cargo, tmp = hostedWork) => async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.3.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${cargo}\nTMPDIR=${tmp}\n` });
+  const hostedRun = (cargo, tmp = hostedWork) => async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.3.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${cargo}\nTMPDIR=${tmp}\n` }); // dev-host: allow-path test fixture
   await assert.rejects(prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: hostedRun(target, rejectedWork), nonce: 'root-slot' }), /outside its managed build slots/);
-  const rootRun = async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${hostedTarget}\nTMPDIR=${join(root, 't/5678abcd')}\n` });
+  const rootRun = async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${hostedTarget}\nTMPDIR=${join(root, 't/5678abcd')}\n` }); // dev-host: allow-path test fixture
   await mkdir(join(root, 't/5678abcd'), { recursive: true });
   await assert.rejects(prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: rootRun, nonce: 'hosted-slot-for-root-work' }), /outside its managed build slots/);
   const hostedExports = await prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: hostedRun(hostedTarget), nonce: 'hosted-slot' });

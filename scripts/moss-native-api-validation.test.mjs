@@ -491,9 +491,9 @@ test("the external RSS guard bounds only the owned descendant tree", (t) => {
 });
 
 test("Windows cleanup signals only re-authenticated owned identities", () => {
-  const identity = { pid: 100, birthMs: 10_000, path: "c:\\cargo\\cargo.exe" };
+  const identity = { pid: 100, birthMs: 10_000, path: "c:\\cargo\\cargo.exe" }; // dev-host: allow-path test fixture
   const rows = (extra = []) => new Map([
-    [100, { pid: 100, ppid: 1, birthMs: 10_000, path: "c:\\cargo\\cargo.exe" }],
+    [100, { pid: 100, ppid: 1, birthMs: 10_000, path: "c:\\cargo\\cargo.exe" }], // dev-host: allow-path test fixture
     [101, { pid: 101, ppid: 100, birthMs: 11_000, path: "c:\\rustc\\rustc.exe" }],
     [102, { pid: 102, ppid: 101, birthMs: 12_000, path: "c:\\link\\link.exe" }],
     [201, { pid: 201, ppid: 100, birthMs: 400, path: "c:\\old\\predates.exe" }],
@@ -535,7 +535,7 @@ test("Windows cleanup signals only re-authenticated owned identities", () => {
   // Aggregate owned RSS on Windows sums exactly the authenticated tree, so the
   // 2 GiB bound means the same quantity as the POSIX guard.
   const rssRows = new Map([
-    [100, { pid: 100, ppid: 1, birthMs: 10_000, path: "c:\\cargo\\cargo.exe", rssBytes: 500 * 1024 * 1024 }],
+    [100, { pid: 100, ppid: 1, birthMs: 10_000, path: "c:\\cargo\\cargo.exe", rssBytes: 500 * 1024 * 1024 }], // dev-host: allow-path test fixture
     [101, { pid: 101, ppid: 100, birthMs: 11_000, path: "c:\\rustc\\rustc.exe", rssBytes: 300 * 1024 * 1024 }],
     [102, { pid: 102, ppid: 101, birthMs: 12_000, path: "c:\\link\\link.exe", rssBytes: 200 * 1024 * 1024 }],
     [99, { pid: 99, ppid: 1, birthMs: 9_900, path: "c:\\stranger\\unrelated.exe", rssBytes: 64 * 1024 ** 3 }],

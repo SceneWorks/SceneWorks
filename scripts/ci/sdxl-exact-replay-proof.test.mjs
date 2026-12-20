@@ -8,7 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { REQUEST, SCOPE, digest, sourceIdentity, parseDispatch, validateDispatch, validatePlan, verifyMembers,
   completedWitness, verifyQueuedPayload, verifyReplayCandidate, compareFresh, requireReplayQualification, verifyDeviceSelection,
-  finalizeEvidence, finalizeArtifacts, verifyLoadedRuntime } from './sdxl-exact-replay-proof.mjs';
+  finalizeEvidence, finalizeArtifacts, verifyLoadedRuntime, privateReplayDir } from './sdxl-exact-replay-proof.mjs';
 import { failureDiagnostic, safePostRenderCheck, safeReplayRefusal } from './sdxl-exact-replay-diagnostic.mjs';
 import { validatePreparationDispatch } from './sdxl-exact-replay-prepare.mjs';
 import { validateBindingDispatch, mapSelectedFiles } from './sdxl-exact-replay-bind.mjs';
@@ -291,6 +291,18 @@ test('metadata preparation cannot inherit a real-model approval or command input
   validatePreparationDispatch(marker);
   assert.throws(() => validatePreparationDispatch(JSON.stringify({ proof: 'sdxl-exact-replay', phase: 'prepare', ownerGo: true })));
   assert.throws(() => validatePreparationDispatch(JSON.stringify({ proof: 'sdxl-exact-replay', phase: 'prepare', ownerGo: false, command: 'run' })));
+});
+
+test('private records live in the dev-host campaigns folder, never the user app data', async () => {
+  assert.equal(privateReplayDir({ DEV_HOST_ROOT: 'D:\\dev-host', LOCALAPPDATA: 'C:\\Users\\runner\\AppData\\Local' }),
+    'D:\\dev-host\\campaigns\\sceneworks\\sdxl-exact-replay');
+  for (const DEV_HOST_ROOT of [undefined, '', 'dev-host', '\\dev-host'])
+    assert.throws(() => privateReplayDir({ DEV_HOST_ROOT, LOCALAPPDATA: 'C:\\Users\\runner\\AppData\\Local' }), /DEV_HOST_ROOT/);
+  for (const phase of ['prepare', 'bind', 'census', 'plan', 'seal']) {
+    const source = await readFile(new URL(`./sdxl-exact-replay-${phase}.mjs`, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /APPDATA/, `${phase} must not use app data`);
+    assert.match(source, /privateReplayDir\(\)/, `${phase} must use the shared private directory`);
+  }
 });
 
 test('metadata binding accepts only a private path and maps the actual cached member bytes', async () => {

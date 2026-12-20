@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { isExecutedModule } from "./starvector-terminal-cli.mjs";
 import { fileSha256 } from "./lib/file-sha256.mjs";
+import { cargoBinary, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { terminalGpuBinding, terminalGpuEnvironment, probeTerminalCuda } from "./lib/starvector-terminal-gpu.mjs";
 import { sortTerminalTreeEntries, terminalTreeEntry, terminalTreeSha256 } from "./lib/terminal-tree-identity.mjs";
 
@@ -404,7 +405,7 @@ export function validateProductServiceActiveState(active, record, output) {
 }
 
 function ownedWorkerEnvironment({ gpuBinding, instanceToken, endpoint, url, stateRoot, hfHome, workerId }) {
-  const serviceEnv = { ...process.env, ...productServiceBackendEnv(), ...terminalGpuEnvironment(gpuBinding), SCENEWORKS_TERMINAL_CAMPAIGN: "1", SCENEWORKS_TERMINAL_SERVICE_INSTANCE_TOKEN: instanceToken, SCENEWORKS_API_HOST: endpoint.host, SCENEWORKS_API_PORT: String(endpoint.port), SCENEWORKS_API_URL: url, SCENEWORKS_DATA_DIR: path.join(stateRoot, "data"), SCENEWORKS_CONFIG_DIR: path.join(stateRoot, "config"), SCENEWORKS_JOBS_DB_PATH: path.join(stateRoot, "data", "cache", "jobs.db"), SCENEWORKS_WORKER_ID: workerId, HF_HOME: hfHome, HUGGINGFACE_HUB_CACHE: path.join(hfHome, "hub"), HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" };
+  const serviceEnv = { ...process.env, ...productServiceBackendEnv(), ...terminalGpuEnvironment(gpuBinding), SCENEWORKS_TERMINAL_CAMPAIGN: "1", SCENEWORKS_TERMINAL_SERVICE_INSTANCE_TOKEN: instanceToken, SCENEWORKS_API_HOST: endpoint.host, SCENEWORKS_API_PORT: String(endpoint.port), SCENEWORKS_API_URL: url, SCENEWORKS_DATA_DIR: path.join(stateRoot, "data"), SCENEWORKS_CONFIG_DIR: path.join(stateRoot, "config"), SCENEWORKS_CREDENTIALS_DIR: path.join(stateRoot, "credentials"), SCENEWORKS_JOBS_DB_PATH: path.join(stateRoot, "data", "cache", "jobs.db"), SCENEWORKS_WORKER_ID: workerId, HF_HOME: hfHome, HF_HUB_CACHE: path.join(hfHome, "hub"), HUGGINGFACE_HUB_CACHE: path.join(hfHome, "hub"), HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" };
   for (const inherited of ["TRANSFORMERS_CACHE", "HF_DATASETS_CACHE", "HF_ENDPOINT"]) delete serviceEnv[inherited];
   return serviceEnv;
 }
@@ -421,7 +422,7 @@ async function buildProductNativeAssets(root, output) {
       build.once("close", (code, signal) => code === 0 && !signal ? resolve() : reject(new Error(`product native build failed: ${code ?? signal}; see ${logPath}`)));
     });
   } finally { await log.close(); }
-  const native = await bindMetallib({ messages: logPath, lockFile: path.join(root, "Cargo.lock"), targetRoot: path.join(root, "target"),
+  const native = await bindMetallib({ messages: logPath, lockFile: path.join(root, "Cargo.lock"), targetRoot: cargoTargetDir(root),
     temporaryRoot: process.env.RUNNER_TEMP ?? path.dirname(path.resolve(output)), consumer: "app",
     explicitOverride: process.env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: process.env.PMETAL_MLX_PREBUILT_DIR ?? "" });
   await copyFile(native.receipt, path.join(output, "native-metallib-binding.json"));
@@ -440,7 +441,7 @@ export async function startProductService({ root, output, permanentPin, url, wei
   // this contract.  It never downloads model weights; the controller separately
   // rejects any model acquisition at job time.
   const nativeMetallib = await buildProductNativeAssets(root, output);
-  const binary = path.join(root, "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+  const binary = cargoBinary("sceneworks-rust-api", { root });
   const common = { cwd: root, detached: true }, stateRoot = productServiceStateRoot(output);
   if (await lstat(stateRoot).catch((error) => error.code === "ENOENT" ? null : Promise.reject(error))) die("temporary product service state already exists");
   const logPaths = productServiceLogPaths(output), instanceToken = randomBytes(32).toString("hex"), workerId = terminalProductWorkerId(tuple, instanceToken);
@@ -587,7 +588,7 @@ export async function reloadOwnedWorker(root, output, { waitReady = waitForTermi
   const previousPid = owned.history.events.at(-1).previous_worker_pid;
   const identity = await serviceIdentity(root, owned.record.inference_revision);
   if (identity.sceneworks_revision !== owned.record.sceneworks_revision) die("worker reload source revision changed");
-  const binary = path.resolve(root, owned.record.worker_binary), expectedBinary = path.join(path.resolve(root), "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+  const binary = path.resolve(root, owned.record.worker_binary), expectedBinary = cargoBinary("sceneworks-rust-api", { root: path.resolve(root) });
   const info = await lstat(binary);
   if (binary !== expectedBinary || info.isSymbolicLink() || !info.isFile() || await fileSha256(binary) !== owned.record.api_binary_sha256) die("worker reload binary differs from initial provenance");
   const hfHome = path.join(owned.stateRoot, "hf");
