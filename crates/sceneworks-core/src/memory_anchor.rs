@@ -1633,6 +1633,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json"
