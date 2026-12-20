@@ -1,7 +1,7 @@
 {
-  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin 2bf99fcd: 670 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. The four updated preview-test comments and SDXL shared-config documentation change provenance markers without changing their source area dispositions. The LTX conditioning change removes a Candle JPEG stand-in marker, updates the MLX conditioning marker, and moves RGB/H.264 orchestration into the already classified shared LTX contract crate. It invokes the existing bundled FFmpeg executable; the implementation and model/source classifications are unchanged. The shared MLX adapter rank validation and Candle SDXL fused edit reuse existing source and pipeline classifications; the SDXL edit provider comment marker changed and the remaining affected paths only changed source blobs. Report-only check is preserved.",
-  "inferenceRevision": "2bf99fcdd5c98eae941dd1b2c03ec85dbf9de6eb",
-  "auditDigest": "39c61e7bd518b0fdc33fd4d6e6f521f6d3e836fd478eadfb7254cc89a65101b6",
+  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin 05120662: 670 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. The four updated preview-test comments and SDXL shared-config documentation change provenance markers without changing their source area dispositions. The LTX conditioning change removes a Candle JPEG stand-in marker, updates the MLX conditioning marker, and moves RGB/H.264 orchestration into the already classified shared LTX contract crate. It invokes the existing bundled FFmpeg executable; the implementation and model/source classifications are unchanged. The shared MLX adapter rank validation and Candle SDXL fused edit reuse existing source and pipeline classifications; the SDXL edit provider comment marker changed and the remaining affected paths only changed source blobs. The Candle implicit-mask head-cap fix edits the previously classified candle-layers attention source, with unchanged candidate markers and crate population. Report-only check is preserved.",
+  "inferenceRevision": "0512066248731374cdc3b4c84c56a3037551ca38",
+  "auditDigest": "cf4c4575757adc71e701c1e8c9c278c13ef7642d9a45da8b157a132f9e938562",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,7 +17,7 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "2bf99fcdd5c98eae941dd1b2c03ec85dbf9de6eb",
+    "revision": "0512066248731374cdc3b4c84c56a3037551ca38",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
@@ -1017,7 +1017,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "2bf99fcdd5c98eae941dd1b2c03ec85dbf9de6eb",
+    "revision": "0512066248731374cdc3b4c84c56a3037551ca38",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 140,
     "cratePopulationSha256": "8ca2166fa09c49c692d8fbaf1c14ce6a74b5bccf9547028903440312f9aa4626"
