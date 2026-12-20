@@ -51,6 +51,11 @@ on:
         required: false
         type: boolean
         default: false
+      krea_hires_copy:
+        description: "SW-7263 exact adjacent commits for the imported BF16 Hires checkpoint copy change"
+        required: false
+        type: boolean
+        default: false
       krea_allocation:
         description: "Opt in to one candidate-only linked Krea allocation witness, Candle only"
         required: false
@@ -108,6 +113,7 @@ jobs:
       TIER2_AB_SUITE: ${{ inputs.suite }}
       TIER2_AB_KREA_PERFORMANCE: ${{ inputs.krea_performance }}
       TIER2_AB_KREA_ALLOCATION: ${{ inputs.krea_allocation }}
+      TIER2_AB_KREA_HIRES_COPY: ${{ inputs.krea_hires_copy }}
       TIER2_AB_ROUTES: ${{ inputs.routes }}
       TIER2_AB_HUBS: ${{ inputs.hubs }}
       TIER2_AB_INFERENCE_SHA: ${{ inputs.inference_sha }}
@@ -140,7 +146,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Check out the four reviewed Krea baseline repair files
-        if: ${{ inputs.suite == 'krea-scoped-acceptance' && !inputs.krea_allocation }}
+        if: ${{ inputs.suite == 'krea-scoped-acceptance' && !inputs.krea_allocation && !inputs.krea_hires_copy }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 5b2c605c9371f7ecdf11dcbd6e76ac5e3d52d957
@@ -238,6 +244,7 @@ jobs:
       TIER2_AB_SUITE: ${{ inputs.suite }}
       TIER2_AB_KREA_PERFORMANCE: ${{ inputs.krea_performance }}
       TIER2_AB_KREA_ALLOCATION: ${{ inputs.krea_allocation }}
+      TIER2_AB_KREA_HIRES_COPY: ${{ inputs.krea_hires_copy }}
       TIER2_AB_ROUTES: ${{ inputs.routes }}
       TIER2_AB_HUBS: ${{ inputs.hubs }}
       TIER2_AB_INFERENCE_SHA: ${{ inputs.inference_sha }}
@@ -290,7 +297,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Check out the four reviewed Krea baseline repair files
-        if: ${{ inputs.suite == 'krea-scoped-acceptance' && !inputs.krea_allocation }}
+        if: ${{ inputs.suite == 'krea-scoped-acceptance' && !inputs.krea_allocation && !inputs.krea_hires_copy }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 5b2c605c9371f7ecdf11dcbd6e76ac5e3d52d957

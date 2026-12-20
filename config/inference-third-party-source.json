@@ -1,7 +1,7 @@
 {
-  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin d33d24af: 673 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. Report-only check is preserved.",
-  "inferenceRevision": "d33d24af42cc94a279553b480027f0fb13851cb9",
-  "auditDigest": "74b2f1f8228aced393ae5b1126ff9aed93af27db332a6e4a9d3b297444513d1a",
+  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin 4b5c2248: 671 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. Report-only check is preserved.",
+  "inferenceRevision": "4b5c2248f244c69ae4838a99100d6aa899dd5f56",
+  "auditDigest": "8f57e3faba3dbae6bfcbf9f5b6ab276c960359f1a3215a80fba69391f0da7856",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "d33d24af42cc94a279553b480027f0fb13851cb9",
+    "revision": "4b5c2248f244c69ae4838a99100d6aa899dd5f56",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
-    "matchedFiles": 673,
-    "populationSha256": "b35637f7e998a3e4f655e6663ce0367d3f2a5ea03ca94412e6f310036bfe1e0e"
+    "matchedFiles": 671,
+    "populationSha256": "70e3af1c358163d652976146626ba7ee99c69644ba0e5c3768fb296e930bdc74"
   },
   "portedSourceAreas": [
     {
@@ -957,7 +957,7 @@
       "evidence": "Fixed negative-conditioning numeric tensor, not source code; it is part of the SeedVR2 model assembly, which sc-17632 declared as the installable `seedvr2_upscaler` catalog entry whose upstream terms are displayed."
     },
     {
-      "source": "crates/kernels/candle-quant-kernels/src/cublaslt.rs:272",
+      "source": "crates/kernels/candle-quant-kernels/src/cublaslt.rs:271",
       "included": "nvfp4_quant.cu",
       "disposition": "first-party-source",
       "evidence": "SceneWorks inference source compiled at runtime by NVRTC; not third-party source and covered by the project license."
@@ -1017,7 +1017,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "d33d24af42cc94a279553b480027f0fb13851cb9",
+    "revision": "4b5c2248f244c69ae4838a99100d6aa899dd5f56",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 140,
     "cratePopulationSha256": "8ca2166fa09c49c692d8fbaf1c14ce6a74b5bccf9547028903440312f9aa4626"
