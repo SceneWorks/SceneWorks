@@ -19002,6 +19002,39 @@
       }
     },
     {
+      "id": "exceeded:ltx_2_5:mlx:q4:distilled:diffvae:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:exc-342d1110bd19edaf10bc",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5",
+      "provider": "ltx_2_5",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": "distilled",
+      "decoder": "diffvae",
+      "regime": "optimized",
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "geometry": {
+        "width": 512,
+        "height": 768,
+        "frames": 145,
+        "fps": null
+      },
+      "observedFootprintBytes": 102669270280,
+      "ceilingBytes": 94822600832,
+      "hostMemoryBytes": 137438953472,
+      "reason": "physical_footprint_at_or_above_94822600832:observed_102669270280",
+      "source": {
+        "path": "docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/ltx-2-5-q4-mlx-distilled-diffvae-optimized-exceeded-evidence.json",
+        "sha256": "043f7a4827f4c9924bf6bae3776925ba35953caf8fd25b1c1ce7a6a4a43f6c47",
+        "recordId": "exc-342d1110bd19edaf10bc",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+        "loaderClosureDigest": "0a5d573991f1f7b48e37b5d707a4cdf5a706f0f73ca0fcfe0f6bcd49555d821b"
+      }
+    },
+    {
       "id": "exceeded:ltx_2_5:mlx:q4:distilled:diffvae:sc-18797-ltx-2-5-mlx-ladder-v1:exc-109a6d192030021939dc",
       "modelId": "ltx_2_5",
       "modelFamily": "ltx-video",
