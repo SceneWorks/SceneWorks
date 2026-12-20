@@ -166,7 +166,8 @@ test('job environment rejects unavailable runner contexts and the actual initial
       env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile }, encoding: 'utf8', timeout: 15_000,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(envFile, 'utf8'), `AESTHETIC_OUTPUT=${directory}/aesthetic-cpu-evidence\nCARGO_TARGET_DIR=${directory}/aesthetic-cpu-target\n`);
+    // Cargo builds into the job's dev-host build slot (SW-F366 E4), never a runner-temp folder of its own.
+    assert.equal(readFileSync(envFile, 'utf8'), `AESTHETIC_OUTPUT=${directory}/aesthetic-cpu-evidence\n`);
     assert.match(cpu, /path: \$\{\{ runner.temp \}\}\/aesthetic-cpu-evidence\//, 'artifact step retains valid step-level runner context');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

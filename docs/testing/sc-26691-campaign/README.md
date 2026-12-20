@@ -24,7 +24,7 @@ in the closeout handoff on the epic in Shortcut.
 - **MLX, the full displaced lane (18 cases) on `nax-macos-2` at the new SHA**, on the same declared
   decision. `nax-macos` keeps two orphaned processes from an ejected-drive run and is not used.
   `/Volumes/Models` on `nax-macos-2` is full: the lane only READS it; every write (including any
-  pinned weight it must download) goes to `~/sc26691-campaign` on the main drive.
+  pinned weight it must download) goes to the campaign work root `$DEV_HOST_ROOT/campaigns/sceneworks/sc26691`.
 - **MLX status (run 41331644188, `nax-macos-2`, at `ae148c29a`, pin `a43724b8`).** 15 of the 18 allocated
   cases passed (`artifact-0..3`, `real-drop-audio/lokr/lora`, `real-hybrid-first-last/image/last-only/reference/text`,
   `real-independent-fl2va`, `real-lokr-repeat`, `real-mixed-repeat`). `numeric-pruned-artifact` then failed: both
@@ -43,7 +43,7 @@ BACKENDS=cuda PRIOR_MATRIX_RUN=41213935677/1 \
   CASE_IDS=cuda.reduced.real-hybrid-first-last,cuda.reduced.real-hybrid-reference,cuda.reduced.real-independent-fl2va,cuda.reduced.real-hybrid-text-repeat,cuda.reduced.numeric-pruned-artifact,cuda.reduced.numeric-w4a8-artifact,cuda.reduced.lifecycle-generation-source-prep-cancel \
   docs/testing/sc-26691-campaign/dispatch.sh --ack "$SW"
 # MLX: the full displaced lane on nax-macos-2, same decision, weights read from /Volumes/Models,
-# writes (and downloads) under ~/sc26691-campaign on the main drive.
+# writes (and downloads) under $DEV_HOST_ROOT/campaigns/sceneworks/sc26691.
 BACKENDS=mlx MLX_RUNNER=nax-macos-2 PRIOR_MATRIX_RUN=41213935677/1 \
   docs/testing/sc-26691-campaign/dispatch.sh --ack "$SW"
 # MLX continuation: the 3 cases run 41331644188 did not pass, same decision; PRIOR_LANE_RUN names the
@@ -73,8 +73,8 @@ recorded per case as `deviceProofBasis`:
 - **Reads weights** only from the HF hub: `E:\huggingface\hub` on Windows; `mlx_hf_home` (default
   `/Volumes/Models/huggingface`, `~/` allowed) on macOS. The stage copies a present, SHA-verified file
   into the run's private staging (`copyFile`, never a hard link), so the hub may sit on another volume.
-- **Writes** only under `work_root` (default `D:\sc26691-campaign` on Windows, `~/sc26691-campaign` on
-  macOS): `sc26691-private/<run>-<attempt>` (staging), `...-bootstrap-<sha>` (case roots and
+- **Writes** only under `work_root` (default `D:\sc26691-campaign` on Windows,
+  `$DEV_HOST_ROOT/campaigns/sceneworks/sc26691` on macOS, refused without `DEV_HOST_ROOT`): `sc26691-private/<run>-<attempt>` (staging), `...-bootstrap-<sha>` (case roots and
   `services/<case>`), `...-target`/`-native`/`-fixture` (cargo targets), `sc26691-python` (Windows
   portable CPython), the prior-run cleanup and the leftover-process scan. The lane refuses, loudly,
   a work root on `E:` or under the macOS HF home (`H3_WRITE_ON_WEIGHTS_VOLUME` /

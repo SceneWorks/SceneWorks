@@ -124,6 +124,6 @@ test("physical containment rejects targets outside the exact host root", async (
   await mkdir(hostRoot);
   await assert.rejects(
     () => assertTerminalPhysicalContainment(hostRoot, path.join(sandbox, "outside")),
-    /target escapes/,
+    /target escapes/, // dev-host: allow-path test fixture
   );
 });

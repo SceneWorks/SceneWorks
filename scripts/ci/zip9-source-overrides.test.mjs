@@ -112,7 +112,7 @@ test('upstream receipt binds actual dependency revision, tree, targets and remai
     await fs.writeFile(target, '// changed actual source\n');
     await assert.rejects(verifySecuritySources(value, directory, revision), /must be clean/);
     git(['checkout', '--', '.']);
-    await fs.writeFile(path.join(checkout, 'build.rs'), '// untracked automatic target\n');
+    await fs.writeFile(path.join(checkout, 'build.rs'), '// untracked automatic target\n'); // dev-host: allow-path test fixture
     await assert.rejects(verifySecuritySources(value, directory, revision), /must be clean/);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
@@ -236,7 +236,7 @@ for (const [label, mutate] of [
 test('Cargo target graph rejects unmanifested auto-build source before any handoff', () => {
   const value = graph(), core = value.packages.find((p) => p.name === 'candle-core');
   core.targets.push({ name: 'build-script-build', kind: ['custom-build'], crate_types: ['bin'], src_path: path.join(root, 'vendor/zip9-candle-core/build.rs') });
-  assert.throws(() => validateCargoSources(value), /unaudited Cargo target/);
+  assert.throws(() => validateCargoSources(value), /unaudited Cargo target/); // dev-host: allow-path test fixture
 });
 test('Cargo target graph binds legitimate discovered targets as well as package identities', () => {
   const value = graph(), before = validateCargoSources(value);
@@ -244,7 +244,7 @@ test('Cargo target graph binds legitimate discovered targets as well as package 
   updater.targets.push({ name: 'build-script-build', kind: ['custom-build'], crate_types: ['bin'], src_path: path.join(root, 'vendor/zip9-tauri-plugin-updater/build.rs') });
   assert.notEqual(validateCargoSources(value), before, 'authorized custom-build targets must change the source graph digest');
   updater.targets.at(-1).src_path = path.join(root, 'outside-audited-source.rs');
-  assert.throws(() => validateCargoSources(value), /unaudited Cargo target/);
+  assert.throws(() => validateCargoSources(value), /unaudited Cargo target/); // dev-host: allow-path test fixture
 });
 
 async function vendorFixture() {
@@ -255,7 +255,7 @@ async function vendorFixture() {
   for (const name of ['zip9-source-overrides.json', 'zip9-security-backport.patch']) await fs.copyFile(path.join(root, 'vendor', name), path.join(directory, 'vendor', name));
   return directory;
 }
-for (const extra of ['build.rs', 'src/bin/extra.rs', '.cargo/config.toml', 'target/generated.rs']) {
+for (const extra of ['build.rs', 'src/bin/extra.rs', '.cargo/config.toml', 'target/generated.rs']) { // dev-host: allow-path test fixture
   test(`complete vendor closure rejects unmanifested ${extra} before execution`, async () => {
     const directory = await vendorFixture(); let handedOff = false;
     try {

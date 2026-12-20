@@ -20,7 +20,6 @@ set -euo pipefail
 out="${SUPRA2_EVIDENCE_DIR:?}"
 mkdir -p "$out"
 sha="$(git rev-parse HEAD)"
-target="$HOME/sceneworks-supra2-campaign-target/$sha"
 lane="$(cd "$(dirname "$0")" && pwd)"
 guard_py="$lane/../iris-mlx-real-weights/tree_guard.py"
 
@@ -40,10 +39,14 @@ if [[ "${RUNNER_NAME:-}" != "nax-macos-2" ]]; then
 fi
 
 # ---- 2. the weights (fetched here, offline at test time) ------------------------------------------
-# The box's task-owned real-weight hub. Exactly the pinned files the engine reads
-# (gen_core_checkpoint::supra2::{SUPRA2_SOURCE, FLAN_T5_BASE, SD_VAE}); the tests re-verify sizes + SHA-256.
-hub="$HOME/sceneworks-rw-weights/hub"
-mkdir -p "$hub"
+# The shared Hugging Face hub: HF_HUB_CACHE, else the Tower SMB share mounted on both Macs. Exactly
+# the pinned files the engine reads (gen_core_checkpoint::supra2::{SUPRA2_SOURCE, FLAN_T5_BASE,
+# SD_VAE}) are fetched there when missing; the tests re-verify sizes + SHA-256.
+hub="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
+if [[ ! -d "$hub" ]]; then
+  echo "::error::the Hugging Face hub $hub is not present (is the Tower models share mounted?); no GPU work was started"
+  exit 1
+fi
 python3.12 --version | grep -E '^Python 3\.12\.'
 python3.12 -m venv "$RUNNER_TEMP/supra2-hf-venv"
 "$RUNNER_TEMP/supra2-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
@@ -68,10 +71,9 @@ for repo, rev, files in [
         hf_hub_download(repo_id=repo, filename=name, revision=rev, cache_dir=hub, token=False)
 PY
 
-# ---- 3. build (run-scoped per source SHA; unstripped, rust-lang/rust#157750) ---------------------
-# Other source revisions may still be queued or running; retain their target trees.
-mkdir -p "$target"
-export CARGO_TARGET_DIR="$target"
+# ---- 3. build (unstripped, rust-lang/rust#157750) -------------------------------------------------
+# Cargo builds into the job's CARGO_TARGET_DIR (its dev-host build slot), else the workspace default;
+# the selected executable and metallib are copied out below before any model starts.
 export CARGO_PROFILE_RELEASE_STRIP=none
 export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none
 build_start=$(date +%s)

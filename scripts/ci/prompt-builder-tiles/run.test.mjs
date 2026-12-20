@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   CUDA_PHYSICAL_GPU,
+  apiBuild,
   apiEnv,
   appAlive,
   assertHost,
@@ -157,6 +158,7 @@ test("the owned API gets isolated state, an explicit library when given, never i
   assert.equal(env.SCENEWORKS_ACCESS_TOKEN, undefined);
   assert.equal(env.SCENEWORKS_METAL_EXECUTION_LOCK_FD, undefined);
   assert.equal(env.SCENEWORKS_DATA_DIR, "/tmp/s/data");
+  assert.equal(env.SCENEWORKS_CREDENTIALS_DIR, "/tmp/s/credentials", "credentials never fall back to the OS app-config folder");
   assert.equal(env.SCENEWORKS_API_PORT, "0");
   assert.equal(env.SCENEWORKS_RUN_UTILITY_INPROCESS, "1");
   const ambient = apiEnv({ HF_HUB_CACHE: "/runner/hub", SCENEWORKS_API_PORT: "8000" }, { state: "/tmp/s" });
@@ -535,7 +537,8 @@ test("the tile workflow is manual-only, defaults to nax-macos-2, takes the dev M
     workflow,
     /runs-on: \$\{\{ inputs\.runner_target == 'primary' && fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","signing"\]'\) \|\| fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","cv-validation"\]'\) \}\}\n/,
   );
-  assert.match(workflow, /PB_TILES_HF_HOME: \$\{\{ inputs\.runner_target == 'primary' && '\/Volumes\/Models\/huggingface' \|\| '' \}\}\n/);
+  // Every Mac target reads the same model library, so the runner a job lands on cannot change the hub.
+  assert.match(workflow, /PB_TILES_HF_HOME: \/Volumes\/Models\/huggingface(?: # dev-host: allow-path [^\n]+)?\n/);
   assert.doesNotMatch(workflow, /'any'/);
   assert.match(workflow, /group: prompt-builder-tiles-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n/);
   assert.match(workflow, /cancel-in-progress: false/);
@@ -567,11 +570,10 @@ const winEnv = (extra = {}) => ({
   RUNNER_NAME: "cuda-windows",
   RUNNER_TEMP: "D:\\a\\_temp",
   PB_TILES_OUTPUT: "D:\\a\\_temp\\prompt-builder-tiles-1-1",
-  CARGO_TARGET_DIR: "D:\\a\\_temp\\pb-tiles-target-1-1",
   PB_TILES_OPTIONS: '{"ids":["subject-age-adult"],"candidates":2,"candidate_ids":"subject-age-adult","force":true}',
   ...extra,
 });
-const onWindows = { platform: "win32", arch: "x64", root: "D:\\a\\SceneWorks\\SceneWorks", home: "C:\\Users\\runner" };
+const onWindows = { platform: "win32", arch: "x64", root: "D:\\a\\SceneWorks\\SceneWorks" }; // dev-host: allow-path test fixture
 
 test("the backend is mlx unless PB_TILES_BACKEND says cuda; anything else is refused", () => {
   assert.equal(tileBackend({}), "mlx");
@@ -585,7 +587,6 @@ test("the cuda route plans a backend-candle build, Windows paths under RUNNER_TE
   assert.deepEqual(plan.build, [
     "build", "--release", "--locked", "-p", "sceneworks-rust-api", "--features", "backend-candle", "--bin", "sceneworks-rust-api",
   ]);
-  assert.equal(plan.binary, "D:\\a\\_temp\\pb-tiles-target-1-1\\release\\sceneworks-rust-api.exe");
   assert.equal(plan.tiles, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\tiles");
   assert.equal(plan.masters, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\masters");
   assert.equal(plan.report, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\report.json");
@@ -606,13 +607,36 @@ test("the cuda route runs only on the two real-weights Windows listeners, never 
   assert.throws(() => planRun(winEnv({ PB_TILES_OPTIONS: '{"bogus":1}' }), onWindows), /unknown tile option/);
 });
 
+test("the API builds into the checkout's dev-host build slot, else cargo's default, never a private folder", () => {
+  const root = path.resolve("/pb-tiles-src");
+  const calls = [];
+  const slot = path.resolve("/dev-host/hosts/h/build/sceneworks/k/slot-0");
+  const exec = (bin, args) => { calls.push([bin, ...args]); return `CARGO_TARGET_DIR=${slot}\nTMPDIR=/dev-host/hosts/h/t/x\n`; }; // dev-host: allow-path test fixture
+  const env = { DEV_HOST_ROOT: "/dev-host", DEV_HOST_BIN: "/bin/dev-host", CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }; // dev-host: allow-path test fixture
+  const slotted = apiBuild(root, { env, exec, platform: "darwin" });
+  assert.equal(slotted.env.CARGO_TARGET_DIR, slot);
+  assert.equal(slotted.binary, path.join(slot, "release", "sceneworks-rust-api"));
+  assert.deepEqual(calls, [["/bin/dev-host", "env", "--format", "github", "--project", "sceneworks", "--worktree", root]]);
+  // Without DEV_HOST_ROOT a caller's folder is dropped and cargo metadata names the default folder.
+  const plainRoot = path.resolve("/pb-tiles-plain");
+  const metadata = (bin, args, options) => {
+    assert.equal(options.env.CARGO_TARGET_DIR, undefined);
+    return JSON.stringify({ target_directory: path.join(plainRoot, "target") }); // dev-host: allow-path test fixture
+  };
+  const plain = apiBuild(plainRoot, { env: { CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }, exec: metadata, platform: "linux" }); // dev-host: allow-path test fixture
+  assert.equal(plain.env.CARGO_TARGET_DIR, undefined);
+  assert.equal(plain.binary, path.join(plainRoot, "target", "release", "sceneworks-rust-api")); // dev-host: allow-path test fixture
+  // Windows keeps the job's folder until SW-7254 moves its builds to D:\dev-host slots.
+  const windows = apiBuild(plainRoot, { env: { DEV_HOST_ROOT: "D:\\dev-host", CARGO_TARGET_DIR: "/r/t/pb-tiles-target" }, exec: () => assert.fail("no dev-host or cargo call"), platform: "win32" }); // dev-host: allow-path test fixture
+  assert.equal(windows.binary, path.join("/r/t/pb-tiles-target", "release", "sceneworks-rust-api.exe")); // dev-host: allow-path test fixture
+});
+
 test("the mlx route keeps its Mac, its plain build and its 80 GiB cap", () => {
-  const env = { RUNNER_NAME: "nax-macos-2", RUNNER_TEMP: "/r/t", PB_TILES_OUTPUT: "/r/t/o", CARGO_TARGET_DIR: "/c/t" };
+  const env = { RUNNER_NAME: "nax-macos-2", RUNNER_TEMP: "/r/t", PB_TILES_OUTPUT: "/r/t/o" };
   const onMac = { platform: "darwin", arch: "arm64", root: "/src" };
   const plan = planRun(env, onMac);
   assert.equal(plan.backend, "mlx");
   assert.deepEqual(plan.build, ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--bin", "sceneworks-rust-api"]);
-  assert.equal(plan.binary, "/c/t/release/sceneworks-rust-api");
   assert.equal(plan.capGiB, 80);
   assert.equal(plan.gpu, "mlx");
   assert.throws(() => planRun({ ...env, RUNNER_NAME: "nax-macos" }, onMac), /requires nax-macos-2/);
@@ -716,7 +740,7 @@ test("a cuda render refuses to start without the GPU lease, and the metadata che
   assert.match(script, /\[tileScript, "--dry-run", "--out", plan\.tiles, \.\.\.args, "--limit", "1"\]/);
   const at = (text) => script.indexOf(text);
   assert.ok(at('argv.includes("--build-only")') > 0 && at('argv.includes("--check")') > 0);
-  assert.ok(at('argv.includes("--check")') < at('if (backend === "mlx") cargoBuild(plan, root, env);'));
+  assert.ok(at('argv.includes("--check")') < at('if (backend === "mlx") cargoBuild(plan, root, build);'));
   assert.ok(at('argv.includes("--check")') < at("const api = spawn(binary"));
 });
 

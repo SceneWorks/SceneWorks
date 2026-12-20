@@ -16,7 +16,9 @@
 #   deployment target defaults to $MACOSX_DEPLOYMENT_TARGET, else the value in .cargo/config.toml
 #   build type defaults to Debug (what `cargo build`/`cargo test` consume; --release is Release)
 #   target defaults to the host triple
-#   dest defaults to ${PMETAL_MLX_PREBUILT_CACHE:-$HOME/.cache/pmetal/prebuilt}/<sha12>/<cell>
+#   dest defaults to <cache>/<sha12>/<cell>; <cache> is $PMETAL_MLX_PREBUILT_CACHE, else (with
+#   DEV_HOST_ROOT) this host's <root>/hosts/<host>/cache/sceneworks/pmetal-prebuilt, else
+#   $HOME/.cache/pmetal/prebuilt
 #   --github-env appends PMETAL_MLX_PREBUILT_DIR=<dir> and
 #   PMETAL_METALLIB_PATH=<dir>/mlx.metallib to $GITHUB_ENV for later CI steps
 #
@@ -45,7 +47,7 @@ while [ $# -gt 0 ]; do
     --target) target="$2"; shift 2 ;;
     --dest) dest="$2"; shift 2 ;;
     --github-env) github_env=1; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "fetch-prebuilt-mlx: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -63,7 +65,16 @@ sha12="${rev:0:12}"
 
 cell="${target}-dt${deployment_target}-${build_type}-${FEATURES}"
 asset="pmetal-mlx-${sha12}-${cell}.tar.zst"
-[ -n "$dest" ] || dest="${PMETAL_MLX_PREBUILT_CACHE:-$HOME/.cache/pmetal/prebuilt}/${sha12}/${cell}"
+if [ -z "$dest" ]; then
+  cache="${PMETAL_MLX_PREBUILT_CACHE:-}"
+  if [ -z "$cache" ] && [ -n "${DEV_HOST_ROOT:-}" ]; then
+    dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+    lock_dir="$("$dev_host" lock-dir)" || { echo "fetch-prebuilt-mlx: DEV_HOST_ROOT is set but \`dev-host lock-dir\` failed" >&2; exit 2; }
+    cache="$(dirname "$lock_dir")/cache/sceneworks/pmetal-prebuilt"
+  fi
+  [ -n "$cache" ] || cache="$HOME/.cache/pmetal/prebuilt" # dev-host: allow-path fallback without DEV_HOST_ROOT (hosted runners, developer machines)
+  dest="$cache/${sha12}/${cell}"
+fi
 manifest="$dest/pmetal-mlx-prebuilt.txt"
 metallib_path="$dest/mlx.metallib"
 

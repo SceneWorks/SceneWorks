@@ -4,6 +4,7 @@ import { sha256 as sha } from "./lib/file-sha256.mjs";
 // acquires immutable inputs and assembles manifests; it never starts a product
 // service, invokes a model, writes an install receipt, or claims a campaign.
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -190,7 +191,8 @@ async function validatePublishedCheckout(destination, revision) {
   let dirty;
   try {
     head = (await execFile("git", [...checkoutGitOptions, "-C", destination, "rev-parse", "HEAD"])).stdout.trim();
-    dirty = (await execFile("git", [...checkoutGitOptions, "-C", destination, "status", "--porcelain"])).stdout.trim();
+    // The models share reports every file as 0777: compare content, not executable bits.
+    dirty = (await execFile("git", [...checkoutGitOptions, "-c", "core.fileMode=false", "-C", destination, "status", "--porcelain"])).stdout.trim();
   } catch {
     die("published inference checkout is not exact and clean");
   }
@@ -250,7 +252,7 @@ async function removeOwnedLock(lockRoot, token) {
   await rm(lockRoot, { recursive: true, force: true });
 }
 
-async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs = 30_000 } = {}) {
+export async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs = 30_000 } = {}) {
   const lockParent = path.join(hostRoot, ".locks");
   await ensureTerminalPhysicalDirectory(hostRoot, lockParent);
   const lockRoot = pinnedCheckoutLockPath(hostRoot, revision);
@@ -259,7 +261,7 @@ async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs 
   while (true) {
     try {
       await mkdir(lockRoot);
-      await writeFile(path.join(lockRoot, "owner.json"), `${JSON.stringify({ token, pid: process.pid, created_at: new Date().toISOString() })}\n`, { flag: "wx" });
+      await writeFile(path.join(lockRoot, "owner.json"), `${JSON.stringify({ token, host: hostname(), pid: process.pid, created_at: new Date().toISOString() })}\n`, { flag: "wx" });
       break;
     } catch (error) {
       if (error?.code !== "EEXIST") {
@@ -275,11 +277,16 @@ async function withPinnedCheckoutLock(hostRoot, revision, callback, { timeoutMs 
       if (!lockInfo.isDirectory() || lockInfo.isSymbolicLink()) die(`checkout lock is not an ordinary directory: ${lockRoot}`);
       const owner = await json(path.join(lockRoot, "owner.json")).catch(() => null);
       const ownerAgeMs = Date.now() - lockInfo.mtimeMs;
-      if ((owner && !processIsAlive(owner.pid)) || (!owner && ownerAgeMs > 5_000)) {
+      // The root is shared by several hosts: a PID is only meaningful on the host that recorded it.
+      const ownHost = owner?.host === hostname();
+      if ((owner && ownHost && !processIsAlive(owner.pid)) || (!owner && ownerAgeMs > 5_000)) {
         await rm(lockRoot, { recursive: true, force: true });
         continue;
       }
-      if (Date.now() >= deadline) die(`timed out waiting for exact-pin checkout lock: ${lockRoot}`);
+      if (Date.now() >= deadline) {
+        if (owner && !ownHost) die(`timed out waiting for exact-pin checkout lock held by host ${owner.host ?? "(unrecorded)"} pid ${owner.pid}; only that host can release or reclaim it: ${lockRoot}`);
+        die(`timed out waiting for exact-pin checkout lock: ${lockRoot}`);
+      }
       await delay(50);
     }
   }
@@ -401,7 +408,7 @@ export function validateSealedPreflightIndex(observed, expected) {
   return observed;
 }
 
-export async function assemblePreflight(source, destination, revision) {
+async function verifyPreflightBundle(source, revision) {
   const index = await json(path.join(source, "starvector-terminal-preflight.json"));
   if (index.head_sha !== revision || typeof index.workflow_run_id !== "string" || !index.workflow_run_id || !Number.isInteger(index.workflow_run_attempt) || index.workflow_run_attempt < 1 || !Array.isArray(index.inventory_artifacts) || index.inventory_artifacts.length !== 2 || !Array.isArray(index.hook_logs) || index.hook_logs.length !== 4) die("preflight bundle identity/cardinality mismatches dispatch revision");
   const inventories = index.inventory_artifacts.map((entry) => entry?.tier).sort();
@@ -413,7 +420,34 @@ export async function assemblePreflight(source, destination, revision) {
     const file = path.join(source, ...entry.path.split(/[\\/]/)), info = await lstat(file).catch(() => null);
     if (!info?.isFile() || info.isSymbolicLink() || info.size === 0 || sha(await readFile(file)) !== entry.sha256) die(`preflight artifact is missing or drifted: ${entry.path}`);
   }
+  return index;
+}
+
+export async function assemblePreflight(source, destination, revision) {
+  const index = await verifyPreflightBundle(source, revision);
   await copyTree(source, destination); return index;
+}
+
+// The sealed artifact can expire (GitHub artifact retention). A bundle this pin already published
+// was checked file by file against the sealed plan when it was published; re-check the same index
+// and every file hash in place before reusing it instead of the download.
+export async function verifyPublishedPreflight(hostRoot, planPath) {
+  const { plan } = await readPlanAndLock(planPath);
+  const validatorSource = validateInferenceValidatorSource(plan.inference_contract);
+  const expected = plan.inference_preflight;
+  const roots = await assertTerminalPinPhysicalContainment(hostRoot, validatorSource.revision);
+  await assertTerminalPhysicalContainment(roots.hostRoot, roots.preflightRoot);
+  const observed = await json(path.join(roots.preflightRoot, "starvector-terminal-preflight.json")).catch(() => null);
+  if (!observed) die(`the sealed preflight artifact is unavailable and no published preflight bundle exists at ${roots.preflightRoot}`);
+  validateSealedPreflightIndex(observed, expected);
+  const index = await verifyPreflightBundle(roots.preflightRoot, expected.head_sha);
+  // Same tree rules as a fresh publish: no symlinked directories, no links out, and no file the index does not name.
+  const indexInfo = await lstat(path.join(roots.preflightRoot, "starvector-terminal-preflight.json"));
+  if (!indexInfo.isFile() || indexInfo.isSymbolicLink()) die("published preflight index must be a regular file");
+  const present = (await tree(roots.preflightRoot)).entries.map((entry) => entry.path).sort();
+  const named = [...index.inventory_artifacts, ...index.hook_logs].map((entry) => entry.path.split(/[\\/]/).join("/")).concat("starvector-terminal-preflight.json").sort();
+  if (JSON.stringify(present) !== JSON.stringify(named)) die(`published preflight bundle holds files its index does not name: ${roots.preflightRoot}`);
+  return index;
 }
 
 export async function assemblePinnedPreflight(source, hostRoot, planPath) {
@@ -471,7 +505,23 @@ export async function assembleMetrics({ sceneWorksRoot, metricsRoot, python, cli
   for (const entry of [manifest.weights.lpips_linear, manifest.weights.alexnet, manifest.clip.checkpoint]) {
     const info = await lstat(path.join(metricsRoot, ...entry.path.split("/"))).catch(() => null); if (!info?.isFile() || info.isSymbolicLink() || sha(await readFile(path.join(metricsRoot, ...entry.path.split("/")))) !== entry.sha256) die(`metric checkpoint missing or drifted: ${entry.path}`);
   }
-  await writeExact(path.join(metricsRoot, "starvector-terminal-metrics-environment-v1.json"), Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)); return manifest;
+  await writeMetricsRecord(path.join(metricsRoot, "starvector-terminal-metrics-environment-v1.json"), Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`), manifest.metrics_lock_sha256); return manifest;
+}
+
+// The record is derived from the metrics lock. A record written for an older lock is replaced (the
+// metrics root is not lock-keyed, so a lock upgrade would otherwise block every later provision);
+// a record for the current lock must still match byte for byte.
+export async function writeMetricsRecord(file, bytes, lockSha256) {
+  const existing = await lstat(file).catch(() => null);
+  if (existing?.isFile() && !existing.isSymbolicLink()) {
+    const recorded = await readFile(file, "utf8").then((text) => JSON.parse(text).metrics_lock_sha256, () => null);
+    if (recorded && recorded !== lockSha256) {
+      const staging = `${file}.staging-${process.pid}`;
+      await writeFile(staging, bytes, { flag: "w" }); await rename(staging, file);
+      return;
+    }
+  }
+  await writeExact(file, bytes);
 }
 
 export async function prepareUpstreamSource(source, lock) {
@@ -631,9 +681,13 @@ export async function acquireResumableWheel(hostRoot, wheel, { timeoutMs = 150 *
   const root = path.join(hostRoot, "upstream-wheel-cache", wheel.sha256);
   await ensureTerminalPhysicalDirectory(hostRoot, root);
   const final = path.join(root, wheel.filename), partial = `${final}.part`, guard = path.join(root, ".download-owner");
-  try { await mkdir(guard); } catch (error) { if (error.code === "EEXIST") die("wheel cache already has an owner; verify recorded owner and child have exited before guarded recovery"); throw error; }
   const ownerPath = path.join(guard, "owner.json"), token = randomUUID();
-  const owner = { token, pid: process.pid, child_pid: null };
+  try { await mkdir(guard); } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const recorded = await json(ownerPath).catch(() => null);
+    die(`wheel cache already has an owner (host ${recorded?.host ?? "(unrecorded)"}, pid ${recorded?.pid ?? "(unrecorded)"}); verify on that host that the recorded owner and child have exited before guarded recovery`);
+  }
+  const owner = { token, host: hostname(), pid: process.pid, child_pid: null };
   try { await writeFile(ownerPath, JSON.stringify(owner), { flag: "wx" }); } catch (error) { await rmdir(guard).catch(() => {}); throw error; }
   const regular = async file => {
     const info = await lstat(file).catch(error => error.code === "ENOENT" ? null : Promise.reject(error));
@@ -752,6 +806,7 @@ async function main(argv) {
   if (command === "download" && args.length === 3) return downloadExact(args[0], args[1], args[2]);
   if (command === "checkout" && args.length === 3) return installPinnedCheckout(args[0], args[1], args[2]);
   if (command === "preflight" && args.length === 3) return assemblePinnedPreflight(args[0], args[1], args[2]);
+  if (command === "published-preflight" && args.length === 2) return verifyPublishedPreflight(args[0], args[1]);
   if (command === "preflight-transport" && args.length === 4) {
     const accepted = await validatePreflightTransport(args[0], { revision: args[1], workflowRunId: args[2], artifactName: args[3] });
     console.log(accepted.artifact_id);
@@ -762,7 +817,7 @@ async function main(argv) {
   }
   if (command === "weights" && args.length === 6) return assembleWeights({ hostRoot: args[0], serviceAppData: args[1], serviceHfHome: args[2], promptProvider: args[3], promptModel: args[4], promptRevision: args[5] });
   if (command === "metrics" && args.length === 4) return assembleMetrics({ sceneWorksRoot: args[0], metricsRoot: args[1], python: args[2], clipRevision: args[3] });
-  die("usage: download <url> <path> <sha256> | checkout <source> <host-root> <sha> | preflight <source> <host-root> <plan> | preflight-transport <plan> <sha> <run-id> <artifact-name> | preflight-metadata <plan> <artifact-json> <run-json> | weights <host-root> <app-data-source> <hf-source> <provider> <model> <revision> | metrics <sceneworks-root> <metrics-root> <python> <clip-revision>");
+  die("usage: download <url> <path> <sha256> | checkout <source> <host-root> <sha> | preflight <source> <host-root> <plan> | published-preflight <host-root> <plan> | preflight-transport <plan> <sha> <run-id> <artifact-name> | preflight-metadata <plan> <artifact-json> <run-json> | weights <host-root> <app-data-source> <hf-source> <provider> <model> <revision> | metrics <sceneworks-root> <metrics-root> <python> <clip-revision>");
 }
 
 if (isExecutedModule(import.meta.url)) main(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exitCode = 1; });

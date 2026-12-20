@@ -142,7 +142,7 @@ export function validatePlan(p){
     assert.equal(p.matchedResidentControlAuthorized,true,'one explicit conditional control authorization required');
     assert.equal(p.physicalGpuIndex,0);assert.equal(p.seed,42);
     assert.equal(p.requestSha256,'b5b5ba095203fab1eddb9ba1793162959328e16ee34a0ca6e19d44e2325bce23');
-    assert.equal(path.win32.resolve(p.licenseAcknowledgmentsPath),path.win32.resolve('D:/Codex/work/sw-f329-acceptance-42243645213-1/services/workstation-veda/config/license-acknowledgments.json'),'control must reuse the original frozen acknowledgment');
+    assert.equal(path.win32.resolve(p.licenseAcknowledgmentsPath),path.win32.resolve('D:/Codex/work/sw-f329-acceptance-42243645213-1/services/workstation-veda/config/license-acknowledgments.json'),'control must reuse the original frozen acknowledgment'); // dev-host: allow-path Windows host path until SW-F409
     assert.equal(p.poolBytes,92*GIB);assert.equal(p.externalReserveBytes,3*GIB);assert.equal(p.workstationDeviceBytes,95*GIB);
     for(const key of ['retainedWorkstation','additionalSparse24','additionalSparse24Reason','primitiveProof','materializingProof','binaryPath','prebuilt','runtimeSourcePair','runtimeSceneworksRoot','runtimeInferenceRoot','controllerSourcePair'])assert.equal(p[key],undefined,'single control has fixed original runtime/build and cannot claim campaign proofs');
   }else{
@@ -835,7 +835,7 @@ async function retainedProofs(p,inferenceRoot){
 export async function run(p,swRoot,inferenceRoot,output){
   validatePlan(p);assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');assert.equal(process.env.RUNNER_NAME,p.expectedRunner);assert.equal(process.env.GITHUB_SHA,p.sceneworks);
   const selected=campaignCudaEnvironment(p,process.env);
-  assert.ok(path.resolve(output).toLowerCase().startsWith('d:\\codex\\work\\'),'all generated output belongs onD');
+  assert.ok(path.resolve(output).toLowerCase().startsWith('d:\\codex\\work\\'),'all generated output belongs onD'); // dev-host: allow-path Windows host path until SW-F409
   await mkdir(output);await sourcePair({...p,output},swRoot,inferenceRoot);assert.equal(await fileSha256(p.requestPath),p.requestSha256,'original request changed');
   const original=await json(p.requestPath),request=anchorRequest(original,p.seed,selected.physicalGpuIndex);await save(path.join(output,'request.json'),{original,chosenSeed:p.seed,originalSeed:original.seed,request});
   await save(path.join(output,'device-selection.json'),{...selected,logicalCudaOrdinal:0,focusedProofScope:'Existing B9 GPU1 component/source proofs keep their original run/device identities; they are not new product-device measurements. All product anchors use the selected physical device.'});

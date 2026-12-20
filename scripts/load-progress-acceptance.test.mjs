@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, ortRuntimePath, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
 import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub, validateLtxCatalogReceipt } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
@@ -34,14 +34,15 @@ test('all CUDA cases require physical GPU1 consistently and reject GPU0 or mixed
   }
 });
 test('workflow preflight normalizes Windows artifact paths and preserves resource/source refusal', async()=>{
-  const selected={...env,LOAD_PROGRESS_BACKEND:'cuda',LOAD_PROGRESS_CASE:'cuda_all',DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_OUTPUT:'D:\\runner\\_work\\SceneWorks\\SceneWorks/../load-progress-123-1',LOAD_PROGRESS_TARGET_DIR:'D:\\runner\\_work\\SceneWorks\\SceneWorks/../target-cuda',SCENEWORKS_GPU_ID:'1',CUDA_VISIBLE_DEVICES:'1',NVIDIA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'};
+  const selected={...env,LOAD_PROGRESS_BACKEND:'cuda',LOAD_PROGRESS_CASE:'cuda_all',DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_OUTPUT:'D:\\runner\\_work\\SceneWorks\\SceneWorks/../load-progress-123-1',SCENEWORKS_GPU_ID:'1',CUDA_VISIBLE_DEVICES:'1',NVIDIA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'}; // dev-host: allow-path test fixture
   const actual=workflowEnvironment(selected,'win32');
   assert.equal(actual.output,'directory=D:/runner/_work/SceneWorks/load-progress-123-1\n');
-  assert(actual.environment.includes('LOAD_PROGRESS_TARGET_DIR=D:\\runner\\_work\\SceneWorks\\target-cuda\n'));
+  // Only the output folder is exported: cargo builds into the checkout's dev-host slot, never a job folder.
+  assert.equal(actual.environment,'LOAD_PROGRESS_OUTPUT=D:\\runner\\_work\\SceneWorks\\load-progress-123-1\n'); // dev-host: allow-path test fixture
   assert.throws(()=>workflowEnvironment({...selected,DISPATCH_SHA:'c'.repeat(40)},'win32'),/dispatch/);
   assert.throws(()=>workflowEnvironment({...selected,CUDA_VISIBLE_DEVICES:'0'},'win32'),/required/);
   assert.throws(()=>workflowEnvironment({...selected,LOAD_PROGRESS_OUTPUT:'D:/output\ninjected=yes'},'win32'),/absolute/);
-  const mac={...env,LOAD_PROGRESS_BACKEND:'mlx',DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_TARGET_DIR:'/tmp/worker/../target',LOAD_PROGRESS_MAC_GO:'false'};
+  const mac={...env,LOAD_PROGRESS_BACKEND:'mlx',DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_MAC_GO:'false'};
   assert.throws(()=>workflowEnvironment(mac,'darwin'),/explicit.*go/);
   assert.equal(workflowEnvironment({...mac,BUILD_ONLY:'true'},'darwin').output,'directory=/tmp/load-progress-case\n');
   const workflow=await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
@@ -121,6 +122,19 @@ test('ORT session construction is a separate CPU case, never part of any GPU cas
   for(const selected of CASES) assert.equal(ortSmokeRequired(selected,'darwin'),false);
 });
 
+test('ORT smoke uses only the CI-staged runtime, never the SceneWorks app data',async()=>{
+  const appData={APPDATA:'C:\\Users\\runner\\AppData\\Roaming',LOCALAPPDATA:'C:\\Users\\runner\\AppData\\Local'}; // dev-host: allow-path test fixture
+  const staged='C:\\actions\\_temp\\load-progress-ort-1-1\\runtime\\ort\\onnxruntime.dll'; // dev-host: allow-path test fixture
+  assert.equal(ortRuntimePath({...appData,ORT_DYLIB_PATH:staged}),staged);
+  assert.throws(()=>ortRuntimePath(appData),/ORT_DYLIB_PATH/);
+  for(const bad of ['onnxruntime.dll','C:\\ort\\other.dll']) assert.throws(()=>ortRuntimePath({...appData,ORT_DYLIB_PATH:bad}),/ORT_DYLIB_PATH/); // dev-host: allow-path test fixture
+  for(const root of [appData.APPDATA,appData.LOCALAPPDATA]) assert.throws(()=>ortRuntimePath({...appData,ORT_DYLIB_PATH:`${root}\\SceneWorks\\gpu-runtime\\onnxruntime\\onnxruntime.dll`}),/app data/);
+  const controller=await readFile(new URL('./load-progress-acceptance.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(controller,/APPDATA,'SceneWorks'/);
+  const workflow=await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
+  assert.match(workflow,/scripts\/provision-ort-runtime\.py --output \$output/);
+});
+
 test('ORT receipt binds actual session result to bounded byte ranges and refusal coverage',()=>{
   const receipt={kind:'sc27980-ort-session-acceptance',passed:true,executionProvider:'CPUExecutionProvider',tensorValuesVerified:true,outputs:4,externalFileBytes:16777216,selectedExternalBytes:40,nestedExternalData:true,omittedLength:true,aliasesAndOverlaps:true,decimalOffsetPadding:true,sourceModelUnchanged:true,missingTruncatedOverflowRefusals:true};
   assert.doesNotThrow(()=>validateOrtReceipt(receipt));
@@ -133,6 +147,9 @@ test('CUDA aggregate selector is explicit and rejected on MLX',()=>{
   assert.throws(()=>dispatchOptions({...base,backend:'mlx',moss_options_json:JSON.stringify({case:'cuda_all',hf_hub_cache:'/frozen/hub',mac_go:true})},base.ref),/Windows/);
 });
 
+// No dev-host in these fixtures: cargo metadata (faked) names the checkout's default build folder.
+const cargoDefault=path.resolve('/fixture/cargo-default-build');
+const cargoMetadata=(command,args)=>{ assert.deepEqual([command,args[0]],['cargo','metadata']); return JSON.stringify({target_directory:cargoDefault}); };
 test('CUDA aggregate runs the existing cases sequentially with one target and independent fresh outputs',async()=>{
   const temp=await mkdtemp(path.join(os.tmpdir(),'sc27980-aggregate-test-'));
   try {
@@ -142,15 +159,17 @@ test('CUDA aggregate runs the existing cases sequentially with one target and in
       calls.push(child);
       assert.deepEqual(options,{});
       return {case:child.LOAD_PROGRESS_CASE,status:'passed',sourceSha:child.LOAD_PROGRESS_SOURCE_SHA,inferenceSha:child.LOAD_PROGRESS_INFERENCE_SHA};
-    });
+    },{exec:cargoMetadata});
     assert.equal(result.status,'passed');
     assert.deepEqual(calls.map(child=>child.LOAD_PROGRESS_CASE),CUDA_CASES);
-    assert.equal(new Set(calls.map(child=>child.LOAD_PROGRESS_TARGET_DIR)).size,1);
+    // All three build in the checkout's one build folder (no dev-host here: cargo's default), named in the receipt.
+    assert.ok(calls.every(child=>!('LOAD_PROGRESS_TARGET_DIR' in child)));
     assert.equal(new Set(calls.map(child=>child.LOAD_PROGRESS_OUTPUT)).size,3);
     assert.deepEqual(calls.filter(child=>ortSmokeRequired(child.LOAD_PROGRESS_CASE,'win32')).map(child=>child.LOAD_PROGRESS_CASE),[]);
     const saved=JSON.parse(await readFile(path.join(selected.LOAD_PROGRESS_OUTPUT,'evidence/controller.json'),'utf8'));
     assert.deepEqual(saved.cases.map(item=>item.case),CUDA_CASES);
     assert.equal(saved.status,'passed');
+    assert.equal(saved.target,cargoDefault);
   } finally { await rm(temp,{recursive:true,force:true}); }
 });
 
@@ -163,7 +182,7 @@ for(const options of [{buildOnly:true},{checkOnly:true}]) {
       const result=await runCudaAll({...env,LOAD_PROGRESS_CASE:'cuda_all',LOAD_PROGRESS_OUTPUT:path.join(temp,'attempt')},options,async (child,mode)=>{
         calls.push(child.LOAD_PROGRESS_CASE); assert.deepEqual(mode,options);
         return {case:child.LOAD_PROGRESS_CASE,status:expected,sourceSha:child.LOAD_PROGRESS_SOURCE_SHA,inferenceSha:child.LOAD_PROGRESS_INFERENCE_SHA};
-      });
+      },{exec:cargoMetadata});
       assert.deepEqual(calls,['image_cuda']); assert.equal(result.status,expected);assert.notEqual(result.status,'passed');
     } finally { await rm(temp,{recursive:true,force:true}); }
   });
@@ -177,7 +196,7 @@ test('CUDA aggregate fails closed without running later cases or losing prior re
       calls.push(child.LOAD_PROGRESS_CASE);
       if(child.LOAD_PROGRESS_CASE==='audio') throw new Error('owned audio failed');
       return {case:child.LOAD_PROGRESS_CASE,status:'passed',sourceSha:child.LOAD_PROGRESS_SOURCE_SHA,inferenceSha:child.LOAD_PROGRESS_INFERENCE_SHA};
-    }),/owned audio failed/);
+    },{exec:cargoMetadata}),/owned audio failed/);
     assert.deepEqual(calls,['image_cuda','audio']);
     const saved=JSON.parse(await readFile(path.join(output,'evidence/controller.json'),'utf8'));
     assert.equal(saved.status,'failed'); assert.deepEqual(saved.cases.map(item=>item.case),['image_cuda']);
@@ -224,7 +243,7 @@ test('CPU selector is independent of model cache and Mac go, with exact source a
   assert.throws(()=>admission({...cpuEnv,SCENEWORKS_GPU_ID:'0'},'win32'),/CPU device/);
   for(const selectedCase of [...NATIVE_CASES,'cuda_all']) assert.throws(()=>admission({...cpuEnv,LOAD_PROGRESS_CASE:selectedCase},'win32'),/case\/backend mismatch/);
   for(const backend of ['cuda','mlx']) assert.throws(()=>admission({...cpuEnv,LOAD_PROGRESS_BACKEND:backend},'win32'),/case\/backend mismatch/);
-  const preflight={...cpuEnv,DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_TARGET_DIR:'C:/targets/ort',LOAD_PROGRESS_OUTPUT:'C:/acceptance/ort'};
+  const preflight={...cpuEnv,DISPATCH_SHA:env.LOAD_PROGRESS_SOURCE_SHA,LOAD_PROGRESS_OUTPUT:'C:/acceptance/ort'}; // dev-host: allow-path test fixture
   assert.doesNotThrow(()=>workflowEnvironment(preflight,'win32'));
   assert.throws(()=>workflowEnvironment({...preflight,LOAD_PROGRESS_BACKEND:undefined},'win32'),/explicit workflow backend/);
   const child=childEnvironment({...cpuEnv,CUDA_VISIBLE_DEVICES:'0',NVIDIA_VISIBLE_DEVICES:'0'},'state','evidence','win32');

@@ -195,6 +195,14 @@ class ProvisionContracts(unittest.TestCase):
             self.assertIn("explicit Actions dispatch", result.stderr)
         self.assertFalse((self.root / "output").exists())
 
+    def test_cache_candidates_default_to_the_tower_hub_on_a_self_hosted_mac(self):
+        asset = {"name": "model.onnx", "repo": "org/repo", "revision": "a" * 40}
+        tail = Path("models--org--repo") / "snapshots" / ("a" * 40) / "model.onnx"
+        with patch.dict(os.environ, {"DEV_HOST_ROOT": "/dev-host-root"}, clear=True), patch.object(cv.sys, "platform", "darwin"):
+            self.assertEqual(list(cv.candidates(asset)), [Path("/Volumes/Models/huggingface/hub") / tail]) # dev-host: allow-path test fixture
+        with patch.dict(os.environ, {}, clear=True), patch.object(cv.sys, "platform", "darwin"):
+            self.assertEqual(list(cv.candidates(asset)), [Path.home() / ".cache/huggingface/hub" / tail]) # dev-host: allow-path test fixture
+
     def test_digest_checked_download_publishes_regular_file(self):
         cv.acquire(self.asset, self.root / "out", self.receipt, 1000,
                    opener=lambda *_a, **_k: Response(self.payload, len(self.payload)))
@@ -296,6 +304,28 @@ class ProvisionContracts(unittest.TestCase):
             out.writestr("capi/onnxruntime.dll", b"not-a-library")
         with self.assertRaisesRegex(ValueError, "provider"):
             cv.extract_runtime(archive, self.root / "other", "ort", "cuda", 1000)
+
+    def test_load_progress_ort_runtime_stages_the_pinned_wheel_into_scratch(self):
+        # SW-7130 (E10): the load-progress ORT smoke uses this staged copy, never the app data one.
+        spec = importlib.util.spec_from_file_location("provision_ort_runtime", SCRIPTS / "provision-ort-runtime.py")
+        ort = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ort)
+        wheel = io.BytesIO()
+        with zipfile.ZipFile(wheel, "w") as out:
+            for name in ("onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll"):
+                out.writestr("onnxruntime/capi/" + name, b"metadata-only-not-a-library")
+        payload = wheel.getvalue()
+        pinned = {"name": "onnxruntime.whl", "url": "https://example.invalid/ort.whl", "bytes": len(payload),
+                  "sha256": hashlib.sha256(payload).hexdigest(), "kind": "ort"}
+        manifest = {"runtime": {"cuda": [{**pinned, "name": "cudnn.whl", "kind": "cuda"}, pinned]},
+                    "budgets": {"assetDownloadBytes": 1 << 20, "extractedRuntimeBytes": 1 << 20}}
+        receipt = ort.provision(self.root / "ort", manifest, opener=lambda url, timeout: Response(payload, len(payload)))
+        self.assertEqual(receipt["ortDylib"], str((self.root / "ort/runtime/ort/onnxruntime.dll").resolve()))
+        self.assertFalse((self.root / "ort/downloads/onnxruntime.whl").exists())
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            ort.provision(self.root / "bad", manifest, opener=lambda url, timeout: Response(payload[:-1] + b"x", len(payload)))
+        with self.assertRaisesRegex(ValueError, "outside the checkout"):
+            ort.provision(cv.ROOT / "ort-staging", manifest)
 
     def test_missing_or_failed_oracle_receipt_is_rejected(self):
         manifest = cv.load_manifest()

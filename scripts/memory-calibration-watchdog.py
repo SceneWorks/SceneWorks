@@ -922,7 +922,7 @@ def guard(args: argparse.Namespace) -> int:
             # put TMPDIR on a deliberately long external-volume path for large
             # build artifacts, so keep this tiny, mode-0700 rendezvous under the
             # system's short temporary root.
-            short_temp_root = Path("/tmp")
+            short_temp_root = Path("/tmp") # dev-host: allow-path system short temp root for a Unix socket (104-byte sockaddr_un cap)
             if not short_temp_root.is_dir():
                 short_temp_root = Path(tempfile.gettempdir())
             attestation_directory = Path(tempfile.mkdtemp(

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { isExecutedModule } from "./starvector-terminal-cli.mjs";
-import { sourceInstallEnvironment, sourceInstallRequests, stopSourceChildren, windowsTaskkillArguments } from "./starvector-terminal-source-install.mjs";
+import { publishDirectory, publishFile, sourceInstallEnvironment, sourceInstallRequests, stopSourceChildren, windowsTaskkillArguments } from "./starvector-terminal-source-install.mjs";
 
 test("terminal CLIs compare platform paths through canonical file URLs", () => {
   const executable = path.resolve("scripts/starvector-terminal-source-install.mjs");
@@ -33,8 +34,40 @@ test("source preparation clears terminal/offline inheritance and isolates both p
   assert.equal(hfHome, path.join(root, "hf-home"));
   assert.equal(env.HF_HOME, hfHome);
   assert.equal(env.HF_HUB_CACHE, path.join(hfHome, "hub"));
+  assert.equal(env.SCENEWORKS_CREDENTIALS_DIR, path.join(root, "credentials"));
   assert.equal(env.SCENEWORKS_GPU_ID, "cpu");
   for (const name of ["HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "SCENEWORKS_TERMINAL_CAMPAIGN", "SCENEWORKS_TERMINAL_NO_JOB_DOWNLOADS"]) assert.equal(env[name], undefined);
+});
+
+test("service state runs in the work root while the HF cache stays under the source root", () => {
+  const root = path.resolve("source-root"), work = path.resolve("job-scratch");
+  const { env, dataDir, hfHome } = sourceInstallEnvironment(root, "http://127.0.0.1:17831", {}, work);
+  assert.equal(dataDir, path.join(work, "app-data"));
+  assert.equal(env.SCENEWORKS_JOBS_DB_PATH, path.join(work, "app-data", "cache", "jobs.db"));
+  assert.equal(env.SCENEWORKS_CONFIG_DIR, path.join(work, "config"));
+  assert.equal(env.SCENEWORKS_CREDENTIALS_DIR, path.join(work, "credentials"));
+  assert.equal(hfHome, path.join(root, "hf-home"));
+  assert.throws(() => sourceInstallEnvironment(root, "http://127.0.0.1:17831", {}, "relative"), /absolute source and work roots/);
+});
+
+test("publication copies to a temporary name and renames over the previous output", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "starvector-source-publish-"));
+  try {
+    const source = path.join(root, "work", "app-data"), destination = path.join(root, "share", "app-data");
+    await mkdir(path.join(source, "cache"), { recursive: true });
+    await writeFile(path.join(source, "cache", "jobs.db"), "new");
+    await mkdir(destination, { recursive: true });
+    await writeFile(path.join(destination, "stale"), "old");
+    await publishDirectory(source, destination);
+    assert.deepEqual(await readdir(destination, { recursive: true }), ["cache", path.join("cache", "jobs.db")]);
+    assert.equal(await readFile(path.join(destination, "cache", "jobs.db"), "utf8"), "new");
+    await publishFile(path.join(root, "share", "source-closure.json"), "{}\n");
+    await publishFile(path.join(root, "share", "source-closure.json"), "{\"v\":2}\n");
+    assert.equal(await readFile(path.join(root, "share", "source-closure.json"), "utf8"), "{\"v\":2}\n");
+    assert.deepEqual((await readdir(path.join(root, "share"))).sort(), ["app-data", "source-closure.json"], "no staging or replaced copies remain");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("source preparation escalates stubborn Windows children through taskkill", async () => {

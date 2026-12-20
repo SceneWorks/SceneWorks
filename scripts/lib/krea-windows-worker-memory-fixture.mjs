@@ -2,7 +2,7 @@
 import { KREA_WDDM_SOURCE } from "./krea-windows-worker-memory.mjs";
 
 export function kreaWindowsMemoryFixture({ gpuUuid = "GPU-2160ecaf-a2b7-7321-87a2-1234567890ab", peakBytes = 80, hostPeakBytes = 100 } = {}) {
-  const workerExecutable = String.raw`C:\proof\owned\sceneworks-rust-api.exe`;
+  const workerExecutable = String.raw`C:\proof\owned\sceneworks-rust-api.exe`; // dev-host: allow-path synthetic fixture path, never created
   const workerPid = 37;
   const baseTime = 134397427954231587n;
   const stamp = (ms) => String(baseTime + BigInt(ms) * 10_000n);

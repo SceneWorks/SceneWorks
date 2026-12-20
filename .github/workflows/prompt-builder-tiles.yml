@@ -108,8 +108,8 @@ jobs:
       PB_TILES_OPTIONS: ${{ inputs.options_json }}
       PB_TILES_RUNNER_TARGET: ${{ inputs.runner_target }}
       PB_TILES_BACKEND: ${{ inputs.backend }}
-      # The dev Mac's runner keeps no HF cache setting; its model library is the shared volume.
-      PB_TILES_HF_HOME: ${{ inputs.runner_target == 'primary' && '/Volumes/Models/huggingface' || '' }}
+      # Both Macs read the one model library on the shared models volume, whichever runner takes the job.
+      PB_TILES_HF_HOME: /Volumes/Models/huggingface # dev-host: allow-path models mount, E2
       # Preserve unstripped Mach-O proc-macro dylibs on the pinned toolchain (as the app-lifecycle lanes).
       CARGO_PROFILE_RELEASE_STRIP: "none"
     steps:
@@ -136,6 +136,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Fetch Release libmlx or use its source build
         run: |
           set +e
@@ -251,8 +260,8 @@ jobs:
       CUDA_VISIBLE_DEVICES: "1"
       NVIDIA_VISIBLE_DEVICES: "1"
       # The box's model library (same root as the Candle catalog lane and tier2-ab's cuda hub).
-      HF_HUB_CACHE: 'E:\huggingface\hub'
-      HUGGINGFACE_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
+      HUGGINGFACE_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       # The heavy Candle lane builds rustc-direct (sccache drops its socket here; windows-candle.yml).
       RUSTC_WRAPPER: ""
       CARGO_INCREMENTAL: "0"

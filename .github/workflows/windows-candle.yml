@@ -195,7 +195,7 @@ on:
         type: string
         default: "q4"
       provision_cache_dir:
-        description: "Hub cache dir. Empty uses %USERPROFILE%\\.cache\\huggingface\\hub, the historical Krea location."
+        description: "Hub cache dir. Empty uses %USERPROFILE%\\.cache\\huggingface\\hub, the historical Krea location." # dev-host: allow-path huggingface_hub default
         required: false
         type: string
       run_ltx_eros_acceptance:
@@ -224,7 +224,7 @@ on:
         type: boolean
         default: false
       run_iris_worker_smoke:
-        description: "Run the Iris-3B Candle worker jobs once on real weights (sc-25680 generation 512², 30 steps, with sc-25681 non-default controls + a stamped LoRA and a 2-prompt native prompt batch; sc-25682 depth on a 1024x768 EXIF-rotated photo; sc-25683 restoration jobs (4x 6-tile + 1x); sc-25686 Iris LoRA training; snapshots must already be in E:\\huggingface\\hub)"
+        description: "Run the Iris-3B Candle worker jobs once on real weights (sc-25680 generation 512², 30 steps, with sc-25681 non-default controls + a stamped LoRA and a 2-prompt native prompt batch; sc-25682 depth on a 1024x768 EXIF-rotated photo; sc-25683 restoration jobs (4x 6-tile + 1x); sc-25686 Iris LoRA training; snapshots must already be in E:\\huggingface\\hub)" # dev-host: allow-path models mount, E2
         required: false
         type: boolean
         default: false
@@ -247,7 +247,7 @@ on:
         type: boolean
         default: false
       run_supra2_worker_smoke:
-        description: "Run the Supra2-IMG Candle worker real-weight tests (sc-24214/24216/24217): install-time convert, one default 256² image_generate job, the offline cancel/recover/unload lifecycle, and the epic acceptance matrix; the three pinned snapshots must already be in E:\\huggingface\\hub"
+        description: "Run the Supra2-IMG Candle worker real-weight tests (sc-24214/24216/24217): install-time convert, one default 256² image_generate job, the offline cancel/recover/unload lifecycle, and the epic acceptance matrix; the three pinned snapshots must already be in E:\\huggingface\\hub" # dev-host: allow-path models mount, E2
         required: false
         type: boolean
         default: false
@@ -587,7 +587,7 @@ jobs:
             # survives `-contains '..'` yet Win32 strips trailing spaces and dots from path
             # components, so it resolves to the parent anyway. GetFullPath collapses every such
             # spelling, including the ones nobody has thought of yet.
-            $probe = Join-Path 'C:\__sw_containment_probe__' 'snapshot'
+            $probe = Join-Path 'C:\__sw_containment_probe__' 'snapshot' # dev-host: allow-path synthetic probe root for path normalization, never created
             foreach ($pattern in $patterns) {
               if ($pattern -match '^[\\/]' -or $pattern -match '^[A-Za-z]:') {
                 throw "provision_patterns entries must be relative to the snapshot root: $pattern"
@@ -669,7 +669,7 @@ jobs:
           PROVISION_CACHE_DIR_INPUT: ${{ inputs.provision_cache_dir }}
         run: |
           $cache = $env:PROVISION_CACHE_DIR_INPUT
-          if (-not $cache) { $cache = Join-Path $env:USERPROFILE '.cache\huggingface\hub' }
+          if (-not $cache) { $cache = Join-Path $env:USERPROFILE '.cache\huggingface\hub' } # dev-host: allow-path huggingface_hub default
           $folder = 'models--' + $env:PROVISION_REPOSITORY.Replace('/', '--')
           # '.' is the ROOT sentinel, and it is load-bearing rather than cosmetic. GitHub applies
           # an input's `default` whenever the dispatch supplies an empty value, so
@@ -1003,7 +1003,10 @@ jobs:
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           echo .calibration/>>.git\info\exclude
           cargo build --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter
-          python -I scripts/ci/windows_cuda_execution.py --actor krea-anchor --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 -- node scripts\memory-calibration-harness.mjs capture --plan config\memory-calibration-plan.json --anchor krea_2_turbo:q4:candle --provider-command "[\"target/release/memory-candle-adapter.exe\"]" --sceneworks-repo "%GITHUB_WORKSPACE%" --inference-repo "%GITHUB_WORKSPACE%\.calibration\inference" --output "%RUNNER_TEMP%\sc-21714-candle-anchor.json"
+          set "SCENEWORKS_TARGET_DIR="
+          for /f "delims=" %%d in ('node scripts\lib\cargo-target-dir.mjs') do set "SCENEWORKS_TARGET_DIR=%%d"
+          if not defined SCENEWORKS_TARGET_DIR exit /b 1
+          python -I scripts/ci/windows_cuda_execution.py --actor krea-anchor --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 -- node scripts\memory-calibration-harness.mjs capture --plan config\memory-calibration-plan.json --anchor krea_2_turbo:q4:candle --provider-command "[\"%SCENEWORKS_TARGET_DIR:\=/%/release/memory-candle-adapter.exe\"]" --sceneworks-repo "%GITHUB_WORKSPACE%" --inference-repo "%GITHUB_WORKSPACE%\.calibration\inference" --output "%RUNNER_TEMP%\sc-21714-candle-anchor.json"
           if errorlevel 1 exit /b 1
           node scripts\memory-calibration-harness.mjs check --input "%RUNNER_TEMP%\sc-21714-candle-anchor.json"
       - name: Upload the raw schema-checked Candle Krea anchor
@@ -1378,7 +1381,7 @@ jobs:
         if: ${{ always() && !inputs.capability_facts_only && github.event_name == 'workflow_dispatch' && inputs.run_epic_20738_terminal_cuda && steps.terminal_node.outcome == 'success' && steps.terminal_npm.outcome == 'success' && steps.terminal_tests.outcome == 'success' }}
         shell: powershell
         env:
-          SCENEWORKS_TERMINAL_CACHE_ROOT: 'E:\huggingface\hub'
+          SCENEWORKS_TERMINAL_CACHE_ROOT: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
           SCENEWORKS_REVISION: ${{ github.sha }}
           INFERENCE_REVISION: ${{ inputs.inference_revision }}
           RUN_FIVE_RUNG_REFERENCE: ${{ inputs.run_five_rung_reference }}
@@ -1475,7 +1478,7 @@ jobs:
         shell: cmd
         env:
           SCENEWORKS_ENABLE_EPIC_20738_TERMINAL_CUDA: "1"
-          SCENEWORKS_TERMINAL_CACHE_ROOT: 'E:\huggingface\hub'
+          SCENEWORKS_TERMINAL_CACHE_ROOT: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
           SCENEWORKS_REVISION: ${{ github.sha }}
@@ -1535,10 +1538,10 @@ jobs:
       CUDA_VISIBLE_DEVICES: "1"
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
-      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
-      SCENEWORKS_IMPORTED_NVFP4_CHECKPOINT: 'E:\huggingface\hub\models--Comfy-Org--Krea-2\snapshots\952f49d49653cb42e7d6cf7cbfad74738073ec7d\diffusion_models\krea2_turbo_nvfp4.safetensors'
+      SCENEWORKS_IMPORTED_NVFP4_CHECKPOINT: 'E:\huggingface\hub\models--Comfy-Org--Krea-2\snapshots\952f49d49653cb42e7d6cf7cbfad74738073ec7d\diffusion_models\krea2_turbo_nvfp4.safetensors' # dev-host: allow-path models mount, E2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Refuse combined imported NVFP4 proof profiles
@@ -1622,7 +1625,7 @@ jobs:
       SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES: "720"
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
-      YUE2_TERMINAL_STATE: 'E:\sceneworks-terminal\sc-23002-yue2\${{ github.run_id }}-${{ github.run_attempt }}'
+      YUE2_TERMINAL_STATE: 'E:\sceneworks-terminal\sc-23002-yue2\${{ github.run_id }}-${{ github.run_attempt }}' # dev-host: allow-path Windows host path until SW-F409
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/cleanup-runner-storage
@@ -1706,7 +1709,7 @@ jobs:
         run: |
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
-          python -I scripts/ci/windows_cuda_execution.py --actor yue2-acceptance --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 0 -- node scripts\yue2-acceptance.mjs --platform cuda --gpu-id 0 --out "%RUNNER_TEMP%\sc-23002-yue2-%GITHUB_RUN_ID%-%GITHUB_RUN_ATTEMPT%\acceptance" --data-dir "%YUE2_TERMINAL_STATE%\app-data" --hf-home "%YUE2_TERMINAL_STATE%\hf-home" --api-bin target\release\sceneworks-rust-api.exe --ffmpeg-bin "%YUE2_FFMPEG_BIN%"
+          python -I scripts/ci/windows_cuda_execution.py --actor yue2-acceptance --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 0 -- node scripts\yue2-acceptance.mjs --platform cuda --gpu-id 0 --out "%RUNNER_TEMP%\sc-23002-yue2-%GITHUB_RUN_ID%-%GITHUB_RUN_ATTEMPT%\acceptance" --data-dir "%YUE2_TERMINAL_STATE%\app-data" --hf-home "%YUE2_TERMINAL_STATE%\hf-home" --ffmpeg-bin "%YUE2_FFMPEG_BIN%"
           if errorlevel 1 exit /b 1
       - name: Install YuE2 for the single FP8 profile case (not acceptance)
         if: ${{ inputs.yue2_fp8_profile_only }}
@@ -1716,7 +1719,7 @@ jobs:
         run: |
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
-          python -I scripts/ci/windows_cuda_execution.py --actor yue2-install --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 0 -- node scripts\yue2-acceptance.mjs --platform cuda --gpu-id 0 --profile-install-only --out "%RUNNER_TEMP%\sc-23002-yue2-%GITHUB_RUN_ID%-%GITHUB_RUN_ATTEMPT%\acceptance" --data-dir "%YUE2_TERMINAL_STATE%\app-data" --hf-home "%YUE2_TERMINAL_STATE%\hf-home" --api-bin target\release\sceneworks-rust-api.exe --ffmpeg-bin "%YUE2_FFMPEG_BIN%"
+          python -I scripts/ci/windows_cuda_execution.py --actor yue2-install --budget-minutes %SCENEWORKS_CUDA_EXECUTION_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 0 -- node scripts\yue2-acceptance.mjs --platform cuda --gpu-id 0 --profile-install-only --out "%RUNNER_TEMP%\sc-23002-yue2-%GITHUB_RUN_ID%-%GITHUB_RUN_ATTEMPT%\acceptance" --data-dir "%YUE2_TERMINAL_STATE%\app-data" --hf-home "%YUE2_TERMINAL_STATE%\hf-home" --ffmpeg-bin "%YUE2_FFMPEG_BIN%"
           if errorlevel 1 exit /b 1
       # Reuses the acceptance run's installed tiers (a capture resolves weights from the app data dir
       # exactly as a job does), so it runs after the acceptance matrix whatever its verdict.
@@ -1840,7 +1843,7 @@ jobs:
       CUDA_VISIBLE_DEVICES: ${{ inputs.iris_smoke_cards || '1' }}
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
-      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
     steps:
@@ -2057,7 +2060,7 @@ jobs:
       CUDA_VISIBLE_DEVICES: "1"
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
-      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
     steps:

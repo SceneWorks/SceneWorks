@@ -38,7 +38,7 @@ assert(/^[a-f0-9]{40}$/.test(binarySource ?? ''), 'exact compiled binary source 
 const binaryHash = env.FLUX3_CANDLE_BINARY_SHA256;
 assert(/^[a-f0-9]{64}$/.test(binaryHash ?? ''), 'exact compiled binary hash required');
 const binary = path.resolve(env.FLUX3_CANDLE_APP_BINARY || path.join(root, '.local/sc26235-app-target/release/sceneworks-rust-api.exe'));
-const snapshot = `E:/huggingface/hub/models--black-forest-labs--flux-3-image-klein/snapshots/${MODEL_REVISION}`;
+const snapshot = `E:/huggingface/hub/models--black-forest-labs--flux-3-image-klein/snapshots/${MODEL_REVISION}`; // dev-host: allow-path models mount, E2
 const required = ['config.json', 'manifest.json', 'model.safetensors', 'ae.safetensors', 'LICENSE.md', 'NOTICE.md', 'text_encoder/config.json', 'text_encoder/tokenizer.json', 'text_encoder/tokenizer_config.json', 'text_encoder/model.safetensors.index.json', 'text_encoder/model-00001-of-00002.safetensors', 'text_encoder/model-00002-of-00002.safetensors'];
 const output = path.join(os.tmpdir(), `SceneWorks-sc26235-cuda-app-${new Date().toISOString().replaceAll(/[:.]/g,'-')}-${process.pid}`);
 const evidence = path.join(output, 'evidence'), privateLogs = path.join(output, 'private-logs');
@@ -71,7 +71,7 @@ try {
   receipt.identity.binary_sha256=await hash(binary);assert.equal(receipt.identity.binary_sha256,binaryHash);receipt.identity.binary_compiled_source_sha=binarySource;receipt.identity.binary_reuse_reason='Verified merge delta contains only Rust test and scripts/fixtures; no non-test Rust/Cargo input changed';
   await mkdir(path.join(state,'data','projects'),{recursive:true});await mkdir(path.join(state,'credentials'));await cp(path.join(root,'config'),path.join(state,'config'),{recursive:true});
   const base={...process.env};for(const key of Object.keys(base))if(key.startsWith('SCENEWORKS_')||/TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY/i.test(key)||['HF_ENDPOINT','HF_XET_CACHE','TRANSFORMERS_CACHE','CARGO_TARGET_DIR'].includes(key))delete base[key];
-  Object.assign(base,{HF_HOME:'E:/huggingface',HF_HUB_CACHE:'E:/huggingface/hub',HUGGINGFACE_HUB_CACHE:'E:/huggingface/hub',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',CUDA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID',SCENEWORKS_GPU_ID:'1',SCENEWORKS_BACKEND_CANDLE_ENABLED:'true',SCENEWORKS_BACKEND_MLX_ENABLED:'false',SCENEWORKS_CANDLE_REQUIRED:'1',SCENEWORKS_RESOLVED_CACHE_ENABLED:'false',SCENEWORKS_HUGGINGFACE_BASE_URL:'http://127.0.0.1:9',SCENEWORKS_WORKER_CHILD:'1',SCENEWORKS_POLL_SECONDS:'1',SCENEWORKS_HEARTBEAT_SECONDS:'2'});
+  Object.assign(base,{HF_HOME:'E:/huggingface',HF_HUB_CACHE:'E:/huggingface/hub',HUGGINGFACE_HUB_CACHE:'E:/huggingface/hub',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',CUDA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID',SCENEWORKS_GPU_ID:'1',SCENEWORKS_BACKEND_CANDLE_ENABLED:'true',SCENEWORKS_BACKEND_MLX_ENABLED:'false',SCENEWORKS_CANDLE_REQUIRED:'1',SCENEWORKS_RESOLVED_CACHE_ENABLED:'false',SCENEWORKS_HUGGINGFACE_BASE_URL:'http://127.0.0.1:9',SCENEWORKS_WORKER_CHILD:'1',SCENEWORKS_POLL_SECONDS:'1',SCENEWORKS_HEARTBEAT_SECONDS:'2'}); // dev-host: allow-path models mount, E2
   base.CUDA_PATH='C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.9';const inheritedPath=process.env.PATH;for(const key of Object.keys(base))if(key.toUpperCase()==='PATH')delete base[key];base.PATH=base.CUDA_PATH+'/bin;'+inheritedPath;
   const socket=createServer();await new Promise((resolve,reject)=>{socket.once('error',reject);socket.listen({host:'127.0.0.1',port:17935,exclusive:true},resolve);});await new Promise(resolve=>socket.close(resolve));
   assert(!await runners(),'Runner.Worker appeared: admission paused');
@@ -163,7 +163,7 @@ export async function readbackCandleAppLifecycle(receiptFile, env = process.env)
   const save = () => writeFile(path.join(evidence, 'receipt.final.json'), redactSensitiveText(JSON.stringify(receipt, null, 2) + '\n', secrets));
   const childEnv = { ...env };
   for (const key of Object.keys(childEnv)) if (key.startsWith('SCENEWORKS_') || /TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY/i.test(key)) delete childEnv[key];
-  Object.assign(childEnv, { HF_HOME: 'E:/huggingface', HF_HUB_CACHE: 'E:/huggingface/hub', HUGGINGFACE_HUB_CACHE: 'E:/huggingface/hub', HF_HUB_OFFLINE: '1', CUDA_VISIBLE_DEVICES: '-1', SCENEWORKS_GPU_ID: 'cpu', SCENEWORKS_BACKEND_CANDLE_ENABLED: 'false', SCENEWORKS_BACKEND_MLX_ENABLED: 'false', SCENEWORKS_CANDLE_REQUIRED: '0' });
+  Object.assign(childEnv, { HF_HOME: 'E:/huggingface', HF_HUB_CACHE: 'E:/huggingface/hub', HUGGINGFACE_HUB_CACHE: 'E:/huggingface/hub', HF_HUB_OFFLINE: '1', CUDA_VISIBLE_DEVICES: '-1', SCENEWORKS_GPU_ID: 'cpu', SCENEWORKS_BACKEND_CANDLE_ENABLED: 'false', SCENEWORKS_BACKEND_MLX_ENABLED: 'false', SCENEWORKS_CANDLE_REQUIRED: '0' }); // dev-host: allow-path models mount, E2
   Object.assign(childEnv, bindOwnedEnv(childEnv, { state, workerId: original.identity.worker_id }), { SCENEWORKS_API_PORT: '17935' });
   const privateLog = path.join(path.dirname(evidence), 'private-logs', 'readback-api.log');
   const log = await open(privateLog, 'wx');

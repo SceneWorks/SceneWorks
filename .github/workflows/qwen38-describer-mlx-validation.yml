@@ -4,14 +4,16 @@ name: Qwen3.8 27B describer MLX validation
 # qwen38-describer-validation.yml: describes one synthetic scene with the worker's Qwen3.8 27B
 # describer on the catalog's pinned MLX tier, on the Mac that carries label `cv-validation`, and records the process's exact peak footprint under the
 # external phys_footprint guard. That peak is the MLX floor's measured anchor
-# (floor = ceil(peak GiB / 0.9)). Fetches the tier into the task-owned hub when it is not resident.
+# (floor = ceil(peak GiB / 0.9)). Fetches the tier into the shared Hugging Face hub (HF_HUB_CACHE,
+# else the Tower models share) when it is not resident.
 #
 # `job: expander` runs the MiniMax-H3-Image prompt expander smoke instead (SW-7202): one production
 # prompt_refine expand job on the selected MLX tier (q4-full/ or q8-full/ of
 # SceneWorks/minimax-h3-image-pe), with the upstream prompt/ files of MiniMaxAI/MiniMax-H3-Image-PE,
 # both fetched at their catalog revisions; only the selected tier is fetched. q4 and q8 only.
-# `fresh_hub: true` (expander only) fetches them into a new run-scoped hub, removed afterwards, so
-# the evidence records tier_isolated=true. `expander_model: abliterated` (SW-7208) runs the expansion
+# `fresh_hub: true` (expander only) fetches them into a new run-scoped hub in the job's scratch,
+# removed afterwards, so the evidence records tier_isolated=true. `expander_model: abliterated`
+# (SW-7208) runs the expansion
 # with the abliterated describer's own MLX tier folder and the same MiniMax prompt files instead.
 #
 # GitHub dispatches only workflows that exist on the default branch, so until this file is on main
@@ -20,9 +22,9 @@ name: Qwen3.8 27B describer MLX validation
 #
 # The job runs on label `cv-validation`, which only `nax-macos-2` carries (never Michael's dev Mac,
 # `nax-macos`); it asserts nothing about the runner's name. `mac_runner` accepts `cv-validation` (the
-# default) and the legacy `nax-macos-2`, which means the same. nax-macos-2's drive was replaced on
-# 2026-11-19 and its hub starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
-# hub when they are missing (it refuses a download that would leave under 25 GB free).
+# default) and the legacy `nax-macos-2`, which means the same. run.sh downloads the pinned tier, the
+# prompt files (expander job only) and the selected block drafts into the hub when they are missing
+# (it refuses a download that would leave under 25 GB free).
 #
 # `block_draft` (SW-7204) picks what the run checks about the Qwen3.8-27B block drafter. Every
 # request sends `speculative: auto`, checked linearly; both jobs load an installed draft (DFlash2 /
@@ -171,6 +173,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Fetch Release libmlx or use its source build
         run: |
           set +e

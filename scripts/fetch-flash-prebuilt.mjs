@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { lockedInferenceRevision } from "./select-windows-cargo-cache.mjs";
+import { devHostBinary } from "./lib/cargo-target-dir.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const names = new Set(["libflashattention.a", "flash-attn-prebuilt.txt", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-FLASH-ATTENTION", "LICENSE-CUTLASS.txt", "AUTHORS-FLASH-ATTENTION"]);
@@ -95,6 +96,26 @@ async function download(url, destination) {
   return true;
 }
 
+/**
+ * SceneWorks' cache folder on this host, <DEV_HOST_ROOT>/hosts/<host>/cache/sceneworks (the host
+ * folder from `dev-host lock-dir`), or null without DEV_HOST_ROOT. Windows keeps its folders
+ * until SW-F409.
+ */
+export function devHostCacheRoot({ env = process.env, platform = process.platform, exec = execFileSync } = {}) {
+  if (!env.DEV_HOST_ROOT || platform === "win32") return null;
+  const lockDir = exec(devHostBinary(env, platform), ["lock-dir"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+  return path.join(path.dirname(lockDir), "cache", "sceneworks");
+}
+
+/** The FlashAttention prebuilt cache: CANDLE_FLASH_ATTN_PREBUILT_CACHE, else the host cache folder. */
+export function flashPrebuiltCacheRoot(options = {}) {
+  const env = options.env ?? process.env;
+  if (env.CANDLE_FLASH_ATTN_PREBUILT_CACHE) return env.CANDLE_FLASH_ATTN_PREBUILT_CACHE;
+  const root = devHostCacheRoot(options)
+    ?? path.join(homedir(), ".cache", "sceneworks"); // dev-host: allow-path fallback without DEV_HOST_ROOT (hosted runners, developer machines; Windows until SW-F409)
+  return path.join(root, "flash-attn");
+}
+
 export async function fetchPrebuilt({ sourceSha256, target, cacheRoot, downloadAsset = download, trustedArchiveSha256 }) {
   if (!/^[0-9a-f]{64}$/.test(sourceSha256)) throw new Error("invalid FlashAttention source digest");
   if (!["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"].includes(target)) return null;
@@ -147,7 +168,7 @@ async function main() {
   const revision = lockedInferenceRevision(await readFile(path.join(root, "Cargo.lock"), "utf8"));
   const sourceSha256 = await candleFlashSourceSha256();
   const target = process.env.CARGO_BUILD_TARGET || /^host: (.+)$/m.exec(execute("rustc", ["-vV"]))?.[1];
-  const cacheRoot = process.env.CANDLE_FLASH_ATTN_PREBUILT_CACHE || path.join(homedir(), ".cache", "sceneworks", "flash-attn");
+  const cacheRoot = flashPrebuiltCacheRoot();
   const directory = await fetchPrebuilt({ sourceSha256, target, cacheRoot });
   if (directory) {
     console.error(`FlashAttention prebuilt: ${directory}`);

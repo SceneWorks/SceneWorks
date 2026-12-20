@@ -62,6 +62,9 @@ import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
 import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 
+// The harness asks cargo for the build folder; these fixtures are not cargo workspaces, so name one.
+process.env.CARGO_TARGET_DIR ??= path.join(tmpdir(), "sc-20738-test-cargo-target"); // dev-host: allow-path test fixture
+
 const profile = () => structuredClone(loadProfile());
 const recoveryArtifactProfile = () => {
   const legacy = profile();
@@ -3408,7 +3411,7 @@ test("continuation freezes census, downloads once, and JIT stages exact authorit
           derivedSidecarRoot: path.join(scratch, "derived-candle-device-cache"),
           missingStore: path.join(scratch, "persistent-missing-file"),
           expectedNonModelPaths: [
-            { kind: "cargoTarget", path: path.resolve(process.env.CARGO_TARGET_DIR ?? path.join(sceneworks, "target")) },
+            { kind: "cargoTarget", path: path.resolve(process.env.CARGO_TARGET_DIR) },
             { kind: "cargoHome", path: path.resolve(process.env.CARGO_HOME ?? path.join(process.env.USERPROFILE ?? scratch, ".cargo")) },
             { kind: "campaignOutput", path: output },
             { kind: "pythonVenv", path: path.dirname(path.dirname(path.resolve("python"))) },

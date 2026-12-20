@@ -72,7 +72,9 @@ import {
   boundedCarrierSuccessPath,
   boundedCarrierSuccessReceipt,
   canonicalPublicationClaimPath,
+  acquireContainedCampaignExecutionClaim,
   containedCampaignExecutionClaimTarget,
+  containedCampaignRoot,
   canaryWatchdogEnvironment,
   canaryRequest,
   cargoSourceStatusIsClean,
@@ -1186,9 +1188,12 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
   t.after(() => cleanupCanaryScratch(root));
   const stagedOutput = path.join(root, "sc-20191", "staged.json");
   const boundedOutput = path.join(root, "sc-20318", "bounded.json");
+  const productionRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  assert.equal(productionRoot, path.join(root, "campaigns", "sceneworks", "sc-18946-ltx-safety-canary"));
+  assert.throws(() => containedCampaignRoot({}), /DEV_HOST_ROOT/);
   assert.equal(
-    containedCampaignExecutionClaimTarget(stagedOutput),
-    containedCampaignExecutionClaimTarget(boundedOutput),
+    containedCampaignExecutionClaimTarget(stagedOutput, productionRoot),
+    containedCampaignExecutionClaimTarget(boundedOutput, productionRoot),
     "production containment must not depend on each story's distinct output directory",
   );
   const stagedTarget = containedCampaignExecutionClaimTarget(stagedOutput, root);
@@ -1199,6 +1204,18 @@ test("distinct contained campaign outputs share one exclusive SC-18946 execution
     /live contained LTX run/);
   await owner.release();
   const successor = await acquireCanonicalPublicationClaim(boundedTarget);
+  await successor.release();
+});
+
+test("the contained execution claim creates the campaign folder on a fresh host", posixIdentityFixture, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "sc18946-fresh-host-"));
+  t.after(() => cleanupCanaryScratch(root));
+  const campaignRoot = containedCampaignRoot({ DEV_HOST_ROOT: root });
+  const owner = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "a.json"), undefined, campaignRoot);
+  await assert.rejects(() => acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot),
+    /live contained LTX run/);
+  await owner.release();
+  const successor = await acquireContainedCampaignExecutionClaim(path.join(root, "out", "b.json"), undefined, campaignRoot);
   await successor.release();
 });
 
@@ -2375,7 +2392,7 @@ test("the production runner can only launch through the identity-checked watchdo
   assert.doesNotMatch(source, /memory-mlx-adapter[^\n]*spawn\(/);
   assert.doesNotMatch(source, /--child-adapter|async function child\(/);
   assert.match(source, /buildExactAdapter\(/);
-  assert.match(source, /locateBuiltMetallib\(target\)/);
+  assert.match(source, /locateBuiltMetallib\(target, cargoMessages\)/);
   assert.match(source, /inferenceCargoSource\(/);
   assert.equal(CARGO_METADATA_TIMEOUT_MS, 15 * 60 * 1000);
   assert.match(source, /timeout: CARGO_METADATA_TIMEOUT_MS/);
@@ -2394,7 +2411,8 @@ test("the production runner can only launch through the identity-checked watchdo
   assert.match(source, /RUSTUP_HOME = resolvedRustupHome/);
   assert.match(source, /RUSTUP_TOOLCHAIN: channel/);
   assert.match(source, /CARGO_HOME: privateCargoHome/);
-  assert.match(source, /CARGO_TARGET_DIR: privateTarget/);
+  assert.match(source, /\.\.\.\(buildSlot \? \{ CARGO_TARGET_DIR: buildSlot \} : \{\}\)/); // dev-host: allow-path test fixture
+  assert.doesNotMatch(source, /privateTarget/);
   assert.match(source, /RUSTC: rustc/);
   assert.match(source, /TMPDIR: privateTemp/);
   assert.doesNotMatch(source, /TMPDIR: process\.env\.TMPDIR/);
@@ -2564,7 +2582,8 @@ test("the runner binds the pinned toolchain and private same-volume artifact clo
     if (process.platform === "darwin") {
       const scratch = path.join(root, "toolchain");
       await mkdir(scratch);
-      const toolchain = await exactToolchain(scratch);
+      const { DEV_HOST_ROOT: _root, CARGO_TARGET_DIR: _target, ...noDevHost } = process.env; // dev-host: allow-path test fixture
+      const toolchain = await exactToolchain(scratch, undefined, { env: noDevHost });
       assert.equal(toolchain.channel, "1.98.0");
       assert.equal(toolchain.env.RUSTUP_TOOLCHAIN, toolchain.channel);
       assert.equal(toolchain.env.RUSTUP_HOME,
@@ -2574,14 +2593,19 @@ test("the runner binds the pinned toolchain and private same-volume artifact clo
       assert.equal(toolchain.env.PATH,
         ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":"));
       assert.equal(toolchain.env.CARGO_HOME, path.join(scratch, "cargo-home"));
-      assert.equal(toolchain.env.CARGO_TARGET_DIR, path.join(scratch, "target"));
+      assert.equal(Object.hasOwn(toolchain.env, "CARGO_TARGET_DIR"), false, "without dev-host, cargo's default folder");
       assert.equal(toolchain.env.TMPDIR, path.join(scratch, "tmp"));
       assert.ok(path.isAbsolute(toolchain.env.RUSTC));
       assert.equal(path.dirname(toolchain.env.RUSTC), path.dirname(toolchain.cargo));
       for (const directory of [
-        toolchain.env.HOME, toolchain.env.CARGO_HOME,
-        toolchain.env.CARGO_TARGET_DIR, toolchain.env.TMPDIR,
+        toolchain.env.HOME, toolchain.env.CARGO_HOME, toolchain.env.TMPDIR,
       ]) assert.equal((await stat(directory)).mode & 0o777, 0o700);
+      const slot = "/dev-host/hosts/h/build/sceneworks/k/slot-0"; // dev-host: allow-path test fixture
+      const slotted = await exactToolchain(scratch, undefined, {
+        env: { ...noDevHost, DEV_HOST_ROOT: "/dev-host", DEV_HOST_BIN: "/bin/dev-host" },
+        exec: () => `CARGO_TARGET_DIR=${slot}\nTMPDIR=/dev-host/hosts/h/t/x\n`, // dev-host: allow-path test fixture
+      });
+      assert.equal(slotted.env.CARGO_TARGET_DIR, slot);
       assert.deepEqual(await readdir(toolchain.env.HOME), []);
       assert.ok(path.isAbsolute(toolchain.cargo));
       const probe = path.join(root, "cargo-rustc-probe");
@@ -2618,13 +2642,25 @@ test("the runner binds the pinned toolchain and private same-volume artifact clo
 test("the exact Cargo build metallib is uniquely selected and overrides every global cache", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "sc19741-metallib-test-"));
   t.after(() => cleanupCanaryScratch(root));
-  const target = path.join(root, "target");
+  const target = path.join(root, "target"); // dev-host: allow-path test fixture
   const first = path.join(
     target, "release", "build", "pmetal-mlx-sys-first", "out", "build", "lib", "mlx.metallib",
   );
   await mkdir(path.dirname(first), { recursive: true });
   await writeFile(first, "exact build metallib\n");
-  assert.equal(await locateBuiltMetallib(target), first);
+  const reported = (...names) => names.map((name) => JSON.stringify({
+    reason: "build-script-executed",
+    package_id: "git+https://github.com/SceneWorks/mlx-rs?rev=abc#pmetal-mlx-sys@0.1.0",
+    out_dir: path.join(target, "release", "build", name, "out"),
+  })).join("\n");
+  // The build folder is a reused slot: another build's pmetal output beside this one is ignored.
+  const other = path.join(
+    target, "release", "build", "pmetal-mlx-sys-other", "out", "build", "lib", "mlx.metallib",
+  );
+  await mkdir(path.dirname(other), { recursive: true });
+  await writeFile(other, "another build's metallib\n");
+  assert.equal(await locateBuiltMetallib(target, reported("pmetal-mlx-sys-first")), first);
+  await assert.rejects(() => locateBuiltMetallib(target, ""), /exactly one.*found 0/);
 
   const prepared = path.join(root, "prepared", "adapter", "mlx.metallib");
   const runtimeHome = path.join(root, "runtime-home");
@@ -2659,7 +2695,10 @@ test("the exact Cargo build metallib is uniquely selected and overrides every gl
   );
   await mkdir(path.dirname(second), { recursive: true });
   await writeFile(second, "ambiguous metallib\n");
-  await assert.rejects(() => locateBuiltMetallib(target), /exactly one.*found 2/);
+  await assert.rejects(
+    () => locateBuiltMetallib(target, reported("pmetal-mlx-sys-first", "pmetal-mlx-sys-second")),
+    /exactly one.*found 2/,
+  );
 });
 
 test("preparation identity and cache keys change for every canonical input", () => {

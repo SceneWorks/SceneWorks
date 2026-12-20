@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { sha256 as digest } from "../../lib/file-sha256.mjs";
+import { cargoTargetDir } from "../../lib/cargo-target-dir.mjs";
 // Metadata/file copy only. Select this successful Cargo invocation's actual mlx-sys output,
 // never a global fallback or newest directory. Does not run Cargo, a model, or a device probe.
 import { readFile, writeFile, realpath, mkdtemp, copyFile, stat, appendFile } from "node:fs/promises";
@@ -102,7 +103,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (flags.some((flag) => !["--print-path", "--debug-worker", "--iris-test", "--supra2-test"].includes(flag)) || (["--debug-worker", "--iris-test", "--supra2-test"].filter((flag) => flags.includes(flag)).length > 1)) throw new Error("expected one supported native consumer and optional --print-path");
   const profile = flags.includes("--debug-worker") ? "debug" : "release";
   const consumer = flags.includes("--iris-test") ? "iris" : flags.includes("--supra2-test") ? "supra2" : profile === "debug" ? "worker" : "adapter";
-  bindMetallib({ messages, lockFile: "Cargo.lock", targetRoot: process.env.CARGO_TARGET_DIR, temporaryRoot: process.env.RUNNER_TEMP,
+  bindMetallib({ messages, lockFile: "Cargo.lock", targetRoot: cargoTargetDir(process.cwd()), temporaryRoot: process.env.RUNNER_TEMP,
     explicitOverride: process.env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: process.env.PMETAL_MLX_PREBUILT_DIR ?? "", profile, consumer })
     .then(async (binding) => {
       if ((!process.env.GITHUB_ENV && !flags.includes("--print-path")) || !process.env.WORK_DIR_NATIVE || /[\r\n]/.test(binding.path + binding.nativeDirectory)) throw new Error("workflow environment or explicit path handoff, plus evidence directory, required");

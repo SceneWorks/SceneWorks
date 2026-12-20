@@ -6,12 +6,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const output = join(root, "apps/web/src/wasm/options-validator");
-const target = process.env.CARGO_TARGET_DIR
-  ? resolve(process.env.CARGO_TARGET_DIR)
-  : join(root, "target");
+const target = cargoTargetDir(root);
 const check = process.argv.includes("--check");
 const tool = process.env.WASM_BINDGEN_BIN || "wasm-bindgen";
 const version = execFileSync(tool, ["--version"], { encoding: "utf8" }).trim();

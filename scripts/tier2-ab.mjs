@@ -37,6 +37,7 @@ import { promisify } from "node:util";
 import { inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { scailRoutes, scailBinding, scailMedia, uploadScailMedia, verifyScailOutput, scailFitEvents, SAM3, scailSource, verifySam3, verifyScailClaim, scailMembers, scailFitEvidence, scailRefusalCapBytes, scailRefusalBudget, scailPackagedRefusalCapBytes, scailPackageDigests, verifyScailRefusal, meetsMacosMinimum, MACOS_MINIMUM_PRODUCT_VERSION } from "./lib/tier2-scail.mjs";
+import { cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import { captureKreaCompanionLedger, replayKreaCompanionLedger } from "./krea-tier2-ledger.mjs";
 import { assertTerminalPhysicalContainment } from "./lib/starvector-terminal-pin-paths.mjs";
@@ -166,11 +167,11 @@ export function validateAcceptancePlatform(backend, env, platform = process.plat
 }
 
 // The first hub is the staging destination. Other roots can satisfy a route from an existing snapshot.
-export function defaultHubs(backend, home = os.homedir(), env = process.env) {
-  if (backend === "cuda") return ["E:\\huggingface\\hub"];
-  const localHub = path.posix.join(home, ".cache/huggingface/hub");
-  const preferred = env.HF_HUB_CACHE || env.HUGGINGFACE_HUB_CACHE || (env.HF_HOME && path.posix.join(env.HF_HOME, "hub")) || localHub;
-  return [...new Set([preferred, localHub, "/Volumes/Models/huggingface/hub", path.posix.join(home, "sceneworks-flux1-owner-proof-weights/hub"), path.posix.join(home, "sceneworks-flux3-app-weights/hub")])];
+export function defaultHubs(backend, env = process.env) {
+  if (backend === "cuda") return ["E:\\huggingface\\hub"]; // dev-host: allow-path models mount, E2
+  const modelsHub = "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
+  const preferred = env.HF_HUB_CACHE || env.HUGGINGFACE_HUB_CACHE || (env.HF_HOME && path.posix.join(env.HF_HOME, "hub")) || modelsHub;
+  return [...new Set([preferred, modelsHub])];
 }
 
 const pathsFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
@@ -206,7 +207,7 @@ export function cudaLeaseMinFreeMiB(selection) {
     ? (SCAIL_CUDA_CAP + SCAIL_CUDA_RESERVE) / 1024 ** 2 : 75776;
 }
 
-export function resolveConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
+export function resolveConfig(env, { platform = process.platform } = {}) {
   const paths = pathsFor(platform);
   const backend = env.TIER2_AB_BACKEND;
   fact(BACKENDS.includes(backend), `TIER2_AB_BACKEND must be one of ${BACKENDS.join("|")}`);
@@ -262,7 +263,7 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
     else assertKreaPins(baseSha, KREA_BASE_ENGINE, headSha, inferenceSha);
     fact(!env.TIER2_AB_ROUTES && !env.TIER2_AB_HUBS, "Krea uses its fixed routes and attempt-owned staging hub");
   }
-  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, home, env);
+  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, env);
   fact(hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)), "every hub root must be an absolute path");
   // Optional operator knob: one claim bound (minutes) for every route, e.g. to fail fast.
   const claimText = (env.TIER2_AB_CLAIM_MINUTES ?? "").trim();
@@ -1425,22 +1426,25 @@ export function sharedTargetWorkspaceCleanArgs(packageNames) {
   return ["clean", "--release", "--locked", ...packageNames.flatMap((name) => ["-p", name])];
 }
 async function build(env, cfg, report) {
-  const scratch = path.join(cfg.work, "scratch"), target = path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
-  await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
+  const scratch = path.join(cfg.work, "scratch"), evidence = path.join(cfg.work, "evidence");
+  await mkdir(scratch, { recursive: true }); await mkdir(evidence, { recursive: true });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const built = {};
   const linkedSourceBuild = cfg.repairDir ? await readKreaLinkedSourceBuild(cfg) : null;
   if (linkedSourceBuild) assert.deepEqual(linkedSourceBuild.receipt, report.kreaLinkedSourceBuild);
-  // Base first, then head: both share one target, so the second build reuses every unchanged
-  // external/inference dependency unit while cleaning SceneWorks workspace packages so Cargo never
-  // reuses base's newer-mtime `.rlib` when head was checked out before base finished building.
-  // Each binary (plus loose native libraries) is copied out before the next build.
+  // Base first, then head, each in its checkout's dev-host build slot. A slot is reused, and may
+  // last have built another checkout of this workspace, so head still cleans the SceneWorks
+  // workspace packages: Cargo must never reuse a newer-mtime `.rlib` built from other sources.
+  // External/inference dependency units stay warm. Each binary (plus loose native libraries) is
+  // copied out before the next build.
   for (const label of runSides(cfg)) {
     const [dir, sha] = label === "head" ? [cfg.headDir, cfg.headSha] : [cfg.baseDir, cfg.baseSha];
     const args = ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics", ...(cfg.backend === "cuda" ? ["--features", "backend-candle", "--bin", "sceneworks-rust-api"] : [])];
     const log = path.join(scratch, `build-${label}.jsonl`), started = Date.now();
     // Build scripts of the compared commits run here: they get no credential the runner may hold.
-    let cargoEnv = { ...scrubSecrets(env), CARGO_TARGET_DIR: target };
+    // Each checkout builds into its own dev-host build slot (else cargo's default build folder).
+    let cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env), windowsTarget: path.join(scratch, "target") }); // dev-host: allow-path Windows folder until SW-7254
+    const target = cargoTargetDir(dir, { env: cargoEnv });
     if (label === "head" && built.base) {
       const { stdout } = await execFile("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], {
         cwd: dir, env: cargoEnv, timeout: 5 * 60_000, maxBuffer: 64 * 1024 ** 2,
@@ -1821,7 +1825,7 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
         && accepted.payload?.sourceClipAssetId === binding.sourceClipAssetId, "queued SCAIL assets differ from the uploaded order");
       record.segmentationSource = SAM3;
     }
-    const roots = { hub: plan.hub, "hf-home": path.dirname(plan.hub), state: await realpath(state), checkout: sideCfg.dir, work: cfg.work, home: os.homedir() };
+    const roots = { hub: plan.hub, "hf-home": path.dirname(plan.hub), state: await realpath(state), checkout: sideCfg.dir, work: cfg.work, home: os.homedir() }; // dev-host: allow-path redaction
     // Recorded at submission so a run that never completes still carries its payload identity.
     record.identity.payload = redactPaths(identitySubset(accepted.payload ?? {}), roots);
     await phase("submitted", { side, job: accepted.id });

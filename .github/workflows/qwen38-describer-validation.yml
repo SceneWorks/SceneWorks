@@ -172,7 +172,7 @@ jobs:
       # which CUDA_VISIBLE_DEVICES maps to the chosen physical GPU.
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
-      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HF_HUB_CACHE: 'E:\huggingface\hub' # dev-host: allow-path models mount, E2
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       SCENEWORKS_QWEN38_DESCRIBER_TIER: ${{ inputs.tier }}
@@ -235,7 +235,7 @@ jobs:
         if: ${{ inputs.fresh_hub }}
         shell: powershell
         env:
-          HF_HUB_CACHE: ${{ format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) }}
+          HF_HUB_CACHE: ${{ format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) }} # dev-host: allow-path per-run fresh hub on the models drive, Windows host path until SW-F409
           HF_HUB_OFFLINE: "0"
           SCENEWORKS_QWEN38_DESCRIBER_PROVISION: ${{ inputs.expander_model == 'abliterated' && format('expander-abliterated-{0}', inputs.tier) || format('expander-{0}', inputs.tier) }}
           # SW-7204: a drafter-checking run (on, no_fit) also fetches the block drafts into the fresh hub.
@@ -314,7 +314,7 @@ jobs:
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
           # The job's own hub, or (fresh_hub) this run's.
-          HF_HUB_CACHE: ${{ inputs.fresh_hub && format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) || 'E:\huggingface\hub' }}
+          HF_HUB_CACHE: ${{ inputs.fresh_hub && format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) || 'E:\huggingface\hub' }} # dev-host: allow-path models mount, E2; per-run fresh hub is a Windows host path until SW-F409
         run: |
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
@@ -361,6 +361,6 @@ jobs:
         if: ${{ always() && inputs.fresh_hub }}
         shell: powershell
         env:
-          FRESH_HUB: ${{ format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) }}
+          FRESH_HUB: ${{ format('E:\huggingface\sw-fresh-hub-{0}-{1}', github.run_id, github.run_attempt) }} # dev-host: allow-path per-run fresh hub on the models drive, Windows host path until SW-F409
         run: |
           if (Test-Path $env:FRESH_HUB) { Remove-Item -LiteralPath $env:FRESH_HUB -Recurse -Force }

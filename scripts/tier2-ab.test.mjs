@@ -19,8 +19,8 @@ import {
   workspaceMemberPackageNames, sharedTargetWorkspaceCleanArgs,
 } from "./tier2-ab.mjs";
 
-// A simulated Mac host needs a simulated home: the default Mac hubs are built from it, and the
-// real os.homedir() is not a POSIX path on a Windows dev box.
+// A simulated Mac host needs a simulated home: the real os.homedir() is not a POSIX path on a
+// Windows dev box.
 const MAC_HOME = "/Users/runner";
 
 const BASE = "d3f7b05bf22826e44fd43da19cff0985fb17d68b", HEAD = "d2b0c76c9b9b9e00b5174aceec61c11a186dac68";
@@ -30,8 +30,7 @@ const env = (changes = {}) => ({ TIER2_AB_BACKEND: "mlx", TIER2_AB_BASE_SHA: BAS
 test("inputs: exact 40-hex SHAs, distinct sides, absolute paths, known backend-matched routes", () => {
   const cfg = resolveConfig(env(), { platform: "darwin", home: MAC_HOME });
   assert.deepEqual(cfg.routes.map((route) => route.id), DEFAULT_ROUTE_IDS.mlx);
-  assert.equal(cfg.hubs[0], `${MAC_HOME}/.cache/huggingface/hub`);
-  assert.ok(cfg.hubs.includes("/Volumes/Models/huggingface/hub"));
+  assert.deepEqual(cfg.hubs, ["/Volumes/Models/huggingface/hub"]);
   for (const bad of [{ TIER2_AB_BASE_SHA: "main" }, { TIER2_AB_HEAD_SHA: HEAD.slice(0, 39) }, { TIER2_AB_HEAD_SHA: HEAD.toUpperCase() }, { TIER2_AB_HEAD_SHA: BASE }, { TIER2_AB_BACKEND: "candle" }, { TIER2_AB_BASE_DIR: "relative" }, { TIER2_AB_HEAD_DIR: "/w/base" }, { TIER2_AB_WORK: "/w/base/work" }, { TIER2_AB_INFERENCE_SHA: "abc" }, { TIER2_AB_ROUTES: "cuda-sdxl-q4-t2i" }, { TIER2_AB_ROUTES: "nope" }, { TIER2_AB_ROUTES: "mlx-moss-image-t2i,mlx-moss-image-t2i" }, { TIER2_AB_HUBS: "relative/hub" }]) {
     assert.throws(() => resolveConfig(env(bad), { platform: "darwin", home: MAC_HOME }), undefined, JSON.stringify(bad));
   }
@@ -434,7 +433,7 @@ test("no credential reaches the compared builds or their processes", async () =>
     assert.deepEqual(Object.keys(child).filter((key) => /TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$/i.test(key)), ["SCENEWORKS_CREDENTIALS_DIR"]);
   }
   const source = await readFile(path.join(root, "scripts", "tier2-ab.mjs"), "utf8");
-  assert.match(source, /let cargoEnv = \{ \.\.\.scrubSecrets\(env\), CARGO_TARGET_DIR: target \}/);
+  assert.match(source, /let cargoEnv = cargoBuildEnv\(dir, \{ env: scrubSecrets\(env\), windowsTarget: path\.join\(scratch, \"target\"\) \}\);.*\n\s*const target = cargoTargetDir\(dir, \{ env: cargoEnv \}\);/); // dev-host: allow-path test asserts the source text of the Windows folder
   assert.match(source, /if \(label === "base" && report\.base\.kreaAppleRawProjector\) \{[^}]*cargoEnv = await appleRawBaselineCargoEnv\(cargoEnv\)/);
   assert.match(source, /execFile\("cargo", \["metadata", "--locked"[^\n]*\n[^\n]*env: cargoEnv/, "Cargo metadata gets the scrubbed environment");
   assert.match(source, /runLogged\("cargo", args, \{ cwd: dir, env: cargoEnv, log \}\)/, "Cargo build gets the scrubbed environment");
@@ -721,7 +720,7 @@ test("hub fingerprint sees a same-length blob rewrite behind a snapshot link", a
   const after = await hubFingerprint(hub, [{ repo: "O/m", revision: rev }]);
   const diff = diffObjects(before.repos, after.repos);
   assert.ok(diff.count > 0, "an in-place blob rewrite is a hub change");
-  assert.ok(diff.entries.every((item) => item.path.includes("model.safetensors#entry/target/")), JSON.stringify(diff.entries));
+  assert.ok(diff.entries.every((item) => item.path.includes("model.safetensors#entry/target/")), JSON.stringify(diff.entries)); // dev-host: allow-path test fixture
 });
 
 test("report memory cell: CUDA peak above baseline with the baseline, MLX own peak", () => {
@@ -1004,7 +1003,7 @@ test("--run drives fake base/head services through the stop rule and writes evid
   assert.equal(blobMut.status, 1); const blobRoute = blobMut.report.routes[0];
   assert.equal(hubMutationAttribution(blobRoute), "head");
   assert.deepEqual(blobRoute.runs.map((run) => [run.label, run.hubMutation.changed]), [["base#1", false], ["head", true]]);
-  assert.ok(blobRoute.runs[1].hubMutation.diff.entries.some((item) => item.path.includes("linked.bin#entry/target/")));
+  assert.ok(blobRoute.runs[1].hubMutation.diff.entries.some((item) => item.path.includes("linked.bin#entry/target/"))); // dev-host: allow-path test fixture
   // A failed job stops immediately with the served error.
   const failed = await scenario("failed", 0, { fail: true });
   const failedHead = failed.report.routes[0].runs.find((run) => run.label === "head");
@@ -1712,7 +1711,8 @@ test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both ho
 test("Windows Krea keeps runtime until the registered post action verifies published evidence", async () => {
   const reusable = await workflowText("tier2-ab.yml");
   const mlx = job(reusable, "mlx"), cuda = job(reusable, "cuda");
-  assert.doesNotMatch(mlx, /dev-host|DEV_HOST_JOB_ROOT/);
+  // The Mac job takes only its dev-host build slot; Windows Krea job-root storage stays in the CUDA job.
+  assert.doesNotMatch(mlx, /DEV_HOST_JOB_ROOT|dev-host: 'true'|Windows Krea storage/);
   const registration = cuda.indexOf("./tier2-ab-driver/.github/actions/cleanup-runner-storage");
   assert.ok(registration > cuda.indexOf("name: Check out the dispatched driver"));
   assert.ok(registration < cuda.indexOf("name: Prepare the Rust toolchain"));

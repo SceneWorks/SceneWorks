@@ -542,7 +542,7 @@ test("mixed complete selectors and sources produce deterministic independent cur
 
 test("multi-dataset CLI output stays current when source order is reversed", () => {
   const { records, sources } = mixedCurveInputs();
-  const target = path.join(ROOT, "target");
+  const target = path.join(ROOT, "target"); // dev-host: allow-path gitignored in-repo scratch folder: the CLI takes only repository-relative dataset paths; not a cargo build folder
   mkdirSync(target, { recursive: true });
   const output = mkdtempSync(path.join(target, "sceneworks-mixed-video-curves-"));
   try {

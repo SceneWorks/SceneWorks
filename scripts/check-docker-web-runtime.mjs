@@ -13,7 +13,7 @@ try {
   docker(["exec", container, "sh", "-ec",
     'test "$(id -u)" = 1000; test "$(id -g)" = 1000; test "$HOME" = /home/node; ' +
     'test -r /app/package.json; touch /app/node_modules/.docker-smoke; ' +
-    'touch "$HOME/.docker-smoke"; rm /app/node_modules/.docker-smoke "$HOME/.docker-smoke"']);
+    'touch "$HOME/.docker-smoke"; rm /app/node_modules/.docker-smoke "$HOME/.docker-smoke"']); // dev-host: allow-path container path
 
   let healthy = false;
   for (let attempt = 0; attempt < 20; attempt += 1) {

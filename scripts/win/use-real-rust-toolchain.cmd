@@ -39,14 +39,14 @@ set "SW_RUST_CHANNEL=stable"
 if exist "%SW_REPO_ROOT%rust-toolchain.toml" (
   for /f "tokens=2 delims== " %%c in ('findstr /r /c:"^ *channel *=" "%SW_REPO_ROOT%rust-toolchain.toml"') do set "SW_RUST_CHANNEL=%%~c"
 )
-set "SW_RUST_TC_BIN=%USERPROFILE%\.rustup\toolchains\%SW_RUST_CHANNEL%-x86_64-pc-windows-msvc\bin"
-if not exist "%SW_RUST_TC_BIN%\cargo.exe" (
+set "SW_RUST_TC_BIN=%USERPROFILE%\.rustup\toolchains\%SW_RUST_CHANNEL%-x86_64-pc-windows-msvc\bin" & rem dev-host: allow-path toolchain install folder
+if not exist "%SW_RUST_TC_BIN%\cargo.exe" ( rem dev-host: allow-path finds the real rustup toolchain bin to put on PATH, deliberately bypassing the proxy shims, and launches nothing - Windows scope is SW-7254
   rem channel parse missed or toolchain dir named differently -- fall back to any
   rem installed toolchain that has a real (non-proxy) cargo.exe.
-  for /d %%d in ("%USERPROFILE%\.rustup\toolchains\*") do if exist "%%d\bin\cargo.exe" set "SW_RUST_TC_BIN=%%d\bin"
+  for /d %%d in ("%USERPROFILE%\.rustup\toolchains\*") do if exist "%%d\bin\cargo.exe" set "SW_RUST_TC_BIN=%%d\bin" & rem dev-host: allow-path finds the real rustup toolchain bin to put on PATH, deliberately bypassing the proxy shims, and launches nothing - Windows scope is SW-7254
 )
-if not exist "%SW_RUST_TC_BIN%\cargo.exe" (
-  echo [rust] ERROR: no real Rust toolchain under "%USERPROFILE%\.rustup\toolchains" ^(sc-13166^).
+if not exist "%SW_RUST_TC_BIN%\cargo.exe" ( rem dev-host: allow-path finds the real rustup toolchain bin to put on PATH, deliberately bypassing the proxy shims, and launches nothing - Windows scope is SW-7254
+  echo [rust] ERROR: no real Rust toolchain under "%USERPROFILE%\.rustup\toolchains" ^(sc-13166^). & rem dev-host: allow-path toolchain install folder
   echo         Reinstall it:  rustup toolchain install %SW_RUST_CHANNEL% --force
   exit /b 1
 )

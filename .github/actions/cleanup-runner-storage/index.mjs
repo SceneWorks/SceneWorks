@@ -27,7 +27,7 @@ export function retiredOwners(owners, now, currentRun) {
 }
 
 export function disposableTargets(workspace, env) {
-  const targets = [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target')];
+  const targets = [resolve(workspace, 'target'), resolve(workspace, 'source/target'), resolve(workspace, 'inference/target')]; // dev-host: allow-path cleanup removes a default build folder a job left behind
   // Never follow arbitrary CARGO_TARGET_DIR / HF_HOME values outside this job's checkout.
   // A MOSS target has an exact current run/attempt namespace, outside checkout cleanup.
   if (env.MOSS_ROOT) {
@@ -56,7 +56,7 @@ export async function prepareDevHost(env, { run = execute, nonce = randomUUID() 
   const root = await realpath(env.DEV_HOST_ROOT);
   // Windows models remain in the shared Hub cache. Job state must be on D:.
   if (!/^D:[\\/]/i.test(root)) throw Error('Windows DEV_HOST_ROOT must be on D:');
-  const candidates = [env.DEV_HOST_BIN, resolve(env.LOCALAPPDATA ?? '', 'dev-host/bin/dev-host.exe'), 'C:\\dev-host-tools\\dev-host.exe'].filter(Boolean);
+  const candidates = [env.DEV_HOST_BIN, resolve(env.LOCALAPPDATA ?? '', 'dev-host/bin/dev-host.exe'), 'C:\\dev-host-tools\\dev-host.exe'].filter(Boolean); // dev-host: allow-path Windows dev-host install folder, Windows host path until SW-F409
   let binary;
   for (const candidate of candidates) if (await exists(candidate)) { binary = candidate; break; }
   if (!binary) throw Error('Install dev-host 0.1.1 or newer before enabling job storage');
@@ -74,7 +74,7 @@ export async function prepareDevHost(env, { run = execute, nonce = randomUUID() 
   if ((await readdir(work)).length) throw Error('dev-host temp entry already contains work; refusing to claim it');
   const owner = { repository: env.GITHUB_REPOSITORY, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, job: env.GITHUB_JOB, runner: env.RUNNER_NAME, nonce };
   await writeFile(resolve(work, '.actions-owner.json'), JSON.stringify(owner), { flag: 'wx' });
-  const exports = { DEV_HOST_JOB_ROOT: work, TMPDIR: work, TEMP: work, TMP: work, HF_HOME: 'E:\\huggingface', HF_HUB_CACHE: 'E:\\huggingface\\hub', HUGGINGFACE_HUB_CACHE: 'E:\\huggingface\\hub' };
+  const exports = { DEV_HOST_JOB_ROOT: work, TMPDIR: work, TEMP: work, TMP: work, HF_HOME: 'E:\\huggingface', HF_HUB_CACHE: 'E:\\huggingface\\hub', HUGGINGFACE_HUB_CACHE: 'E:\\huggingface\\hub' }; // dev-host: allow-path models mount, E2
   // Existing workflows still own their build output consumers; do not silently redirect Cargo.
   if (env['INPUT_CARGO-SLOT'] === 'true') {
     const target = await realpath(values.CARGO_TARGET_DIR);
