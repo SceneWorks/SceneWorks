@@ -2409,6 +2409,25 @@ pub(super) fn take_video_request(
         ltx.use_uncensored_enhancer = input.use_uncensored_enhancer;
         ltx.continuity = ltx_continuity;
     }
+    // LTX's native I2V conditioning needs the same resolved libx264-enabled FFmpeg binary
+    // as the rest of the worker (including the packaged desktop path and Windows reparse
+    // resolution). Only attach this host capability to requests that actually encode a still.
+    if matches!(
+        input.engine_id,
+        "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
+    ) && req.conditioning.iter().any(|entry| {
+        matches!(
+            entry,
+            Conditioning::Reference { .. }
+                | Conditioning::Keyframe { .. }
+                | Conditioning::MultiReference { .. }
+        )
+    }) {
+        req.extensions.ltx_mut().image_recompression =
+            Some(gen_core::LtxImageRecompression::Ffmpeg {
+                program: sceneworks_core::media_process::ffmpeg_program("ffmpeg").into(),
+            });
+    }
     if let Some(softness) = input.softness {
         req.extensions.seedvr2_mut().softness = Some(softness);
     }

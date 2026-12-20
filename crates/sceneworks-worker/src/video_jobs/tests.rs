@@ -182,6 +182,74 @@ fn nag_video_options(
     )
 }
 
+#[cfg(native_lane)]
+#[test]
+fn ltx_still_conditioning_uses_the_worker_ffmpeg_program() {
+    let expected = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let image = gen_core::Image {
+        width: 2,
+        height: 2,
+        pixels: vec![140; 12],
+    };
+    for engine_id in [
+        "ltx_2_3",
+        "ltx_2_3_distilled",
+        "ltx_2_5",
+        "ltx_2_5_distilled",
+    ] {
+        for conditioning in [
+            Conditioning::Reference {
+                image: image.clone(),
+                strength: Some(1.0),
+            },
+            Conditioning::Keyframe {
+                image: image.clone(),
+                frame_idx: 0,
+                strength: 1.0,
+            },
+            Conditioning::MultiReference {
+                images: vec![image.clone(), image.clone()],
+            },
+        ] {
+            let mut input = VideoGenInput {
+                engine_id,
+                conditioning: vec![conditioning],
+                ..Default::default()
+            };
+            let req = take_video_request(&mut input, &CancelFlag::new());
+            assert_eq!(
+                req.extensions.ltx.unwrap().image_recompression,
+                Some(gen_core::LtxImageRecompression::Ffmpeg {
+                    program: expected.clone().into()
+                })
+            );
+        }
+    }
+    for (engine_id, conditioning) in [
+        ("ltx_2_3", vec![]),
+        (
+            "minimax_h3",
+            vec![Conditioning::Reference {
+                image,
+                strength: None,
+            }],
+        ),
+    ] {
+        let mut input = VideoGenInput {
+            engine_id,
+            conditioning,
+            ..Default::default()
+        };
+        let req = take_video_request(&mut input, &CancelFlag::new());
+        assert!(req
+            .extensions
+            .ltx
+            .as_ref()
+            .and_then(|ltx| ltx.image_recompression.as_ref())
+            .is_none());
+    }
+}
+
 /// SW-7523: the bound `advanced.nag` reaches the engine request unchanged; an inactive config
 /// (exact bypass) and an absent one both leave the request NAG-free, and a malformed one is a
 /// typed binding refusal rather than a dropped field.
