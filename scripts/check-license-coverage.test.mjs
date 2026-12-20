@@ -32,7 +32,7 @@ const CHECKER_INPUTS = [
   "config/inference-provenance-candidates.tsv", "config/inference-crate-prefixes.txt",
   "crates/sceneworks-worker/Cargo.toml", "Cargo.toml", "Cargo.lock", "package.json",
   "apps/desktop/licenses", "apps/web/src/data/bundledLicenses.js",
-  "apps/desktop/tauri.conf.json", "apps/rust-api/src/lib.rs", "apps/desktop/package.json",
+  "apps/desktop/tauri.conf.json", "apps/rust-api/src/web_assets.rs", "apps/desktop/package.json",
   "apps/desktop/scripts/build-sidecar.mjs", "apps/desktop/scripts/build-sidecar-platform.mjs",
 ];
 

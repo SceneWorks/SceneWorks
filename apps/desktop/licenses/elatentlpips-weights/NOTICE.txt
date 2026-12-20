@@ -1,0 +1,24 @@
+E-LatentLPIPS checkpoint licensing — upstream clarification needed
+
+The pinned model repository Mingguksky/elatentlpips at revision
+0ff7f3f693029324916ed2a392a20694e5f219f3 declares MIT in its model card,
+with no separate license document. Its checkpoints are:
+  elatentlpips_ckpt/sdxl_latest_vgg16_tuned.pth
+  elatentlpips_ckpt/sd3_latest_vgg16_tuned.pth
+  elatentlpips_ckpt/flux_latest_vgg16_tuned.pth
+
+The author's E-LatentLPIPS implementation repository identifies the library
+as CC BY-NC 4.0. SceneWorks' existing model descriptions also identify these
+checkpoints as CC BY-NC. The scope of the MIT declaration for these weights
+has not been reconciled with the author's separate CC BY-NC declaration.
+
+Checkpoint card:
+https://huggingface.co/Mingguksky/elatentlpips/tree/0ff7f3f693029324916ed2a392a20694e5f219f3
+Author's implementation and license:
+https://github.com/mingukkang/elatentlpips
+https://github.com/mingukkang/elatentlpips/blob/main/LICENSE
+
+Attribution: E-LatentLPIPS, Minguk Kang et al. The weights are downloaded
+from the pinned upstream model repository for latent-space perceptual
+loss during adapter training. SceneWorks retains the noncommercial
+description pending confirmation of the exact checkpoint terms.

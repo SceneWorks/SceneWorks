@@ -67,7 +67,7 @@ const ROOT_CARGO = path.join(ROOT, "Cargo.toml");
 const CARGO_LOCK = path.join(ROOT, "Cargo.lock");
 const PACKAGE_JSON = path.join(ROOT, "package.json");
 const TAURI_CONFIG = path.join(ROOT, "apps/desktop/tauri.conf.json");
-const RUST_API_LIB = path.join(ROOT, "apps/rust-api/src/lib.rs");
+const RUST_API_WEB_ASSETS = path.join(ROOT, "apps/rust-api/src/web_assets.rs");
 const DESKTOP_PACKAGE = path.join(ROOT, "apps/desktop/package.json");
 const BUILD_SIDECAR = path.join(ROOT, "apps/desktop/scripts/build-sidecar.mjs");
 const BUILD_PLAN = path.join(ROOT, "apps/desktop/scripts/build-sidecar-platform.mjs");
@@ -93,6 +93,10 @@ const UNDETERMINED = new Map([
     "prompt_refine_anubis_8b",
     "TheDrummer/Anubis-Mini-8B-v1 declares no license; it derives from a Llama-3.3-8B-Instruct finetune, so Meta's Llama 3.3 Community License likely governs — needs confirmation.",
   ],
+  ...["elatentlpips_sdxl", "elatentlpips_sd3", "elatentlpips_flux"].map((id) => [
+    id,
+    "Mingguksky/elatentlpips@0ff7f3f693029324916ed2a392a20694e5f219f3 declares MIT in its checkpoint card; the author's implementation repo declares CC BY-NC 4.0 and the existing catalog identifies these weights as CC BY-NC. The About notice documents both and retains the existing noncommercial description pending upstream clarification.",
+  ]),
 ]);
 
 const catalog = JSON.parse(stripJsonc(fs.readFileSync(CATALOG, "utf8")));
@@ -600,7 +604,7 @@ const cratePrefixes = fs.readFileSync(CRATE_PREFIXES, "utf8");
 errors.push(...validateSourceAudit(sourceAudit, components, pinSources, lock, provenanceCandidates, cratePrefixes));
 const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON, "utf8"));
 const tauriConfig = JSON.parse(fs.readFileSync(TAURI_CONFIG, "utf8"));
-const rustApiSource = fs.readFileSync(RUST_API_LIB, "utf8");
+const rustApiSource = fs.readFileSync(RUST_API_WEB_ASSETS, "utf8");
 const desktopPackage = JSON.parse(fs.readFileSync(DESKTOP_PACKAGE, "utf8"));
 const buildSidecar = fs.readFileSync(BUILD_SIDECAR, "utf8");
 const buildPlan = fs.readFileSync(BUILD_PLAN, "utf8");
