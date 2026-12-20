@@ -29788,7 +29788,7 @@
       }
     },
     {
-      "id": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
+      "id": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-7f6309eb8db4cc3c99e7",
       "modelQuantId": "ltx_2_3:mlx:bf16",
       "modelId": "ltx_2_3",
       "modelFamily": "ltx-video",
@@ -29799,7 +29799,7 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "interim",
+      "anchorRole": "optimized",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -29809,37 +29809,37 @@
       "mode": "text_to_video",
       "overlay": null,
       "referenceCount": 0,
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "measuredRegime": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f398/ltx-2-3-bf16-mlx-optimized-evidence.json",
-        "sha256": "b01cdbec6f14d50f23799dcfe555a7df592b869c9eac9b842d618eff9047a9ea",
-        "recordId": "imc-90b533632e9ab8eb564c",
+        "path": "docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-bf16-mlx-optimized-evidence.json",
+        "sha256": "5135c368d71a732cea8dc3db2097ffe470e2e1871a7c7253344264a970b2e3cb",
+        "recordId": "imc-7f6309eb8db4cc3c99e7",
         "calibrationFingerprint": "sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2",
-        "loaderClosureDigest": "8a94d02d661e17735e78ebf149533c5d3c2e705b0b31333377a6d5ecc101bec6"
+        "loaderClosureDigest": "0a4364da02d79b7b552efa3cdb17c08af4ee10bd0f9a969dbd3c73c5788ce526"
       },
       "geometry": {
         "width": 768,
         "height": 512,
         "frames": 121,
-        "fps": 30
+        "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 42177719000,
-        "denoise": 47195843608,
-        "decode": 6893678664
+        "conditioning": 38260604480,
+        "denoise": 5801449960,
+        "decode": 6893662280
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 44382865256,
-        "denoise": 47195843608,
-        "decode": 6893678664
+        "conditioning": 38508174966,
+        "denoise": 5801449960,
+        "decode": 6893662280
       },
-      "overallAllocatorEnvelopeBytes": 49400989864,
+      "overallAllocatorEnvelopeBytes": 38508174966,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 26427894918,
