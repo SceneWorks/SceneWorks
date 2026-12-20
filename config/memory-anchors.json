@@ -5373,6 +5373,71 @@
       }
     },
     {
+      "id": "iris_3b:mlx:q8:base:base:iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-47802131d40f761ca498",
+      "modelQuantId": "iris_3b:mlx:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-evidence.json",
+        "sha256": "3f32ed5af241174cefa8b6edcf7bae48a4b40b485e90817c6703a32f2c2845a0",
+        "recordId": "imc-47802131d40f761ca498",
+        "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10305803084,
+        "denoise": 10330968920,
+        "decode": 8032162608
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17077141472,
+        "denoise": 17248174052,
+        "decode": 8032162608
+      },
+      "overallAllocatorEnvelopeBytes": 22385129830,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "kolors:candle:bf16:base:base:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-3a5f3a5b311067c778c3",
       "modelQuantId": "kolors:candle:bf16",
       "modelId": "kolors",
@@ -17944,17 +18009,6 @@
           "provider": "iris_3b"
         }
       }
-    },
-    {
-      "id": "analytic:iris_3b:mlx:q8",
-      "modelId": "iris_3b",
-      "modelFamily": "iris",
-      "route": "iris_3b",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
     },
     {
       "id": "analytic:ltx_2_3_eros:mlx:default",
