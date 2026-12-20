@@ -7277,18 +7277,48 @@ mod submit_minimum_warning_tests {
                 sceneworks_core::memory_anchor::AnchorBackend::Candle,
                 "bf16",
             ));
-        let sdxl_anchor = sdxl_anchors
-            .optimized
-            .or(sdxl_anchors.interim_source)
-            .or(sdxl_anchors.resident)
-            .expect("sdxl anchor");
+        let sdxl_anchor = [
+            sdxl_anchors.optimized,
+            sdxl_anchors.interim_source,
+            sdxl_anchors.resident,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|anchor| base_sdxl.source_anchor_id.as_deref() == Some(anchor.id.as_str()))
+        .expect("selected SDXL anchor");
         let extra_bytes = GIB;
         let import_bytes = sdxl_anchor
             .component_bytes
             .expect("sdxl anchor component bytes")
             .total()
             + extra_bytes;
-        let expected_min = base_sdxl.minimum_bytes + extra_bytes;
+        // The imported fused checkpoint is priced through the staged component shares.
+        // Use the direct core request as the submit-path oracle: the API must recover the
+        // same imported weight bytes from the manifest without reading the checkpoint.
+        let expected_min = sceneworks_core::admission::compute_image_cell_minimum(
+            &sceneworks_core::admission::ImageCellMinimumRequest {
+                model_id: "imported_sdxl_juggernaut",
+                imported_family: Some("sdxl"),
+                imported_weight_bytes: Some(import_bytes),
+                imported_transformer_only: false,
+                backend: "candle",
+                tier: "bf16",
+                width: 1024,
+                height: 1024,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "image_generation",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            },
+            store,
+        )
+        .resolved()
+        .expect("imported SDXL minimum")
+        .minimum_bytes;
+        assert!(expected_min > base_sdxl.minimum_bytes);
+        assert!(expected_min < base_sdxl.minimum_bytes + extra_bytes);
 
         let payload = json!({
             "model": "imported_sdxl_juggernaut",
