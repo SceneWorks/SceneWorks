@@ -140,6 +140,7 @@ COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
 COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
 COPY docs/calibration/sw-7549-candle/ ./docs/calibration/sw-7549-candle/
 COPY docs/calibration/sw-7549-mlx/ ./docs/calibration/sw-7549-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-candle/ ./docs/calibration/sw-7549-final-iris-3b-candle/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
@@ -314,6 +315,7 @@ COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
 COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
 COPY docs/calibration/sw-7549-candle/ ./docs/calibration/sw-7549-candle/
 COPY docs/calibration/sw-7549-mlx/ ./docs/calibration/sw-7549-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-candle/ ./docs/calibration/sw-7549-final-iris-3b-candle/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
