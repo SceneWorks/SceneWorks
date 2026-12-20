@@ -6802,6 +6802,14 @@ impl JobsStore {
             })?;
             crate::execution_receipt::validate_worker_receipt(receipt, result)
                 .map_err(|error| JobsStoreError::InvalidResultItem(error.reason))?;
+            // The claim's backend selects a worker and its frozen source route. Audio jobs are
+            // dispatched through that runtime's dedicated Candle audio catalog on every platform,
+            // including Mac workers whose image/video route is MLX. The provider report names
+            // Candle, with the actual compute device recorded separately in the report.
+            let expected_execution_backend = match (&current.job_type, accepted_backend.as_str()) {
+                (JobType::AudioGenerate, "mlx" | "candle" | "cpu") => "candle",
+                _ => accepted_backend.as_str(),
+            };
             if std::iter::once(&receipt.execution)
                 .chain(
                     receipt
@@ -6815,7 +6823,7 @@ impl JobsStore {
                         && execution
                             .pointer("/identity/backend")
                             .and_then(Value::as_str)
-                            != Some(accepted_backend.as_str())
+                            != Some(expected_execution_backend)
                 })
             {
                 return Err(JobsStoreError::InvalidResultItem(

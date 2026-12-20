@@ -28,6 +28,7 @@ const CHECKER_INPUTS = [
   "scripts/check-license-coverage.mjs", "scripts/scan-inference-provenance.mjs",
   "scripts/lib/jsonc.mjs", "scripts/lib/file-sha256.mjs",
   "config/manifests/builtin.models.jsonc", "config/inference-third-party-source.json",
+  "config/download-pattern-evidence.json", "config/minimax-h3-rehost-notice-evidence.json",
   "config/inference-provenance-candidates.tsv", "config/inference-crate-prefixes.txt",
   "crates/sceneworks-worker/Cargo.toml", "Cargo.toml", "Cargo.lock", "package.json",
   "apps/desktop/licenses", "apps/web/src/data/bundledLicenses.js",
@@ -107,6 +108,22 @@ test("the analysis is unchanged — every rule still detects its mutation", () =
   const { status, output } = runChecker(["--self-test"]);
   assert.equal(status, 0, output);
   assert.match(output, /self-test PASS/);
+});
+
+test("stale H3 notice evidence stays advisory even when analyzer self-tests run", () => {
+  withPinSkew((check, fixture) => {
+    const evidencePath = path.join(fixture, "config/minimax-h3-rehost-notice-evidence.json");
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
+    evidence.published = "0".repeat(40);
+    writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+    const selfTest = check(["--self-test"]);
+    assert.equal(selfTest.status, 0, selfTest.output);
+    assert.match(selfTest.output, /self-test PASS/);
+    assert.match(selfTest.output, /H3 re-host notice evidence does not match all shipped download revisions/);
+    const direct = check(["--verify-h3-rehost"]);
+    assert.equal(direct.status, 1, direct.output);
+    assert.match(direct.output, /H3 re-host notice evidence does not match all shipped download revisions/);
+  });
 });
 
 // The default run is REPORT-ONLY, and this test must not quietly re-impose the gate that

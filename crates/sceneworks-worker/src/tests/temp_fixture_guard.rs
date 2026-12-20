@@ -30,13 +30,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "production: VACE replace-frames + work dir for a real render",
     ),
     (
-        "src/video_jobs/minimax_h3.rs",
-        2,
-        "production: the Ref2VA reference-clip work dir (extracted frames + the clip's own \
-         soundtrack) and the continuation guide-clip work dir (the source tail + its soundtrack, \
-         SW-6060) for a real render, each removed by the arm on EVERY exit including the refusals",
-    ),
-    (
         "src/video_jobs/reference_audio.rs",
         1,
         "production: the per-reference work dir the standalone audio references are normalized \
@@ -72,9 +65,10 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "src/video_jobs/tests.rs",
-        1,
+        2,
         "deliberate (sc-17707, named in the story): sc6139_i2v_pad_frame0.png is a debug artifact \
-         a human opens after a real-weight probe run; a guard would delete it first",
+         a human opens after a real-weight probe run; a guard would delete it first. The H3 \
+         scratch isolation test only asserts that the TempDir parent is the OS temp root.",
     ),
     (
         "src/test_fixture_disk.rs",

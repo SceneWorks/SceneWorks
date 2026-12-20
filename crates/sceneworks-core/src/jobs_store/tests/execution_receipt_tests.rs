@@ -79,6 +79,132 @@ fn report(job_id: &str) -> WorkerExecutionReceipt {
 }
 
 #[test]
+fn mlx_worker_audio_claim_accepts_its_candle_audio_provider_report() {
+    let (_temp, store, _) = fixture();
+    let platform = std::env::consts::OS;
+    store
+        .register_worker_with_platform(
+            RegisterWorker {
+                worker_id: "mlx-audio-worker".into(),
+                gpu_id: "mlx".into(),
+                gpu_name: None,
+                capabilities: vec![WorkerCapability::Gpu, WorkerCapability::AudioGenerate],
+                loaded_models: vec![],
+                utilization: None,
+            },
+            Some(platform),
+        )
+        .unwrap();
+    let fixture_binding: PortableJobBinding =
+        serde_json::from_value(super::portable_binding_tests::binding()).unwrap();
+    let authored = json!({"model":"kokoro_82m"});
+    let model = PortableModelBinding::new(
+        "modelManifestEntry",
+        "kokoro_82m",
+        "mlx",
+        "default",
+        None,
+        canonical_authored_options_sha256(&authored).unwrap(),
+        fixture_binding.routes.values().next().unwrap().models[0]
+            .members
+            .clone(),
+    )
+    .unwrap();
+    let route = PortableRouteBinding::new("mlx", platform, vec![model]).unwrap();
+    let binding = serde_json::to_value(
+        PortableJobBinding::new(authored, BTreeMap::from([(route.key(), route)])).unwrap(),
+    )
+    .unwrap();
+    let job = store
+        .create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::AudioGenerate,
+                project_id: None,
+                project_name: None,
+                payload: json!({"model":"kokoro_82m","prompt":"Hello.","voice":"am_michael"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                requested_gpu: "mlx".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            Some(&binding),
+        )
+        .unwrap();
+    let (claimed, _, _) = store
+        .claim_next_job_routed_with_portable_binding_authenticated(
+            "mlx-audio-worker",
+            false,
+            crate::model_artifacts::portable_binding::PORTABLE_MODEL_BINDING_VERSION,
+            Some("mlx"),
+            Some(platform),
+            crate::jobs_store::WorkerClaimProofs {
+                dynamic_source: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(claimed.unwrap().id, job.id);
+    let secret = store
+        .execution_claim_capability(&job.id, "mlx-audio-worker")
+        .unwrap()
+        .unwrap();
+    let mut receipt = report(&job.id);
+    receipt.execution = json!({"state":"resolved","identity":{
+        "version":1,"provider_id":"kokoro_82m","backend":"candle","runtime_id":"candle-audio-execution-v1",
+        "output_units":1,
+        "sampling":{"state":"resolved","value":{"voice":"am_michael"}},
+        "schedule":{"state":"not_applicable","reason":"speech synthesis"},
+        "estimator":{"state":"not_applicable","reason":"speech synthesis"},
+        "deterministic_replay":{"kind":"non_deterministic","reason":"unverified"},
+        "randomness":{"kind":"no_draws","reason":"fixture speech"},
+        "geometry":{"state":"not_applicable","reason":"audio"},
+        "quality_policy":{"state":"resolved","value":{"runtime":[{"device":"Metal(0)","dtype":"F32"}]}},
+        "output_policy":{"state":"resolved","value":{"sample_rate":24000}},
+        "provider_choices":{}
+    }});
+    let update = |receipt: &WorkerExecutionReceipt| {
+        let mut progress = completed_update(&job.id);
+        progress.worker_id = Some("mlx-audio-worker".into());
+        progress.backend = Some("mlx".into());
+        progress.result.as_mut().unwrap()["assetWrites"][0]["workerExecutionReport"] =
+            receipt.execution.clone();
+        store.update_job_progress_with_execution_receipt(
+            &job.id,
+            progress,
+            Some(receipt),
+            Some(&secret),
+        )
+    };
+    let mut incompatible = receipt.clone();
+    incompatible.execution["identity"]["backend"] = json!("mlx");
+    assert!(
+        matches!(update(&incompatible), Err(JobsStoreError::InvalidResultItem(reason)) if reason.contains("backend differs"))
+    );
+    assert_eq!(store.get_job(&job.id).unwrap().status, JobStatus::Preparing);
+    assert_eq!(update(&receipt).unwrap().job.status, JobStatus::Completed);
+    let stored: String = store
+        .open_connection()
+        .unwrap()
+        .query_row(
+            "select execution_receipt_json from jobs where id = ?1",
+            params![job.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let trusted: crate::execution_receipt::TrustedExecutionReceipt =
+        serde_json::from_str(&stored).unwrap();
+    assert_eq!(trusted.accepted_backend, "mlx");
+    assert_eq!(trusted.execution["identity"]["backend"], "candle");
+}
+
+#[test]
 fn private_attempt_capability_gates_atomic_terminal_receipt() {
     let (_temp, store, job) = fixture();
     let (claimed, _, _) = store

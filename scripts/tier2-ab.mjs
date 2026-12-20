@@ -62,6 +62,8 @@ import {
   withKreaAppleRawProjector, withKreaLinkedSourceBuild,
 } from "./krea-tier2-linked-source.mjs";
 
+import { HIRES_COPY_BASE, HIRES_COPY_HEAD, HIRES_COPY_ENGINE, HIRES_COPY_GPU, HIRES_COPY_SOURCE_FILE, assertHiresCopyPins, bindHiresCopyOverlay, hiresCopyReceipt } from "./krea-hires-copy-proof.mjs";
+
 const execFile = promisify(execFileCallback);
 const fact = (value, message) => assert.ok(value, message);
 const GIB = 1024 ** 3;
@@ -247,14 +249,17 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
   }
   const perf = env.TIER2_AB_KREA_PERFORMANCE === "true";
   const allocation = env.TIER2_AB_KREA_ALLOCATION === "true";
+  const hiresCopy = env.TIER2_AB_KREA_HIRES_COPY === "true";
+  fact(!hiresCopy || (krea && backend === "cuda" && perf && !allocation), "Hires copy diagnostic requires only the CUDA Krea performance suite");
   fact(!perf || krea, "Krea performance requires the explicit Krea suite");
   fact(!allocation || (krea && backend === "cuda" && !perf), "Krea allocation requires the Candle suite and is separate from performance");
   if (allocation) assert.equal(inferenceSha, KREA_WIDE_IM2COL_PIN, "wide Krea allocation requires the reviewed CUDA im2col fix");
-  const repairDir = krea && !allocation ? paths.join(paths.dirname(baseDir), KREA_LINKED_SOURCE_REPAIR_CHECKOUT) : null;
-  const routes = krea ? kreaRoutes(backend, { allocation }) : selectRoutes(backend, env.TIER2_AB_ROUTES);
+  const repairDir = krea && !allocation && !hiresCopy ? paths.join(paths.dirname(baseDir), KREA_LINKED_SOURCE_REPAIR_CHECKOUT) : null;
+  const routes = krea ? kreaRoutes(backend, { allocation }).filter((route) => !hiresCopy || route.proof === "hires") : selectRoutes(backend, env.TIER2_AB_ROUTES);
   const nativeProgress = krea && !allocation;
   if (krea) {
-    assertKreaPins(baseSha, KREA_BASE_ENGINE, headSha, inferenceSha);
+    if (hiresCopy) assertHiresCopyPins(baseSha, headSha, inferenceSha);
+    else assertKreaPins(baseSha, KREA_BASE_ENGINE, headSha, inferenceSha);
     fact(!env.TIER2_AB_ROUTES && !env.TIER2_AB_HUBS, "Krea uses its fixed routes and attempt-owned staging hub");
   }
   const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, home, env);
@@ -263,7 +268,7 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
   const claimText = (env.TIER2_AB_CLAIM_MINUTES ?? "").trim();
   const claimMinutesOverride = claimText === "" ? null : Number(claimText);
   fact(claimMinutesOverride === null || (Number.isFinite(claimMinutesOverride) && claimMinutesOverride > 0 && claimMinutesOverride <= 60), "TIER2_AB_CLAIM_MINUTES must be a number in (0, 60]");
-  return { suite, krea, perf, allocation, nativeProgress, backend, physicalGpu: physicalGpu(env.TIER2_AB_PHYSICAL_GPU, backend, routes), baseSha, headSha, inferenceSha, baseDir, headDir, repairDir, work, routes, managedJobRoot, kreaCacheHub,
+  return { suite, krea, perf, allocation, hiresCopy, nativeProgress, backend, physicalGpu: physicalGpu(env.TIER2_AB_PHYSICAL_GPU, backend, routes), baseSha, headSha, inferenceSha, baseDir, headDir, repairDir, work, routes, managedJobRoot, kreaCacheHub,
     hubs: krea ? [paths.join(work, "scratch", "krea-hf", "hub")] : hubs.map((hub) => paths.resolve(hub)), claimMinutesOverride };
 }
 
@@ -281,7 +286,7 @@ export function dispatchOptions(inputs, dispatchedSha) {
   try { options = JSON.parse(inputs.moss_options_json || "{}"); } catch { throw new Error("moss_options_json must be a JSON object"); }
   fact(options && typeof options === "object" && !Array.isArray(options), "tier2-ab options must be a JSON object");
   if (options.suite === KREA_SUITE) {
-    fact(Object.keys(options).every((key) => ["suite", "head_sha", "preflight_only", "performance", "allocation"].includes(key)), "Krea selector accepts suite, head_sha, preflight_only, performance, and allocation");
+    fact(Object.keys(options).every((key) => ["suite", "head_sha", "preflight_only", "performance", "allocation", "hires_copy"].includes(key)), "Krea selector accepts suite, head_sha, preflight_only, performance, allocation, and hires_copy");
     fact(options.preflight_only === undefined || typeof options.preflight_only === "boolean", "preflight_only must be boolean");
     fact(options.performance === undefined || typeof options.performance === "boolean", "performance must be boolean");
     fact(options.allocation === undefined || typeof options.allocation === "boolean", "allocation must be boolean");
@@ -289,6 +294,12 @@ export function dispatchOptions(inputs, dispatchedSha) {
     if (options.allocation) assert.equal(inputs.inference_sha, KREA_WIDE_IM2COL_PIN, "wide Krea allocation requires the reviewed CUDA im2col fix");
     const preflight = options.preflight_only ?? true;
     fact(!inputs.qwen_persistent_weights && (inputs.download_missing === true) === !preflight, "Krea execution requires download_missing; metadata preflight leaves it off");
+    fact(options.hires_copy === undefined || typeof options.hires_copy === "boolean", "hires_copy must be boolean");
+    if (options.hires_copy) {
+      fact(inputs.backend === "candle" && options.performance === true && !options.allocation, "Hires copy diagnostic requires only the CUDA Krea performance suite");
+      assertHiresCopyPins(HIRES_COPY_BASE, options.head_sha, inputs.inference_sha);
+      return { suite: KREA_SUITE, cuda_physical_index: CUDA_PHYSICAL_GPU, base_sha: HIRES_COPY_BASE, head_sha: HIRES_COPY_HEAD, backend: "cuda", routes: "", hubs: "", preflight_only: preflight, inference_sha: HIRES_COPY_ENGINE, krea_performance: true, krea_allocation: false, krea_hires_copy: true };
+    }
     assertKreaPins(KREA_BASE_APP, KREA_BASE_ENGINE, options.head_sha, inputs.inference_sha);
     return { suite: KREA_SUITE, cuda_physical_index: CUDA_PHYSICAL_GPU, base_sha: KREA_BASE_APP, head_sha: options.head_sha, backend: inputs.backend === "mlx" ? "mlx" : "cuda", routes: "", hubs: "", preflight_only: preflight, inference_sha: inputs.inference_sha, krea_performance: options.performance ?? false, krea_allocation: options.allocation ?? false };
   }
@@ -834,7 +845,7 @@ export function hubMutationAttribution(route) {
 export const HUB_MUTATION_LISTING_LIMIT = 20_000;
 export function exitCodeFor(report) {
   if (report.kind === KREA_SUITE) {
-    const expected = report.allocationProtocol ? 1 : 2;
+    const expected = report.allocationProtocol || report.hiresCopyProtocol ? 1 : 2;
     if (report.fatal || report.routes.length !== expected) return 1;
     if (report.mode === "preflight") return report.staging?.files?.length > 0 ? 0 : 1;
     if (report.mode === "stage" || report.mode === "build") return report.summary.ready === expected ? 0 : 1;
@@ -1092,6 +1103,7 @@ export function renderMarkdown(report) {
     lines.push("- Krea Windows memory uses sampled PDH dedicated-process accounting for the owned worker and leased CUDA adapter. Device-wide samples and the private CUDA pool have separate accounting domains.", "");
   }
   if (report.allocationProtocol) lines.push(`- Allocation witness: ${report.allocationProtocol}.`, "");
+  if (report.hiresCopyProtocol) lines.push(`- ${report.hiresCopyProtocol}.`, "");
   if (report.performanceProtocol) lines.push(`- Performance protocol: ${report.performanceProtocol}; results remain separate from output evidence.`, "");
   // SW-7285: name each arm's weights when the two catalogs install different snapshots of one tier.
   for (const route of (report.kind === KREA_SUITE ? report.routes ?? [] : []).filter((item) => item.rows?.weights && item.rows.weights.base !== item.rows.weights.head)) {
@@ -1199,7 +1211,10 @@ async function preflight(env, cfg, report, signal) {
   report.base = { ...report.base, ...(await sideIdentity("base", cfg.baseDir, cfg.baseSha)) };
   report.head = { ...report.head, ...(await sideIdentity("head", cfg.headDir, cfg.headSha)) };
   if (cfg.krea) {
-    assertKreaPins(report.base.sha, report.base.inferencePin, report.head.sha, report.head.inferencePin);
+    if (cfg.hiresCopy) {
+      assertHiresCopyPins(report.base.sha, report.head.sha, report.head.inferencePin);
+      fact(report.base.inferencePin === HIRES_COPY_ENGINE, "Hires copy base inference pin differs");
+    } else assertKreaPins(report.base.sha, report.base.inferencePin, report.head.sha, report.head.inferencePin);
     fact(report.head.inferencePin === cfg.inferenceSha, "candidate checkout does not source-pin the requested inference SHA");
     const projector = appleRawProjectorReceipt(cfg.routes);
     if (projector) {
@@ -1222,6 +1237,11 @@ async function preflight(env, cfg, report, signal) {
       if (cfg.perf || cfg.allocation || cfg.nativeProgress) {
         const { sourceSha256, overlaySha256 } = await bindKreaSamplerOverlay(await readFile(path.join(side.checkout, SAMPLER_SOURCE_FILE)), side.sha === cfg.baseSha ? "base" : "head", cfg);
         side.samplerOverlay = { sourceSha256, overlaySha256 };
+        if (cfg.hiresCopy) {
+          const source = await readFile(path.join(side.checkout, HIRES_COPY_SOURCE_FILE));
+          const { sourceSha256, overlaySha256 } = bindHiresCopyOverlay(source, side.sha === cfg.baseSha ? "base" : "head");
+          side.hiresCopyOverlay = { sourceSha256, overlaySha256 };
+        }
       }
     }
   } else if (cfg.inferenceSha) for (const side of [report.base, report.head]) fact(side.inferencePin === cfg.inferenceSha, `inference pin ${side.inferencePin} differs from the requested ${cfg.inferenceSha}`);
@@ -1451,11 +1471,17 @@ async function build(env, cfg, report) {
       const original = await readFile(file);
       const overlay = await bindKreaSamplerOverlay(original, label, cfg);
       assert.deepEqual(report[label].samplerOverlay, { sourceSha256: overlay.sourceSha256, overlaySha256: overlay.overlaySha256 });
+      const sourceFile = path.join(dir, HIRES_COPY_SOURCE_FILE);
+      const sourceOriginal = cfg.hiresCopy ? await readFile(sourceFile) : null;
+      const sourceOverlay = sourceOriginal ? bindHiresCopyOverlay(sourceOriginal, label) : null;
+      if (sourceOverlay) assert.deepEqual(report[label].hiresCopyOverlay, { sourceSha256: sourceOverlay.sourceSha256, overlaySha256: sourceOverlay.overlaySha256 });
       try {
         await writeFile(file, overlay.content);
+        if (sourceOverlay) await writeFile(sourceFile, sourceOverlay.content);
         return await cargo();
       } finally {
         await writeFile(file, original);
+        if (sourceOriginal) await writeFile(sourceFile, sourceOriginal);
       }
     };
     const compileApp = () => label === "base" && linkedSourceBuild
@@ -1727,6 +1753,7 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
       }
       if (cfg.perf || cfg.allocation) {
         const uuid = memory.gpuUuid;
+        if (cfg.hiresCopy) fact(uuid === HIRES_COPY_GPU, "Hires copy proof must use the original physical GPU");
         dedicatedMemory = startKreaWindowsWorkerMemory({ pid: worker.pid, executable: built[side].binary, gpuUuid: uuid, env });
         memory.wddmDedicated = dedicatedMemory.record;
         await dedicatedMemory.ready();
@@ -1765,7 +1792,11 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
     let postedMonotonicMs;
     const post = () => {
       posted = Date.now();
-      return endpoint.exchange("POST", route.endpoint, body, cfg.perf ? { onRequest: () => { postedMonotonicMs = performance.now(); } } : undefined);
+      // These historical pre/post Hires builds verify the imported checkpoint
+      // synchronously during admission. Keep the POST timing inclusive of that read.
+      const options = cfg.perf ? { onRequest: () => { postedMonotonicMs = performance.now(); } } : {};
+      if (cfg.hiresCopy) options.timeoutMs = 120_000;
+      return endpoint.exchange("POST", route.endpoint, body, options);
     };
     const sourceClaimDeadline = Math.min(deadline, Date.now() + 60_000);
     let response = await post();
@@ -1942,6 +1973,7 @@ async function executeRun({ env, cfg, route, plan, label, side, built, evidenceR
           }, 30, "Krea native memory metrics");
           const passes = kreaSamplerReceipt(nativeLog ?? await tail(path.join(logs, "worker.log"), 2 * 1024 * 1024), route);
           record.performance = kreaPerformanceObservation({ route, passes, postedMonotonicMs, events: record.observedEvents, memory, metrics: nativeMetrics, machine: os.hostname() });
+          if (cfg.hiresCopy) record.hiresCopy = hiresCopyReceipt(nativeLog, side, postedMonotonicMs, record.observedEvents);
         } catch (error) {
           record.performance = { eligibility: "inconclusive", reason: error.message };
         }
@@ -2244,6 +2276,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (mode === "stage-wan") fact(!cfg.krea, "--stage-wan does not apply to the Krea suite");
   progress({ phase: "driver_started", mode, backend: cfg.backend, runner: env.RUNNER_NAME });
   const report = { schemaVersion: 1, kind: cfg.krea ? KREA_SUITE : "sw-7033-tier2-ab", mode, status: "running", backend: cfg.backend, startedAt: new Date().toISOString(), runner: { name: env.RUNNER_NAME ?? null, platform: process.platform, arch: process.arch, totalMemoryBytes: os.totalmem(), runId: env.GITHUB_RUN_ID ?? null, runAttempt: env.GITHUB_RUN_ATTEMPT ?? null, dispatchSha: env.GITHUB_SHA ?? null }, base: { sha: cfg.baseSha }, head: { sha: cfg.headSha }, inputs: { routes: cfg.routes.map((route) => route.id), hubs: cfg.hubs }, memoryMethod: cfg.backend === "mlx" ? "worker process-tree phys_footprint (top MEM) + RSS, ~2 s cadence; watchdog cap min(100 GiB, 80% RAM)" : `physical GPU${cfg.physicalGpu} nvidia-smi memory.used peak above a 5-sample pre-request baseline, ~500 ms cadence; worker working-set watchdog at 75% RAM`, routes: [] };
+  if (cfg.hiresCopy) report.hiresCopyProtocol = "SW-7263 isolated pre/post copy-removal diagnostic on the original CUDA GPU; source, copy, private verification and admission receipts are required for every measured arm";
   if (cfg.allocation) report.allocationProtocol = `one cold candidate Candle run at 1120 to 2240, private 64 GiB pool, ${KREA_ALLOCATION_MINUTES}-minute aggregate execution cap`;
   if (cfg.perf) report.performanceProtocol = "cold one-job workers; one priming arm per side and route, then six fixed interleaved AB/BA pairs; 210-minute aggregate execution cap; no allowance beyond 1.02";
   const controller = new AbortController();

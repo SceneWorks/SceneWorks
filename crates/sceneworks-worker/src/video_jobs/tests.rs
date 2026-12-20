@@ -23391,6 +23391,42 @@ async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_
     assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
 }
 
+/// Concurrent guide or reference decodes of the same job must own independent scratch files.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_decode_scratch_dirs_are_unique_for_the_same_job() {
+    use crate::video_jobs::minimax_h3::minimax_h3_decode_scratch_dir;
+
+    for index in [None, Some(0)] {
+        let first = minimax_h3_decode_scratch_dir("../job shared", index).expect("first creates");
+        let second = minimax_h3_decode_scratch_dir("../job shared", index).expect("second creates");
+        assert_ne!(first.path(), second.path());
+        for dir in [&first, &second] {
+            assert_eq!(dir.path().parent(), Some(std::env::temp_dir().as_path()));
+            assert!(dir
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sw-minimax-h3-"));
+        }
+        let first_frame = first.path().join("frame_00000.png");
+        std::fs::write(&first_frame, b"first frame").expect("first writes");
+        let second_frame = second.path().join("frame_00000.png");
+        std::fs::write(&second_frame, b"second frame").expect("second writes");
+        let second_path = second.path().to_path_buf();
+        second.close().expect("second releases");
+        assert!(!second_path.exists());
+        assert_eq!(
+            std::fs::read(&first_frame).expect("first remains"),
+            b"first frame"
+        );
+        let first_path = first.path().to_path_buf();
+        drop(first);
+        assert!(!first_path.exists());
+    }
+}
+
 /// The worker loads RefMods from the imported request and sends them to its declared checkpoint.
 #[cfg(native_lane)]
 #[test]

@@ -1128,23 +1128,37 @@ pub(super) async fn resolve_minimax_h3_clip_conditioning(
             asset_id,
             project_path,
         )?;
-        // Sanitize the job id before it becomes a path component (F-111), exactly as the
-        // person-track and seedvr2 scratch dirs do; the per-clip index keeps three concurrent
-        // references in one job from sharing a directory.
-        let work_dir = std::env::temp_dir().join(format!(
-            "sw-minimax-h3-ref-{}-{index}",
-            safe_download_dir(&job.id)
-        ));
-        let _ = tokio::fs::remove_dir_all(&work_dir).await;
-        tokio::fs::create_dir_all(&work_dir).await?;
+        let work_dir = minimax_h3_decode_scratch_dir(&job.id, Some(index))?;
         let decoded = minimax_h3_decode_reference_clip(
-            api, settings, job, request, asset_id, &clip_path, &work_dir, frames,
+            api,
+            settings,
+            job,
+            request,
+            asset_id,
+            &clip_path,
+            work_dir.path(),
+            frames,
         )
         .await;
-        let _ = tokio::fs::remove_dir_all(&work_dir).await;
+        let _ = tokio::task::spawn_blocking(move || work_dir.close()).await;
         conditioning.push(decoded?);
     }
     Ok(conditioning)
+}
+
+/// Scratch space is unique per decode, even when two workers resolve the same job ID.
+/// The guard owns cleanup on success, cancellation, error, or unwind.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_decode_scratch_dir(
+    job_id: &str,
+    reference_index: Option<usize>,
+) -> std::io::Result<tempfile::TempDir> {
+    let job_id = safe_download_dir(job_id);
+    let prefix = match reference_index {
+        Some(index) => format!("sw-minimax-h3-ref-{job_id}-{index}-"),
+        None => format!("sw-minimax-h3-guide-{job_id}-"),
+    };
+    tempfile::Builder::new().prefix(&prefix).tempdir()
 }
 
 /// One clip: extract, load, validate, and pair with its soundtrack. Split out of
@@ -1422,12 +1436,7 @@ pub(super) async fn resolve_minimax_h3_continuation(
     let asset_id = minimax_h3_clip_asset_id(&request.model, asset_id)?;
     let clip_path =
         super::ltx::resolve_clip_media_path(settings, &request.project_id, asset_id, project_path)?;
-    let work_dir = std::env::temp_dir().join(format!(
-        "sw-minimax-h3-guide-{}",
-        safe_download_dir(&job.id)
-    ));
-    let _ = tokio::fs::remove_dir_all(&work_dir).await;
-    tokio::fs::create_dir_all(&work_dir).await?;
+    let work_dir = minimax_h3_decode_scratch_dir(&job.id, None)?;
     let decoded = minimax_h3_decode_guide_clip(
         api,
         settings,
@@ -1435,11 +1444,11 @@ pub(super) async fn resolve_minimax_h3_continuation(
         &request.model,
         asset_id,
         &clip_path,
-        &work_dir,
+        work_dir.path(),
         continuation,
     )
     .await;
-    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    let _ = tokio::task::spawn_blocking(move || work_dir.close()).await;
     let guide = decoded?;
     // SW-6060 review: the engine cover-crops a guide onto the canvas, so a source whose aspect
     // differs from the render would silently reframe at the seam. Refused here, from the decoded

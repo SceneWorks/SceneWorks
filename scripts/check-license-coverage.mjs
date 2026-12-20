@@ -55,6 +55,8 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG = path.join(ROOT, "config/manifests/builtin.models.jsonc");
 const MANIFEST = path.join(ROOT, "apps/desktop/licenses/manifest.json");
+const DOWNLOAD_EVIDENCE = path.join(ROOT, "config/download-pattern-evidence.json");
+const H3_NOTICE_EVIDENCE = path.join(ROOT, "config/minimax-h3-rehost-notice-evidence.json");
 const LICENSES_DIR = path.join(ROOT, "apps/desktop/licenses");
 const BUNDLED_JS = path.join(ROOT, "apps/web/src/data/bundledLicenses.js");
 const SOURCE_AUDIT = path.join(ROOT, "config/inference-third-party-source.json");
@@ -97,6 +99,59 @@ const catalog = JSON.parse(stripJsonc(fs.readFileSync(CATALOG, "utf8")));
 const manifest = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
 const bundledJs = fs.readFileSync(BUNDLED_JS, "utf8");
 const sourceAudit = JSON.parse(fs.readFileSync(SOURCE_AUDIT, "utf8"));
+const downloadEvidence = JSON.parse(fs.readFileSync(DOWNLOAD_EVIDENCE, "utf8"));
+const h3NoticeEvidence = JSON.parse(fs.readFileSync(H3_NOTICE_EVIDENCE, "utf8"));
+const h3Notice = fs.readFileSync(path.join(LICENSES_DIR, "minimax-h3/NOTICE.txt"), "utf8");
+const H3_REHOST = "SceneWorks/minimax-h3-mlx";
+const H3_REQUIRED_DOCS = ["README.md", "NOTICE", "LICENSE", "Apache-2.0.txt"];
+
+// The evidence was captured from the public, immutable commit after comparing every prior file
+// identity with the previous revision. A new pin needs its own evidence; a historical listing
+// cannot substantiate a present-tense claim about a different revision.
+function validateH3RehostNotice(models, listing, evidence, notice) {
+  const problems = [];
+  const downloads = models.flatMap((model) => model.downloads ?? [])
+    .filter((entry) => entry.repo === H3_REHOST);
+  const revision = evidence.published;
+  if (evidence.repo !== H3_REHOST || !/^[a-f0-9]{40}$/.test(revision) ||
+      downloads.length === 0 || downloads.some((entry) => entry.revision !== revision)) {
+    problems.push("MiniMax H3 re-host notice evidence does not match all shipped download revisions");
+  }
+  const served = listing.repos.find((entry) => entry.repo === H3_REHOST && entry.revision === revision &&
+    entry.resolvedSha === revision && entry.servedRepo === H3_REHOST && entry.gated === false);
+  for (const name of H3_REQUIRED_DOCS) {
+    const doc = evidence.new_paths?.[name];
+    if (!served?.files.includes(name) || !/^[a-f0-9]{64}$/.test(doc?.sha256) || !(doc?.size > 0)) {
+      problems.push(`MiniMax H3 re-host notice evidence missing public ${name} at ${revision}`);
+    }
+  }
+  if (!notice.includes(`https://huggingface.co/${H3_REHOST}/blob/${revision}/NOTICE`)) {
+    problems.push("MiniMax H3 packaged notice does not link the verified immutable NOTICE");
+  }
+  return problems;
+}
+
+// Optional direct verification for the compliance pass. The ordinary local report uses the
+// recorded immutable listing, so CI does not need live Hugging Face availability.
+async function verifyH3RehostDocuments(evidence) {
+  const problems = [];
+  for (const name of H3_REQUIRED_DOCS) {
+    const response = await fetch(`https://huggingface.co/${H3_REHOST}/resolve/${evidence.published}/${name}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      problems.push(`MiniMax H3 re-host document ${name} returned HTTP ${response.status}`);
+      continue;
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const expected = evidence.new_paths[name];
+    if (bytes.length !== expected.size || crypto.createHash("sha256").update(bytes).digest("hex") !== expected.sha256) {
+      problems.push(`MiniMax H3 re-host document ${name} differs from verified content`);
+    }
+  }
+  return problems;
+}
+
 
 // A model "ships weights" when it declares any download entry. Entries with no
 // downloads (pure API/passthrough rows) redistribute nothing and need no notice.
@@ -107,6 +162,17 @@ const shipped = new Map(
 );
 
 const errors = [];
+const h3Errors = validateH3RehostNotice(catalog.models, downloadEvidence, h3NoticeEvidence, h3Notice);
+errors.push(...h3Errors);
+if (process.argv.includes("--verify-h3-rehost")) {
+  const problems = h3Errors.length === 0 ? await verifyH3RehostDocuments(h3NoticeEvidence) : h3Errors;
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(problem);
+    process.exit(1);
+  }
+  console.log(`[license-coverage] Verified all four public H3 documents at ${h3NoticeEvidence.published}.`);
+  process.exit(0);
+}
 const claimed = new Map();
 const components = new Map(
   (manifest.components ?? []).map((component) => [component.id, component]),
@@ -570,6 +636,43 @@ if (process.argv.includes("--derive-json")) {
 }
 
 if (process.argv.includes("--self-test")) {
+  // Test the analyzer against controlled evidence. Live notice findings belong in the
+  // advisory report (or the explicit compliance checks), even after a model pin changes.
+  const revision = "1".repeat(40);
+  const previous = "2".repeat(40);
+  const fixtureModels = [{ downloads: [{ repo: H3_REHOST, revision }] }];
+  const fixtureListing = { repos: [{
+    repo: H3_REHOST, revision, resolvedSha: revision, servedRepo: H3_REHOST,
+    gated: false, files: [...H3_REQUIRED_DOCS],
+  }] };
+  const fixtureEvidence = {
+    repo: H3_REHOST, published: revision, previous,
+    new_paths: Object.fromEntries(H3_REQUIRED_DOCS.map((name) => [name, {
+      sha256: "a".repeat(64), size: 1,
+    }])),
+  };
+  const fixtureNotice = `https://huggingface.co/${H3_REHOST}/blob/${revision}/NOTICE`;
+  const fixtureErrors = validateH3RehostNotice(fixtureModels, fixtureListing, fixtureEvidence, fixtureNotice);
+  if (fixtureErrors.length > 0) {
+    console.error(`self-test: valid H3 notice evidence failed: ${fixtureErrors.join("; ")}`);
+    process.exit(1);
+  }
+  for (const name of H3_REQUIRED_DOCS) {
+    const missingDocument = structuredClone(fixtureListing);
+    missingDocument.repos[0].files = missingDocument.repos[0].files.filter((file) => file !== name);
+    if (!validateH3RehostNotice(fixtureModels, missingDocument, fixtureEvidence, fixtureNotice)
+        .some((error) => error.includes(`missing public ${name}`))) {
+      console.error(`self-test: removing H3 ${name} was not detected`);
+      process.exit(1);
+    }
+  }
+  const staleH3Models = structuredClone(fixtureModels);
+  staleH3Models[0].downloads[0].revision = previous;
+  if (!validateH3RehostNotice(staleH3Models, fixtureListing, fixtureEvidence, fixtureNotice)
+      .some((error) => error.includes("does not match all shipped download revisions"))) {
+    console.error("self-test: a stale H3 download pin was not detected");
+    process.exit(1);
+  }
   const withoutSite = structuredClone(sourceAudit);
   withoutSite.includeSites.pop();
   if (!validateSourceAudit(withoutSite, components, pinSources, lock, provenanceCandidates, cratePrefixes).some((error) => error.includes("digest mismatch"))) {
@@ -903,7 +1006,7 @@ if (process.argv.includes("--self-test")) {
       process.exit(1);
     }
   }
-  console.log("[license-coverage] self-test PASS — provenance population/dispositions, fail-closed crate coverage (unclassified/stale/unjustified/doubly-classified/unscanned), audit, and every Tauri→sidecar→embedded-web packaging-link mutation were rejected.");
+  console.log("[license-coverage] self-test PASS — H3 re-host notice and revision, provenance population/dispositions, fail-closed crate coverage (unclassified/stale/unjustified/doubly-classified/unscanned), audit, and every Tauri→sidecar→embedded-web packaging-link mutation were rejected.");
 }
 
 for (const [id] of shipped) {

@@ -98,11 +98,11 @@ pub fn admit_sensenova_direct(
         (None, None) => (
             None,
             EvidenceBasis::Unpriced,
-            // Supply a non-failing placeholder snapshot so Candle's `RefuseUnpriced` fires even
-            // when live VRAM is unreadable, while MLX's `AdmitUnpriced` admits cleanly.
-            Ok(MemoryBudgetSnapshot::single_domain(
-                DomainBudget::new(domain, u64::MAX, 0, 0, 0),
-                MemoryCacheState::Cold,
+            // The shared pipeline validates pricing evidence even when live telemetry is missing.
+            Err(BudgetUnavailable::new(
+                domain,
+                "sensenova_budget_unavailable",
+                format!("SenseNova-U1 {backend} memory budget is unavailable"),
             )),
         ),
     };

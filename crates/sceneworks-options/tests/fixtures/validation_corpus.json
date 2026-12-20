@@ -10089,7 +10089,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4"
         },
         {
@@ -10125,7 +10125,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8"
         },
         {
@@ -10160,7 +10160,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16"
         },
         {
@@ -10175,7 +10175,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q4/text_encoder",
           "variant": "q4"
         },
@@ -10208,7 +10208,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q8/text_encoder",
           "variant": "q8"
         },
@@ -10341,7 +10341,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4"
         },
         {
@@ -10370,7 +10370,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8"
         },
         {
@@ -10399,7 +10399,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16"
         },
         {
@@ -11000,7 +11000,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4"
         },
         {
@@ -11036,7 +11036,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8"
         },
         {
@@ -11073,7 +11073,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16"
         },
         {
@@ -11088,7 +11088,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q4/text_encoder",
           "variant": "q4"
         },
@@ -11121,7 +11121,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q8/text_encoder",
           "variant": "q8"
         },
@@ -11254,7 +11254,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4"
         },
         {
@@ -11283,7 +11283,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8"
         },
         {
@@ -11314,7 +11314,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16"
         },
         {
@@ -11957,7 +11957,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q4/text_encoder",
           "variant": "q4"
         },
@@ -11990,7 +11990,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "subdir": "q8/text_encoder",
           "variant": "q8"
         },

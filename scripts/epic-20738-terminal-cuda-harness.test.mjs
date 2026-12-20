@@ -326,8 +326,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2 with SceneWorks/qwen4-35b-a3b-dflash2-domain (192 keys).
   // SW-F407 removes the retired SceneWorks/bernini-mlx listing; SW-F380 adds Kandinsky ImageSR 2.0.
   // SW-F408 removes the fourteen retired Chroma1 and SenseNova-U1 8B / Infographic V2 listings.
+  // SW-5633 re-records the H3 MLX notices; the Illustrious census is unchanged.
   assert.equal(current.downloadEvidenceSha256,
-    "9b4a46c577310987cc16b6374f6d7cbaa6a44ed0b5c9d5e53dfa63e16a042513");
+    "8778124f9be6887224e5f0cc5c72718b31d13247cf9d53cd98bbfd065c79f2a8");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

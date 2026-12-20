@@ -2361,22 +2361,16 @@ mod tests {
     /// bounds timed out on starved self-hosted CI runners.
     const WORKER_EVENT_TIMEOUT: Duration = Duration::from_secs(30);
 
-    /// A residency observer for an isolated cache worker that forwards every report to the test's own
-    /// channel (and, when `record_global`, to the process-wide residency). Tests synchronise on THIS
-    /// worker's reports instead of polling the process-wide value, which parallel tests that drive the
-    /// production generator worker may also reset to 0 (`CacheThread::evict` always reports 0).
+    /// Forward isolated cache-worker residency reports without mutating the production worker's
+    /// process-wide residency. The test observes this worker's ordered state transitions.
     fn forwarding_residency_observer(
         measure: fn(&CachedGenerator) -> u64,
-        record_global: bool,
     ) -> (
         cache_thread::ResidencyObserver<CachedGenerator>,
         mpsc::Receiver<u64>,
     ) {
         let (report_tx, report_rx) = mpsc::channel();
         let observer = cache_thread::ResidencyObserver::new(measure, move |bytes| {
-            if record_global {
-                crate::admission::budget::record_cached_generator_residency_bytes(bytes);
-            }
             let _ = report_tx.send(bytes);
         });
         (observer, report_rx)
@@ -2385,16 +2379,16 @@ mod tests {
     /// Block until the worker reports 0 resident bytes AFTER having reported a resident model: the
     /// idle-timeout (or explicit) eviction event. A stale pre-load 0 (`discard_entry` on an empty
     /// slot) is skipped because it precedes the resident report.
-    fn wait_for_reported_eviction(reports: &mpsc::Receiver<u64>) {
-        let mut saw_resident = false;
+    fn wait_for_reported_eviction(reports: &mpsc::Receiver<u64>) -> u64 {
+        let mut resident_bytes = None;
         loop {
             let bytes = reports
                 .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("cache worker reports idle eviction");
             if bytes != 0 {
-                saw_resident = true;
-            } else if saw_resident {
-                return;
+                resident_bytes = Some(bytes);
+            } else if let Some(resident_bytes) = resident_bytes {
+                return resident_bytes;
             }
         }
     }
@@ -5668,7 +5662,7 @@ mod tests {
     fn cache_worker_evicts_resident_generator_after_idle_timeout() {
         // A test-local residency observer (any non-zero measure marks "resident"; nothing touches the
         // process-wide residency) is the eviction event to wait on.
-        let (observer, reports) = forwarding_residency_observer(|_| 1, false);
+        let (observer, reports) = forwarding_residency_observer(|_| 1);
         let (tx, rx) = mpsc::channel::<GeneratorJob>();
         let worker = thread::spawn(move || {
             run_generator_cache_worker_with_residency(
@@ -5691,7 +5685,7 @@ mod tests {
         // Wait for the worker's own eviction report without sending anything on `tx`: a job queued
         // before the idle `recv_timeout` fires is returned as `Ok` and resets the idle window, so
         // probing early (or polling) can only delay the eviction this test is waiting for.
-        wait_for_reported_eviction(&reports);
+        assert_eq!(wait_for_reported_eviction(&reports), 1);
         let (reply_tx, reply_rx) = mpsc::channel();
         tx.send(Box::new(move |cache: &mut GeneratorCache| {
             reply_tx.send(cache.is_empty()).expect("send cache state");
@@ -6337,10 +6331,7 @@ mod tests {
     #[tokio::test]
     async fn sw7060_cache_residency_tracks_exact_resident_lowers_on_replace_and_clears_on_evict_idle_and_panic(
     ) {
-        use crate::admission::budget::{
-            cached_generator_residency_bytes, cached_residency_test_lock, reclaimable_pool_gb,
-            record_cached_generator_residency_bytes, BYTES_PER_GIB_U64,
-        };
+        use crate::admission::budget::{reclaimable_pool_gb_with_cached_bytes, BYTES_PER_GIB_U64};
 
         struct SizedGenerator {
             inner: StubGenerator,
@@ -6365,9 +6356,19 @@ mod tests {
             }
         }
 
-        let _residency_guard = cached_residency_test_lock();
         let gpu = "sw7060-cache-residency-lifecycle-gpu";
-        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        let assert_reports = |reports: &mpsc::Receiver<u64>, expected_gib: &[u64]| {
+            for &gib in expected_gib {
+                let bytes = reports
+                    .recv_timeout(WORKER_EVENT_TIMEOUT)
+                    .expect("cache worker reports residency transition");
+                assert_eq!(bytes, gib * BYTES_PER_GIB_U64);
+                assert_eq!(
+                    reclaimable_pool_gb_with_cached_bytes(gpu, bytes),
+                    gib as f64
+                );
+            }
+        };
 
         let dir_large = tempfile::tempdir().expect("large dir");
         let dir_small = tempfile::tempdir().expect("small dir");
@@ -6379,17 +6380,11 @@ mod tests {
         let spec_fail = LoadSpec::new(WeightsSource::Dir(dir_fail.path().to_path_buf()))
             .with_offload_policy(OffloadPolicy::Resident);
 
+        let (observer, reports) =
+            forwarding_residency_observer(CachedGenerator::observed_residency_bytes);
         let (tx, rx) = mpsc::channel::<GeneratorJob>();
         let worker = thread::spawn(move || {
-            run_generator_cache_worker_with_residency(
-                rx,
-                None,
-                Some(cache_thread::ResidencyObserver::new(
-                    CachedGenerator::observed_residency_bytes,
-                    record_cached_generator_residency_bytes,
-                )),
-                Default::default(),
-            );
+            run_generator_cache_worker_with_residency(rx, None, Some(observer), Default::default());
         });
 
         // 1. Load Large (24 GiB) -> reclaimable_pool_gb reflects 24 GiB.
@@ -6414,8 +6409,7 @@ mod tests {
         )
         .await
         .expect("large load succeeds");
-        assert_eq!(cached_generator_residency_bytes(), 24 * BYTES_PER_GIB_U64);
-        assert!((reclaimable_pool_gb(gpu) - 24.0).abs() < 1e-6);
+        assert_reports(&reports, &[0, 24]);
 
         // 2. Replace Large (24 GiB) with Small (6 GiB) -> drops down to 6 GiB (no monotonic phantom VRAM).
         with_cached_generator_for_request_after_cold_admission_using_on(
@@ -6439,16 +6433,11 @@ mod tests {
         )
         .await
         .expect("small load succeeds");
-        assert_eq!(cached_generator_residency_bytes(), 6 * BYTES_PER_GIB_U64);
-        assert!(
-            (reclaimable_pool_gb(gpu) - 6.0).abs() < 1e-6,
-            "replacing Large with Small must lower reclaimable_pool_gb, not keep 24 GiB high-water"
-        );
+        assert_reports(&reports, &[0, 6]);
 
         // 3. Explicit eviction resets residency to 0 immediately.
         assert!(evict_cached_generator_on(&tx).await.expect("evict"));
-        assert_eq!(cached_generator_residency_bytes(), 0);
-        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        assert_reports(&reports, &[0]);
 
         // 4. Cold-miss `discard_entry()` before a failing replacement load leaves residency at 0.
         with_cached_generator_for_request_after_cold_admission_using_on(
@@ -6472,7 +6461,7 @@ mod tests {
         )
         .await
         .expect("reload succeeds");
-        assert_eq!(cached_generator_residency_bytes(), 12 * BYTES_PER_GIB_U64);
+        assert_reports(&reports, &[0, 12]);
 
         let failed = with_cached_generator_for_request_after_cold_admission_using_on(
             &tx,
@@ -6487,22 +6476,16 @@ mod tests {
         )
         .await;
         assert!(failed.is_err());
-        assert_eq!(
-            cached_generator_residency_bytes(),
-            0,
-            "cold-miss discard_entry() must clear residency to 0 even when the replacement load fails"
-        );
-        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        assert_reports(&reports, &[0]);
 
         drop(tx);
         worker.join().expect("cache worker exits");
 
         // 5. Idle timeout eviction resets residency to 0.
-        // The observer still records the process-wide residency (what the assertions read) and also
-        // forwards this worker's reports, so the test waits on THIS worker's eviction event rather than
-        // the process-wide value, which a parallel test's production-worker evict can reset to 0.
+        // Both residency transitions may arrive before the async task resumes. Read the ordered
+        // reports so a delayed scheduler cannot turn a valid idle eviction into a test failure.
         let (idle_observer, idle_reports) =
-            forwarding_residency_observer(CachedGenerator::observed_residency_bytes, true);
+            forwarding_residency_observer(CachedGenerator::observed_residency_bytes);
         let (idle_tx, idle_rx) = mpsc::channel::<GeneratorJob>();
         let idle_worker = thread::spawn(move || {
             run_generator_cache_worker_with_residency(
@@ -6512,6 +6495,8 @@ mod tests {
                 Default::default(),
             );
         });
+        // Force at least one empty idle interval, as can happen before scheduling a load.
+        assert_reports(&idle_reports, &[0]);
         with_cached_generator_for_request_after_cold_admission_using_on(
             &idle_tx,
             no_transform_eviction(),
@@ -6533,16 +6518,11 @@ mod tests {
         )
         .await
         .expect("idle load succeeds");
-        assert_eq!(cached_generator_residency_bytes(), 10 * BYTES_PER_GIB_U64);
-        // Wait for the idle worker's own eviction report WITHOUT sending on `idle_tx` (a job queued
-        // before the idle `recv_timeout` fires resets the idle window). Polling the process-wide value
-        // flaked: a parallel test's evict on the production generator worker reported 0 early, the
-        // probe below then ran BEFORE the idle eviction, saw the model and acked `false`.
-        wait_for_reported_eviction(&idle_reports);
+        let resident_bytes = wait_for_reported_eviction(&idle_reports);
+        assert_eq!(resident_bytes, 10 * BYTES_PER_GIB_U64);
         assert_eq!(
-            cached_generator_residency_bytes(),
-            0,
-            "idle timeout eviction must reset residency to 0"
+            reclaimable_pool_gb_with_cached_bytes(gpu, resident_bytes),
+            10.0
         );
         // The worker reported the eviction, so the probe must find the slot empty.
         let (ack_tx, ack_rx) = mpsc::channel();
@@ -6552,11 +6532,12 @@ mod tests {
             }))
             .expect("probe idle cache");
         assert!(ack_rx.recv_timeout(WORKER_EVENT_TIMEOUT).expect("idle ack"));
-        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
         drop(idle_tx);
         idle_worker.join().expect("idle worker exits");
 
         // 6. Panic containment (non-fatal CUDA worker policy) evicts and resets residency to 0.
+        let (panic_observer, panic_reports) =
+            forwarding_residency_observer(CachedGenerator::observed_residency_bytes);
         let (panic_tx, panic_rx) = mpsc::channel::<GeneratorJob>();
         let panic_worker = thread::spawn(move || {
             cache_thread::run_cache_worker_with_panic_policy_and_residency(
@@ -6564,10 +6545,7 @@ mod tests {
                 None,
                 GENERATOR_EVICT_BEFORE_LOAD,
                 false,
-                Some(cache_thread::ResidencyObserver::new(
-                    CachedGenerator::observed_residency_bytes,
-                    record_cached_generator_residency_bytes,
-                )),
+                Some(panic_observer),
                 |_key: &LoadIdentity, _secs| {},
             );
         });
@@ -6592,7 +6570,7 @@ mod tests {
         )
         .await
         .expect("panic seed succeeds");
-        assert_eq!(cached_generator_residency_bytes(), 16 * BYTES_PER_GIB_U64);
+        assert_reports(&panic_reports, &[0, 16]);
 
         let panicked = with_cached_generator_for_request_after_cold_admission_using_on(
             &panic_tx,
@@ -6609,12 +6587,7 @@ mod tests {
         )
         .await;
         assert!(panicked.is_err());
-        assert_eq!(
-            cached_generator_residency_bytes(),
-            0,
-            "panic containment must clear cached residency to 0"
-        );
-        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        assert_reports(&panic_reports, &[0]);
         drop(panic_tx);
         panic_worker.join().expect("panic worker exits");
     }
