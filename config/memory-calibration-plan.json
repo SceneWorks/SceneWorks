@@ -4271,6 +4271,36 @@
       "calibrationFingerprint": "instantid-request-contract-v1",
       "fixture": "instantid-realvisxl-mlx-bf16-1024-seed18381-step2"
     },
+    "instantid_realvisxl:q4:candle": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "fixture": "instantid-realvisxl-candle-q4-1024-seed18381-step2"
+    },
+    "instantid_realvisxl:q8:candle": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "fixture": "instantid-realvisxl-candle-q8-1024-seed18381-step2"
+    },
     "instantid_realvisxl:bf16:candle": {
       "provider": "instantid",
       "mode": "character_image",
@@ -9692,6 +9722,48 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3",
       "fixture": "illustrious-xl-v2-candle-bf16-1024-seed18379-step2-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "instantid_realvisxl:q4:candle:resident": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "fixture": "instantid-realvisxl-candle-q4-1024-seed18381-step2-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "instantid_realvisxl:q8:candle:resident": {
+      "provider": "instantid",
+      "mode": "character_image",
+      "overlay": "identity",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "fixture": "instantid-realvisxl-candle-q8-1024-seed18381-step2-resident",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [

@@ -21846,18 +21846,33 @@ fn resolve_image_route_sends_registered_imported_sdxl_operations_to_fused_lane()
         "a child symlink escaping the managed model root must be rejected"
     );
 
-    for conditioned in [
-        payload(json!({ "referenceAssetId": "asset-1" })),
-        payload(json!({ "mode": "edit_image", "sourceAssetId": "asset-1" })),
+    use crate::generation_lane::{route_resolver::DataDrivenImageRouteResolver, RouteResolver};
+    use gen_core::ImportedModelOperation;
+    for (conditioned, operation) in [
+        (
+            payload(json!({ "referenceAssetId": "asset-1" })),
+            ImportedModelOperation::Generate,
+        ),
+        (
+            payload(json!({ "mode": "edit_image", "sourceAssetId": "asset-1" })),
+            ImportedModelOperation::Edit,
+        ),
+        (
+            payload(
+                json!({ "mode": "edit_image", "sourceAssetId": "asset-1", "maskAssetId": "mask-1" }),
+            ),
+            ImportedModelOperation::Edit,
+        ),
     ] {
-        assert!(
-            sdxl_imported_available(&conditioned, &settings),
-            "the exact MLX Generate/Edit registrations accept SDXL reference conditioning"
-        );
-        assert_eq!(
-            resolve_image_route(&conditioned, &settings),
-            Some(ImageRoute::SdxlImported)
-        );
+        assert!(sdxl_imported_available(&conditioned, &settings));
+        let route = resolve_image_route(&conditioned, &settings).unwrap();
+        assert_eq!(route, ImageRoute::SdxlImported);
+        let input = route.to_route_resolution_input(&conditioned, 1, "mlx");
+        assert_eq!(input.imported.as_ref().unwrap().operation, operation);
+        let target = DataDrivenImageRouteResolver::for_runtime()
+            .resolve(&input, None)
+            .unwrap();
+        assert_eq!(target.engine_id, "sdxl");
     }
 
     let pose = payload(json!({ "advanced": { "poses": [{}] } }));
@@ -21901,6 +21916,86 @@ fn resolve_image_route_sends_registered_imported_sdxl_operations_to_fused_lane()
     assert!(resolve_imported_sdxl_pin(&ambiguous, &settings)
         .unwrap()
         .is_none());
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn imported_fused_sdxl_candle_edit_reaches_the_registered_edit_provider() {
+    use super::sdxl_imported::sdxl_imported_available;
+    use crate::generation_lane::{route_resolver::DataDrivenImageRouteResolver, RouteResolver};
+    use gen_core::{ConditioningKind, ImportedModelOperation, ImportedModelSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("models/imports/community-xl.safetensors");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"sdxl").unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = dir.path().to_path_buf();
+    settings.backend_candle_enabled = true;
+    let payload = |extra: Value| {
+        let mut value = json!({
+            "projectId": "p", "model": "community_xl", "prompt": "a fox",
+            "modelManifestEntry": {
+                "family": "sdxl", "importSourceShape": "fused_checkpoint",
+                "modelPath": file.to_str().unwrap()
+            }
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        request(value)
+    };
+    for (request, operation, provider) in [
+        (payload(json!({})), ImportedModelOperation::Generate, "sdxl"),
+        (
+            payload(json!({ "mode": "edit_image", "sourceAssetId": "source" })),
+            ImportedModelOperation::Edit,
+            "sdxl_edit",
+        ),
+        (
+            payload(
+                json!({ "mode": "edit_image", "sourceAssetId": "source", "maskAssetId": "mask" }),
+            ),
+            ImportedModelOperation::Edit,
+            "sdxl_edit",
+        ),
+    ] {
+        let prepared = prepare_candle_image_route(&request, &settings)
+            .unwrap()
+            .unwrap();
+        let route = prepared.kind();
+        assert_eq!(route, CandleImageRoute::SdxlImported);
+        let input = route.to_route_resolution_input(&request, 1, "candle");
+        assert_eq!(input.imported.as_ref().unwrap().operation, operation);
+        let target = DataDrivenImageRouteResolver::for_runtime()
+            .resolve(&input, None)
+            .unwrap();
+        assert_eq!(target.engine_id, provider);
+        let descriptor = crate::inference_runtime::imported_model_descriptor(
+            "sdxl",
+            ImportedModelSource::FusedCheckpoint,
+            operation,
+        )
+        .unwrap();
+        assert_eq!(descriptor.id, provider);
+        assert_eq!(
+            descriptor.required_components,
+            &["tokenizer_clip_l", "tokenizer_clip_bigg"]
+        );
+        if operation == ImportedModelOperation::Edit {
+            assert!(descriptor.capabilities.accepts(ConditioningKind::Reference));
+            assert!(descriptor.capabilities.accepts(ConditioningKind::Mask));
+        }
+    }
+    for unsupported in [
+        payload(json!({ "mode": "edit_image" })),
+        payload(
+            json!({ "mode": "edit_image", "sourceAssetId": "source", "advanced": { "controlImage": "control" } }),
+        ),
+    ] {
+        assert!(!sdxl_imported_available(&unsupported, &settings));
+    }
 }
 
 /// Candle twin of the MLX route regression above: the external id is absent from the builtin table,

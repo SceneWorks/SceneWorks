@@ -144,6 +144,8 @@ struct SgaFeatureApplicability {
     hook_points: Vec<String>,
     memory_effect: Value,
     reasons: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conditions: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     conditioned_routes: BTreeMap<String, Value>,
 }
