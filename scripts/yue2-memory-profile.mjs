@@ -600,7 +600,11 @@ export function cargoTestArgv(backend, { noRun = false } = {}) {
   ];
 }
 
+/** The run's own app-data, config and credentials folders unless the caller names them (E10). */
+export const CAPTURE_STATE_KEYS = ["SCENEWORKS_DATA_DIR", "SCENEWORKS_CONFIG_DIR", "SCENEWORKS_CREDENTIALS_DIR"];
+
 export function captureEnv({ caseFilePath, outDir, dataDir, gpuId, backend, base = process.env }) {
+  const state = path.join(outDir, "state");
   return {
     ...base,
     SCENEWORKS_ENABLE_YUE2_MEMORY_PROFILE: "1",
@@ -608,7 +612,9 @@ export function captureEnv({ caseFilePath, outDir, dataDir, gpuId, backend, base
     SCENEWORKS_YUE2_PROFILE_OUT: outDir,
     SCENEWORKS_YUE2_PROFILE_BOUNDARY: path.join(outDir, "boundary"),
     SCENEWORKS_YUE2_PROFILE_SAMPLER: backend === "metal" ? "metal-watchdog" : "cuda-nvidia-smi",
-    ...(dataDir ? { SCENEWORKS_DATA_DIR: dataDir } : {}),
+    SCENEWORKS_DATA_DIR: dataDir || base.SCENEWORKS_DATA_DIR || path.join(state, "data"),
+    SCENEWORKS_CONFIG_DIR: base.SCENEWORKS_CONFIG_DIR || path.join(state, "config"),
+    SCENEWORKS_CREDENTIALS_DIR: base.SCENEWORKS_CREDENTIALS_DIR || path.join(state, "credentials"),
     ...(gpuId !== undefined ? { SCENEWORKS_GPU_ID: String(gpuId) } : {}),
     ...(backend === "cuda" && gpuId !== undefined ? { CUDA_VISIBLE_DEVICES: String(gpuId) } : {}),
   };
@@ -906,6 +912,7 @@ export async function captureCase(options) {
   await mkdir(planned.outDir, { recursive: true });
   // Requests are single-capture evidence; an old ack must never serve a new render.
   await mkdir(path.join(planned.outDir, "boundary"));
+  for (const key of CAPTURE_STATE_KEYS) await mkdir(planned.env[key], { recursive: true });
   await writeFile(planned.caseFilePath, `${JSON.stringify(caseFile(item), null, 2)}\n`);
   const sceneworks = repositoryIdentity();
   if (sceneworks.dirty) fail("the SceneWorks checkout is dirty; commit before capturing");

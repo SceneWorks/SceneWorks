@@ -330,7 +330,7 @@ export function buildDiagnostics(root, env, run = (cmd, args) => spawnSync(cmd, 
   probe("xcode-select", ["-p"]);
   probe("rustc", ["--print", "sysroot"]);
   for (const key of ["SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "CARGO_TARGET_DIR", "RUSTUP_TOOLCHAIN", "TMPDIR"]) lines.push(`${key}=${env[key] ?? ""}`);
-  const deps = path.join(env.CARGO_TARGET_DIR ?? path.join(root, "target"), "debug", "deps");
+  const deps = path.join(env.CARGO_TARGET_DIR ?? path.join(root, "target"), "debug", "deps"); // dev-host: allow-path read-only diagnostic: inspects the build folder the failed build used (CARGO_TARGET_DIR, else cargo's default) and runs nothing outside its injected runner
   // Inspect proc-macro dylibs as DATA only (file/otool/stat); nothing in the target is executed.
   // Bounded to 12 libraries; LC_BUILD_VERSION/cputype only from otool, never full output.
   probe("/bin/sh", ["-c", [
@@ -420,10 +420,12 @@ export async function executeRemote(root, output, env = process.env) {
   const request = requestFromEnvironment(env), identity = dispatchIdentity(env);
   const machine = validateMachine(machineFromHost(env), request.profile);
   requireFact(path.isAbsolute(env.GITHUB_WORKSPACE ?? "") && path.resolve(root) === path.join(env.GITHUB_WORKSPACE, `candidate-${identity.run_id}-${identity.run_attempt}`), "fresh per-run/attempt candidate required");
-  const target = path.resolve(env.GITHUB_WORKSPACE, "..", "remote-verification-target");
-  requireFact(path.resolve(env.CARGO_TARGET_DIR ?? "") === target, "dedicated serialized target cache required");
+  // The job's dev-host build slot (its "Use the dev-host build slot" step); the lease below serializes reuse.
+  const target = path.resolve(env.CARGO_TARGET_DIR ?? "");
+  const slots = env.DEV_HOST_ROOT ? path.relative(path.resolve(env.DEV_HOST_ROOT), target) : "..";
+  requireFact(Boolean(env.CARGO_TARGET_DIR) && slots !== "" && !slots.startsWith("..") && !path.isAbsolute(slots), "dev-host build slot under DEV_HOST_ROOT required");
   requireFact(!env.RUSTFLAGS && !env.CARGO_ENCODED_RUSTFLAGS, "nonstandard compiler flags require a separate validated cache context");
-  const rustc = command(root, [path.join(os.homedir(), ".cargo/bin/rustup"), "run", "1.97.1", "rustc", "-vV"]);
+  const rustc = command(root, [path.join(os.homedir(), ".cargo/bin/rustup"), "run", "1.97.1", "rustc", "-vV"]); // dev-host: allow-path toolchain install folder
   requireFact(/^release: 1\.97\.1$/m.test(rustc) && /^host: aarch64-apple-darwin$/m.test(rustc), "native pinned compiler required");
   const cache = { serialized: true, released: true, runner_name: env.RUNNER_NAME, toolchain: "1.97.1", host: "aarch64-apple-darwin", sdk: machine.sdk, target_directory_sha256: sha256(target), rustc_sha256: sha256(rustc), cargo_config_sha256: sha256(readFileSync(path.join(root, ".cargo/config.toml"))), build_flags: cacheFlags(request.profile) };
   const lease = acquireTargetLease(target, { ...identity, runner_name: env.RUNNER_NAME, source_sha: request.source_sha });
@@ -443,7 +445,7 @@ export async function executeRemote(root, output, env = process.env) {
 // Disable strip ONLY for build-override units (build scripts, proc macros and their dependencies); the
 // regular dev/test units keep Cargo's defaults. Recorded in CACHE_FLAGS so the receipt binds it.
 export function remoteBuildEnv(env, profile = "facts-and-projections") {
-  const runEnv = { ...env, PATH: `${path.join(os.homedir(), ".cargo", "bin")}${path.delimiter}${env.PATH ?? ""}`, CI: "true", RUSTUP_TOOLCHAIN: "1.97.1", MACOSX_DEPLOYMENT_TARGET: "26.2", CARGO_NET_OFFLINE: "false", CARGO_BUILD_JOBS: "2", CMAKE_BUILD_PARALLEL_LEVEL: "2", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "0", CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: "0", CARGO_PROFILE_DEV_BUILD_OVERRIDE_STRIP: "none", CARGO_PROFILE_TEST_BUILD_OVERRIDE_STRIP: "none", RUST_TEST_THREADS: "1", RUSTC_WRAPPER: "" };
+  const runEnv = { ...env, PATH: `${path.join(os.homedir(), ".cargo", "bin")}${path.delimiter}${env.PATH ?? ""}`, CI: "true", RUSTUP_TOOLCHAIN: "1.97.1", MACOSX_DEPLOYMENT_TARGET: "26.2", CARGO_NET_OFFLINE: "false", CARGO_BUILD_JOBS: "2", CMAKE_BUILD_PARALLEL_LEVEL: "2", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "0", CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: "0", CARGO_PROFILE_DEV_BUILD_OVERRIDE_STRIP: "none", CARGO_PROFILE_TEST_BUILD_OVERRIDE_STRIP: "none", RUST_TEST_THREADS: "1", RUSTC_WRAPPER: "" }; // dev-host: allow-path toolchain install folder
   runEnv.CARGO_INCREMENTAL = cacheFlags(profile).incremental;
   delete runEnv.REGEN_FIXTURE;
   delete runEnv.CARGO_BUILD_TARGET;

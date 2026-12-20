@@ -555,12 +555,12 @@ const SHELL = {
   SCENEWORKS_RESOLVED_CACHE_ENABLED: "true", CUDA_VISIBLE_DEVICES: "3", TRANSFORMERS_CACHE: "/t",
 };
 const FFMPEG_TEST_BIN = path.resolve("/tools/ffmpeg");
-const common = { base: SHELL, url: "http://127.0.0.1:5000", port: 5000, dataDir: "D", configDir: "C", hfHome: "H", ffmpegBin: FFMPEG_TEST_BIN, workerId: "w", driverPid: 42 };
+const common = { base: SHELL, url: "http://127.0.0.1:5000", port: 5000, dataDir: "D", configDir: "C", credentialsDir: "K", hfHome: "H", ffmpegBin: FFMPEG_TEST_BIN, workerId: "w", driverPid: 42 };
 const driverKeys = (env) => Object.keys(env).filter((key) => /^(SCENEWORKS_|HF_|HUGGINGFACE_|TRANSFORMERS_)/.test(key) || key === "CUDA_VISIBLE_DEVICES").sort();
 
 test("the services get the desktop's shipped environment and nothing inherited from the shell", () => {
   const resolved = { SCENEWORKS_RESOLVED_CACHE_ENABLED: "false", SCENEWORKS_RESOLVED_CACHE_MAX_BYTES: "68719476736", SCENEWORKS_RESOLVED_CACHE_INACTIVITY_SECONDS: "1209600" };
-  const shared = { SCENEWORKS_DATA_DIR: "D", SCENEWORKS_CONFIG_DIR: "C", HF_HOME: "H", SCENEWORKS_FFMPEG: FFMPEG_TEST_BIN, ...resolved };
+  const shared = { SCENEWORKS_DATA_DIR: "D", SCENEWORKS_CONFIG_DIR: "C", SCENEWORKS_CREDENTIALS_DIR: "K", HF_HOME: "H", SCENEWORKS_FFMPEG: FFMPEG_TEST_BIN, ...resolved };
   // apps/desktop/src/setup.rs spawn_api, per platform.
   const apiCommon = { ...shared, SCENEWORKS_API_HOST: "127.0.0.1", SCENEWORKS_API_PORT: "5000", SCENEWORKS_TRUST_LOOPBACK: "true", SCENEWORKS_RUN_UTILITY_INPROCESS: "true", SCENEWORKS_PARENT_PID: "42" };
   const pick = (env) => Object.fromEntries(driverKeys(env).map((key) => [key, env[key]]));
@@ -578,7 +578,8 @@ test("the services get the desktop's shipped environment and nothing inherited f
   // Non-app variables pass through.
   assert.equal(serviceEnv({ ...common, platform: "metal", role: "api" }).PATH, "/bin");
   assert.throws(() => serviceEnv({ ...common, platform: "metal", role: "both" }), /unknown service role/);
-  assert.equal(serviceDeviations("metal").length, 2);
+  assert.equal(serviceDeviations("metal").length, 3);
+  assert.match(serviceDeviations("cuda").join(" "), /SCENEWORKS_CREDENTIALS_DIR points to a run-owned folder/);
   assert.match(serviceDeviations("metal")[0], /Recording transcription uses this decoder/);
   assert.match(serviceDeviations("cuda").join(" "), /per-GPU child/);
 });
@@ -679,7 +680,7 @@ test("a busy (or unreadable) Metal worker is never signalled unless the owner al
 test("evidence and app state must live outside the repository", () => {
   const root = path.resolve("/repo/SceneWorks");
   assert.equal(insideRepository(root, root), true);
-  assert.equal(insideRepository(path.join(root, "target", "evidence"), root), true);
+  assert.equal(insideRepository(path.join(root, "target", "evidence"), root), true); // dev-host: allow-path test fixture
   assert.equal(insideRepository(path.resolve("/tmp/yue2"), root), false);
   assert.equal(insideRepository(path.resolve("/repo/SceneWorks-evidence"), root), false);
 });
@@ -825,7 +826,10 @@ function completionEndpoint(directory, platform = process.platform) {
 async function completionServer(t, { helloProtocol = "sceneworks-memory-watchdog-completion-v1", endpointFor = completionEndpoint } = {}) {
   const { createServer } = await import("node:net");
   const { connectWatchdogCompletion } = await import("./lib/watchdog-completion.mjs");
-  const dir = await mkdtemp(path.join(os.tmpdir(), "yue2-done-"));
+  // A Unix socket path must stay under macOS's 104-byte limit, which the dev-host TMPDIR can
+  // exceed; E13 allows a short-lived socket folder under /tmp for that.
+  const socketRoot = process.platform === "win32" ? os.tmpdir() : "/tmp"; // dev-host: allow-path short socket folder (E13)
+  const dir = await mkdtemp(path.join(socketRoot, "yue2-done-"));
   const socketPath = endpointFor(dir);
   const nonce = "c".repeat(64);
   let connection, resolveDone, resolveConnected;

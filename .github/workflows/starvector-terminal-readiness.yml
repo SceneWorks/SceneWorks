@@ -18,10 +18,6 @@ permissions:
 
 env:
   STARVECTOR_TERMINAL_PERMANENT_PIN: ${{ inputs.permanent_pin }}
-  STARVECTOR_TERMINAL_ROOT: /Users/Shared/SceneWorks/starvector-terminal
-  STARVECTOR_TERMINAL_WEIGHTS_ROOT: /Users/Shared/SceneWorks/starvector-terminal/weights
-  STARVECTOR_TERMINAL_METRICS_ROOT: /Users/Shared/SceneWorks/starvector-terminal/metrics
-  STARVECTOR_TERMINAL_METRICS_PYTHON: /Users/Shared/SceneWorks/starvector-terminal/metrics/bin/python
 
 jobs:
   macos-readiness:
@@ -29,6 +25,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
+      - name: Require this host's metrics venv (built per host by starvector-terminal-provision.yml)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs require-metrics-python
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_TERMINAL_PERMANENT_PIN" >> "$GITHUB_ENV"
       - name: Validate macOS terminal host without executing models
@@ -46,10 +46,10 @@ jobs:
     runs-on: [self-hosted, Windows, X64, cuda, real-weights]
     timeout-minutes: 20
     env:
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
-      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights
-      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics
-      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_WEIGHTS_ROOT: D:\\sceneworks-terminal\\weights # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_ROOT: D:\\sceneworks-terminal\\metrics # dev-host: allow-path Windows host path until SW-F409
+      STARVECTOR_TERMINAL_METRICS_PYTHON: D:\\sceneworks-terminal\\metrics\\Scripts\\python.exe # dev-host: allow-path Windows host path until SW-F409
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve immutable pin-keyed terminal inputs

@@ -197,10 +197,10 @@ all = "warn"
 # (inference sc-25909; see its VENDORED.md). The macOS runtime compiles it through candle-core's
 # Metal backend, so without this patch SceneWorks would build the unfixed upstream kernels.
 [patch."https://github.com/huggingface/candle"]
-candle-core = { git = "https://github.com/SceneWorks/inference", rev = "6e5af4a6941718968f9174890a5db3c5453dbbe6" }
-candle-nn = { git = "https://github.com/SceneWorks/inference", rev = "6e5af4a6941718968f9174890a5db3c5453dbbe6" }
-candle-kernels = { git = "https://github.com/SceneWorks/inference", rev = "6e5af4a6941718968f9174890a5db3c5453dbbe6" }
-candle-metal-kernels = { git = "https://github.com/SceneWorks/inference", rev = "6e5af4a6941718968f9174890a5db3c5453dbbe6" }
+candle-core = { git = "https://github.com/SceneWorks/inference", rev = "7e1615e47b33cbf09915ca6393ac6ac68937acce" }
+candle-nn = { git = "https://github.com/SceneWorks/inference", rev = "7e1615e47b33cbf09915ca6393ac6ac68937acce" }
+candle-kernels = { git = "https://github.com/SceneWorks/inference", rev = "7e1615e47b33cbf09915ca6393ac6ac68937acce" }
+candle-metal-kernels = { git = "https://github.com/SceneWorks/inference", rev = "7e1615e47b33cbf09915ca6393ac6ac68937acce" }
 
 # Build the SHA-256 stack optimized even in the dev/test profile.
 #

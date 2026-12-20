@@ -8,7 +8,7 @@ import { stripJsoncComments } from './lib/jsonc.mjs';
 const requiredPurposes = new Set(['moss_dmd_unmerged_bf16', 'moss_dmd_full_fp32']);
 const nonempty = value => typeof value === 'string' && value.trim() ? value.trim() : null;
 
-export function mossTrainingHubRoot({ root, env = process.env, home = homedir() }) {
+export function mossTrainingHubRoot({ root, env = process.env, home = homedir() }) { // dev-host: allow-path huggingface_hub default
   // Match hf_home::{ensure_default_huggingface_home,huggingface_hub_cache_dir}.
   const direct = nonempty(env.HF_HUB_CACHE) ?? nonempty(env.HUGGINGFACE_HUB_CACHE);
   const cache = direct ?? path.join(nonempty(env.HF_HOME) ?? path.join(home, '.cache', 'huggingface'), 'hub');
@@ -57,7 +57,7 @@ function present(file, directory) {
   }
 }
 
-export function inventoryMossTrainingCache({ root, phase, env = process.env, home = homedir() }) {
+export function inventoryMossTrainingCache({ root, phase, env = process.env, home = homedir() }) { // dev-host: allow-path huggingface_hub default
   const catalog = JSON.parse(stripJsoncComments(readFileSync(path.join(root, 'config/manifests/builtin.models.jsonc'), 'utf8')));
   const hubRoot = mossTrainingHubRoot({ root, env, home });
   const requiredFiles = requiredMossTrainingCacheFiles(catalog, phase).map(item => ({ ...item,

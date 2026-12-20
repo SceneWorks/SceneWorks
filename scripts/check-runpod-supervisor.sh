@@ -209,7 +209,7 @@ assert_storage_rejected \
 assert_storage_rejected \
   "root-alias-data-override" \
   SCENEWORKS_VOLUME="${temp_root}/valid-base" \
-  SCENEWORKS_DATA_DIR=/tmp/..
+  SCENEWORKS_DATA_DIR=/tmp/.. # dev-host: allow-path deliberately invalid root alias the check must reject, never created
 assert_storage_rejected \
   "root-jobs-parent" \
   SCENEWORKS_VOLUME="${temp_root}/valid-base" \
@@ -217,7 +217,7 @@ assert_storage_rejected \
 assert_storage_rejected \
   "dot-segment-jobs-parent" \
   SCENEWORKS_VOLUME="${temp_root}/valid-base" \
-  SCENEWORKS_JOBS_DB_PATH=/tmp/../jobs.db
+  SCENEWORKS_JOBS_DB_PATH=/tmp/../jobs.db # dev-host: allow-path deliberately invalid root alias the check must reject, never created
 
 # A missing token must also fail before the new single-volume defaults create
 # anything. Do not let the security preflight regress behind storage setup.

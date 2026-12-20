@@ -1801,7 +1801,7 @@ export function providerByteConstants(source) {
  * directories by the revision's short hash, so this locates the pin exactly rather than reading
  * whatever a working tree currently holds.
  */
-export async function locateInferenceCheckout(revision, home = os.homedir()) {
+export async function locateInferenceCheckout(revision, home = os.homedir()) { // dev-host: allow-path toolchain install folder (cargo git checkouts)
   const base = path.join(home, ".cargo/git/checkouts");
   let entries;
   try {

@@ -161,7 +161,7 @@ jobs:
       # static, read-only model volume) and refused its next case for space. Weights are now read
       # from the HF hub only (E:\huggingface\hub on Windows; request.mlx_hf_home, default
       # /Volumes/Models/huggingface, on macOS) and every write goes under request.work_root
-      # (an owned dev-host job directory on Windows, ~/sc26691-campaign on macOS). The
+      # (an owned dev-host job directory on Windows, $DEV_HOST_ROOT/campaigns/sceneworks/sc26691 on macOS). The
       # stage refuses any write path on E: or under the macOS HF home, loudly.
       - name: Resolve the campaign work root and weights roots
         shell: bash
@@ -177,13 +177,13 @@ jobs:
           assertExpectedRunner({backend, env, platform: process.platform});
           const resolved = {};
           if (process.platform === "darwin") {
-            resolved.HF_HOME = expandHomePath(request.mlx_hf_home || "/Volumes/Models/huggingface", {platform: "darwin", env});
+            resolved.HF_HOME = expandHomePath(request.mlx_hf_home || "/Volumes/Models/huggingface", {platform: "darwin", env}); // dev-host: allow-path models mount, E2
             resolved.HF_HUB_CACHE = path.join(resolved.HF_HOME, "hub");
           } else {
             // Windows reads E:\huggingface\hub (cacheHub); the services and native witnesses set their own HF homes.
             if (request.mlx_hf_home !== undefined) throw new Error("mlx_hf_home applies to the macOS lane only");
-            resolved.HF_HOME = "E:\\huggingface";
-            resolved.HF_HUB_CACHE = "E:\\huggingface\\hub";
+            resolved.HF_HOME = "E:\\huggingface"; // dev-host: allow-path models mount, E2
+            resolved.HF_HUB_CACHE = "E:\\huggingface\\hub"; // dev-host: allow-path models mount, E2
           }
           const readEnv = {...env, ...resolved};
           if (request.work_root !== undefined && (typeof request.work_root !== "string" || !request.work_root)) throw new Error("request.work_root must be a non-empty path string");
@@ -687,7 +687,9 @@ jobs:
           // The prior decision's anchor packets carry the anchors AND the native witnesses this lane reuses
           // (priorMatrixDecision.reusedNativeWitnesses); they are retained so both re-hash from evidence.
           if(plan.priorMatrixDecision)assert.equal(path.resolve(output),path.resolve(plan.output),"retained prior-decision packets are output-relative");
-          await appendFile(env.GITHUB_ENV,`H3_CASE_ARTIFACT_PATHS<<H3_CASE_PATHS_END\n${evidencePaths.join("\n")}\nH3_CASE_PATHS_END\n`);
+          // Last, so it overrides the includes above: the campaign's own build folders never upload.
+          const buildFolders=`!${path.join(output,"**","target","**")}`; // dev-host: allow-path campaign-owned build folders are excluded from evidence
+          await appendFile(env.GITHUB_ENV,`H3_CASE_ARTIFACT_PATHS<<H3_CASE_PATHS_END\n${[...evidencePaths,buildFolders].join("\n")}\nH3_CASE_PATHS_END\n`);
           await appendFile(env.GITHUB_ENV, `H3_TERMINAL_CASES=${ids.join(",")}\nH3_PLAN_EFFECTIVE=${planPath}\n`);
           console.log(JSON.stringify({ backend: env.H3_STAGE_BACKEND, cases: ids.length, plan: planPath }));
           NODE
@@ -730,7 +732,7 @@ jobs:
             assert.equal(pins.length,1,"one root Rust channel is required");
             const pin=pins[0][1]; assert.match(pin,/^\d+\.\d+\.\d+$/);
             await appendFile(process.env.GITHUB_ENV,"RUSTUP_TOOLCHAIN="+pin+"\n");
-            await appendFile(process.env.GITHUB_PATH,path.join(process.env.CARGO_HOME || path.join(os.homedir(),".cargo"),"bin")+"\n");
+            await appendFile(process.env.GITHUB_PATH,path.join(process.env.CARGO_HOME || path.join(os.homedir(),".cargo"),"bin")+"\n"); // dev-host: allow-path toolchain install folder
           '
       - name: Prepare the root-pinned compiler without changing the runner default
         shell: bash
@@ -868,7 +870,6 @@ jobs:
             ${{ env.H3_CASE_ARTIFACT_PATHS }}
             !${{ env.H3_OUTPUT_EFFECTIVE }}/**/service/**
             !${{ env.H3_OUTPUT_EFFECTIVE }}/**/tmp/**
-            !${{ env.H3_OUTPUT_EFFECTIVE }}/**/target/**
             !${{ env.H3_OUTPUT_EFFECTIVE }}/**/fixture-target/**
             !${{ env.H3_OUTPUT_EFFECTIVE }}/**/*.safetensors
             !${{ env.H3_OUTPUT_EFFECTIVE }}/**/*.gguf
@@ -888,7 +889,6 @@ jobs:
           path: |
             ${{ env.H3_CASE_ARTIFACT_PATHS }}
             !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/service/**
-            !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/**/target/**
             !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/**/fixture-target/**
             !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/**/*.safetensors
             !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/**/*.gguf

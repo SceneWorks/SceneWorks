@@ -10,9 +10,11 @@ import path from 'node:path';
 import { hostname } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const exec = promisify(execCb);
-export const QUEUE_ROOT = 'D:/tmp/sc26243-run/queue';
-export const CONTROL_FILE = 'D:/tmp/sc26243-run/queue-control.json';
-export const SOURCE_ROOT = 'D:/repos/SceneWorks/.claude/worktrees/agent-aafe2575fa619862f';
+export const QUEUE_ROOT = 'D:/tmp/sc26243-run/queue'; // dev-host: allow-path Windows host path until SW-F409
+export const CONTROL_FILE = 'D:/tmp/sc26243-run/queue-control.json'; // dev-host: allow-path Windows host path until SW-F409
+// The tree this script runs from: the job's checkout at the exact source SHA (verified clean below).
+// (A test that imports mutated source from a data: URL has no tree; it never reaches a git check.)
+export const SOURCE_ROOT = import.meta.url.startsWith('file:') ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') : null;
 export const EXECUTOR = 'cuda-windows';
 // All four runners are organization-scoped; the repository endpoint lists none of them. Workflow
 // CVD=1 overrides runner3's default CVD=0, so ALL FOUR slots are required. Holders never open either
@@ -20,10 +22,10 @@ export const EXECUTOR = 'cuda-windows';
 // .runner agentId is the same value, but registration ids are server-assigned and are never restored
 // by editing configuration.
 export const SLOTS = Object.freeze({
-  'cuda-windows': Object.freeze({ id: 2313, scope: 'organization', worker: 'D:/actions-runner/bin/Runner.Worker.exe' }),
-  'cuda-windows-2': Object.freeze({ id: 2619, scope: 'organization', worker: 'D:/actions-runner-2/bin/Runner.Worker.exe' }),
-  'cuda-windows-3': Object.freeze({ id: 21393, scope: 'organization', worker: 'D:/actions-runner-3/bin/Runner.Worker.exe' }),
-  'cuda-windows-4': Object.freeze({ id: 21394, scope: 'organization', worker: 'D:/actions-runner-4/bin/Runner.Worker.exe' }),
+  'cuda-windows': Object.freeze({ id: 2313, scope: 'organization', worker: 'D:/actions-runner/bin/Runner.Worker.exe' }), // dev-host: allow-path runner install, Windows host path until SW-F409
+  'cuda-windows-2': Object.freeze({ id: 2619, scope: 'organization', worker: 'D:/actions-runner-2/bin/Runner.Worker.exe' }), // dev-host: allow-path runner install, Windows host path until SW-F409
+  'cuda-windows-3': Object.freeze({ id: 21393, scope: 'organization', worker: 'D:/actions-runner-3/bin/Runner.Worker.exe' }), // dev-host: allow-path runner install, Windows host path until SW-F409
+  'cuda-windows-4': Object.freeze({ id: 21394, scope: 'organization', worker: 'D:/actions-runner-4/bin/Runner.Worker.exe' }), // dev-host: allow-path runner install, Windows host path until SW-F409
 });
 export const HEARTBEAT_MS = 2000, STALE_MS = 20000, API_FRESH_MS = 90000;
 export const WAIT_MS = 60 * 60 * 1000, CAMPAIGN_MS = 8 * 60 * 60 * 1000;

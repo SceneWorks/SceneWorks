@@ -7,7 +7,7 @@ venv=${1:?regional venv}
 work=${2:?regional inputs}
 report=${3:?report directory}
 build_only=${4:?explicit build_only flag}
-stage=$(mktemp -d /tmp/sceneworks-regional.XXXXXXXX)
+stage=$(mktemp -d -t sceneworks-regional.XXXXXXXX)
 trap 'sudo rm -rf -- "$stage"' EXIT
 uid=$(id -u nobody)
 gid=$(id -g nobody)
@@ -33,7 +33,7 @@ sandbox=(
   --clearenv --ro-bind /usr /usr
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64
   --dir /etc --ro-bind /etc/ld.so.cache /etc/ld.so.cache
-  --proc /proc --dev /dev --tmpfs /tmp
+  --proc /proc --dev /dev --tmpfs /tmp # dev-host: allow-path container path (sandbox tmpfs)
   --ro-bind "$venv" /venv --ro-bind "$stage/code" /app --dir /inputs
   --ro-bind "$work/regional" /inputs/regional
   --ro-bind "$stage/scores.json" /inputs/regional_global_scores.json

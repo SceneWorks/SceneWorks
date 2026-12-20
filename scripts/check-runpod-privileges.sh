@@ -42,8 +42,8 @@ printf output > "${SCENEWORKS_DATA_DIR}/legacy/output"
 printf credential > "${SCENEWORKS_CREDENTIALS_DIR}/legacy-token"
 printf cache > "${HF_HOME}/hub/models--fixture/new-download"
 printf sqlite > "${SCENEWORKS_JOBS_DB_PATH}"
-mkdir -p "${HOME}/.nv/ComputeCache"
-printf kernel > "${HOME}/.nv/ComputeCache/fixture"
+mkdir -p "${HOME}/.nv/ComputeCache" # dev-host: allow-path container path
+printf kernel > "${HOME}/.nv/ComputeCache/fixture" # dev-host: allow-path container path
 printf device > /dev/nvidia0
 if [[ -n "${SCENEWORKS_TEST_DELAYED:-}" ]]; then printf device > /dev/nvidia1; fi
 for parent in /workspace/data/readonly /workspace/data/restricted-default; do
@@ -167,7 +167,7 @@ if [[ -n "${SCENEWORKS_TEST_NESTED:-}" ]]; then
 fi
 if [[ -n "${SCENEWORKS_TEST_DELAYED:-}" ]]; then
   (
-    while [[ ! -f /tmp/device-probe-started ]]; do sleep 0.05; done
+    while [[ ! -f /tmp/device-probe-started ]]; do sleep 0.05; done # dev-host: allow-path container path
     sleep 0.4
     mknod -m 660 /dev/nvidia1 c 1 3
     chgrp 2600 /dev/nvidia1
@@ -178,7 +178,7 @@ START
 cat > "${test_root}/nvidia-smi" <<'SMI'
 #!/usr/bin/env bash
 [[ "$*" == "-q -x" ]] || exit 91
-printf started >/tmp/device-probe-started
+printf started >/tmp/device-probe-started # dev-host: allow-path container path
 [[ "${SCENEWORKS_TEST_DEVICE_MISSING:-0}" != 1 ]] || exit 1
 if [[ "${SCENEWORKS_TEST_DEVICE_HUNG:-0}" == 1 ]]; then trap "" TERM; sleep 30; fi
 printf '    <minor_number>0</minor_number>\n'

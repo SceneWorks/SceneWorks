@@ -142,7 +142,7 @@ def main():
     if os.name != "nt" or len(sys.argv) != 4:
         raise ValueError("expected Windows manual launcher: sceneworks inference D-output")
     sw_root, inference_root, output = (Path(value).resolve() for value in sys.argv[1:])
-    if not str(output).lower().startswith("d:\\codex\\work\\"):
+    if not str(output).lower().startswith("d:\\codex\\work\\"): # dev-host: allow-path Windows host path until SW-F409
         raise ValueError("generated output must belong on D:")
     validated_plan(os.environ)
     sys.path.insert(0, str(inference_root))

@@ -80,11 +80,14 @@ jobs:
   provision-macos:
     runs-on: [self-hosted, macOS, ARM64, rw-starvector]
     timeout-minutes: 120
+    # The terminal root is on the models share that every Mac uses: one macOS provision at a time.
+    concurrency:
+      group: starvector-terminal-provision-macos-shared-root
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: ${{ github.workspace }}/sceneworks
     env:
-      STARVECTOR_TERMINAL_ROOT: /Users/Shared/SceneWorks/starvector-terminal
       STARVECTOR_INFERENCE_REVISION: ${{ inputs.inference_revision }}
       STARVECTOR_APP_DATA_SOURCE: ${{ inputs.mac_app_data_source }}
       STARVECTOR_HF_HOME_SOURCE: ${{ inputs.mac_hf_home_source }}
@@ -94,6 +97,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: sceneworks
+      - name: Resolve macOS terminal roots (models share; metrics venv in the dev-host cache)
+        run: node scripts/lib/starvector-terminal-host-roots.mjs terminal >> "$GITHUB_ENV"
       - name: Resolve immutable pin-keyed terminal inputs
         run: node scripts/lib/starvector-terminal-pin-paths.mjs "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_INFERENCE_REVISION" >> "$GITHUB_ENV"
       - name: Validate sealed inference preflight transport
@@ -104,10 +109,22 @@ jobs:
           artifact_id="$(node scripts/starvector-terminal-provision.mjs preflight-transport release/starvector-terminal-campaign-v1.json "$STARVECTOR_INFERENCE_REVISION" "$STARVECTOR_PREFLIGHT_RUN_ID" "$STARVECTOR_PREFLIGHT_ARTIFACT_NAME")"
           metadata_root="$RUNNER_TEMP/starvector-preflight-metadata"
           mkdir -p "$metadata_root"
-          gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json"
-          gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID" > "$metadata_root/run.json"
-          node scripts/starvector-terminal-provision.mjs preflight-metadata release/starvector-terminal-campaign-v1.json "$metadata_root/artifact.json" "$metadata_root/run.json"
+          # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
+          # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
+          reuse=false
+          live="$(gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifact_id and .expired == false)] | length")"
+          if [ "$live" = 1 ]; then
+            gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifact_id" > "$metadata_root/artifact.json"
+            gh api "repos/$STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$STARVECTOR_PREFLIGHT_RUN_ID" > "$metadata_root/run.json"
+            node scripts/starvector-terminal-provision.mjs preflight-metadata release/starvector-terminal-campaign-v1.json "$metadata_root/artifact.json" "$metadata_root/run.json"
+          else
+            echo "::notice::sealed preflight artifact $artifact_id is unavailable; re-verifying the bundle already published for this pin"
+            node scripts/starvector-terminal-provision.mjs published-preflight "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+            reuse=true
+          fi
           {
+            printf 'reuse-published=%s\n' "$reuse"
             printf 'artifact-id=%s\n' "$artifact_id"
             printf 'run-id=%s\n' "$STARVECTOR_PREFLIGHT_RUN_ID"
             printf 'revision=%s\n' "$STARVECTOR_INFERENCE_REVISION"
@@ -121,6 +138,7 @@ jobs:
           token: ${{ secrets.INFERENCE_READ_TOKEN }}
           path: inference-source
       - name: Download the complete inference preflight artifact
+        if: ${{ steps.preflight-transport.outputs.reuse-published != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           repository: SceneWorks/inference
@@ -130,9 +148,13 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/starvector-preflight
       - name: Publish exact inference and preflight inputs
+        env:
+          STARVECTOR_REUSE_PUBLISHED_PREFLIGHT: ${{ steps.preflight-transport.outputs.reuse-published }}
         run: |
           node scripts/starvector-terminal-provision.mjs checkout "$GITHUB_WORKSPACE/inference-source" "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_INFERENCE_REVISION"
-          node scripts/starvector-terminal-provision.mjs preflight "$RUNNER_TEMP/starvector-preflight" "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+          if [ "$STARVECTOR_REUSE_PUBLISHED_PREFLIGHT" != true ]; then
+            node scripts/starvector-terminal-provision.mjs preflight "$RUNNER_TEMP/starvector-preflight" "$STARVECTOR_TERMINAL_ROOT" release/starvector-terminal-campaign-v1.json
+          fi
       - name: Assemble durable model and product-service closure
         run: |
           node scripts/starvector-terminal-provision.mjs weights "$STARVECTOR_TERMINAL_ROOT" "$STARVECTOR_APP_DATA_SOURCE" "$STARVECTOR_HF_HOME_SOURCE" "$STARVECTOR_PROMPT_PROVIDER" "$STARVECTOR_PROMPT_MODEL" "$STARVECTOR_PROMPT_REVISION"
@@ -145,16 +167,27 @@ jobs:
         env:
           STARVECTOR_METRICS_BOOTSTRAP_PYTHON: ${{ steps.metrics-python.outputs.python-path }}
         run: |
-          if ! node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python"; then
-            node scripts/select-starvector-macos-python.mjs remove-metrics-tree "$STARVECTOR_TERMINAL_ROOT/metrics" /Users/Shared/SceneWorks/starvector-terminal/metrics
-            "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" -m venv "$STARVECTOR_TERMINAL_ROOT/metrics"
+          # The venv is host-local (dev-host cache); checkpoints and the environment record stay
+          # with the weights. Only the workflow-owned venv in this host's cache may be rebuilt.
+          if ! node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_METRICS_PYTHON"; then
+            node scripts/select-starvector-macos-python.mjs remove-metrics-tree "$STARVECTOR_TERMINAL_METRICS_VENV" "$(node scripts/lib/starvector-terminal-host-roots.mjs owned-metrics-venv)"
+            "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" -m venv "$STARVECTOR_TERMINAL_METRICS_VENV"
           fi
-          node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python"
-          "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --retries 5 --timeout 60 numpy==2.2.6 scikit-image==0.25.2 lpips==0.1.4 torch==2.7.0 torchvision==0.22.0 Pillow==13.0.0 open-clip-torch==3.1.0
-          node scripts/starvector-terminal-provision.mjs download https://raw.githubusercontent.com/richzhang/PerceptualSimilarity/master/lpips/weights/v0.1/alex.pth "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/lpips-v0.1-alex.pth" df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0
-          node scripts/starvector-terminal-provision.mjs download https://download.pytorch.org/models/alexnet-owt-7be5be79.pth "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/alexnet-owt-7be5be79.pth" 7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02
-          node scripts/starvector-terminal-provision.mjs download https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K/resolve/1a25a446712ba5ee05982a381eed697ef9b435cf/open_clip_pytorch_model.bin "$STARVECTOR_TERMINAL_ROOT/metrics/checkpoints/open_clip_pytorch_model.bin" 1bd3c7172de5b207ceac554f5ab5266166f3b9baccc9af5989bc801016d080ad
-          node scripts/starvector-terminal-provision.mjs metrics "$GITHUB_WORKSPACE/sceneworks" "$STARVECTOR_TERMINAL_ROOT/metrics" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" "$STARVECTOR_CLIP_REVISION"
+          node scripts/select-starvector-macos-python.mjs verify-venv "$STARVECTOR_METRICS_BOOTSTRAP_PYTHON" "$STARVECTOR_TERMINAL_METRICS_PYTHON"
+          "$STARVECTOR_TERMINAL_METRICS_PYTHON" -m pip install --disable-pip-version-check --only-binary=:all: --retries 5 --timeout 60 numpy==2.2.6 scikit-image==0.25.2 lpips==0.1.4 torch==2.7.0 torchvision==0.22.0 Pillow==13.0.0 open-clip-torch==3.1.0
+          node scripts/starvector-terminal-provision.mjs download https://raw.githubusercontent.com/richzhang/PerceptualSimilarity/master/lpips/weights/v0.1/alex.pth "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/lpips-v0.1-alex.pth" df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0
+          node scripts/starvector-terminal-provision.mjs download https://download.pytorch.org/models/alexnet-owt-7be5be79.pth "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/alexnet-owt-7be5be79.pth" 7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02
+          node scripts/starvector-terminal-provision.mjs download https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K/resolve/1a25a446712ba5ee05982a381eed697ef9b435cf/open_clip_pytorch_model.bin "$STARVECTOR_TERMINAL_METRICS_ROOT/checkpoints/open_clip_pytorch_model.bin" 1bd3c7172de5b207ceac554f5ab5266166f3b9baccc9af5989bc801016d080ad
+          node scripts/starvector-terminal-provision.mjs metrics "$GITHUB_WORKSPACE/sceneworks" "$STARVECTOR_TERMINAL_METRICS_ROOT" "$STARVECTOR_TERMINAL_METRICS_PYTHON" "$STARVECTOR_CLIP_REVISION"
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE/sceneworks" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Materialize the exact pinned 120-row corpus
         run: |
           corpus_state="$(node scripts/starvector-terminal-provision.mjs corpus-inputs "$STARVECTOR_TERMINAL_INFERENCE_ROOT" "$STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$STARVECTOR_INFERENCE_REVISION" "$RUNNER_TEMP/starvector-parquet")"
@@ -164,7 +197,7 @@ jobs:
           fi
       - name: Read-only readiness validation
         if: ${{ always() }}
-        run: node scripts/starvector-terminal-readiness.mjs "$GITHUB_WORKSPACE/sceneworks" release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_INFERENCE_ROOT" "$STARVECTOR_TERMINAL_ROOT/weights" "$STARVECTOR_TERMINAL_ROOT/metrics" "$STARVECTOR_TERMINAL_ROOT/metrics/bin/python" "$STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$STARVECTOR_INFERENCE_REVISION" "$RUNNER_TEMP/starvector-terminal-provision/macos.json"
+        run: node scripts/starvector-terminal-readiness.mjs "$GITHUB_WORKSPACE/sceneworks" release/starvector-terminal-campaign-v1.json "$STARVECTOR_TERMINAL_INFERENCE_ROOT" "$STARVECTOR_TERMINAL_ROOT/weights" "$STARVECTOR_TERMINAL_METRICS_ROOT" "$STARVECTOR_TERMINAL_METRICS_PYTHON" "$STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$STARVECTOR_INFERENCE_REVISION" "$RUNNER_TEMP/starvector-terminal-provision/macos.json"
       - name: Upload macOS provisioning readiness even on failure
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -180,7 +213,7 @@ jobs:
       run:
         working-directory: ${{ github.workspace }}\sceneworks
     env:
-      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal
+      STARVECTOR_TERMINAL_ROOT: D:\sceneworks-terminal # dev-host: allow-path Windows host path until SW-F409
       STARVECTOR_INFERENCE_REVISION: ${{ inputs.inference_revision }}
       STARVECTOR_APP_DATA_SOURCE: ${{ inputs.windows_app_data_source }}
       STARVECTOR_HF_HOME_SOURCE: ${{ inputs.windows_hf_home_source }}
@@ -215,17 +248,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'sealed inference preflight transport validation failed' }
           $metadataRoot = Join-Path $env:RUNNER_TEMP 'starvector-preflight-metadata'
           New-Item -ItemType Directory -Path $metadataRoot -Force | Out-Null
-          $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
-          if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight artifact metadata' }
-          $runJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID"
-          if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight run metadata' }
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          $artifactPath = Join-Path $metadataRoot 'artifact.json'
-          $runPath = Join-Path $metadataRoot 'run.json'
-          [IO.File]::WriteAllText($artifactPath, ($artifactJson -join [Environment]::NewLine), $utf8NoBom)
-          [IO.File]::WriteAllText($runPath, ($runJson -join [Environment]::NewLine), $utf8NoBom)
-          node scripts\starvector-terminal-provision.mjs preflight-metadata release\starvector-terminal-campaign-v1.json "$artifactPath" "$runPath"
-          if ($LASTEXITCODE -ne 0) { throw 'live inference preflight metadata validation failed' }
+          # The sealed artifact expires with GitHub artifact retention. Without it, reuse the bundle this
+          # pin already published, after re-checking its index and every file against the sealed plan.
+          # Listing the run's artifacts answers "is it still live" without treating a transient API error as expiry.
+          $reuse = 'false'
+          $live = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID/artifacts?per_page=100" --jq "[.artifacts[] | select(.id == $artifactId and .expired == false)] | length"
+          if ($LASTEXITCODE -ne 0) { throw 'failed to list the sealed inference preflight run artifacts' }
+          if ("$live".Trim() -eq '1') {
+            $artifactJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/artifacts/$artifactId"
+            if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight artifact metadata' }
+            $runJson = gh api "repos/$env:STARVECTOR_INFERENCE_REPOSITORY/actions/runs/$env:STARVECTOR_PREFLIGHT_RUN_ID"
+            if ($LASTEXITCODE -ne 0) { throw 'failed to read sealed inference preflight run metadata' }
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            $artifactPath = Join-Path $metadataRoot 'artifact.json'
+            $runPath = Join-Path $metadataRoot 'run.json'
+            [IO.File]::WriteAllText($artifactPath, ($artifactJson -join [Environment]::NewLine), $utf8NoBom)
+            [IO.File]::WriteAllText($runPath, ($runJson -join [Environment]::NewLine), $utf8NoBom)
+            node scripts\starvector-terminal-provision.mjs preflight-metadata release\starvector-terminal-campaign-v1.json "$artifactPath" "$runPath"
+            if ($LASTEXITCODE -ne 0) { throw 'live inference preflight metadata validation failed' }
+          } else {
+            Write-Output "::notice::sealed preflight artifact $artifactId is unavailable; re-verifying the bundle already published for this pin"
+            node scripts\starvector-terminal-provision.mjs published-preflight "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+            if ($LASTEXITCODE -ne 0) { throw 'published inference preflight re-verification failed' }
+            $reuse = 'true'
+          }
+          "reuse-published=$reuse" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "artifact-id=$artifactId" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "run-id=$env:STARVECTOR_PREFLIGHT_RUN_ID" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "revision=$env:STARVECTOR_INFERENCE_REVISION" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -238,6 +285,7 @@ jobs:
           token: ${{ secrets.INFERENCE_READ_TOKEN }}
           path: inference-source
       - name: Download the complete inference preflight artifact
+        if: ${{ steps.preflight-transport.outputs.reuse-published != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           repository: SceneWorks/inference
@@ -248,10 +296,17 @@ jobs:
           path: ${{ runner.temp }}\starvector-preflight
       - name: Publish exact inference, preflight, and model closure
         shell: powershell
+        env:
+          STARVECTOR_REUSE_PUBLISHED_PREFLIGHT: ${{ steps.preflight-transport.outputs.reuse-published }}
         run: |
           node scripts/starvector-terminal-provision.mjs checkout "$env:GITHUB_WORKSPACE\inference-source" "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_INFERENCE_REVISION"
-          node scripts/starvector-terminal-provision.mjs preflight "$env:RUNNER_TEMP\starvector-preflight" "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+          if ($LASTEXITCODE -ne 0) { throw 'inference checkout publish failed' }
+          if ($env:STARVECTOR_REUSE_PUBLISHED_PREFLIGHT -ne 'true') {
+            node scripts/starvector-terminal-provision.mjs preflight "$env:RUNNER_TEMP\starvector-preflight" "$env:STARVECTOR_TERMINAL_ROOT" release\starvector-terminal-campaign-v1.json
+            if ($LASTEXITCODE -ne 0) { throw 'inference preflight publish failed' }
+          }
           node scripts/starvector-terminal-provision.mjs weights "$env:STARVECTOR_TERMINAL_ROOT" "$env:STARVECTOR_APP_DATA_SOURCE" "$env:STARVECTOR_HF_HOME_SOURCE" "$env:STARVECTOR_PROMPT_PROVIDER" "$env:STARVECTOR_PROMPT_MODEL" "$env:STARVECTOR_PROMPT_REVISION"
+          if ($LASTEXITCODE -ne 0) { throw 'model closure publish failed' }
       - name: Provision exact portable CPython 3.12.10 x64 and terminal metrics
         shell: powershell
         timeout-minutes: 70
@@ -274,7 +329,7 @@ jobs:
               $rebuildMetricsVenv = $existingProbe.ExitCode -ne 0 -or -not $existingIdentity -or -not $existingBasePython -or -not [StringComparer]::OrdinalIgnoreCase.Equals($bootstrapPython, $existingBasePython) -or $existingIdentity.version.Count -ne 3 -or [int]$existingIdentity.version[0] -ne [int]$bootstrapIdentity.version[0] -or [int]$existingIdentity.version[1] -ne [int]$bootstrapIdentity.version[1] -or [int]$existingIdentity.version[2] -ne [int]$bootstrapIdentity.version[2] -or [string]$existingIdentity.implementation -cne 'CPython' -or [string]$existingIdentity.architecture -cne 'AMD64' -or [int]$existingIdentity.pointer_bits -ne 64
             }
             if ($rebuildMetricsVenv) {
-              Remove-StarVectorWindowsDirectoryTree -TargetRoot $metricsRoot -AllowedRoot 'D:\sceneworks-terminal\metrics'
+              Remove-StarVectorWindowsDirectoryTree -TargetRoot $metricsRoot -AllowedRoot 'D:\sceneworks-terminal\metrics' # dev-host: allow-path Windows host path until SW-F409
               & $bootstrapPython -m venv --copies $metricsRoot
               if ($LASTEXITCODE -ne 0) { throw 'failed to create the terminal metrics venv with the selected Python interpreter' }
             }
@@ -321,8 +376,10 @@ jobs:
         run: |
           cargo build --release --locked -p sceneworks-worker --bin starvector_terminal_sanitize
           if ($LASTEXITCODE -ne 0) { throw 'sanitizer build failed' }
+          $target = node scripts/lib/cargo-target-dir.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build folder resolution failed' }
           $bootstrapPython = Join-Path $env:STARVECTOR_TERMINAL_ROOT 'python/cpython-3.12.10-x64-nuget/tools/python.exe'
-          node scripts/starvector-terminal-provision.mjs upstream "$env:GITHUB_WORKSPACE/sceneworks" "$env:STARVECTOR_TERMINAL_ROOT" "$bootstrapPython" "$env:STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$env:GITHUB_WORKSPACE/sceneworks/target/release/starvector_terminal_sanitize.exe"
+          node scripts/starvector-terminal-provision.mjs upstream "$env:GITHUB_WORKSPACE/sceneworks" "$env:STARVECTOR_TERMINAL_ROOT" "$bootstrapPython" "$env:STARVECTOR_TERMINAL_CORPUS_ASSETS_ROOT" "$target/release/starvector_terminal_sanitize.exe"
           if ($LASTEXITCODE -ne 0) { throw 'upstream dependency provisioning or offline validation failed; see preceding stage diagnostics' }
       - name: Read-only readiness validation
         if: ${{ always() }}

@@ -91,7 +91,7 @@ TARGET_REPO=""
 # and SceneWorks/inference. Match that; pass --group explicitly to override.
 RUNNER_GROUP="self-hosted-gpu"
 EXTRA_LABELS=""
-RUNNER_DIR="${HOME}/actions-runner-nax"
+RUNNER_DIR="${HOME}/actions-runner-nax"  # dev-host: allow-path runner install
 RUNNER_NAME=""
 CHECK_ONLY=0
 DO_REPLACE=0
@@ -243,8 +243,8 @@ preflight() {
   local cargo_bin=""
   if command -v cargo >/dev/null 2>&1; then
     cargo_bin="$(command -v cargo)"
-  elif [[ -x "${HOME}/.cargo/bin/cargo" ]]; then
-    cargo_bin="${HOME}/.cargo/bin/cargo"
+  elif [[ -x "${HOME}/.cargo/bin/cargo" ]]; then # dev-host: allow-path runner provisioning probes rustup's install folder before the runner's PATH exists; builds nothing
+    cargo_bin="${HOME}/.cargo/bin/cargo" # dev-host: allow-path runner provisioning probes rustup's install folder before the runner's PATH exists; builds nothing
   fi
   if [[ -n "$cargo_bin" ]]; then
     ok "Rust $("${cargo_bin%/cargo}/rustc" --version 2>/dev/null | awk '{print $2}') at ${cargo_bin}"
@@ -252,7 +252,7 @@ preflight() {
       note "(not on this shell's PATH; it is written into the runner's .path so the service still finds it)"
     fi
   else
-    bad "no cargo/rustc found on PATH or in ~/.cargo/bin. Install rustup (https://rustup.rs); rust-toolchain.toml pins a concrete version that rustup auto-installs on the first in-repo cargo run."
+    bad "no cargo/rustc found on PATH or in ~/.cargo/bin. Install rustup (https://rustup.rs); rust-toolchain.toml pins a concrete version that rustup auto-installs on the first in-repo cargo run."  # dev-host: allow-path toolchain install folder
   fi
 
   # MLX is a CMake project, and `pmetal-mlx-sys`'s build.rs shells out to `cmake` by name.
@@ -424,7 +424,7 @@ repair_runner_path() {
   # Homebrew. A hardcoded list quietly excludes real installs: node under nvm lives at
   # ~/.nvm/versions/node/<version>/bin, which is both absent from any static list and
   # version-pinned, so it would break on the next node upgrade even if hardcoded once.
-  local wanted="${HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  local wanted="${HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"  # dev-host: allow-path toolchain install folder
   local tool tool_path
   for tool in cargo node npm rustc cmake; do
     tool_path="$(command -v "$tool" 2>/dev/null || true)"
@@ -578,7 +578,8 @@ genuinely mean to take over that registration."
     cd "$RUNNER_DIR"
     # Run from a shell whose PATH already includes cargo, because config.sh snapshots
     # PATH into .path here. repair_runner_path fixes it up afterwards regardless.
-    PATH="${HOME}/.cargo/bin:${PATH}" ./config.sh \
+    cargo_bin_dir="${HOME}/.cargo/bin"  # dev-host: allow-path toolchain install folder
+    PATH="${cargo_bin_dir}:${PATH}" ./config.sh \
       --unattended \
       --url "$url" \
       --token "$token" \
@@ -607,7 +608,7 @@ install_service() {
   ( cd "$RUNNER_DIR" && ./svc.sh start ) || die "svc.sh start failed"
   ok "service started"
   note "status: (cd ${RUNNER_DIR} && ./svc.sh status)"
-  note "logs:   ~/Library/Logs/$(basename "$(cat "${RUNNER_DIR}/.service" 2>/dev/null || echo actions.runner)" .plist)/"
+  note "logs:   ~/Library/Logs/$(basename "$(cat "${RUNNER_DIR}/.service" 2>/dev/null || echo actions.runner)" .plist)/"  # dev-host: allow-path runner install (launchd service log folder)
 }
 
 main() {

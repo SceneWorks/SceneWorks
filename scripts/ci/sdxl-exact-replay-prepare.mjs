@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileSha256 } from '../lib/file-sha256.mjs';
 import { inferenceRevision } from '../lib/inference-provenance.mjs';
-import { REQUEST, digest } from './sdxl-exact-replay-proof.mjs';
+import { REQUEST, digest, privateReplayDir } from './sdxl-exact-replay-proof.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let stage = 'dispatch';
@@ -30,7 +30,7 @@ async function main() {
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim(), '', 'checkout dirty');
   const inferencePin = await inferenceRevision(ROOT);
   stage = 'cache';
-  const hub = path.resolve(process.env.HF_HUB_CACHE?.trim() || process.env.HUGGINGFACE_HUB_CACHE?.trim() || 'E:\\huggingface\\hub');
+  const hub = path.resolve(process.env.HF_HUB_CACHE?.trim() || process.env.HUGGINGFACE_HUB_CACHE?.trim() || 'E:\\huggingface\\hub'); // dev-host: allow-path models mount, E2
   const hubExists = (await stat(hub).catch(() => null))?.isDirectory() === true;
   const allCacheEntries = hubExists ? (await readdir(hub)).filter((name) => /^models--/i.test(name) && /sdxl|clip|vae/i.test(name)).sort() : [];
   const cacheEntries = allCacheEntries.slice(0, 50);
@@ -48,9 +48,8 @@ async function main() {
   const driver = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'nvcuda.dll');
   const driverSha256 = await fileSha256(driver);
   stage = 'write';
-  assert(process.env.LOCALAPPDATA && path.win32.isAbsolute(process.env.LOCALAPPDATA), 'private user profile missing');
   assert(process.env.SDXL_REPLAY_PREPARATION_REPORT && path.win32.isAbsolute(process.env.SDXL_REPLAY_PREPARATION_REPORT), 'owned report path missing');
-  const privateDir = path.join(process.env.LOCALAPPDATA, 'SceneWorks', 'sdxl-exact-replay');
+  const privateDir = privateReplayDir();
   await mkdir(privateDir, { recursive: true });
   const preparationPath = path.join(privateDir, `preparation-${sourceSha}-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}.json`);
   const preparation = { version: 0, kind: 'metadata-only-preparation', sourceSha, inferenceRevision: inferencePin,

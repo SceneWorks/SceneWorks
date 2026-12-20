@@ -20,6 +20,7 @@ import { hashArtifactInventory, listCachedArtifactFiles } from "./hash-artifact-
 import { claimKey, patternToRegExp } from "./check-download-patterns.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
+import { cargoTargetDir } from "./lib/cargo-target-dir.mjs";
 
 export const PROFILE_NAME = "epic-20738-candle-cuda-terminal-v1";
 export const PROFILE_PATH = "config/terminal-evidence/epic-20738-cuda.json";
@@ -4412,7 +4413,7 @@ export async function runCampaign(args, options = {}) {
   const derivedSidecarRoot = path.join(scratch, "derived-candle-device-cache");
   const missingStore = path.join(scratch, "persistent-missing-file");
   const expectedNonModelPaths = [
-    { kind: "cargoTarget", path: path.resolve(process.env.CARGO_TARGET_DIR ?? path.join(sceneworksRoot, "target")) },
+    { kind: "cargoTarget", path: cargoTargetDir(sceneworksRoot) },
     { kind: "cargoHome", path: path.resolve(process.env.CARGO_HOME ?? path.join(process.env.USERPROFILE ?? scratch, ".cargo")) },
     { kind: "campaignOutput", path: output },
     { kind: "pythonVenv", path: python ? path.dirname(path.dirname(path.resolve(python))) : "fixture-unavailable" },

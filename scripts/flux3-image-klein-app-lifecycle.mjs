@@ -1,5 +1,7 @@
 import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
+import { cargoBinary, cargoBuildEnv } from "./lib/cargo-target-dir.mjs";
+import { sharedHub } from "./lib/shared-hub.mjs";
 // sc-26234: ONE ordinary installed-model/API/worker/library smoke, not a provider probe
 // or memory campaign. The API alone creates jobs and publishes worker assetWrites.
 import assert from "node:assert/strict";
@@ -31,7 +33,7 @@ const GIB = 1024 ** 3;
 export const BUILD_HEADROOM_BYTES = 32 * GIB;
 export const STATE_HEADROOM_BYTES = 16 * GIB;
 
-// Pure disk budget. Weights live in the persistent task-owned hub; the build target and state
+// Pure disk budget. Weights live in the shared Hugging Face hub; the build target and state
 // live under this attempt's output directory. When both are on one volume their needs add up.
 export function assertDiskBudget({ weightsFreeBytes, outputFreeBytes, sameVolume, presentRepoBytes, includeBuild }) {
   const remaining = Math.max(0, DECLARED_REPO_BYTES - Math.max(0, presentRepoBytes));
@@ -45,6 +47,11 @@ export function assertDiskBudget({ weightsFreeBytes, outputFreeBytes, sameVolume
   }
   return { remaining, checks: checks.map(([label, free, need]) => ({ label, free_bytes: free, required_bytes: need })) };
 }
+
+// The shared Hugging Face hub: HF_HUB_CACHE, else the Tower models share mounted on both Macs.
+// The product binds a library as HF_HOME/hub, so the hub must be a folder named hub; its parent is
+// resolved to the physical folder the API reports back after relocation.
+export { sharedHub } from "./lib/shared-hub.mjs";
 
 // Bytes of the pinned repository already in the hub (complete and partial blobs). Symlinks
 // (snapshot entries) are not counted; only physical blob files are.
@@ -332,18 +339,18 @@ export async function runLifecycle(env = process.env, { preflightOnly = false } 
     receipt.auth = { status: "passed", mechanism: auth.mechanism, pinned_file: "config.json", http_status: auth.httpStatus, sha256: auth.configSha256 };
     if (preflightOnly) { receipt.status = "passed"; return receipt; }
     const identity = attemptIdentity(output), { state, workerId } = identity; receipt.identity.attempt_nonce = identity.nonce; await mkdir(state); await mkdir(path.join(state, "data", "projects"), { recursive: true }); await mkdir(path.join(state, "credentials")); await cp(path.join(root, "config"), path.join(state, "config"), { recursive: true });
-    const weights = path.join(env.HOME, "sceneworks-flux3-app-weights"), hub = path.join(weights, "hub"), xet = path.join(weights, "xet");
+    const { weights, hub } = await sharedHub(env), xet = path.join(await realpath(output), "xet"); // Xet's cache is this attempt's own scratch
     await mkdir(hub, { recursive: true }); await mkdir(xet, { recursive: true });
-    fact(await realpath(weights) === weights && await realpath(hub) === hub, "physical task-owned model hub required");
+    fact(!(await lstat(hub)).isSymbolicLink() && await realpath(hub) === hub, "physical Hugging Face hub folder required");
     let childEnv = bindOwnedEnv(buildChildEnv(env, { state, weights, hub, xet, workerId, url: "http://127.0.0.1:0" }), identity);
     // Ordinary native downloader receives the runner login only in its environment.
     // Its online fetch installs the manifest-selected pinned package, not a fixture.
     delete childEnv.HF_HUB_OFFLINE; delete childEnv.TRANSFORMERS_OFFLINE; childEnv.HF_TOKEN = token; token = undefined;
     receipt.disk = { before_build: await measureDisk({ weights, output, hub, includeBuild: true }) }; await save();
-    const target = path.join(output, "target");
-    await checked("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], { ...env, CARGO_TARGET_DIR: target }, "build");
+    const buildEnv = cargoBuildEnv(root, { env }); // the checkout's dev-host build slot, else cargo's default
+    await checked("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api"], buildEnv, "build");
     fact(await git("status", "--porcelain") === "", "build changed the exact pinned checkout");
-    const binary = path.join(target, "release", "sceneworks-rust-api"); receipt.identity.binary_sha256 = await hash(binary);
+    const binary = cargoBinary("sceneworks-rust-api", { root, env: buildEnv }); receipt.identity.binary_sha256 = await hash(binary);
     await checked(binary, [], { ...childEnv, SCENEWORKS_GPU_CHECK: "1" }, "metal-preflight");
     const api = await launch(binary, [], childEnv, "api", true);
     const wait = async (fn, seconds, label) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { alive(); const value = await fn(); if (value) return value; await delay(); } throw new Error(`${label} timed out`); };

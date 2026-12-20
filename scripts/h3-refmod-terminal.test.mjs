@@ -684,7 +684,13 @@ test("OwnedApp builds, copies config and spawns from its root, and refuses a bus
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-app-work-"));
   await mkdir(path.join(root, "config", "manifests"), { recursive: true });
   await writeFile(path.join(root, "config", "manifests", "marker.jsonc"), "{}");
-  const binary = path.join(work, "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+  // No dev-host here: the build keeps cargo's default folder, which cargo metadata names.
+  const buildFolder = path.join(work, "cargo-default-build");
+  const binary = path.join(buildFolder, "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api");
+  const cargoExec = (command, args, options) => {
+    assert.deepEqual([command, args[0], options.cwd, options.env.CARGO_TARGET_DIR], ["cargo", "metadata", root, undefined]);
+    return JSON.stringify({ target_directory: buildFolder });
+  };
   await mkdir(path.dirname(binary), { recursive: true });
   await writeFile(binary, "binary");
   const spawned = [];
@@ -700,7 +706,7 @@ test("OwnedApp builds, copies config and spawns from its root, and refuses a bus
       return { status: 404, value: null };
     }
   }
-  const app = new Probed({ backend: "cuda", work, modelLibrary: work, env: {}, root, spawnImpl, portInUse: async () => false });
+  const app = new Probed({ backend: "cuda", work, modelLibrary: work, env: { CARGO_TARGET_DIR: path.join(work, "private-target") }, root, spawnImpl, cargoExec, portInUse: async () => false }); // dev-host: allow-path test fixture: a caller's folder the build must drop
   const built = await app.build();
   assert.equal(built.binary_sha256, sha256(Buffer.from("binary")));
   await app.start();

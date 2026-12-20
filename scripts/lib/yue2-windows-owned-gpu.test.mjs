@@ -10,7 +10,7 @@ const luid = "luid_0x00000000_0x0001f78f";
 const now = Date.parse("2026-10-04T20:00:10Z");
 const source = {
   pid: 1234, parentPid: 4321, createdUtc: "2026-10-04T20:00:02Z",
-  executablePath: "D:\\target\\release\\deps\\sceneworks_worker-deadbeef.exe",
+  executablePath: "D:\\target\\release\\deps\\sceneworks_worker-deadbeef.exe", // dev-host: allow-path test fixture
   commandLine: "sceneworks_worker-deadbeef.exe yue2_memory_profile::capture_case --ignored --exact",
   counter: String.raw`\GPU Process Memory(*)\Dedicated Usage`,
   rows: [
@@ -40,7 +40,7 @@ test("owned counter refuses wrong PID, parent, LUID, status, creation, executabl
     { ...source, pid: 999 },
     { ...source, parentPid: 999 },
     { ...source, createdUtc: "2026-10-04T19:00:00Z" },
-    { ...source, executablePath: "D:\\target\\other.exe" },
+    { ...source, executablePath: "D:\\target\\other.exe" }, // dev-host: allow-path test fixture
     { ...source, commandLine: "unrelated-test.exe" },
     { ...source, rows: [{ ...source.rows[0], instance: "pid_1234_luid_0x00000000_0x00020b8c_phys_0" }] },
     { ...source, rows: [{ ...source.rows[0], status: "1" }] },

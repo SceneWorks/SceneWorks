@@ -4,8 +4,8 @@ import {readFile} from 'node:fs/promises';
 import {admission,proofCases,validateReceipt,requiredFixtures,validateProvisioning} from './cv-provider-validation.mjs';
 import {windowsCandidates,selectWindowsPython} from './select-cv-python.mjs';
 const source='a'.repeat(40), inference='b'.repeat(40);
-const mac={CV_SOURCE_SHA:source,CV_INFERENCE_SHA:inference,DISPATCH_SHA:source,CV_BACKEND:'mlx',CV_BUILD_ONLY:'false',CV_MAC_GO:'true',CV_OUTPUT:'/tmp/cv-proof',CARGO_TARGET_DIR:'/tmp/cv-target',CV_FIXTURE_DIR:'/tmp/fixtures',ORT_DYLIB_PATH:'/tmp/libonnxruntime.dylib'};
-const cuda={...mac,CV_BACKEND:'cuda',CV_OUTPUT:'C:/cv-proof',CARGO_TARGET_DIR:'C:/cv-target',CV_FIXTURE_DIR:'C:/fixtures',ORT_DYLIB_PATH:'C:/onnxruntime.dll',SCENEWORKS_GPU_ID:'1',CUDA_VISIBLE_DEVICES:'1',NVIDIA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'};
+const mac={CV_SOURCE_SHA:source,CV_INFERENCE_SHA:inference,DISPATCH_SHA:source,CV_BACKEND:'mlx',CV_BUILD_ONLY:'false',CV_MAC_GO:'true',CV_OUTPUT:'/tmp/cv-proof',CARGO_TARGET_DIR:'/tmp/cv-target',CV_FIXTURE_DIR:'/tmp/fixtures',ORT_DYLIB_PATH:'/tmp/libonnxruntime.dylib'}; // dev-host: allow-path test fixture
+const cuda={...mac,CV_BACKEND:'cuda',CV_OUTPUT:'C:/cv-proof',CARGO_TARGET_DIR:'C:/cv-target',CV_FIXTURE_DIR:'C:/fixtures',ORT_DYLIB_PATH:'C:/onnxruntime.dll',SCENEWORKS_GPU_ID:'1',CUDA_VISIBLE_DEVICES:'1',NVIDIA_VISIBLE_DEVICES:'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'}; // dev-host: allow-path test fixture
 test('Windows Python selection uses verified existing native interpreters, including sibling listener caches',()=>{
   const env={RUNNER_TOOL_CACHE:'D:\\actions-runner\\_work\\_tool'};
   const read=(directory)=>{

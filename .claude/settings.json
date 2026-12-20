@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/dev-host/session-env.sh claude",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

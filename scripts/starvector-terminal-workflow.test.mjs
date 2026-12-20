@@ -75,7 +75,7 @@ async function productServiceFixture({ tamperRelocation = false, deferRegistrati
   const sandbox = await realpath(await mkdtemp(path.join(tmpdir(), "starvector-service-detach-")));
   const root = path.join(sandbox, "repo"), output = path.join(sandbox, "tuple"), weightsRoot = path.join(sandbox, "weights"), shimRoot = path.join(sandbox, "bin");
   await mkdir(root); await mkdir(shimRoot); await mkdir(path.join(weightsRoot, "app"), { recursive: true }); await mkdir(path.join(weightsRoot, "hf"), { recursive: true });
-  await writeFile(path.join(root, ".gitignore"), "target/\n");
+  await writeFile(path.join(root, ".gitignore"), "target/\n"); // dev-host: allow-path test fixture
   await writeFile(path.join(root, "Cargo.toml"), `[dependencies]\ncandle-core = { git = "https://github.com/SceneWorks/inference", rev = "${pin}" }\n`);
   // Opaque CPU-only Cargo/native fixtures exercise the real binder, never a backend build.
   const nativePin = "fe22998bf73e5e785d7659beb2f24d624b785bda";
@@ -103,14 +103,14 @@ require("node:module").syncBuiltinESMExports();
 if (path.basename(process.argv[1] ?? "") === "build") {
   if (!process.argv.includes("--release")) process.exit(1);
   const fs = require("node:fs"), root = process.cwd();
-  const out = path.join(root, "target", "release", "build", "pmetal-mlx-sys-cpu-fixture", "out"), lib = path.join(out, "lib");
+  const out = path.join(root, "target", "release", "build", "pmetal-mlx-sys-cpu-fixture", "out"), lib = path.join(out, "lib"); // dev-host: allow-path test fixture
   fs.mkdirSync(lib, { recursive: true });
   for (const name of ["libmlx.a", "libmlxc.a", "mlx.metallib"]) fs.writeFileSync(path.join(lib, name), "opaque CPU fixture: never linked or executed");
   fs.writeFileSync(path.join(lib, "pmetal-mlx-prebuilt.txt"), "schema=1\\nbuild_type=Release\\ntarget=aarch64-apple-darwin\\nfeatures=accelerate,metal\\ndeployment_target=26.2\\nfingerprint=" + "a".repeat(64) + "\\n");
   fs.writeFileSync(path.join(path.dirname(out), "output"), "cargo:metallib=" + path.join(lib, "mlx.metallib") + "\\n");
   const messages = [
     { reason: "build-script-executed", package_id: "git+https://github.com/michaeltrefry/mlx-rs?rev=fe22998bf73e5e785d7659beb2f24d624b785bda#pmetal-mlx-sys@0.2.4", out_dir: out, linked_paths: ["native=" + lib] },
-    { reason: "compiler-artifact", target: { name: "sceneworks-rust-api" }, executable: path.join(root, "target", "release", "sceneworks-rust-api"), profile: { debug_assertions: false, test: false } },
+    { reason: "compiler-artifact", target: { name: "sceneworks-rust-api" }, executable: path.join(root, "target", "release", "sceneworks-rust-api"), profile: { debug_assertions: false, test: false } }, // dev-host: allow-path test fixture
     { reason: "build-finished", success: true },
   ];
   for (const message of messages) console.log(JSON.stringify(message));
@@ -192,7 +192,7 @@ if (process.argv.length === 1) {
 }
 `);
   await executableAlias(path.join(shimRoot, process.platform === "win32" ? "cargo.exe" : "cargo"));
-  await executableAlias(path.join(root, "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api"));
+  await executableAlias(path.join(root, "target", "release", process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api")); // dev-host: allow-path test fixture
   await writeFile(path.join(weightsRoot, "app", "receipt.json"), "receipt");
   await writeFile(path.join(weightsRoot, "hf", "weights.bin"), "weights");
   const manifest = {
@@ -210,7 +210,7 @@ if (process.argv.length === 1) {
   const manifestPath = path.join(weightsRoot, "starvector-terminal-weights-v1.json");
   await writeFile(manifestPath, JSON.stringify(manifest));
   const contract = terminalProductWorkerContract(tuple);
-  const cliEnv = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require="${runtime.replaceAll("\\", "/")}"`.trim(), PATH: `${shimRoot}${path.delimiter}${process.env.PATH ?? ""}`, STARVECTOR_TERMINAL_GPU_ID: contract.gpu_id, STARVECTOR_TEST_TUPLE: tuple, STARVECTOR_TEST_TAMPER_RELOCATION: tamperRelocation ? "1" : "0", STARVECTOR_TEST_DEFER_REGISTRATION: deferRegistrationUntilPoll ? "1" : "0" };
+  const cliEnv = { ...process.env, CARGO_TARGET_DIR: path.join(root, "target"), NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require="${runtime.replaceAll("\\", "/")}"`.trim(), PATH: `${shimRoot}${path.delimiter}${process.env.PATH ?? ""}`, STARVECTOR_TERMINAL_GPU_ID: contract.gpu_id, STARVECTOR_TEST_TUPLE: tuple, STARVECTOR_TEST_TAMPER_RELOCATION: tamperRelocation ? "1" : "0", STARVECTOR_TEST_DEFER_REGISTRATION: deferRegistrationUntilPoll ? "1" : "0" }; // dev-host: allow-path test fixture
   // Programmatic test-only lease injection; the actual production CLI/path remains fixed.
   // This wrapper calls the actual service implementations and preserves their real child PIDs.
   const actualService = path.resolve("scripts/starvector-terminal-product-service.mjs");
@@ -917,8 +917,14 @@ test("owned reload rejects changed binary and preserves an unloaded API for fina
     // never write into that shared executable inode.
     await rename(binary, original);
     await writeFile(binary, "changed binary");
+    // In-process call: give it the build folder the fixture's CLI runs use.
+    const targetDir = process.env.CARGO_TARGET_DIR;
+    process.env.CARGO_TARGET_DIR = path.join(fixture.root, "target"); // dev-host: allow-path test fixture
     try { await assert.rejects(() => reloadOwnedWorker(fixture.root, fixture.output), /binary differs from initial provenance/); }
-    finally { await rm(binary); await rename(original, binary); }
+    finally {
+      if (targetDir === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = targetDir; // dev-host: allow-path test fixture
+      await rm(binary); await rename(original, binary);
+    }
     assert.doesNotThrow(() => process.kill(record.api_pid, 0));
     await runProductServiceCli(fixture, "stop", 0); record = null;
   } finally { await forceFixtureCleanup(fixture, record); }

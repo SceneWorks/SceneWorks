@@ -78,8 +78,9 @@ download no worker could claim).
 
 Using the ordinary model-library relocation and model-download API, it installs
 (or re-verifies) the catalog's upstream package at revision
-`8454017f9ebaada30c998fccd9f67a80c7580f68` in the persistent task-owned
-`~/sceneworks-flux3-app-weights/hub`. The catalog uses `files: []`: download the
+`8454017f9ebaada30c998fccd9f67a80c7580f68` in the shared Hugging Face hub
+(`HF_HUB_CACHE`, else the models share's `/Volumes/Models/huggingface/hub`; Xet's
+cache is the attempt's own scratch). The catalog uses `files: []`: download the
 whole pinned repository, including extra configs, diffusers layout and variants
 (42 files / 43,317,649,602 declared bytes in the authenticated recursive HF tree).
 This disk/download total is not a resident-memory claim or support for additional
