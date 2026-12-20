@@ -1387,6 +1387,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),
