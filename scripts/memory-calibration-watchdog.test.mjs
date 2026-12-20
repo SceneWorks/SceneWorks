@@ -1353,6 +1353,75 @@ test("a guard that exits inside the action is still observed", async () => {
   result.pids.forEach(assertGone);
 });
 
+// A stop signal can land anywhere in the guard, including inside the Popen bookkeeping each census
+// runs. Deliver one at the two points where raising out of the handler used to lose it.
+const STOP_DELIVERIES = {
+  // Python discards an exception raised in a destructor: the guard ran on to its runtime ceiling.
+  "in a destructor": "SignalledWhileDropped()",
+  // An exception raised once Popen holds its wait lock leaves the lock held: the guard could no
+  // longer reap its own group, and hung or failed with the wrong status.
+  "under the wait lock": "self.child._waitpid_lock = SignalledWhileLocked()",
+};
+for (const [point, deliver] of Object.entries(STOP_DELIVERIES)) test(`a stop signal delivered ${point} still stops the guard`, posixProcessFixture, async () => {
+  const files = await fixture();
+  await writeFile(files.telemetry, "1\n");
+  const args = [
+    WATCHDOG,
+    "--max-footprint-bytes", "100",
+    "--max-runtime-seconds", "1",
+    "--sample-interval", "0.02",
+    "--telemetry-timeout", "0.2",
+    "--telemetry-fault-window", TEST_TELEMETRY_FAULT_WINDOW,
+    "--term-grace", "0.1",
+    "--event-file", files.events,
+    "--telemetry-file", files.telemetry,
+    "--allow-synthetic-telemetry",
+    "--", "python3", files.program, "hold", files.pids, files.telemetry, files.events,
+  ];
+  const launcher = `${files.program}.stop-delivery.py`;
+  await writeFile(launcher, String.raw`import importlib.util, os, signal, sys, threading, time
+spec = importlib.util.spec_from_file_location("watchdog", ${JSON.stringify(WATCHDOG)})
+module = importlib.util.module_from_spec(spec); sys.modules[spec.name] = module; spec.loader.exec_module(module)
+class SignalledWhileDropped:
+    def __del__(self):
+        signal.raise_signal(signal.SIGTERM)
+        time.sleep(0.01)
+class SignalledWhileLocked:
+    def __init__(self):
+        self.lock = threading.Lock(); self.signalled = False
+    def acquire(self, *args):
+        acquired = self.lock.acquire(*args)
+        if acquired and not self.signalled:
+            self.signalled = True
+            signal.raise_signal(signal.SIGTERM)
+        return acquired
+    def release(self): self.lock.release()
+    def __enter__(self): self.acquire()
+    def __exit__(self, *_): self.release()
+original_release = module.OwnedGroup.release
+def release(self):
+    original_release(self)
+    deadline = time.monotonic() + 60
+    while not os.path.exists(${JSON.stringify(files.pids)}):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("fixture PID readiness exceeded harness backstop")
+        time.sleep(0.02)
+    ${deliver}
+module.OwnedGroup.release = release
+sys.argv = ${JSON.stringify(args)}
+raise SystemExit(module.guard(module.parse_args()))
+`);
+  let result;
+  await assert.rejects(
+    execFileAsync("python3", [launcher], { timeout: 60_000, env: withVirtualClock() }),
+    (error) => { result = error; return true; },
+  );
+  const events = (await readFile(files.events, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(events.find((event) => event.event === "hard_stop")?.reason, "monitor_signal_SIGTERM");
+  assert.equal(result.code, 143);
+  (await readFile(files.pids, "utf8")).trim().split("\n").map(Number).forEach(assertGone);
+});
+
 test("an action that throws still removes the owned group", async () => {
   let fixtureFiles;
   await assert.rejects(
