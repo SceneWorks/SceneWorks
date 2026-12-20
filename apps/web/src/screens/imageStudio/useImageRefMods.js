@@ -5,7 +5,7 @@ import { refModPresetDefaults, useRefModPreset } from "../../hooks/useRefModPres
 import { imageRefModError, imageRefModRequest, imageRefModSlots, slotLabel } from "../../imageRefModSlots.js";
 import { normalizeRefModComposition, unnamedAxisRefModMessage } from "../../refModComposition.js";
 import { completedRefModJobsKey } from "../../refMods.js";
-import { DEFAULT_REF_MOD_STRENGTH, maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
+import { DEFAULT_REF_MOD_STRENGTH, maxRefModsForModel, normalizeRefModSelections } from "../../modelLimits.js";
 
 const NO_REF_MODS = { outgoing: [], outgoingComposition: null };
 

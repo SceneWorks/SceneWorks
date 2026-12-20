@@ -118,9 +118,17 @@ pub(super) async fn get_project_file(
         (project_file.path, project_file.content_type)
     };
 
-    let mut file = tokio::fs::File::open(&served_path)
+    let file = tokio::fs::File::open(&served_path)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
+    serve_project_media(file, content_type, headers).await
+}
+
+pub(crate) async fn serve_project_media(
+    mut file: tokio::fs::File,
+    content_type: String,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let metadata = file
         .metadata()
         .await

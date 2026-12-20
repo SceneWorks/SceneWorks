@@ -26,6 +26,7 @@ const installed = (id) => ({ ...catalog.find((entry) => entry.id === id), instal
 // LTX-2.3 has no guidance axis; its route declares CFG off as the default (`ltx_2_3_distilled`).
 // The capability is the shipped catalog's own per-mode declaration (`nagModes`).
 const ltx = installed("ltx_2_3");
+const h3 = installed("minimax_h3");
 // Wan 2.2 T2V A14B guides with CFG 4 by default; Lightning's 4-step recipe runs CFG off.
 const wan = installed("wan_2_2_t2v_14b");
 // The same model as served without a declared capability: no control.
@@ -331,4 +332,102 @@ describe("Video Studio NAG (SW-7523)", () => {
     await submit();
     expect(latestRequest(context).advanced.nag).toEqual(customNag);
   });
+
+  it.each([{ model: ltx, neutralAxis: "Phi" }, { model: h3, neutralAxis: "Alpha" }])(
+    "refuses active NAG on $model.id continuous video and preserves its draft after a neutral $neutralAxis",
+    async ({ model, neutralAxis }) => {
+      const videoWindows = { totalFrames: 720, seed: "18446744073709551615" };
+      const context = baseContext([model]);
+      await render({ ...context, studioLaunch: {
+        id: "continuous-nag", view: "Video", keepSeed: true,
+        recipe: { model: model.id, mode: "text_to_video", prompt: "A boat crosses the lake",
+          normalizedSettings: { fps: 24, videoWindows }, rawAdapterSettings: { nag: customNag } },
+      } });
+      const generate = () => container.querySelector(".studio-generate");
+      expect(generate().textContent).toContain("Render continuous video");
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("Turn off NAG to generate Continuous video.");
+      await act(async () => generate().closest("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+      expect(context.createVideoJob).not.toHaveBeenCalled();
+
+      await setNumber(neutralAxis, "0");
+      expect(generate().disabled).toBe(false);
+      await click(generate());
+      expect(latestRequest(context).advanced.videoWindows).toEqual(videoWindows);
+      expect(latestRequest(context).advanced).not.toHaveProperty("nag");
+      expect(field("NAG negative prompt").value).toBe(customNag.negativePrompt);
+
+      await openSettingsTab("Model & output");
+      await click([...container.querySelectorAll('input[type="checkbox"]')].find(
+        (input) => input.closest("label")?.textContent.trim() === "Continuous video",
+      ));
+      await openSettingsTab("Sampling");
+      await setNumber(neutralAxis, neutralAxis === "Phi" ? String(customNag.phi) : String(customNag.alpha));
+      expect(renderButton().disabled).toBe(false);
+      await submit();
+      expect(latestRequest(context).advanced.nag).toEqual(customNag);
+      expect(latestRequest(context).advanced).not.toHaveProperty("videoWindows");
+    },
+  );
+
+  const tiered = (model) => ({
+    ...model, hasVariantMatrix: true, variants: [{ variant: "q4", installState: "installed" }],
+  });
+  const linkedParent = (model) => {
+    const id = `${model.id}-parent`;
+    const h3Parent = model.id === h3.id;
+    return {
+      id, projectId: "project_1", type: "video", displayName: "Saved source take",
+      file: { width: 640, height: 384, path: "video/parent.mp4" },
+      recipe: { model: model.id, loras: [], rawAdapterSettings: h3Parent ? { minimaxH3Tier: "q4" } : { ltx23Tier: "q4" } },
+      ...(h3Parent
+        ? { h3Continuity: { version: 2, sceneOriginAssetId: id, windowFrames: 192, tailFrames: 56, hasSceneTail: true, hasAudio: true } }
+        : { ltxContinuity: { version: 1, sceneOriginAssetId: id, windowFrames: 145, tailFrames: 49, startFrame: 0, fps: 24, hasAudio: true } }),
+    };
+  };
+
+  it.each([
+    { description: "selective scene attention", protection: { preset: "gentle", attention: { balance: 1.25 } },
+      refusal: "Turn off NAG or disable selective scene attention to render this take." },
+    { description: "a trailing anchor selected by the strong preset", protection: { preset: "strong" } },
+    { description: "a front anchor and context noise", protection: { preset: "gentle", contextNoise: 0.125 } },
+    { description: "a strong preset with trailing explicitly off and neutral attention",
+      protection: { preset: "strong", trailing: null, attention: { balance: 1 } } },
+  ])("validates active NAG with MiniMax-H3 linked continuity and $description", async ({ protection, refusal }) => {
+    const parent = linkedParent(h3);
+    const h3Continuity = { overlapFrames: 22, protection };
+    const context = baseContext([tiered(h3)]);
+    await render({ ...context, assets: [parent], studioLaunch: {
+      id: "h3-linked-nag", view: "Video",
+      recipe: { model: h3.id, mode: "extend_clip", prompt: "Continue the shot",
+        normalizedSettings: { duration: 8, fps: 24, sourceClipAssetId: parent.id, h3Continuity },
+        rawAdapterSettings: { nag: customNag } },
+    } });
+    expect(renderButton().disabled).toBe(Boolean(refusal));
+    if (refusal) {
+      expect(container.textContent).toContain(refusal);
+      await setNumber("Alpha", "0");
+    }
+    expect(renderButton().disabled).toBe(false);
+    expect([...renderButton().form.querySelectorAll(":invalid")].map((element) => element.outerHTML)).toEqual([]);
+    await submit();
+    expect(latestRequest(context).advanced.h3Continuity).toEqual(h3Continuity);
+    expect(latestRequest(context).advanced.nag).toEqual(refusal ? undefined : customNag);
+  });
+
+  it("keeps active NAG on an LTX-2.3 linked replay", async () => {
+    const parent = linkedParent(ltx);
+    const ltxContinuity = { overlapFrames: 25 };
+    const context = baseContext([tiered(ltx)]);
+    await render({ ...context, assets: [parent], studioLaunch: {
+      id: "ltx-linked-nag", view: "Video",
+      recipe: { model: ltx.id, mode: "extend_clip", prompt: "Continue the shot",
+        normalizedSettings: { duration: 6, fps: 24, sourceClipAssetId: parent.id, ltxContinuity },
+        rawAdapterSettings: { nag: customNag } },
+    } });
+    expect(renderButton().disabled).toBe(false);
+    await submit();
+    expect(latestRequest(context).advanced).toMatchObject({ ltxContinuity, nag: customNag });
+  });
+
 });

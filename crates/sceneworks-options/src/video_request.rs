@@ -745,6 +745,18 @@ fn parse_safe_float(value: Option<&Value>) -> Option<f32> {
         .filter(|value| value.is_finite())
 }
 pub const MINIMAX_H3_FPS: u32 = 24;
+
+/// LTX clip lengths choose the nearest legal 8n + 1 interval, with a minimum of nine.
+pub fn ltx_frame_count(raw_frames: u32) -> u32 {
+    let frames = raw_frames.max(9);
+    let lower = frames - (frames - 1) % 8;
+    if frames - lower <= 4 {
+        lower
+    } else {
+        lower.checked_add(8).unwrap_or(lower)
+    }
+}
+
 pub const MINIMAX_H3_LEGAL_FRAME_COUNTS: [u32; 22] = [
     124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294, 311, 328, 345, 362, 379, 396, 413, 430,
     447, 464, 481,

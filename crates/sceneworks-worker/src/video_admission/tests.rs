@@ -884,6 +884,7 @@ fn inputs<'a>(
     VideoAdmissionInputs {
         planned: None,
         native_quant_request: None,
+        continuity_bytes: 0,
         model_id: "ltx_2_3",
         model_family: "ltx-video",
         route: "ltx_2_3",
@@ -984,6 +985,30 @@ fn a_selected_optimized_rung_reaches_the_generation_request() {
     let memory = outcome.memory.expect("staged residency was selected");
     assert!(memory.stage_residency, "{memory:?}");
     assert!(outcome.refusal.is_none());
+}
+
+#[test]
+fn linked_h3_workspace_can_change_the_admitted_video_rung() {
+    let generator = fixture_generator(Some(fixture_contract(
+        20,
+        4,
+        &[MemoryStrategy::StagedResidency],
+    )));
+    let host = budget(mlx_widened_gb(38, 0.25));
+    let ordinary =
+        admit_video_generation_with_curves(&generator, inputs(241, host, 18 * GIB), None)
+            .context
+            .expect("the ordinary resident peak fits");
+    assert_eq!(ordinary.selection.strategy, MemoryStrategy::Resident);
+    assert_eq!(ordinary.predicted_peak_bytes, 38 * GIB);
+
+    let mut with_carry = inputs(241, host, 18 * GIB);
+    with_carry.continuity_bytes = GIB;
+    let linked = admit_video_generation_with_curves(&generator, with_carry, None)
+        .context
+        .expect("only the staged peak with carry fits");
+    assert_eq!(linked.selection.strategy, MemoryStrategy::StagedResidency);
+    assert_eq!(linked.predicted_peak_bytes, 35 * GIB);
 }
 
 #[test]
@@ -6971,10 +6996,20 @@ fn video_minimum_charges_the_active_nag_workspace_once() {
         .expect("LTX I2V resolves a minimum with NAG")
         .minimum_bytes;
     assert_eq!(nag_on, nag_off + nag_bytes);
+
+    let carry_bytes = 127 * 1024 * 1024;
+    req.continuity_bytes = carry_bytes;
+    let with_both = resolve_video_request_minimum(&req).unwrap();
+    assert_eq!(with_both.minimum_bytes, nag_off + nag_bytes + carry_bytes);
+    assert_eq!(
+        with_both.basis,
+        sceneworks_core::admission::EvidenceBasis::AnchorDerived
+    );
+
     req.nag_workspace_bytes = 0;
     assert_eq!(
         resolve_video_request_minimum(&req).unwrap().minimum_bytes,
-        nag_off
+        nag_off + carry_bytes
     );
 }
 

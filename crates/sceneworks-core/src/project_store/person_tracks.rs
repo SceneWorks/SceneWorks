@@ -125,14 +125,13 @@ impl ProjectStore {
         write: &Value,
     ) -> ProjectStoreResult<Value> {
         use crate::attempt_staging::{self, AttemptStagingError};
-        use crate::safe_path::{confine_under, Confinement};
         let (track, _) =
             attempt_staging::validate_person_track_write(write, project_id, job_id, attempt_id)
                 .map_err(|error| ProjectStoreError::BadRequest(error.to_string()))?;
         let track_id = required_str(track, "id")?;
         let (project_path, _project_guard) = self.lock_project(project_id)?;
         let relative = format!("person-tracks/{track_id}.sceneworks.person-track.json");
-        let path = confine_under(&project_path, &relative, Confinement::SymlinkSafe)?;
+        let path = confined_deletion_target(&project_path, &relative, "Person track")?;
         if path.is_file() {
             let existing = read_json(&path)?;
             if existing.pointer("/lineage/jobId").and_then(Value::as_str) != Some(job_id) {

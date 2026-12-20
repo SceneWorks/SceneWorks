@@ -1,15 +1,8 @@
 // Video-model `limits` readers the generation FORM needs, not only the enqueue gate (sc-17161).
 //
-// Three declared facts had no web reader at all before this story, and each one let the studio
-// build a request the server then refused:
-//
-//   * the four sc-17160 reference caps (`maxReferenceAssets` / `maxSourceClipAssets` /
-//     `maxReferenceAudioAssets` / `maxCombinedReferenceAssets`). MiniMax-H3 Ref2VA is the first
-//     model whose per-list caps do NOT multiply out to its real ceiling — 9 + 3 + 3 is 15 files
-//     against a 12-file limit — so the combined cap is the only one that can refuse a selection in
-//     which every individual picker is inside its own cap.
-//   * `limits.hardMinSteps` (sc-19426). The Steps input hardcoded `min="1"`, so a 1-step
-//     MiniMax-H3 request submitted cleanly and came back as a 400 from `steps_limit_error`.
+// The four sc-17160 reference caps (`maxReferenceAssets` / `maxSourceClipAssets` /
+// `maxReferenceAudioAssets` / `maxCombinedReferenceAssets`) let the form enforce MiniMax-H3
+// Ref2VA's combined ceiling even when each reference picker stays within its own cap.
 //
 // The DEFAULTS here are the same blanket values `reference_caps` applies in
 // `crates/sceneworks-core/src/video_request.rs` — images/clips 8, audio 0 — so a model that
@@ -18,7 +11,7 @@
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
 import { parseResolution } from "./resolutionMatch.js";
-import { editableRefModOptions, isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
+import { declaredCap, maxRefModsForModel } from "./modelLimits.js";
 
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
 export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
@@ -26,14 +19,6 @@ export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
 export const DEFAULT_MAX_SOURCE_CLIP_ASSETS = 8;
 // `limits.maxReferenceAudioAssets` when the model declares none. Zero, deliberately — see above.
 export const DEFAULT_MAX_REFERENCE_AUDIO_ASSETS = 0;
-
-// A cap is DECLARED only when it is a non-negative integer. Anything else (a string, a float, a
-// negative) is not a constraint anyone could satisfy, so it falls back to the blanket rather than
-// bricking the model — the same never-block-without-evidence posture `reference_caps` takes.
-function declaredCap(limits, key) {
-  const value = limits?.[key];
-  return Number.isInteger(value) && value >= 0 ? value : null;
-}
 
 /** Keep the video size menu within the model's declared minimum per edge. */
 export function videoResolutionOptions(model, fallback = []) {
@@ -66,67 +51,8 @@ export function referenceCaps(model) {
     // SW-6056: saved RefMods (`limits.maxRefMods`). Zero when undeclared — like audio, only a model
     // that says it consumes RefMods (MiniMax-H3 References) gets the picker. RefMods are latents,
     // not files, so they do not count toward `combined`.
-    refMods: declaredCap(limits, "maxRefMods") ?? DEFAULT_MAX_REF_MODS,
+    refMods: maxRefModsForModel(model),
   };
-}
-
-// `limits.maxRefMods` when the model declares none. Zero, deliberately (SW-6056).
-export const DEFAULT_MAX_REF_MODS = 0;
-// Strength a freshly selected RefMod starts at.
-export const DEFAULT_REF_MOD_STRENGTH = 1;
-
-/**
- * Canonical `refModIds` selections ([{ id, strength, options?, artifactSha256?, name? }]) from saved/replayed state: drops entries
- * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
- * or not a number). It never cuts the list to the model's `limits.maxRefMods`: both studios refuse a
- * longer one and say how many to remove, so the user chooses which.
- */
-export function normalizeRefModSelections(value, { editing = false } = {}) {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const entry of value) {
-    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    // Only a real number is a strength: `null`, `""` and booleans would coerce to 0 and silently
-    // disable a RefMod the record meant at full strength.
-    const raw = typeof entry.strength === "number" ? entry.strength : Number.NaN;
-    const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
-    const selection = { id, strength };
-    // SW-6059: the per-RefMod composition options and the artifact the request was pinned to
-    // survive drafts, presets and replay (canonical form: an identity row stays bare).
-    // `editing` keeps the composition panel's axis-membership index (SW-6062), so undoing a
-    // preset puts an in-progress edit back unchanged; the wire form drops it.
-    const options = editing ? editableRefModOptions(entry.options) : normalizeRefModOptions(entry.options);
-    if (options) selection.options = options;
-    if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
-    // SW-7369: the name the API recorded, which is all that names a RefMod deleted since.
-    if (typeof entry.name === "string" && entry.name.trim()) selection.name = entry.name;
-    out.push(selection);
-  }
-  return out;
-}
-
-/** `limits.maxRefMods` for a model entry (0 when undeclared). */
-export function maxRefModsForModel(model) {
-  return referenceCaps(model).refMods;
-}
-
-/**
- * The Steps floor a model declares (`limits.hardMinSteps`, sc-19426), or 1 when it declares none.
- *
- * The unit is MODEL EVALUATIONS (NFE): MiniMax-H3's engine builds `linspace(1, 0, steps + 1)`,
- * appending the terminal 0 itself, so `steps: 1` is a legal 2-point grid that renders — as noise,
- * a single Euler jump from pure randomness. The declared floor of 2 is therefore a PRODUCT
- * judgement (the corrected sc-18726 account in the manifest's `hardMinSteps` comment; the earlier
- * "steps drive steps-1 evaluations, so 1 is unrenderable" reading described diffusers'
- * `num_inference_steps`, not this key). Either way it is REFUSED rather than quietly raised, and
- * the form has to know the floor before it lets the value be typed.
- */
-export function minStepsForModel(model) {
-  const declared = model?.limits?.hardMinSteps;
-  return Number.isInteger(declared) && declared > 0 ? declared : 1;
 }
 
 /**

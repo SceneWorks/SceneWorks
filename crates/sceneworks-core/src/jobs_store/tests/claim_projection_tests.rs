@@ -221,6 +221,238 @@ fn persisted_claim_projection_matches_full_worker_policy_for_routing_corpus() {
     }
 }
 
+#[test]
+fn h3_continuity_retry_and_pre_upgrade_claim_facts_require_current_worker() {
+    use crate::model_artifacts::portable_binding::{
+        canonical_authored_options_sha256, PortableJobBinding, PortableModelBinding,
+        PortableRouteBinding, PORTABLE_MODEL_BINDING_VERSION,
+    };
+    use std::collections::BTreeMap;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("jobs.db");
+    let store = JobsStore::new(&db_path);
+    store.initialize().unwrap();
+    let authored = json!({
+        "model":"minimax_h3", "mode":"extend_clip", "sourceClipAssetId":"take",
+        "advanced":{"h3Continuity":{"captureTailFrames":22,"overlapFrames":22}}
+    });
+    let fixture: PortableJobBinding =
+        serde_json::from_value(super::portable_binding_tests::binding()).unwrap();
+    let platform = std::env::consts::OS;
+    let model = PortableModelBinding::new(
+        "modelManifestEntry",
+        "minimax_h3",
+        "mlx",
+        "default",
+        None,
+        canonical_authored_options_sha256(&authored).unwrap(),
+        fixture.routes.values().next().unwrap().models[0]
+            .members
+            .clone(),
+    )
+    .unwrap();
+    let route = PortableRouteBinding::new("mlx", platform, vec![model]).unwrap();
+    let binding = serde_json::to_value(
+        PortableJobBinding::new(authored.clone(), BTreeMap::from([(route.key(), route)])).unwrap(),
+    )
+    .unwrap();
+    // Both generations of worker already speak the portable model protocol and
+    // can access this fixed source. Continuity is the only capability difference.
+    let original = store
+        .create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::VideoExtend,
+                project_id: None,
+                project_name: None,
+                payload: object(authored),
+                requested_gpu: "mlx".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            Some(&binding),
+        )
+        .unwrap();
+    let connection = Connection::open(&db_path).unwrap();
+    connection.execute(
+        "update jobs set claim_facts_version = 9, claim_required_capability = 'video_extend' where id = ?1",
+        params![original.id],
+    ).unwrap();
+    store.initialize().unwrap();
+    let assert_persisted_facts = |id: &str| {
+        let (version, capability): (i64, String) = connection
+            .query_row(
+                "select claim_facts_version, claim_required_capability from jobs where id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(version, CLAIM_ROUTING_FACTS_VERSION);
+        assert_eq!(capability, "h3_continuity");
+        assert_eq!(
+            store.portable_model_binding(id).unwrap(),
+            Some(binding.clone())
+        );
+    };
+    let old_caps = vec![
+        WorkerCapability::Gpu,
+        WorkerCapability::VideoGenerate,
+        WorkerCapability::VideoExtend,
+        WorkerCapability::VideoWindows,
+    ];
+    let mut current_caps = old_caps.clone();
+    current_caps.push(WorkerCapability::H3Continuity);
+    let register = |capabilities| {
+        store
+            .register_worker_with_platform(
+                RegisterWorker {
+                    worker_id: "worker".into(),
+                    gpu_id: "mlx".into(),
+                    gpu_name: None,
+                    capabilities,
+                    loaded_models: Vec::new(),
+                    utilization: None,
+                },
+                Some(platform),
+            )
+            .unwrap();
+    };
+    let claim = || {
+        store
+            .claim_next_job_routed_with_portable_binding(
+                "worker",
+                false,
+                PORTABLE_MODEL_BINDING_VERSION,
+                Some("mlx"),
+                Some(platform),
+            )
+            .unwrap()
+    };
+    let assert_worker_claim = |id: &str| {
+        register(old_caps.clone());
+        assert!(claim().0.is_none());
+        register(current_caps.clone());
+        let (claimed, _, private_binding) = claim();
+        assert_eq!(claimed.unwrap().id, id);
+        assert_eq!(private_binding, Some(binding.clone()));
+    };
+    assert_persisted_facts(&original.id);
+    assert_worker_claim(&original.id);
+    let failed = store
+        .fail_worker_job_terminated("worker", None, Some(1), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.id, original.id);
+    let retry = store
+        .retry_job_with_portable_binding(
+            &original.id,
+            RetryJob {
+                payload_changes: Map::new(),
+            },
+            None,
+            None,
+            Some(&binding),
+        )
+        .unwrap();
+    assert_persisted_facts(&retry.id);
+    assert_worker_claim(&retry.id);
+}
+
+#[test]
+fn linked_sequence_exports_reproject_existing_jobs_and_retry_with_current_capability() {
+    use crate::h3_sequence::{
+        H3SequencePlan, H3SequenceTake, H3_SEQUENCE_KEY, H3_SEQUENCE_TIP_KEY, LTX_SEQUENCE_KEY,
+        LTX_SEQUENCE_TIP_KEY,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("jobs.db");
+    let store = JobsStore::new(&db_path);
+    store.initialize().unwrap();
+    let take = |window_frames| H3SequenceTake {
+        asset_id: "tip".to_owned(),
+        media_sha256: Some("a".repeat(64)),
+        width: 256,
+        height: 256,
+        window_frames,
+        has_audio: true,
+        join: None,
+    };
+    let originals = [
+        create_job(
+            &store,
+            JobType::TimelineExport,
+            json!({
+                "projectId":"p", (H3_SEQUENCE_KEY): H3SequencePlan::build(vec![take(124)], 0).unwrap(),
+                (H3_SEQUENCE_TIP_KEY):"tip"
+            }),
+        ),
+        create_job(
+            &store,
+            JobType::TimelineExport,
+            json!({
+                "projectId":"p", (LTX_SEQUENCE_KEY): H3SequencePlan::build_ltx(vec![take(65)], 24, 0).unwrap(),
+                (LTX_SEQUENCE_TIP_KEY):"tip"
+            }),
+        ),
+    ];
+    let connection = Connection::open(&db_path).unwrap();
+    for original in &originals {
+        connection.execute(
+            "update jobs set claim_facts_version = 10, claim_required_capability = 'timeline_export' where id = ?1",
+            params![original.id],
+        ).unwrap();
+    }
+    store.initialize().unwrap();
+    let mut eligible_ids = Vec::new();
+    for original in &originals {
+        let retry = store
+            .retry_job(
+                &original.id,
+                RetryJob {
+                    payload_changes: Map::new(),
+                },
+            )
+            .unwrap();
+        for id in [&original.id, &retry.id] {
+            let (version, capability): (i64, String) = connection
+                .query_row(
+                    "select claim_facts_version, claim_required_capability from jobs where id = ?1",
+                    params![id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(version, CLAIM_ROUTING_FACTS_VERSION);
+            assert_eq!(capability, "linked_sequence_export");
+            eligible_ids.push(id.clone());
+        }
+    }
+    let mut caps = vec![WorkerCapability::Cpu, WorkerCapability::TimelineExport];
+    let register = |capabilities| {
+        store
+            .register_worker(RegisterWorker {
+                worker_id: "media-worker".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities,
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .unwrap();
+    };
+    register(caps.clone());
+    assert_eq!(store.claim_next_job("media-worker").unwrap(), None);
+    caps.push(WorkerCapability::LinkedSequenceExport);
+    register(caps);
+    let claimed = store.claim_next_job("media-worker").unwrap().unwrap();
+    assert!(eligible_ids.contains(&claimed.id));
+}
+
 /// The tier-aware policy changes persisted facts, not just new request routing. A pre-S8 FP8R
 /// job must not retain its generic image_generate requirement and be handed to a pre-Ada worker
 /// after upgrading; startup migrates its required marker and eligible lane facts.

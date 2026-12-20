@@ -18,6 +18,7 @@ export function VideoCharacterLoraSettings({
   selectedLoras,
   selectedLoraIds,
   compatibleLoras,
+  lockedAdapters,
   userSelectedLoraCount,
   toggleLora,
   effectiveLoraWeight,
@@ -33,6 +34,9 @@ export function VideoCharacterLoraSettings({
     model: selectedModel ?? { type: "video" },
   });
 
+  const importPanel = (
+    <StudioLoraImportPanel activeProject={activeProject} createLoraImportJob={createLoraImportJob} models={models} />
+  );
   const items = [
     {
       key: "character-look",
@@ -62,7 +66,21 @@ export function VideoCharacterLoraSettings({
       key: "lora-picker",
       render: () => (
         <div className="span-full video-settings-lora-picker">
-          <LoraPickerSection
+          {lockedAdapters ? (
+            <section className="lora-picker" aria-label="Source take LoRAs">
+              <p className="field-hint">Linked continuation uses the source take’s LoRAs in their recorded order and at their recorded weights.</p>
+              {lockedAdapters.issue ? <p role="status">{lockedAdapters.issue}</p> : null}
+              {lockedAdapters.stack?.length ? <ol>
+                {lockedAdapters.stack.map(({ id, name, weight }, index) => (
+                  <li key={`${id}:${index}`}>{name ?? id} · weight {weight}</li>
+                ))}
+              </ol> : lockedAdapters.stack ? <p className="field-hint">The source take used no LoRAs.</p> : null}
+              {lockedAdapters.retry ? <button className="secondary-action" type="button" onClick={lockedAdapters.retry}>
+                Reload saved adapters
+              </button> : null}
+              {lockedAdapters.missing.length ? importPanel : null}
+            </section>
+          ) : <LoraPickerSection
             selectedModel={selectedModel}
             selectedLoras={selectedLoras}
             selectedLoraIds={selectedLoraIds}
@@ -73,14 +91,8 @@ export function VideoCharacterLoraSettings({
             setLoraWeight={setLoraWeight}
             loraEmptyMessage={loraEmptyMessage}
             onUpdateLora={createLoraDownloadJob}
-            importPanel={(
-              <StudioLoraImportPanel
-                activeProject={activeProject}
-                createLoraImportJob={createLoraImportJob}
-                models={models}
-              />
-            )}
-          />
+            importPanel={importPanel}
+          />}
         </div>
       ),
     },

@@ -23,7 +23,7 @@ import {
   retentionValue,
   unnamedAxisRefModMessage,
 } from "./refModComposition.js";
-import { normalizeRefModSelections } from "./videoModelLimits.js";
+import { normalizeRefModSelections } from "./modelLimits.js";
 
 const TABLE = JSON.parse(
   readFileSync(

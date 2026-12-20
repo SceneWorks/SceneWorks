@@ -28,6 +28,9 @@ export function VideoModelOutputSettings({
   setResolution,
   resolution,
   resolutionOptions,
+  resolutionLocked = false,
+  continuousVideoSettings = null,
+  continuousVideoEnabled = false,
   setDuration,
   setAutoDuration,
   duration,
@@ -36,6 +39,10 @@ export function VideoModelOutputSettings({
   fps,
   setFps,
   fpsOptions,
+  fpsLocked = false,
+  showAudioToggle = false,
+  noAudio = false,
+  setNoAudio,
   showTierPicker,
   quantTier,
   handleExecutionTierChange,
@@ -127,6 +134,7 @@ export function VideoModelOutputSettings({
         renderer: "select",
         className: "settings-field-aspect",
         value: resolution,
+        disabled: resolutionLocked,
         onChange: setResolution,
         options: resolutionOptions.map((value) => ({
           value,
@@ -135,7 +143,13 @@ export function VideoModelOutputSettings({
       },
     },
     {
+      key: "continuous-video",
+      visible: Boolean(continuousVideoSettings),
+      render: () => continuousVideoSettings,
+    },
+    {
       id: "video.duration",
+      visible: !continuousVideoEnabled,
       skipPredicate: true,
       binding: {
         renderer: "select",
@@ -170,6 +184,7 @@ export function VideoModelOutputSettings({
       skipPredicate: true,
       binding: {
         value: fps,
+        disabled: fpsLocked,
         parse: Number,
         onChange: setFps,
         options: fpsOptions.map((value) => ({
@@ -177,6 +192,16 @@ export function VideoModelOutputSettings({
           label: `${value} fps`,
         })),
       },
+    },
+    {
+      key: "generated-audio",
+      visible: showAudioToggle,
+      render: () => (
+        <label className="checkline studio-field">
+          <input type="checkbox" checked={noAudio} onChange={(event) => setNoAudio(event.target.checked)} />
+          Mute generated audio
+        </label>
+      ),
     },
     {
       key: "source-precision",

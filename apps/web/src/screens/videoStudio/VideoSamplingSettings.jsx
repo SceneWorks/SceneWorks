@@ -85,6 +85,7 @@ export function VideoSamplingSettings({
   setNegativePrompt,
   negativePrompt,
   stepCache,
+  hideStepCache = false,
   setStepCache,
   stepCacheError,
   showNag,
@@ -487,6 +488,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.stepCache",
+      visible: !hideStepCache,
       binding: {
         value: stepCache,
         onChange: setStepCache,

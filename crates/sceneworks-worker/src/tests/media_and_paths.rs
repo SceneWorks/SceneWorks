@@ -1112,6 +1112,7 @@ async fn assert_ffmpeg_helper_stopped(dir: &Path, pid: u32) {
 #[test]
 #[ignore = "subprocess helper for normal FFmpeg lifecycle completion"]
 fn ffmpeg_normal_completion_child() {
+    println!("ffmpeg-normal-completion-stdout");
     eprintln!("ffmpeg-normal-completion");
 }
 

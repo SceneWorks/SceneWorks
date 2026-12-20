@@ -125,7 +125,7 @@ export function noticeKindForJob(job) {
 
 export { jobFreshnessMs };
 
-export function mergeFreshJobs(currentJobs, serverJobs) {
+export function mergeFreshJobs(currentJobs, serverJobs, { maxTerminalJobs } = {}) {
   const merged = new Map();
   for (const job of serverJobs) {
     merged.set(job.id, job);
@@ -140,7 +140,7 @@ export function mergeFreshJobs(currentJobs, serverJobs) {
   // longer returns, so without a cap a long session grows unbounded. Cap the
   // retained terminal-job tail (active jobs are never dropped) so a refresh can't
   // monotonically grow `jobs`.
-  return capTerminalJobs([...merged.values()].sort(sortNewest));
+  return capTerminalJobs([...merged.values()].sort(sortNewest), maxTerminalJobs);
 }
 
 // Reconnect snapshots are authoritative for active jobs: the server payload

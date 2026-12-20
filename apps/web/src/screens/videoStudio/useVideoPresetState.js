@@ -3,7 +3,7 @@ import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
-import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModSelections } from "../../modelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { refModPresetDefaults } from "../../hooks/useRefModPreset.js";
 import { nagFromRecipe } from "../../nagControls.js";
@@ -120,6 +120,14 @@ export function useVideoPresetState({
   setReplayReferenceResize,
   h3AnchorFrames,
   h3TrimOverlap,
+  continuityDraft,
+  ltxNoAudio,
+  ltxGuideAssetIds,
+  videoWindowsModel,
+  h3SequenceTipId,
+  h3AudioFeatherMs,
+  videoWindowsDraft,
+  videoWindowsJobId,
   sourceClipAssetIds,
   characterId,
   characterLookId,
@@ -305,6 +313,14 @@ export function useVideoPresetState({
     // SW-6060: the MiniMax-H3 continuation guide settings.
     h3MotionAnchorFrames: h3AnchorFrames,
     h3TrimOverlap,
+    continuityDraft,
+    ltxNoAudio,
+    ltxGuideAssetIds,
+    videoWindowsModel,
+    h3SequenceTipId,
+    h3AudioFeatherMs,
+    videoWindowsDraft,
+    videoWindowsJobId,
     sourceClipAssetIds,
     characterId,
     characterLookId,
@@ -323,7 +339,9 @@ export function useVideoPresetState({
     fitMode, sourceAssetId, sourceAssetOrigin, expectedImportedModelRef,
     lastFrameAssetId, sourceClipAssetId, bridgeRightClipAssetId, referenceAssetIds,
     referenceAudioAssetIds, refModSelections, refModComposition, h3AnchorFrames,
-    h3TrimOverlap, sourceClipAssetIds, characterId, characterLookId, personTrackId,
+    h3TrimOverlap, continuityDraft, ltxNoAudio, ltxGuideAssetIds, videoWindowsModel,
+    h3SequenceTipId, h3AudioFeatherMs, videoWindowsDraft, videoWindowsJobId,
+    sourceClipAssetIds, characterId, characterLookId, personTrackId,
     replacementMode, selectedDetectionId, trackName,
   ]);
 
