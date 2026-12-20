@@ -1244,8 +1244,22 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
     let dev_resident_peak = dev_pricing
         .as_ref()
         .and_then(|pricing| pricing.peak(contract, &resident_selection));
+    let identity_resident_peak = if inputs.overlay.as_deref() == Some("identity") {
+        mlx_image_anchor_derived_peak(
+            contract,
+            plan,
+            mode_key,
+            inputs.overlay.as_deref(),
+            geometry,
+            &resident_selection,
+        )
+        .map(|(peak, _)| peak)
+    } else {
+        None
+    };
     let modeled_peak_bytes = evidence_peak_bytes
         .or(dev_resident_peak)
+        .or(identity_resident_peak)
         .unwrap_or_else(|| base_prediction.predicted_peak_bytes());
 
     // The modeled peak is a complete-pipeline peak, while the live budget is incremental from the
@@ -1499,14 +1513,15 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
         if dev_pricing.is_none() || dev_resident_peak.is_some() {
             selections.push(resident_selection);
             evidence.push(&resident);
-            // The resident baseline IS the rung-0 weights+headroom floor estimate (sc-18096): its
-            // peak source is unchanged, but it is now graded behind the estimate margin like every
-            // other unmeasured candidate instead of at its raw guess.
-            candidate_bases.push(if dev_resident_peak.is_some() {
-                dev_basis
-            } else {
-                CandidateBasis::EstimateFloor
-            });
+            // Use the anchor margin for a priced resident composition; otherwise grade the
+            // rung-0 weights+headroom floor behind its estimate margin (sc-18096).
+            candidate_bases.push(
+                if dev_resident_peak.is_some() || identity_resident_peak.is_some() {
+                    dev_basis
+                } else {
+                    CandidateBasis::EstimateFloor
+                },
+            );
             // ...but its PEAK does not decompose here, so it declares no activation term (sc-22508).
             // This candidate's peak is `predicted_memory_peak_from_base(contract_base_peak_bytes(
             // request_total_peak_bytes(..)))`. Two of those three
@@ -1518,7 +1533,8 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
             // not contain. `None` takes the policy's undeclared-floor arm, whose doc says the fix for
             // a lane that wants better is to declare a real split, not to widen a number.
             candidate_activation_bytes.push(None);
-            candidate_charges_generic_headroom.push(dev_resident_peak.is_none());
+            candidate_charges_generic_headroom
+                .push(dev_resident_peak.is_none() && identity_resident_peak.is_none());
         }
         selections.extend(additional_evidence.iter().map(|item| MemorySelection {
             strategy: item.key.strategy,

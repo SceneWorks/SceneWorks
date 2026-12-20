@@ -7660,7 +7660,9 @@ impl<'a> ModelQuantAnchors<'a> {
     ) -> Option<AnchorDerivedPhases> {
         let res = self.resident?;
         let opt = self.optimized?;
-        if res.identity_resident_bytes != opt.identity_resident_bytes {
+        if res.identity_resident_bytes != opt.identity_resident_bytes
+            || res.reference_count != opt.reference_count
+        {
             return None;
         }
         if res.geometry.frames != 1
@@ -7674,6 +7676,7 @@ impl<'a> ModelQuantAnchors<'a> {
         let mut scale_req = OptimizedImageScaleRequest::new(request.width, request.height);
         scale_req.batch = request.batch;
         scale_req.conditioning_tokens = request.conditioning_tokens;
+        scale_req.reference_count = res.reference_count;
 
         let res_phases = res.scale_optimized_image_peak(&scale_req, facts)?;
         let opt_phases = opt.scale_optimized_image_peak(&scale_req, facts)?;
