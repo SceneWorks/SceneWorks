@@ -245,6 +245,9 @@ pub fn mlx_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRouteF
     else {
         return false;
     };
+    if !video_model_supports_native_workflow(model, payload) {
+        return false;
+    }
     if checkpoint_id(payload).is_some() {
         return kind == VideoJobKind::Generate && imported_h3_eligible(model, payload, facts);
     }
@@ -274,10 +277,7 @@ pub fn mlx_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRouteF
             return false;
         }
     }
-    if matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5")
-        && matches!(mode, "extend_clip" | "video_bridge" | "replace_person")
-        && !has_ltx_ic_lora(payload)
-    {
+    if ltx_clip_adapter_required(model, mode, payload) && !has_ltx_ic_lora(payload) {
         return false;
     }
     true
@@ -450,6 +450,20 @@ pub fn h3_imported_partition_shape(route: &str, payload: &JsonObject) -> bool {
 /// composition rule at an unknown frame count (the API judges the frame-dependent half with the
 /// resolved duration), plus no single-reference or mask slot H3 never reads.
 pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
+    if crate::video_windows::video_windows_options(payload, model, mode).is_err() {
+        return false;
+    }
+    if crate::h3_continuity::h3_continuity_authored(payload) {
+        let empty = JsonObject::new();
+        let entry = imported_entry(payload).unwrap_or(&empty);
+        let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+            crate::video_request::resolve_duration(payload.get("duration"), entry),
+        );
+        if crate::h3_continuity::h3_continuity_options(payload, model, mode, Some(frames)).is_err()
+        {
+            return false;
+        }
+    }
     let mut composed = payload.clone();
     composed.insert("model".into(), Value::String(model.to_owned()));
     composed.insert("mode".into(), Value::String(mode.to_owned()));
@@ -459,6 +473,36 @@ pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
     .is_none()
         && !nonempty(payload, "referenceAssetId")
         && !nonempty(payload, "maskAssetId")
+}
+
+/// Before claiming, refuse a native workflow that this catalog model cannot execute.
+pub fn video_model_supports_native_workflow(model: &str, payload: &JsonObject) -> bool {
+    let mode = payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("image_to_video");
+    if crate::ltx_continuity::ltx_continuity_authored(payload) {
+        return crate::ltx_continuity::ltx_continuity_options(payload, model, mode, None).is_ok();
+    }
+    if crate::video_windows::video_windows_authored(payload) {
+        return crate::video_windows::video_windows_options(payload, model, mode).is_ok();
+    }
+    !crate::h3_continuity::h3_continuity_authored(payload)
+        || (crate::h3_composition::is_minimax_h3_catalog_model(model)
+            && checkpoint_id(payload).is_none())
+}
+
+/// Native motion state is distinct from a decoded guide, which still needs IC-LoRA.
+pub fn ltx_clip_adapter_required(model: &str, mode: &str, payload: &JsonObject) -> bool {
+    if !matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5") {
+        return false;
+    }
+    let native_link = model == "ltx_2_3" && crate::ltx_continuity::ltx_continuity_authored(payload);
+    matches!(mode, "video_bridge" | "replace_person")
+        || mode == "extend_clip" && !native_link
+        || model == "ltx_2_3"
+            && (native_link || crate::video_windows::video_windows_authored(payload))
+            && nonempty_array(payload, "sourceClipAssetIds")
 }
 
 /// The routes that consume MiniMax-H3 RefMods: both catalog entries (SW-6060). A RefMod is a
@@ -491,14 +535,19 @@ pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRoute
         let last = nonempty(payload, "lastFrameAssetId");
         let clip = nonempty(payload, "sourceClipAssetId");
         let right = nonempty(payload, "bridgeRightClipAssetId");
+        let mode = payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if ltx_clip_adapter_required(model, mode, payload) && !has_ltx_ic_lora(payload) {
+            return false;
+        }
         match payload.get("mode").and_then(Value::as_str) {
             Some("text_to_video") if !source && !last && !clip && !right => {}
             Some("image_to_video") if source && !last && !clip && !right => {}
             Some("first_last_frame") if source && last && !clip && !right => {}
-            Some("extend_clip")
-                if clip && !right && !source && !last && has_ltx_ic_lora(payload) => {}
-            Some("video_bridge")
-                if clip && right && !source && !last && has_ltx_ic_lora(payload) => {}
+            Some("extend_clip") if clip && !right && !source && !last => {}
+            Some("video_bridge") if clip && right && !source && !last => {}
             _ => return false,
         }
     } else if model == "wan_2_2" {
@@ -733,7 +782,12 @@ pub fn candle_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRou
     else {
         return false;
     };
-    if torch_quant_requested(payload) {
+    if torch_quant_requested(payload)
+        || !crate::video_windows::candle_supports_video_windows_options(payload)
+    {
+        return false;
+    }
+    if !video_model_supports_native_workflow(model, payload) {
         return false;
     }
     if checkpoint_id(payload).is_some() {

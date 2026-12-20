@@ -467,6 +467,7 @@ smuggled under a scalar key.
 | `lightning` | `Scalar` | **Video.** Wan2.2 A14B fast-4-step toggle. It swaps in a distilled recipe and overrides the step count. |
 | `videoConditioningStrength` | `Scalar` | **Video.** Source-clip conditioning strength for extend / bridge / v2v — the video lane's `strength`. |
 | `bridgeRightVideoConditioningStrength` | `Scalar` | **Video.** The right-clip strength for a bridge. Without it a shared bridge replays lopsided. |
+| `noAudio` | `Scalar` | **Video.** LTX-2.3 mute, which controls whether the output includes an audio track. |
 | `motionAnchorFrames` | `Scalar` | **Video.** MiniMax-H3 continuation guide length (SW-6060): how many of the source clip's last frames and their soundtrack guide the new clip. |
 | `trimOverlap` | `Scalar` | **Video.** Whether a MiniMax-H3 continuation drops its guided overlap (video and audio) from the output. |
 | `veda` | `H3VedaSettings` | **Video.** The complete MiniMax-H3 Veda control object, validated as one closed request shape so sparsity and full-attention settings replay together. |
@@ -498,6 +499,9 @@ Classified and deliberately dropped. A key here is a decision someone wrote down
 | `durationHint` | **Video.** Model-catalog prose the studio echoes back ("Recommended: 5s or less."), not a knob anybody set. The receiving install renders its own. |
 | `selectedPersonTrack` | **Video, and the sharpest object in any payload.** The whole person-track record: a user-typed `name` that is routinely a real person's name, a `sourceDisplayName` that is the original imported filename, local asset ids, and a `frames[].mask` array of filesystem paths. Withheld on privacy first and shape second. |
 | `replacementModeLabel` | **Video.** The display label for a person-replacement mode ("Face Only"). Neither an id nor a path, and withheld anyway — see [Person replacement](#person-replacement-is-withheld-by-default). |
+| `h3Continuity` | **Video.** Settings for linked MiniMax-H3 takes stay in the project with the source take's saved video and audio latents. Resuming a link requires that state and a matching model. |
+| `ltxContinuity` | **Video.** Settings for linked LTX-2.3 takes stay with the project. The source and any scene or end anchors require the original saved state and a matching model. |
+| `videoWindows` | **Video.** Continuous-video window prompts, timing and review settings stay in the project recipe. |
 | `timelineContext` | **Video.** Where in the *local* timeline to write the result: timeline / item / track / asset ids, plus the user's own typed timeline name. `timelineAction` carries the part that travels. |
 
 <!-- END PINNED: advanced-withheld -->
@@ -844,6 +848,7 @@ If the lint says a *builder* is unaccounted for, decide whether its lane embeds.
 | `apps/web/src/screens/DocumentStudio.jsx` | `buildInterleaveAdvanced` | The interleaved-document lane. |
 | `apps/web/src/imageJobs.js` | `buildUpscaleJobBody` | The standalone upscale job. Registered as emitting **no** `advanced` map, so the day it grows a knob the lint demands a classification. |
 | `apps/web/src/screens/videoStudio/useVideoSubmission.js` | `buildRequest` | The Video Studio's ~20-knob builder. |
+| `apps/web/src/screens/videoStudio/LongVideoReviewPanel.jsx` | `queueAttempt` | Retries a saved continuous video job with its persisted advanced settings and updates the project-local `videoWindows` settings. |
 | `apps/web/src/components/editor/useEditorGeneration.js` | `buildBasePayload` | The timeline editor's shared video payload. |
 | `apps/web/src/screens/EditorScreen.jsx` | `extendSelectedClip` | Timeline extend. |
 | `apps/web/src/screens/EditorScreen.jsx` | `replaceSelectedItem` | Timeline replace. |

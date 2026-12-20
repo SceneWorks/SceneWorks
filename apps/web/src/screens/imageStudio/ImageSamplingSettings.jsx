@@ -1,7 +1,7 @@
 import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
-import { minStepsForModel } from "../../videoModelLimits.js";
+import { minStepsForModel } from "../../modelLimits.js";
 import { CAPTION_OVERFLOW_LABELS } from "./samplingControls.js";
 import { GUIDANCE_METHOD_LABELS, SAMPLER_LABELS, SCHEDULER_LABELS, fixedStepsForModel, maxStepsForModel, stepsDefaultFromModel } from "../../samplerOptions.js";
 import { InfoTip } from "../../components/InfoTip.jsx";

@@ -329,6 +329,62 @@ pub fn resolve(
     if matches!(kind, "image" | "video" | "vqa" | "interleave") {
         crate::effective_values::resolve_advanced(&mut resolved, entry);
     }
+    if kind == "video" && crate::h3_continuity::h3_continuity_authored(payload) {
+        // Keep authored step omission so a selected Turbo adapter supplies its own schedule.
+        let mut canonical = payload.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+            crate::video_request::resolve_duration(payload.get("duration"), entry),
+        );
+        if let Some(options) = crate::h3_continuity::h3_continuity_options(
+            &canonical,
+            &request.model,
+            &request.mode,
+            Some(frames),
+        )
+        .map_err(|error| ValidationRefusal::new("advanced.h3Continuity", error))?
+        {
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::h3_continuity::H3_CONTINUITY_KEY] =
+                json!(options);
+        }
+    }
+    if kind == "video" && crate::ltx_continuity::ltx_continuity_authored(payload) {
+        let mut canonical = payload.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        if let Some(options) = crate::ltx_continuity::ltx_continuity_options(
+            &canonical,
+            &request.model,
+            &request.mode,
+            None,
+        )
+        .map_err(|error| ValidationRefusal::new("advanced.ltxContinuity", error))?
+        {
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::ltx_continuity::LTX_CONTINUITY_KEY] =
+                json!(options);
+        }
+    }
+    if kind == "video" && crate::video_windows::video_windows_authored(payload) {
+        let mut canonical = payload.clone();
+        canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+        let request: VideoJobRequest = decode(payload)?;
+        if let Some(options) =
+            crate::video_windows::video_windows_options(&canonical, &request.model, &request.mode)
+                .map_err(|error| ValidationRefusal::new("advanced.videoWindows", error))?
+        {
+            resolved.insert("duration".into(), json!(options.window_duration()));
+            resolved.insert("fps".into(), json!(options.fps));
+            resolved
+                .get_mut("advanced")
+                .expect("validated advanced object")[crate::video_windows::VIDEO_WINDOWS_KEY] =
+                json!(options);
+        }
+    }
     if matches!(kind, "imageDetail" | "utility") {
         crate::effective_values::resolve_present_advanced(&mut resolved, entry);
     }
@@ -412,6 +468,24 @@ pub fn validate(
     payload: &JsonObject,
     entry: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
+    if kind != "video" && crate::ltx_continuity::ltx_continuity_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.ltxContinuity",
+            "LTX-2.3 linked takes are only available for video generation.",
+        ));
+    }
+    if kind != "video" && crate::video_windows::video_windows_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.videoWindows",
+            "Continuous windows are only available for video generation.",
+        ));
+    }
+    if kind != "video" && crate::h3_continuity::h3_continuity_authored(payload) {
+        return Err(ValidationRefusal::new(
+            "advanced.h3Continuity",
+            "MiniMax-H3 continuity is only available for video generation.",
+        ));
+    }
     if crate::training_validation::handles(kind) {
         return crate::training_validation::validate(kind, payload, entry);
     }
@@ -588,7 +662,8 @@ pub fn validate(
                     &mut payload.clone(),
                     &Value::Object(entry.clone()),
                 )?;
-                if !auto {
+                let windowed = crate::video_windows::video_windows_authored(payload);
+                if !auto && !windowed {
                     check(
                         "duration",
                         crate::video_request::duration_limit_error(
@@ -636,29 +711,38 @@ pub fn validate(
                     request.ref_mod_composition.as_ref(),
                     entry,
                 )?;
+                let mut canonical = payload.clone();
+                canonical.insert("model".into(), json!(model));
+                canonical.insert("mode".into(), json!(request.mode));
+                canonical.insert("modelManifestEntry".into(), Value::Object(entry.clone()));
+                crate::ltx_continuity::ltx_continuity_options(&canonical, model, &request.mode, None)
+                    .map_err(|error| ValidationRefusal::new("advanced.ltxContinuity", error))?;
+                let windows = crate::video_windows::video_windows_options(
+                    &canonical, model, &request.mode,
+                )
+                .map_err(|error| ValidationRefusal::new("advanced.videoWindows", error))?;
+                let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+                    crate::video_request::resolve_duration(payload.get("duration"), entry),
+                );
+                crate::h3_continuity::h3_continuity_options(
+                    &canonical, model, &request.mode, Some(frames),
+                )
+                .map_err(|error| ValidationRefusal::new("advanced.h3Continuity", error))?;
                 // SW-6060: the MiniMax-H3 composition rule (keyframes, continuation guide, native
                 // references, RefMods) on the entry's own checkpoint, at the frame count this
                 // request renders — the same rule the claim predicates, MCP and worker run.
                 if crate::h3_composition::is_minimax_h3_catalog_model(model) {
-                    let mut composed = payload.clone();
-                    composed.insert("model".into(), json!(model));
-                    composed.insert("mode".into(), json!(request.mode));
-                    let frames = crate::h3_composition::minimax_h3_frames_for_duration(
-                        crate::video_request::resolve_duration(payload.get("duration"), entry),
-                    );
                     check(
                         "mode",
                         crate::h3_composition::minimax_h3_composition_error(
                             &crate::h3_composition::MinimaxH3Composition::from_payload(
-                                &composed,
-                                Some(frames),
+                                &canonical,
+                                Some(windows.as_ref().map_or(frames, |options| options.largest_window_frames())),
                             ),
                         ),
                     )?;
                 }
-                let mut canonical = payload.clone();
                 canonical.insert("model".into(), json!(request.model));
-                canonical.insert("mode".into(), json!(request.mode));
                 if !crate::video_eligibility::any_eligible(
                     crate::video_eligibility::VideoJobKind::for_mode(&request.mode).as_str(),
                     &canonical,

@@ -327,11 +327,28 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
     // stays a payload-sanity check; the model's own `limits.hardMaxDuration` is enforced there
     // (sc-12297 / sc-12400).
     if let Some(duration) = payload.duration.as_ref() {
-        let duration = duration
-            .as_f64()
-            .ok_or_else(|| ApiError::bad_request("duration must be a number between 1 and 30"))?;
-        if !duration.is_finite() || !(1.0..=30.0).contains(&duration) {
-            return Err(ApiError::bad_request("duration must be between 1 and 30"));
+        // A continuous render derives this metadata from its validated window plan.
+        // The native LTX physical window can exceed 30 seconds, and very short
+        // continuous outputs can have a duration below the ordinary clip floor.
+        if payload
+            .advanced
+            .contains_key(crate::video_windows::VIDEO_WINDOWS_KEY)
+        {
+            if !duration
+                .as_f64()
+                .is_some_and(|duration| duration.is_finite() && duration > 0.0)
+            {
+                return Err(ApiError::bad_request(
+                    "Continuous video duration must be a positive number",
+                ));
+            }
+        } else {
+            let duration = duration.as_f64().ok_or_else(|| {
+                ApiError::bad_request("duration must be a number between 1 and 30")
+            })?;
+            if !duration.is_finite() || !(1.0..=30.0).contains(&duration) {
+                return Err(ApiError::bad_request("duration must be between 1 and 30"));
+            }
         }
     }
     // Only a *named* fps is bounded here: an omitted one is resolved from the model's declared

@@ -12,6 +12,8 @@ export function useVideoExecutionTier({
   model,
   preferencesHydrated,
   recipeTierRequest: savedRecipeTierRequest,
+  linkedTier = null,
+  ltx23NativeWorkflow = false,
   videoModels,
   macVideoModels,
   mode,
@@ -37,7 +39,7 @@ export function useVideoExecutionTier({
   // jobs_store/routing/candle.rs), so it is refused at submit or never claimed by a worker.
   const nativeTierLane =
     !fixedSource && (activeBackend === "mlx" ||
-    (activeBackend === "candle" && candleVideoTierPickerAvailable(selectedModel)));
+    (activeBackend === "candle" && (ltx23NativeWorkflow || candleVideoTierPickerAvailable(selectedModel))));
 
   const scail2CandleTierLane =
     !fixedSource && activeBackend === "candle" && selectedModel?.family === "scail2" && selectedModel?.type === "video";
@@ -46,8 +48,8 @@ export function useVideoExecutionTier({
   // but narrow every tier vocabulary the shared picker understands. The original model object still
   // reaches Model Manager unchanged, so q4/q8 install and repair metadata remain visible there.
   const executionTierModel = useMemo(
-    () => videoExecutionTierModel(selectedModel, activeBackend),
-    [selectedModel, activeBackend],
+    () => videoExecutionTierModel(selectedModel, activeBackend, { ltx23NativeWorkflow }),
+    [selectedModel, activeBackend, ltx23NativeWorkflow],
   );
 
   const tierOptions = useMemo(
@@ -101,7 +103,7 @@ export function useVideoExecutionTier({
   // Seed from the per-(video, model) sticky, then the global quality/Auto policy, clamped to installed.
   // A model transition always re-seeds even when both models happen to expose the same tier list.
   const {
-    quantTier,
+    quantTier: pickedTier,
     setQuantTier,
     tierSwitching,
     handleTierChange,
@@ -117,6 +119,7 @@ export function useVideoExecutionTier({
     preferencesHydrated,
   });
 
+  const quantTier = linkedTier ?? pickedTier;
   const availableTierKey = availableTiers.join(",");
 
   const recipeTierTargetModel = recipeTierRequest
@@ -193,7 +196,10 @@ export function useVideoExecutionTier({
         : null
     : null;
 
-  const executionTierBlockMessage = replayTierBlockMessage ?? baseExecutionTierBlockMessage;
+  const linkedTierBlockMessage = linkedTier && !availableTiers.includes(linkedTier)
+    ? `This linked take requires ${tierLabel(linkedTier)}. Install that tier in Model Manager or use ordinary Extend.`
+    : null;
+  const executionTierBlockMessage = linkedTierBlockMessage ?? replayTierBlockMessage ?? baseExecutionTierBlockMessage;
 
   const canStartNewBf16FromReplay =
     replayTierTargetsActiveModel &&

@@ -467,6 +467,7 @@ impl ProjectStore {
         )?;
         index_asset(project_id, &project_path, &asset, Some(sidecar_path))?;
         index_mutation.commit();
+        redact_h3_input_bindings(&mut asset);
         Ok(asset)
     }
 
@@ -684,6 +685,15 @@ impl ProjectStore {
                 "Asset preview",
             )?)
         };
+        let continuity_path = if asset.get(H3_CONTINUITY_ATTACHMENT_KEY).is_some() {
+            Some(h3_continuity_file_rel(asset_id)?)
+        } else if asset.get(LTX_CONTINUITY_ATTACHMENT_KEY).is_some() {
+            Some(ltx_continuity_file_rel(asset_id)?)
+        } else {
+            None
+        }
+        .map(|relative| confine_h3_continuity_file(project_path, &relative))
+        .transpose()?;
         let original = if asset
             .pointer("/file/hasOriginalUpload")
             .and_then(Value::as_bool)
@@ -710,6 +720,7 @@ impl ProjectStore {
             media_rel,
             media_path,
             preview_path,
+            continuity_path,
             original,
             asset_trash_dir,
         }))
@@ -928,6 +939,7 @@ struct PurgeTarget {
     media_rel: String,
     media_path: Option<PathBuf>,
     preview_path: Option<PathBuf>,
+    continuity_path: Option<PathBuf>,
     original: Option<PathBuf>,
     /// The asset's own `trash/<id>/` directory, when it was discarded into one.
     asset_trash_dir: Option<PathBuf>,
@@ -961,9 +973,13 @@ impl PurgeTarget {
         {
             targets.push(preview_path.clone());
         }
-        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
-            targets.push(path.clone());
-        }
+        targets.extend(
+            [&self.continuity_path, &self.original]
+                .into_iter()
+                .flatten()
+                .filter(|path| path.is_file())
+                .cloned(),
+        );
         targets
     }
 
@@ -985,7 +1001,11 @@ impl PurgeTarget {
         {
             fs::remove_file(preview_path)?;
         }
-        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
+        for path in [&self.continuity_path, &self.original]
+            .into_iter()
+            .flatten()
+            .filter(|path| path.is_file())
+        {
             fs::remove_file(path)?;
         }
         remove_asset_sidecar(&self.sidecar_path)?;

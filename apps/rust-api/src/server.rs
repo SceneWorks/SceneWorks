@@ -945,6 +945,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let jobs_wal_checkpoints = crate::spawn_jobs_wal_checkpoints(state.clone());
+    let long_video_recovery = crate::long_video::spawn_workspace_recovery(state.clone());
 
     // Conversion recovery is readiness-critical for the utility worker, not for
     // HTTP. Keep polling the already-ready server while the worker initializes.
@@ -956,6 +957,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 state.startup_maintenance.cancel();
                 progress_side_effect_recovery.abort();
                 jobs_wal_checkpoints.abort();
+                long_video_recovery.abort();
                 shutdown_catalog_scans(&state).await;
                 result?;
                 return Ok(());
@@ -969,6 +971,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     state.startup_maintenance.cancel();
     progress_side_effect_recovery.abort();
     jobs_wal_checkpoints.abort();
+    long_video_recovery.abort();
     film_reconciliation.abort();
     film_planning_reconciliation.abort();
     shutdown_catalog_scans(&state).await;

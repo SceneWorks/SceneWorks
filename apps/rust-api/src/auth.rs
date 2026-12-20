@@ -322,6 +322,11 @@ pub(crate) fn is_ticketed_media_path(path: &str) -> bool {
         return has_project
             && match segments.next() {
                 Some("files") => segments.next().is_some_and(|s| !s.is_empty()),
+                Some("long-video") => {
+                    segments.next().is_some_and(|s| !s.is_empty())
+                        && segments.next() == Some("preview")
+                        && segments.next().is_none()
+                }
                 Some("training") => {
                     segments.next() == Some("datasets")
                         && segments.next().is_some_and(|s| !s.is_empty())

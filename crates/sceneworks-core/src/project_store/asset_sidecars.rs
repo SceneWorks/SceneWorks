@@ -33,10 +33,14 @@ pub(super) fn build_generated_asset_sidecar(
                 "image".to_owned()
             }
         });
-    let is_media_utility = matches!(media_type.as_str(), "frame" | "render");
+    // Both linked exports and ordinary timeline exports publish render facts. Linked exports
+    // have the sequence's source clip ids and measured encoded frame clock.
+    let linked_render =
+        media_type == "render" && fact.get("sourceClipAssetIds").is_some_and(Value::is_array);
+    let is_media_utility = media_type == "frame" || (media_type == "render" && !linked_render);
     let (file, recipe, lineage) = match media_type.as_str() {
-        "frame" | "render" => build_media_utility_sidecar_parts(job_id, fact),
-        "video" => build_video_sidecar_parts(job_id, fact),
+        "frame" | "render" if is_media_utility => build_media_utility_sidecar_parts(job_id, fact),
+        "video" | "render" => build_video_sidecar_parts(job_id, fact),
         "audio" => build_audio_sidecar_parts(job_id, fact),
         "document" => build_document_sidecar_parts(job_id, fact),
         "vector" => build_vector_sidecar_parts(job_id, fact),
@@ -124,6 +128,13 @@ pub(super) fn build_generated_asset_sidecar(
         if let Some(preview) = fact.get("preview") {
             if let Some(object) = asset.as_object_mut() {
                 object.insert("preview".to_owned(), preview.clone());
+            }
+        }
+    }
+    if media_type == "video" {
+        for key in [H3_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_ATTACHMENT_KEY] {
+            if let Some(attachment) = fact.get(key) {
+                asset[key] = attachment.clone();
             }
         }
     }
@@ -471,7 +482,7 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "referenceAssetIds",
         "referenceAudioAssetIds",
     ];
-    let parents: Vec<Value> = source_keys
+    let mut parents: Vec<Value> = source_keys
         .iter()
         .chain(std::iter::once(&"referenceClipAssetId"))
         .filter_map(|key| fact.get(*key).and_then(Value::as_str))
@@ -566,6 +577,14 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "replacementMode": get("replacementMode"),
         "timelineContextRef": "lineage.timeline",
     });
+    if fact.get("model").and_then(Value::as_str) == Some("ltx_2_3") {
+        if let Some(no_audio) = fact
+            .pointer("/rawAdapterSettings/noAudio")
+            .filter(|value| value.is_boolean())
+        {
+            normalized["noAudio"] = no_audio.clone();
+        }
+    }
     if fact.get("mode").and_then(Value::as_str) == Some("replace_person") {
         if let Some(object) = normalized.as_object_mut() {
             object.insert("personDetectionActive".to_owned(), Value::Bool(false));
@@ -574,6 +593,34 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
             if let Some(status) = fact.get("replacementStatus").and_then(Value::as_object) {
                 for (key, value) in status {
                     object.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    for (key, settings_key) in [
+        (H3_CONTINUITY_ATTACHMENT_KEY, H3_CONTINUITY_SETTINGS_KEY),
+        (LTX_CONTINUITY_ATTACHMENT_KEY, LTX_CONTINUITY_SETTINGS_KEY),
+    ] {
+        if let Some(settings) = fact.get(settings_key) {
+            normalized[key] = settings.clone();
+        }
+    }
+    if let Some(attachment) = fact
+        .get(H3_CONTINUITY_ATTACHMENT_KEY)
+        .or_else(|| fact.get(LTX_CONTINUITY_ATTACHMENT_KEY))
+    {
+        for key in [
+            "parentAssetId",
+            "sceneOriginAssetId",
+            "sceneSourceAssetId",
+            "endAnchorAssetId",
+        ] {
+            if let Some(id) = attachment.get(key).filter(|id| {
+                id.as_str()
+                    .is_some_and(|id| fact.get("assetId").and_then(Value::as_str) != Some(id))
+            }) {
+                if !parents.contains(id) {
+                    parents.push(id.clone());
                 }
             }
         }
@@ -590,7 +637,7 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "rawAdapterSettings": fact.get("rawAdapterSettings").cloned().unwrap_or_else(|| json!({})),
     });
     stamp_imported_model_ref(&mut recipe, fact);
-    let lineage = json!({
+    let mut lineage = json!({
         "parents": parents,
         "sourceAssetId": get("sourceAssetId"),
         "lastFrameAssetId": get("lastFrameAssetId"),
@@ -604,6 +651,11 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         "timeline": fact.get("timelineContext").cloned().unwrap_or_else(|| json!({})),
         "jobId": job_id,
     });
+    for key in [H3_CONTINUITY_INPUTS_KEY, LTX_CONTINUITY_INPUTS_KEY] {
+        if let Some(bindings) = fact.get(key) {
+            lineage[key] = bindings.clone();
+        }
+    }
     (file, recipe, lineage)
 }
 
@@ -709,7 +761,7 @@ impl ProjectStore {
     /// sidecar (Rust owns this schema now — story 1656), write it next to the
     /// media the worker already saved, write the recipe, and index project.db.
     /// Idempotent — re-applied progress updates upsert the same row/files.
-    /// Returns the built sidecar so the API can re-inject it into the job result.
+    /// Returns the asset envelope for the job result.
     pub fn persist_generated_asset(
         &self,
         project_id: &str,
@@ -729,7 +781,7 @@ impl ProjectStore {
         // create_dir_all/write so the worker->API boundary can't write outside the
         // project root (sc-5721 / CORE-002->F). Mirrors the is_safe_relative_path guard
         // used at every other path-from-outside site in this store.
-        if !is_safe_relative_path(media_rel) {
+        if !is_safe_relative_path(media_rel) || is_h3_continuity_path(media_rel) {
             return Err(ProjectStoreError::BadRequest(
                 "Invalid media path".to_owned(),
             ));
@@ -761,7 +813,7 @@ impl ProjectStore {
             None
         };
         if let Some(sidecar_path) = existing_sidecar {
-            let existing = read_json(&sidecar_path)?;
+            let mut existing = read_json(&sidecar_path)?;
             if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
                 && (existing.get("generationSetId").and_then(Value::as_str)
                     == Some(generation_set_id)
@@ -770,7 +822,37 @@ impl ProjectStore {
                 && (existing.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
                     || existing.pointer("/file/path").and_then(Value::as_str) != Some(media_rel))
             {
+                redact_h3_input_bindings(&mut existing);
                 return Ok(existing);
+            }
+        }
+        let carry = match (
+            fact.get(H3_CONTINUITY_ATTACHMENT_KEY),
+            fact.get(LTX_CONTINUITY_ATTACHMENT_KEY),
+        ) {
+            (Some(attachment), None) => {
+                H3ContinuityAttachment::parse(attachment, asset_id)?;
+                Some(h3_continuity_file_rel(asset_id)?)
+            }
+            (None, Some(attachment))
+                if fact.get("model").and_then(Value::as_str) == Some("ltx_2_3") =>
+            {
+                LtxContinuityAttachment::parse(attachment, asset_id)?;
+                Some(ltx_continuity_file_rel(asset_id)?)
+            }
+            (None, None) => None,
+            _ => {
+                return Err(ProjectStoreError::BadRequest(
+                    "Invalid native carry family for this movie.".to_owned(),
+                ))
+            }
+        };
+        if let Some(carry) = carry {
+            let path = confine_h3_continuity_file(&project_path, &carry)?;
+            if !path.is_file() {
+                return Err(ProjectStoreError::NotFound(
+                    "Linked video state was not promoted".to_owned(),
+                ));
             }
         }
         let mut asset = build_generated_asset_sidecar(project_id, job_id, generation_set_id, fact);
@@ -806,6 +888,7 @@ impl ProjectStore {
         )?;
         index_asset(project_id, &project_path, &asset, Some(&sidecar_path))?;
         index_mutation.commit();
+        redact_h3_input_bindings(&mut asset);
         Ok(asset)
     }
 

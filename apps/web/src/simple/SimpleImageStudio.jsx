@@ -56,7 +56,7 @@ import {
   evaluateModelDimensions,
   modelDimensionConstraints,
 } from "../resolutionOverride.js";
-import { minStepsForModel } from "../videoModelLimits.js";
+import { minStepsForModel } from "../modelLimits.js";
 import {
   fixedStepsForModel,
   maxStepsForModel,

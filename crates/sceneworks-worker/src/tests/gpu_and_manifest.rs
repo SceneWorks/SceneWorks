@@ -243,6 +243,9 @@ fn utility_worker_specs_scale_to_requested_count() {
 
 #[test]
 fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
+    use crate::gpu::{worker_capabilities_for_scope, UtilityJobScope};
+    use sceneworks_core::contracts::WorkerCapability;
+
     let cpu_capabilities = worker_capabilities_with_utility(&cpu_gpu(), true);
 
     assert!(cpu_capabilities
@@ -254,6 +257,11 @@ fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "timeline_export"));
+    assert!(cpu_capabilities.contains(&WorkerCapability::LinkedSequenceExport));
+    let utilities_disabled = worker_capabilities_with_utility(&cpu_gpu(), false);
+    assert!(!utilities_disabled.contains(&WorkerCapability::LinkedSequenceExport));
+    let download_only = worker_capabilities_for_scope(&cpu_gpu(), UtilityJobScope::ModelDownload);
+    assert!(!download_only.contains(&WorkerCapability::LinkedSequenceExport));
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "dataset_parquet_import"));
@@ -346,6 +354,7 @@ fn mlx_gpu_advertises_generation_capabilities_only() {
         "model_download",
         "model_import",
         "timeline_export",
+        "linked_sequence_export",
         "cpu",
         "placeholder",
     ] {
@@ -375,6 +384,11 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         // 7 registry-derived
         WorkerCapability::ImageGenerate,
         WorkerCapability::VideoGenerate,
+        // SW-F406: Native H3 continuous video and LTX-2.3 linked/continuous workflows.
+        WorkerCapability::H3Continuity,
+        WorkerCapability::VideoWindows,
+        WorkerCapability::LtxContinuity,
+        WorkerCapability::LtxVideoWindows,
         WorkerCapability::LoraTrain,
         WorkerCapability::LoraTrainExecute,
         WorkerCapability::TrainingCaption,
