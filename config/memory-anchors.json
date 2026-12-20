@@ -32259,6 +32259,81 @@
       "stagedResidencyRequired": true
     },
     {
+      "id": "regime:ltx_2_5:mlx:q8:distilled:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-28c63a909c94ca184ad2",
+      "modelQuantId": "ltx_2_5:mlx:q8:distilled:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5",
+      "provider": "ltx_2_5",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-distilled-conv-optimized-evidence.json",
+        "sha256": "d7b369205d131115b8cb6e5ed75c079dbfb8665209067bd60aa7d0305a639ff2",
+        "recordId": "imc-28c63a909c94ca184ad2",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+        "loaderClosureDigest": "0a5d573991f1f7b48e37b5d707a4cdf5a706f0f73ca0fcfe0f6bcd49555d821b"
+      },
+      "geometry": {
+        "width": 512,
+        "height": 768,
+        "frames": 145,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12239892954,
+        "denoise": 6088066682,
+        "decode": 7854288550
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12536287760,
+        "denoise": 6088066682,
+        "decode": 7854288550
+      },
+      "overallAllocatorEnvelopeBytes": 12536287760,
+      "componentBytes": {
+        "conditioning": 17106426703,
+        "transformer": 20612173140,
+        "decoder": 814384925
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919550,
+        "first_last_frame": 637919550,
+        "extend_clip": 637919550,
+        "video_bridge": 637919550
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyRequired": true
+    },
+    {
       "id": "regime:minimax_h3:candle:bf16:base:base:optimized:minimax-h3-bf16-candle-staged-joint-av-v1:imc-634b8d35c8e383215528",
       "modelQuantId": "minimax_h3:candle:bf16",
       "modelId": "minimax_h3",
