@@ -1675,6 +1675,67 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     const AREA_ADMISSION_CAP_GB: &str = "28";
 
+    #[test]
+    fn candle_iris_interim_anchor_preserves_the_declared_area_floor() {
+        let manifest = json!({"candle": {
+            "sequentialPeakGb": {"bf16": 12}, "imageActivationGbPerMegapixel": 6
+        }})
+        .as_object()
+        .unwrap()
+        .clone();
+        let estimate = |size, overlay_gb| {
+            crate::admission::image::image_cell_minimum_for_manifest(
+                "iris_3b",
+                &manifest,
+                "candle",
+                "bf16",
+                size,
+                size,
+                1,
+                0,
+                crate::admission::budget::gib_to_bytes_rounded(overlay_gb),
+                "text_to_image",
+                false,
+            )
+            .expect("Iris retained evidence")
+        };
+        let small = estimate(1024, 0.0);
+        let large = estimate(2048, 18.0);
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors().expect("anchors");
+        let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+        for (size, worker_minimum) in [(1024, &small), (2048, &large)] {
+            let payload = json!({
+                "model": "iris_3b", "variant": "bf16", "mode": "text_to_image",
+                "width": size, "height": size, "modelManifestEntry": manifest,
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            let submitted = registry
+                .compute(&sceneworks_core::admission::MinimumLookupContext::new(
+                    &sceneworks_core::contracts::JobType::ImageGenerate,
+                    &payload,
+                    "candle",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("Iris submission minimum")
+                .clone();
+            assert_eq!(submitted.minimum_bytes, worker_minimum.minimum_bytes);
+            assert_eq!(submitted.reserve_rule, worker_minimum.reserve_rule);
+            assert_eq!(submitted.basis, worker_minimum.basis);
+        }
+        let total = |min: &sceneworks_core::admission::ComputedMinimum| {
+            min.minimum_bytes + min.reserve_rule.resolve_reserve_bytes(0)
+        };
+        assert!(total(&small) <= crate::admission::budget::gib_to_bytes_rounded(12.0));
+        assert!(total(&large) > crate::admission::budget::gib_to_bytes_rounded(28.0));
+        assert!(
+            large.minimum_bytes
+                >= small.minimum_bytes + crate::admission::budget::gib_to_bytes_rounded(18.0)
+        );
+    }
+
     /// The limits allow 2048² but every floor was declared at 1024²: a 4 MP request is admitted
     /// against its area — refused BEFORE load on a budget that fits 1024² — never admitted on the
     /// 1024² floor and never silently resized.

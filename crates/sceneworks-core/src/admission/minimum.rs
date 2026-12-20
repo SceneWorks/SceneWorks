@@ -538,6 +538,118 @@ pub fn compute_image_cell_minimum(
     request: &ImageCellMinimumRequest<'_>,
     store: &MemoryAnchorStore,
 ) -> MinimumResolution {
+    compute_image_cell_minimum_with_manifest(
+        request,
+        store,
+        crate::builtin_manifests::builtin_model_entry(request.model_id),
+    )
+}
+
+/// The declared Candle activation term, in GiB per megapixel.
+pub fn declared_activation_gb_per_megapixel(manifest: &JsonObject) -> Option<f64> {
+    manifest
+        .get("candle")
+        .and_then(|candle| candle.get("imageActivationGbPerMegapixel"))
+        .and_then(Value::as_f64)
+        .filter(|gb| gb.is_finite() && *gb > 0.0)
+}
+
+pub const DECLARED_ACTIVATION_FLOOR_PIXELS: u64 = 1024 * 1024;
+
+/// Additional declared activation bytes above a single image at 1024².
+pub fn declared_image_activation_overlay_bytes(
+    manifest: &JsonObject,
+    width: u32,
+    height: u32,
+    batch: u32,
+) -> Option<u64> {
+    let megapixels =
+        (f64::from(width) * f64::from(height) / DECLARED_ACTIVATION_FLOOR_PIXELS as f64).max(1.0);
+    let units = f64::from(batch.max(1)) * megapixels - 1.0;
+    if units <= 0.0 {
+        return Some(0);
+    }
+    declared_activation_gb_per_megapixel(manifest)
+        .map(|gb| (units * gb * crate::memory_anchor::BYTES_PER_GIB).round() as u64)
+}
+
+/// The measured sequential row, or the conservative Q8 row for an unmeasured NVFP4 tier.
+pub fn measured_sequential_peak_gb(manifest: &JsonObject, tier: &str) -> Option<f64> {
+    let rows = manifest.get("candle")?.get("sequentialPeakGb")?;
+    let measured = |key: &str| {
+        let value = rows.get(key)?;
+        value
+            .as_f64()
+            .or_else(|| value.as_str()?.trim().parse().ok())
+    };
+    measured(tier).or_else(|| (tier == "nvfp4").then(|| measured("q8")).flatten())
+}
+
+/// Retain the measured staged working set (or the declared sequential row) plus the
+/// request overlay until a fully optimized capture establishes the deeper saving.
+pub fn declared_staged_area_floor_bytes(
+    store: Option<&MemoryAnchorStore>,
+    model_id: &str,
+    manifest: &JsonObject,
+    tier: &str,
+    overlay_bytes: u64,
+) -> Option<u64> {
+    declared_activation_gb_per_megapixel(manifest)?;
+    let anchors = store.map(|store| {
+        store.anchors_for_model_quant(&ModelQuantKey::image(model_id, AnchorBackend::Candle, tier))
+    });
+    if anchors
+        .as_ref()
+        .is_some_and(|pair| pair.optimized.is_some())
+    {
+        return None;
+    }
+    let measured = anchors
+        .and_then(|pair| pair.interim_source)
+        .filter(|row| row.measured_regime.staged)
+        .map(|row| row.measured_peak_bytes());
+    measured
+        .or_else(|| {
+            measured_sequential_peak_gb(manifest, tier)
+                .map(crate::host_capacity::gib_to_bytes_rounded)
+        })
+        .map(|bytes| bytes.saturating_add(overlay_bytes))
+}
+
+/// Use the request's manifest and already priced overlays at both submission and worker admission.
+pub fn compute_image_cell_minimum_with_manifest(
+    request: &ImageCellMinimumRequest<'_>,
+    store: &MemoryAnchorStore,
+    manifest: Option<&JsonObject>,
+) -> MinimumResolution {
+    let mut result = compute_image_cell_minimum_inner(request, store);
+    if normalize_backend(request.backend) == Some("candle") {
+        if let (Some(manifest), MinimumResolution::Resolved(minimum)) = (manifest, &mut result) {
+            if let Some(floor) = declared_staged_area_floor_bytes(
+                Some(store),
+                request.model_id,
+                manifest,
+                request.tier,
+                request.overlay_bytes,
+            ) {
+                if floor > minimum.minimum_bytes {
+                    minimum.minimum_bytes = floor;
+                    minimum.basis = EvidenceBasis::Floor;
+                    minimum.source_anchor_id = None;
+                }
+                minimum.reserve_rule = MinimumReserveRule::AtLeastBytes(
+                    crate::host_capacity::candle_vram_reserve_bytes(),
+                );
+            }
+        }
+    }
+    result
+}
+
+fn compute_image_cell_minimum_inner(
+    request: &ImageCellMinimumRequest<'_>,
+    store: &MemoryAnchorStore,
+) -> MinimumResolution {
     let Some(backend_key) = normalize_backend(request.backend) else {
         return MinimumResolution::None {
             job_kind: Some(MinimumJobKind::Image),
@@ -834,7 +946,14 @@ impl MinimumProvider for ImageMinimumProvider {
             manifest_entry,
         );
         let reference_count = extract_image_reference_count(&model_id, ctx.payload);
-        let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
+        let (mut overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
+        if normalize_backend(ctx.backend) == Some("candle") {
+            if let Some(activation) = manifest_entry.and_then(|entry| {
+                declared_image_activation_overlay_bytes(entry, width, height, batch)
+            }) {
+                overlay_bytes = overlay_bytes.saturating_add(activation);
+            }
+        }
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
         let mode: &str = match ctx
             .payload
@@ -854,7 +973,7 @@ impl MinimumProvider for ImageMinimumProvider {
             _ => "text_to_image",
         };
 
-        let resolution = compute_image_cell_minimum(
+        let resolution = compute_image_cell_minimum_with_manifest(
             &ImageCellMinimumRequest {
                 model_id: &model_id,
                 imported_family: imported_family.as_deref(),
@@ -872,6 +991,7 @@ impl MinimumProvider for ImageMinimumProvider {
                 unpriced_overlay,
             },
             store,
+            manifest_entry,
         );
         if matches!(resolution, MinimumResolution::None { .. })
             && model_id == crate::kandinsky_imagesr::KANDINSKY_IMAGESR_MODEL_ID
@@ -4633,6 +4753,78 @@ mod tests {
                     assert!(pair.interim_source.is_some());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn candle_iris_submission_and_explicit_manifest_use_the_same_staged_floor() {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        for anchors in [&mut store.anchors, &mut store.regime_anchors] {
+            anchors.retain(|anchor| {
+                !(anchor.model_id == "iris_3b"
+                    && anchor.backend == AnchorBackend::Candle
+                    && anchor.tier == "bf16"
+                    && anchor.anchor_role.is_some_and(|role| role.is_optimized()))
+            });
+        }
+        let manifest = json_obj(json!({"candle": {
+            "sequentialPeakGb": {"bf16": 12}, "imageActivationGbPerMegapixel": 6
+        }}));
+        let registry = MinimumRegistry::default_providers();
+        for (size, extra_gib) in [(1024, 0), (2048, 18)] {
+            let activation =
+                declared_image_activation_overlay_bytes(&manifest, size, size, 1).unwrap();
+            assert_eq!(activation, extra_gib * BYTES_PER_GIB);
+            let explicit = compute_image_cell_minimum_with_manifest(
+                &ImageCellMinimumRequest {
+                    model_id: "iris_3b",
+                    imported_family: None,
+                    imported_weight_bytes: None,
+                    imported_transformer_only: false,
+                    backend: "candle",
+                    tier: "bf16",
+                    width: size,
+                    height: size,
+                    batch: 1,
+                    reference_count: 0,
+                    overlay_bytes: activation,
+                    mode: "text_to_image",
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                },
+                &store,
+                Some(&manifest),
+            )
+            .resolved()
+            .expect("Iris worker minimum")
+            .clone();
+            let payload = json_obj(json!({
+                "model": "iris_3b", "variant": "bf16", "mode": "text_to_image",
+                "width": size, "height": size, "modelManifestEntry": manifest,
+            }));
+            let submitted = registry.compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &payload,
+                "candle",
+                Some(&store),
+            ));
+            let submitted = submitted.resolved().expect("Iris submit minimum");
+            assert_eq!(submitted.minimum_bytes, explicit.minimum_bytes);
+            assert_eq!(submitted.reserve_rule, explicit.reserve_rule);
+            assert_eq!(submitted.basis, explicit.basis);
+            let floor = declared_staged_area_floor_bytes(
+                Some(&store),
+                "iris_3b",
+                &manifest,
+                "bf16",
+                activation,
+            )
+            .expect("retained staged floor");
+            assert!(submitted.minimum_bytes >= floor);
+            assert_eq!(
+                submitted.reserve_rule.resolve_reserve_bytes(0),
+                crate::host_capacity::candle_vram_reserve_bytes()
+            );
         }
     }
 

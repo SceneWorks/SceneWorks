@@ -234,18 +234,7 @@ pub(crate) fn predicted_sequential_peak_gb(
     measured_sequential_peak_gb(manifest_entry, tier_key).map(|gb| gb + HEADROOM_GB)
 }
 
-/// The RAW measured sequential row, `candle.sequentialPeakGb[tier_key]` (or the `q8` row for an
-/// unmeasured `nvfp4` tier), with NO headroom folded in — the staged working set the ladder's
-/// manifest-row floor prices (sc-22664; see [`measured_resident_peak_gb`] for why the ladder's
-/// candidates carry no headroom).
-pub(crate) fn measured_sequential_peak_gb(
-    manifest_entry: &JsonObject,
-    tier_key: &str,
-) -> Option<f64> {
-    let sequential = manifest_entry.get("candle")?.get("sequentialPeakGb")?;
-    let measured = |key: &str| sequential.get(key).and_then(json_f64);
-    measured(tier_key).or_else(|| (tier_key == NVFP4_TIER).then(|| measured("q8")).flatten())
-}
+pub(crate) use sceneworks_core::admission::measured_sequential_peak_gb;
 
 /// Sequential prediction with the same adapter residency charged in every lifecycle policy.
 pub(crate) fn predicted_sequential_peak_gb_with_adapter_bytes(
