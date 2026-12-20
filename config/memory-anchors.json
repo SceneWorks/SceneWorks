@@ -27901,6 +27901,73 @@
       }
     },
     {
+      "id": "regime:iris_3b:mlx:q8:base:base:optimized:iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-c51233143486f32f3c24",
+      "modelQuantId": "iris_3b:mlx:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-optimized-evidence.json",
+        "sha256": "c3ff3df6cffd457b44f10024e77ef9550e0b8da75ff9cedccb911b6d21ef891d",
+        "recordId": "imc-c51233143486f32f3c24",
+        "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5258641064,
+        "denoise": 9708735368,
+        "decode": 3391690032
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5258641064,
+        "denoise": 22891907422,
+        "decode": 3391690032
+      },
+      "overallAllocatorEnvelopeBytes": 22891907422,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:kolors:candle:bf16:base:base:optimized:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-6f19f47c649a109c67c3",
       "modelQuantId": "kolors:candle:bf16",
       "modelId": "kolors",
