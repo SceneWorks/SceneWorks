@@ -4,6 +4,7 @@ import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
 import { cargoBinary, cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
+import { sharedHub } from "./lib/shared-hub.mjs";
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -232,12 +233,8 @@ export async function runLifecycle(env = process.env, runtime = {}) {
     const manifests = await Promise.all(["Cargo.toml", "crates/sceneworks-worker/Cargo.toml", "crates/sceneworks-memory-adapter/Cargo.toml"].map((file) => readFile(path.join(root, file), "utf8")));
     assertPins(manifests, await readFile(path.join(root, "Cargo.lock"), "utf8"), env.QWEN_APP_INFERENCE_SHA);
     if (runtime.preflightOnly) { receipt.status = "passed"; return receipt; }
-    // The shared Hugging Face hub: HF_HUB_CACHE, else the Tower models share mounted on both Macs.
-    // The product binds a library as HF_HOME/hub, so the hub must be a physical folder named hub;
-    // its parent is resolved like a linked HOME was. Xet's cache is this attempt's own scratch.
-    const configuredHub = path.resolve(env.HF_HUB_CACHE || "/Volumes/Models/huggingface/hub"); // dev-host: allow-path models mount, E2
-    requireFact(path.basename(configuredHub) === "hub", "the Hugging Face hub must be a folder named hub (the product binds HF_HOME/hub)");
-    const weights = await realpath(path.dirname(configuredHub)), hub = path.join(weights, "hub"), xet = path.join(await realpath(output), "xet"), repo = path.join(hub, "models--Qwen--Qwen-Image-2.1"), snapshots = path.join(repo, "snapshots"), base = path.join(snapshots, BASE_REVISION);
+    // The shared Hugging Face hub (scripts/lib/shared-hub.mjs); Xet's cache is this attempt's own scratch.
+    const { weights, hub } = await sharedHub(env), xet = path.join(await realpath(output), "xet"), repo = path.join(hub, "models--Qwen--Qwen-Image-2.1"), snapshots = path.join(repo, "snapshots"), base = path.join(snapshots, BASE_REVISION);
     await mkdir(xet);
     for (const directory of [weights, hub, xet, repo, snapshots, base]) await physicalDirectory(directory);
     assertFrozenSnapshotPresent(await readdir(snapshots));

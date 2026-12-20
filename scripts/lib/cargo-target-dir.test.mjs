@@ -39,13 +39,12 @@ test("cargoBinary joins profile and name, with .exe on Windows", () => {
   assert.equal(cargoBinary("sceneworks-rust-api", { root: "/ws", env, platform: "win32", profile: "debug" }), path.join(path.resolve("/slots/slot-2"), "debug", "sceneworks-rust-api.exe"));
 });
 
-test("this repository's real build folder comes from cargo metadata", () => {
-  const env = { ...process.env };
-  delete env.CARGO_TARGET_DIR;
+test("the command line resolves a relative CARGO_TARGET_DIR against --root without running cargo", () => {
+  // Portable: no Rust toolchain needed. The cargo metadata path is covered above with an injected executor.
+  const env = { ...process.env, CARGO_TARGET_DIR: "slot-rel" }; // dev-host: allow-path test fixture
   const result = spawnSync(process.execPath, [script, "--root", repo], { env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  const answer = result.stdout.trim();
-  assert.ok(path.isAbsolute(answer), answer);
+  assert.equal(result.stdout.trim(), path.join(repo, "slot-rel")); // dev-host: allow-path test fixture
 });
 
 test("--github-env appends the folder to GITHUB_ENV under the given name", (t) => {

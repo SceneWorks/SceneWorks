@@ -1,6 +1,7 @@
 import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 import { cargoBinary, cargoBuildEnv } from "./lib/cargo-target-dir.mjs";
+import { sharedHub } from "./lib/shared-hub.mjs";
 // sc-26234: ONE ordinary installed-model/API/worker/library smoke, not a provider probe
 // or memory campaign. The API alone creates jobs and publishes worker assetWrites.
 import assert from "node:assert/strict";
@@ -50,13 +51,7 @@ export function assertDiskBudget({ weightsFreeBytes, outputFreeBytes, sameVolume
 // The shared Hugging Face hub: HF_HUB_CACHE, else the Tower models share mounted on both Macs.
 // The product binds a library as HF_HOME/hub, so the hub must be a folder named hub; its parent is
 // resolved to the physical folder the API reports back after relocation.
-export async function sharedHub(env) {
-  const configured = path.resolve(env.HF_HUB_CACHE || "/Volumes/Models/huggingface/hub"); // dev-host: allow-path models mount, E2
-  fact(path.basename(configured) === "hub", "the Hugging Face hub must be a folder named hub (the product binds HF_HOME/hub)");
-  let weights;
-  try { weights = await realpath(path.dirname(configured)); } catch { fact(false, `Hugging Face hub parent ${path.dirname(configured)} is unreachable; mount the models share or set HF_HUB_CACHE`); }
-  return { weights, hub: path.join(weights, "hub") };
-}
+export { sharedHub } from "./lib/shared-hub.mjs";
 
 // Bytes of the pinned repository already in the hub (complete and partial blobs). Symlinks
 // (snapshot entries) are not counted; only physical blob files are.
