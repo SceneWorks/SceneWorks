@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm, symlink, realpath } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -103,6 +103,7 @@ import {
   anchorParts,
   anchorSlug,
   provisionIdentityBundles,
+  provisionSdxlCampaign,
   appendPackagedSource,
   rustfmtMaxWidth,
   writePackagedSource,
@@ -718,6 +719,67 @@ test("identity campaign provisions the exact pinned loose files and shares the f
     }
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("SDXL Candle calibration stages cached repository metadata away from the shared snapshots", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "catalog-sdxl-provision-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hub = path.join(root, "hub");
+  const workDir = path.join(root, "work");
+  await mkdir(workDir);
+  const components = {};
+  for (const component of SDXL_COMPONENTS) {
+    const source = snapshotPath(hub, component.repo, REVISION);
+    await mkdir(source, { recursive: true });
+    await writeFile(path.join(source, "config.json"), "{}");
+    components[component.env] = source;
+    components[component.env.replace("SCENEWORKS_SDXL_", "SCENEWORKS_ADAPTER_")] = source;
+  }
+  const bigg = components.SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_BIGG;
+  await writeFile(path.join(bigg, ".gitattributes"), "*.bin filter=lfs");
+  // A normal HF blob link stays bound to its actual bytes in the staged view.
+  const blob = path.join(path.dirname(path.dirname(bigg)), "blobs", "source");
+  await mkdir(path.dirname(blob));
+  await writeFile(blob, tinySafetensors());
+  await symlink(blob, path.join(bigg, "weight.safetensors"), "file");
+  const rows = [];
+  for (const tier of ["bf16", "q4", "q8"]) {
+    const tierRoot = snapshotPath(hub, "SceneWorks/sdxl-base-mlx", REVISION, tier);
+    await mkdir(tierRoot, { recursive: true });
+    await writeFile(path.join(tierRoot, "model.safetensors"), tinySafetensors());
+    await writeFile(path.join(tierRoot, ".gitignore"), "ignored");
+    rows.push({ modelId: "sdxl", provider: "sdxl", key: `sdxl:${tier}:candle:optimized`,
+      status: "runnable", tierRoot, roots: [], env: { ...components,
+        SCENEWORKS_ADAPTER_WEIGHTS_ROOT: tierRoot, SCENEWORKS_SDXL_ROOT: tierRoot } });
+  }
+  // An unfinished download is never omitted as repository metadata.
+  await writeFile(path.join(rows[2].tierRoot, "part.safetensors.incomplete"), "partial");
+  const args = { backend: "candle", workDir };
+  assert.equal(await provisionSdxlCampaign(rows, { ...args, dryRun: true }), null);
+  const originalRoots = rows.map(row => row.tierRoot);
+  const staged = await provisionSdxlCampaign(rows, args);
+  assert.equal(path.dirname(staged.scratch), await realpath(root));
+  assert.deepEqual(rows.slice(0, 2).map(row => row.status), ["runnable", "runnable"]);
+  const cleanBigg = rows[0].env.SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_BIGG;
+  assert.notEqual(cleanBigg, bigg);
+  assert.equal(cleanBigg, rows[1].env.SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_BIGG);
+  assert.equal(cleanBigg, rows[0].env.SCENEWORKS_ADAPTER_COMPONENT_TOKENIZER_CLIP_BIGG);
+  assert.equal(cleanBigg, snapshotPath(staged.scratch, SDXL_COMPONENTS[1].repo, REVISION));
+  assert.equal(rows[0].env.SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_L, components.SCENEWORKS_SDXL_COMPONENT_TOKENIZER_CLIP_L);
+  assert.deepEqual((await readdir(cleanBigg)).sort(), ["config.json", "weight.safetensors"]);
+  assert.deepEqual(await readFile(path.join(cleanBigg, "weight.safetensors")), tinySafetensors());
+  assert.equal(await readFile(path.join(bigg, ".gitattributes"), "utf8"), "*.bin filter=lfs");
+  for (let i = 0; i < 2; i++) {
+    const row = rows[i];
+    assert.equal(row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, row.tierRoot);
+    assert.equal(row.env.SCENEWORKS_SDXL_ROOT, row.tierRoot);
+    assert.equal(row.tierRoot, snapshotPath(staged.scratch, "SceneWorks/sdxl-base-mlx", REVISION, ["bf16", "q4"][i]));
+    assert.equal((await hashAnchorInventory(row)).sha256, (await hashAnchorInventory({ tierRoot: originalRoots[i] })).sha256);
+    assert.equal(await readFile(path.join(originalRoots[i], ".gitignore"), "utf8"), "ignored");
+  }
+  assert.equal(rows[2].status, "artifact_preflight_refused");
+  assert.match(rows[2].reason, /hidden or incomplete artifact.*part\.safetensors\.incomplete/);
+  assert.equal(rows[2].tierRoot, originalRoots[2]);
 });
 
 test("SenseNova preflight detects config-only and truncated weights before capture", async () => {

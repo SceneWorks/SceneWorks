@@ -719,14 +719,20 @@ fn resolve_production_memory_contract(
     let route_contract = registry
         .memory_contract_for_route(route_id, spec)
         .map_err(|error| format!("resolve {route_id} artifact contract: {error}"))?;
-    // Some structural contracts retain a registry-only identity even with weights installed.
-    // In that case use the registered safety check's matching artifact contract.
+    // A route-derived contract can retain a registry-only fingerprint or omit
+    // artifact facts even with weights installed (e.g. SDXL). When the provider
+    // registered an artifact contract callback, let it seal the actual sources.
+    let registered = registry
+        .memory_strategy_registrations()
+        .any(|registration| registration.provider_id == route_id);
     match route_contract {
         Some(contract)
             if !contract
                 .calibration
                 .as_ref()
-                .is_some_and(|identity| is_weights_free_fingerprint(&identity.fingerprint)) =>
+                .is_some_and(|identity| is_weights_free_fingerprint(&identity.fingerprint))
+                && (!registered
+                    || contract.asset_facts != gen_core::MemoryAssetFacts::default()) =>
         {
             Ok(Some(contract))
         }

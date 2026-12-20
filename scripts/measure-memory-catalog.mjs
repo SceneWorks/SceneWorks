@@ -6741,6 +6741,105 @@ const IDENTITY_SOURCES = Object.freeze({
   pulidVision: { repo: "SceneWorks/pulid-flux-mlx", revision: "78ef91f977eae16d66fb191caf003154b7a0a0b8" },
 });
 
+async function stageCacheFile(input, output) {
+  // Use the exact cache file directly where links are supported. An unprivileged
+  // Windows runner may need a private, disposable copy.
+  try { await symlink(await realpath(input), output, "file"); }
+  catch (error) {
+    if (process.platform !== "win32" || !["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error;
+    await cp(input, output, { dereference: true });
+  }
+}
+
+/** Inspect the pinned source and omit only repository metadata that the native seal rejects. */
+async function cleanSdxlSnapshot(source, scratch) {
+  let snapshot = path.resolve(source);
+  while (path.basename(path.dirname(snapshot)) !== "snapshots") {
+    const parent = path.dirname(snapshot);
+    if (parent === snapshot) throw new Error(`SDXL source is not a pinned hub snapshot: ${source}`);
+    snapshot = parent;
+  }
+  const repository = path.dirname(path.dirname(snapshot));
+  if (!path.basename(repository).startsWith("models--") || !/^[a-f0-9]{40}$/.test(path.basename(snapshot))) {
+    throw new Error(`SDXL source is not a pinned hub snapshot: ${source}`);
+  }
+  const trusted = await realpath(repository);
+  const files = [];
+  let needsStaging = false;
+  async function visit(directory, relative, ancestors) {
+    const canonical = await realpath(directory);
+    if (!isInsideDirectory(trusted, canonical) || ancestors.includes(canonical)) {
+      throw new Error(`SDXL source escapes its cache or contains a directory cycle: ${directory}`);
+    }
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const input = path.join(directory, entry.name);
+      const name = path.join(relative, entry.name);
+      const physical = await realpath(input);
+      if (!isInsideDirectory(trusted, physical)) throw new Error(`SDXL source escapes its cache: ${input}`);
+      const metadata = await stat(physical);
+      if (metadata.isDirectory()) {
+        await visit(input, name, [...ancestors, canonical]);
+        continue;
+      }
+      if (!metadata.isFile()) throw new Error(`SDXL source is not a regular file: ${input}`);
+      if ([".gitattributes", ".gitignore"].includes(entry.name)) {
+        needsStaging = true;
+        continue;
+      }
+      if (entry.name.startsWith(".") || /\.(part|partial|tmp|lock|incomplete)$/.test(entry.name)) {
+        throw new Error(`SDXL source contains a hidden or incomplete artifact: ${input}`);
+      }
+      files.push({ input, name, bytes: metadata.size });
+    }
+  }
+  await visit(source, "", []);
+  if (!files.length) throw new Error(`SDXL source has no loadable files: ${source}`);
+  if (!needsStaging) return source;
+  // Preserve the repository/revision/tier path axes checked by SdxlArtifactSeal.
+  const destination = path.join(scratch, path.basename(repository), path.relative(repository, source));
+  for (const { input, name, bytes } of files) {
+    const output = path.join(destination, name);
+    await mkdir(path.dirname(output), { recursive: true });
+    await stageCacheFile(input, output);
+    if ((await stat(output)).size !== bytes) throw new Error(`SDXL staged artifact changed size: ${input}`);
+  }
+  return destination;
+}
+
+/** Bind clean SDXL Candle sources once per campaign, before native artifact admission. */
+export async function provisionSdxlCampaign(rows, args) {
+  if (args.dryRun || args.list || args.backend !== "candle") return null;
+  const selected = rows.filter(row => row.status === "runnable" && familyFor(row.modelId, row.provider)?.sdxlRoute);
+  if (!selected.length) return null;
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "sdxl-calibration-"));
+  const prepared = new Map();
+  for (const row of selected) {
+    try {
+      const sources = [row.tierRoot, ...SDXL_COMPONENTS.map(component => row.env[component.env])];
+      const replacements = new Map();
+      for (const source of sources) {
+        if (!source) throw new Error("SDXL snapshot or component is missing");
+        if (!prepared.has(source)) prepared.set(source, cleanSdxlSnapshot(source, scratch));
+        replacements.set(source, await prepared.get(source));
+      }
+      row.tierRoot = replacements.get(row.tierRoot);
+      for (const [name, value] of Object.entries(row.env)) {
+        if (replacements.has(value)) row.env[name] = replacements.get(value);
+      }
+      for (const [source, destination] of replacements) {
+        if (source !== destination) {
+          row.roots.push({ label: "sealed SDXL source", path: destination });
+          process.stdout.write(`provision: staged clean SDXL artifact ${destination}\n`);
+        }
+      }
+    } catch (error) {
+      row.status = "artifact_preflight_refused";
+      row.reason = `SDXL snapshot preparation: ${failureReason(error)}`;
+    }
+  }
+  return { scratch };
+}
+
 export async function provisionIdentityBundles(rows, args, hubs, fetch = runHubFetch) {
   if (args.dryRun || args.list) return null;
   const models = new Set(rows.filter(row => !(args.skipCurrent && row.current)).map(row => row.modelId));
@@ -6776,13 +6875,7 @@ export async function provisionIdentityBundles(rows, args, hubs, fetch = runHubF
         if (!input || !(await isFile(input))) throw new Error(`${source.repo}@${source.revision} is missing ${file}`);
         if (file.endsWith(".safetensors") && await validateSafetensorsHeader(input) !== null) throw new Error(`${file}: corrupt identity weights`);
         const output = path.join(destination, path.basename(file));
-        // Use the immutable cache file directly wherever links are supported.
-        // An unprivileged Windows runner may need a private, disposable copy.
-        try { await symlink(await realpath(input), output, "file"); }
-        catch (error) {
-          if (process.platform !== "win32" || !["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error;
-          await cp(input, output, { dereference: true });
-        }
+        await stageCacheFile(input, output);
       }
       process.env[name] = destination;
       bound.push(name);
@@ -7010,17 +7103,19 @@ export async function main(argv = process.argv.slice(2)) {
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
   await assertCanonicalCampaignPlan(catalog, args, plan);
   const provisioned = await provisionIdeogram46Campaign(rows, args);
-  let native, identity;
+  let native, identity, sdxl;
   try {
     native = await provisionNativeCampaign(rows, args);
     identity = await provisionIdentityBundles(rows, args, hubs);
     if (provisioned || native || identity) {
       ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned?.roots, nativeRoots: native?.roots }));
     }
+    sdxl = await provisionSdxlCampaign(rows, args);
     await assertNativeCampaignPlan(rows, args, plan);
     rows = await preflightArtifactCampaignPlan(rows, args, plan);
     await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned, native, identity });
   } finally {
+    if (sdxl) await rm(sdxl.scratch, { recursive: true, force: true });
     if (identity) {
       for (const key of identity.bound) delete process.env[key];
       await rm(identity.scratch, { recursive: true, force: true });

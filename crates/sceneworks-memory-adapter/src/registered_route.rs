@@ -2835,12 +2835,12 @@ mod tests {
         fn record() -> RouteRecord {
             let mut memory_contract =
                 base_memory_contract_spec(true, RouteStagedResidencyMode::Unsupported);
-            // Some routes publish only a registry behavior here, even with installed weights.
-            // Their registered contract callback seals the production artifact identity.
+            // A static production fingerprint alone does not attest an artifact.
+            // The registered callback must still validate its actual sources.
             memory_contract.calibration.weights_free =
                 RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
             memory_contract.calibration.production_default =
-                RouteCalibrationSource::Fixed("fixture-registry-behavior-v1");
+                RouteCalibrationSource::Fixed("unit-fp-v1");
             RouteRecord {
                 route_id: "preflight_resident_fixture",
                 family: "preflight_fixture",
@@ -2865,6 +2865,13 @@ mod tests {
             record().compute_descriptor()
         }
         fn contract(spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
+            if let WeightsSource::Dir(root) = &spec.weights {
+                if root.join(".gitattributes").exists() {
+                    return Err(gen_core::Error::Unsupported(
+                        "injected hidden artifact rejected by production seal".into(),
+                    ));
+                }
+            }
             let mut contract = record().memory_contract_for_route(spec)?;
             contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
                 "unit-fp-v1",
@@ -2978,6 +2985,14 @@ mod tests {
             validate_registered_artifact_plan(&Hooks(true, false), &catalog, &request).unwrap(),
             json!({ "valid": true, "artifactContract": "validated" })
         );
+        let hidden = weights.path().join(".gitattributes");
+        std::fs::write(&hidden, "repository metadata").unwrap();
+        assert!(
+            validate_registered_artifact_plan(&Hooks(true, false), &catalog, &request)
+                .unwrap_err()
+                .contains("injected hidden artifact rejected by production seal")
+        );
+        std::fs::remove_file(hidden).unwrap();
         assert!(
             validate_registered_artifact_plan(&Hooks(false, false), &catalog, &request)
                 .unwrap_err()
