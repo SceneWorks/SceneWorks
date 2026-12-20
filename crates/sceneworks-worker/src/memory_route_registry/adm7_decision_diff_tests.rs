@@ -604,7 +604,13 @@ fn adm7_all_shipping_sga_exports_preserve_memory_surfaces_and_strategies() {
     assert!(cuda_flux.capabilities.supports_low_res_start);
     let cuda_sdxl = &cuda.routes["sdxl"];
     assert!(!cuda_sdxl.memory.supports_sequential_offload);
-    assert_eq!(cuda_sdxl.memory.staged_residency_availability, "absent");
+    // The native route contract stages unconditionally even though the public descriptor
+    // offers no selectable sequential-offload control.
+    assert!(cuda_sdxl.memory.unconditionally_engages_staged_residency);
+    assert_eq!(
+        cuda_sdxl.memory.staged_residency_availability,
+        "unconditionally_engaged"
+    );
 
     let cpu = sga_capabilities::candle_cpu();
     assert!(
@@ -2032,7 +2038,11 @@ fn m5_minimax_h3_envelopes_preserve_lifetimes_veda_sparse_and_host_ram_pool() {
     let cuda_h3 = &sga_capabilities::candle_cuda().routes["minimax_h3"];
     assert!(cuda_h3.memory.has_memory_contract);
     assert!(cuda_h3.memory.supports_sequential_offload);
-    assert_eq!(cuda_h3.memory.staged_residency_availability, "selectable");
+    assert!(cuda_h3.memory.unconditionally_engages_staged_residency);
+    assert_eq!(
+        cuda_h3.memory.staged_residency_availability,
+        "unconditionally_engaged"
+    );
     assert_eq!(cuda_h3.memory.residency_phases.len(), 3);
     assert!(cuda_h3.modes.contains(&"text_to_video".to_owned()));
     assert!(cuda_h3.modes.contains(&"image_to_video".to_owned()));
