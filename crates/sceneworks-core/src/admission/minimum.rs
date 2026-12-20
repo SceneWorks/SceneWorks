@@ -7947,9 +7947,9 @@ mod tests {
         );
     }
 
-    /// Krea 2 fine-tunes price off the Raw cell, which has no optimized anchor. Its interim
-    /// derivation put a 1664x2496 render at 71 GiB (185 GiB when the worker multiplied by the image
-    /// count), so every job warned on a 96 GB card that renders it at ~40 GiB.
+    /// Krea 2 fine-tunes price off the Raw cell. Before its optimized anchor was measured, the
+    /// interim derivation put a 1664x2496 render at 71 GiB (185 GiB when the worker multiplied by
+    /// the image count), so every job warned on a 96 GB card that renders it at ~40 GiB.
     #[test]
     fn a_derived_image_minimum_never_exceeds_the_measured_resident_price() {
         let store = packaged_memory_anchors().expect("packaged anchors");
@@ -8016,6 +8016,20 @@ mod tests {
         unoptimized_store.anchors.retain(|a| {
             !(a.model_id == "krea_2_raw" && a.backend == AnchorBackend::Candle && a.tier == "bf16")
         });
+        unoptimized_store.regime_anchors.retain(|a| {
+            !(a.model_id == "krea_2_raw"
+                && a.backend == AnchorBackend::Candle
+                && a.tier == "bf16"
+                && a.anchor_role.is_some_and(|role| role.is_optimized()))
+        });
+        assert!(unoptimized_store
+            .anchors_for_model_quant(&ModelQuantKey::image(
+                "krea_2_raw",
+                AnchorBackend::Candle,
+                "bf16",
+            ))
+            .optimized
+            .is_none());
         for anchor in &mut unoptimized_store.regime_anchors {
             if anchor.model_id == "krea_2_raw"
                 && anchor.backend == AnchorBackend::Candle
