@@ -1,5 +1,5 @@
 //! One-tap image fixes that rewrite an image's pixels (sc-6539): smart-crop and EXIF-strip. Both
-//! decode through [`load_oriented`] so the EXIF orientation tag is baked into the pixels first, then
+//! decode through [`load_oriented`](crate::transform::load_oriented) so the EXIF orientation tag is baked into the pixels first, then
 //! re-encode as PNG — which carries no metadata, so the result is upright + clean. The orchestration
 //! (resolve items → transform → re-point) lives in the API; these are the pure pixel ops.
 

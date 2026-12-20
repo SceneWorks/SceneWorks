@@ -1018,7 +1018,7 @@ impl ArtifactSourceLibrary {
     /// commit, except during an authoritative portable-job scope, which supplies its uniquely
     /// frozen revision. A caller-provided mutable revision is rejected.
     ///
-    /// On the configured runtime library (see [`Self::new_preferring_local`]) a leased local-tier
+    /// On the configured runtime library (see `Self::new_preferring_local`) a leased local-tier
     /// bundle serves the exact `(repository, revision)` pair when one is active — the single point
     /// at which every model-consuming runtime prefers the local tier (sc-19707). The revision is
     /// still chosen by the authoritative source whenever it can answer, so a bundle holding a

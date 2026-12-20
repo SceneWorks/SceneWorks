@@ -387,8 +387,8 @@ pub(super) fn pick_loadable_tier(
 /// Pick the engine-complete tier subdir of a standard SceneWorks quant-matrix turnkey `root`:
 /// `bf16/` when the request opts out of quantization (`advanced.mlxQuantize <= 0` / "none"), `q8/`
 /// when it opts into Q8 (`> 4`), `q4/` for an explicit Q4 pick (`1..=4`), else — with NO explicit
-/// `mlxQuantize` — the **`q8/`** default (epic 10721 / sc-10726: the app-wide gen-time default tier,
-/// matching [`resolve_quant`]'s Q8 default and [`anima_tier_subdir`], replacing the old blind q4).
+/// `mlxQuantize` — the manifest default, clamped by the declared quality floor, or the shared
+/// Q8 default when the manifest does not declare one.
 /// Falls back through the clean tiers first (q8 → bf16 → q4 → `root`) so a partial install never
 /// silently lands on the low-fidelity q4 (and a fully-absent turnkey surfaces as a load error). The
 /// Q8 default is CLAMPED to what's installed: with only `q4/` on disk it resolves q4, so a heavy model
@@ -439,7 +439,6 @@ pub(super) fn standard_tier_subdir_in_roots(
     request: &ImageRequest,
     nvfp4_host: bool,
 ) -> Option<PathBuf> {
-    let bits = request.resolved_quant_bits();
     // A component dir "has weights" when it holds a packed/dense safetensors or a shard index.
     // Hidden entries don't count: a dir holding only a `._model.safetensors` AppleDouble sidecar has
     // no weights, and reporting otherwise routes the loader at a tier it cannot load
@@ -468,8 +467,8 @@ pub(super) fn standard_tier_subdir_in_roots(
             || component_has_weights(&dir);
         has_backbone.then_some(dir)
     };
-    // No explicit selection → the app-wide q8 default (epic 10721 / sc-10726), CLAMPED UP to the model's
-    // per-model quality floor (`mlx.minQualityTier`, sc-10731 — raises only, never lowers); bits<=0
+    // Without explicit selection, use the declared default or Q8, clamped to the model's
+    // quality floor (`mlx.minQualityTier`, sc-10731); bits<=0
     // (advanced.mlxQuantize: 0 / "none") → bf16; bits>4 → q8; else (an explicit 1..=4) the q4 the user
     // asked for (an explicit below-floor pick is honored — the web flags it, the worker never overrides).
     // Fallback prefers the clean tiers (q8 → bf16 → q4) so a partial install never silently lands on the
@@ -494,11 +493,13 @@ pub(super) fn standard_tier_subdir_in_roots(
     // BOTH halves are required HERE (the SC#5 opt-in): the user explicitly named the tier AND the host
     // can serve it. Neither alone selects NVFP4. The third half — the tier is actually installed — is
     // this function's own `present()` chain below, which is what [`nvfp4_selected`] reads back.
-    let preferred = preferred_tier(
-        bits,
-        min_quality_floor(request),
-        nvfp4_requested(request) && nvfp4_host,
-    );
+    let preferred = if nvfp4_requested(request) && nvfp4_host {
+        NVFP4_TIER
+    } else {
+        request
+            .standard_tier_preference()
+            .unwrap_or_else(|| preferred_tier(None, min_quality_floor(request), false))
+    };
     // sc-12279: prefer a tier whose component tree is fully on disk, so a torn tier falls through to a
     // complete sibling instead of reaching the loader. Diffusers-shaped turnkeys (flux/qwen/sd3.5/…)
     // ship a per-tier `model_index.json` that `tier_components_present` reads. SANA is the exception:

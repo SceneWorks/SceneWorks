@@ -40,7 +40,7 @@ const _: () = assert!(
 #[cfg(test)]
 pub const FLOOR_ALLOCATOR_ENVELOPE_ALLOWANCE: f64 = 3.104_173_817_050_811;
 
-/// The candle lane's counterpart to [`FLOOR_ALLOCATOR_ENVELOPE_ALLOWANCE`], charged against the
+/// The candle lane's counterpart to `FLOOR_ALLOCATOR_ENVELOPE_ALLOWANCE`, charged against the
 /// SAME term (a floor's activation bytes) but named separately because the uncertainty is a
 /// different physical thing and must not silently inherit an MLX allocator measurement.
 ///

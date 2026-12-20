@@ -43,6 +43,7 @@ export const ASPECT_RATIOS = [
   { id: "4:3", width: 4, height: 3, label: "4:3 (Standard)" },
   { id: "9:16", width: 9, height: 16, label: "9:16 (Portrait Widescreen)" },
   { id: "16:9", width: 16, height: 9, label: "16:9 (Widescreen)" },
+  { id: "9:21", width: 9, height: 21, label: "9:21 (Portrait Ultrawide)" },
   { id: "21:9", width: 21, height: 9, label: "21:9 (Ultrawide)" },
 ];
 

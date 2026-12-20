@@ -659,7 +659,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
 /// Rust path: downloads, ffmpeg, prompt refine — sc-5525) runs it natively; `Err` names the
 /// exact native gap. Under `candle_required` **enforce** an `Err` job fails terminal with
 /// `candle_unsupported`, so the set of `Err`s is the off-Mac port-or-drop roadmap. Consistent with
-/// routing by construction — anything [`job_is_any_candle_eligible`] accepts is `Ok`.
+/// routing by construction — anything `job_is_any_candle_eligible` accepts is `Ok`.
 ///
 /// **Scope (this slice):** biased toward `Ok` exactly like the MLX oracle ("never over-gate a
 /// valid combination"). It enforce-fails only the **generation** gaps that have crisp candle

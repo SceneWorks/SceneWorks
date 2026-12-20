@@ -106,7 +106,7 @@ impl FloorProvenance {
         }
     }
 
-    /// How a refusal names a floor of this provenance ("needs at least N GiB … (<this>)").
+    /// How a refusal names a floor of this provenance ("needs at least N GiB … (`this`)").
     pub const fn describe(self) -> &'static str {
         match self {
             Self::Measured => "a measured floor",

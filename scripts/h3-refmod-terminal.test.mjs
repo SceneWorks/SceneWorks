@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { UPSTREAM_HARNESS_SHIM, clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
+import { clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
 import { applyScope, assertSameCampaign, captureProducer, comfyVerdict, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
@@ -904,7 +904,7 @@ function fakeChild({ piped, onStdinEnd } = {}) {
   return child;
 }
 /** The API's in-process CPU utility loop as /api/v1/workers lists it (abridged capabilities). */
-const UTILITY_WORKER = Object.freeze({ id: "rust-utility-worker", gpuId: "cpu", status: "idle", capabilities: ["cpu", "lora_download", "lora_import", "model_download", "ref_mod_import"] });
+const UTILITY_WORKER = Object.freeze({ id: "rust-utility-worker-inprocess-0", gpuId: "cpu", status: "idle", capabilities: ["cpu", "lora_download", "lora_import", "model_download", "ref_mod_import"] });
 async function appFixture({ worker = {}, registers = true, library, utility = true, ...appOptions } = {}) {
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-proc-"));
   await mkdir(path.join(work, "app-state", "config"), { recursive: true });
@@ -1041,7 +1041,7 @@ test("the API is spawned with the desktop's utility loops on and no worker ident
   assert.equal(api.SCENEWORKS_WORKER_ID, undefined, "the utility loops must not register under the GPU worker's id");
   assert.equal(api.SCENEWORKS_GPU_ID, undefined);
   assert.deepEqual({ only: worker.SCENEWORKS_WORKER_ONLY, child: worker.SCENEWORKS_WORKER_CHILD, id: worker.SCENEWORKS_WORKER_ID, gpu: worker.SCENEWORKS_GPU_ID, utility: worker.SCENEWORKS_RUN_UTILITY_INPROCESS }, { only: "1", child: "1", id: f.app.workerId, gpu: "0", utility: undefined });
-  assert.deepEqual(f.app.utilityWorkers, ["rust-utility-worker"], "start() waits for a registered utility worker");
+  assert.deepEqual(f.app.utilityWorkers, ["rust-utility-worker-inprocess-0"], "start() waits for a registered utility worker");
   await f.app.stop();
   await f.cleanup();
 });
@@ -1311,32 +1311,34 @@ test("a creation whose entry lacks the captures dependents need fails, naming th
   await rm(root, { recursive: true });
 });
 
-test("the upstream re-save shim registers core.py before executing it; the bare harness load fails without it", { skip: spawnSync("python3", ["--version"]).status !== 0 && "python3 unavailable" }, async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "sw6062-shim-"));
-  const core = "from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass H3RefMod:\n    name: str\n";
-  await mkdir(path.join(dir, "work", "upstream"), { recursive: true });
-  await writeFile(path.join(dir, "work", "upstream", "core.py"), core);
-  const harness = [
-    "import hashlib, importlib.util, json, sys", "from pathlib import Path",
-    `UPSTREAM_CORE_SHA256 = '${sha256(Buffer.from(core))}'`,
-    "class ExchangeError(Exception): pass",
-    "def sha256_file(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()",
-    "def load_upstream_core(work):",
-    "    spec = importlib.util.spec_from_file_location('h3refmod_upstream_core', work / 'upstream' / 'core.py')",
-    "    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m",
-    "def main(argv):",
-    "    work = Path(argv[argv.index('--work') + 1]); core = load_upstream_core(work)",
-    "    (work / 'upstream_resave.json').write_text(json.dumps({'status': 'passed', 'name': core.H3RefMod('x').name})); return 0",
-    "if __name__ == '__main__': sys.exit(main(sys.argv[1:]))",
-  ].join("\n");
-  await writeFile(path.join(dir, "harness.py"), harness);
-  const bare = spawnSync("python3", ["-I", path.join(dir, "harness.py"), "upstream-resave", "--work", path.join(dir, "work")], { encoding: "utf8" });
-  assert.notEqual(bare.status, 0, "the harness as published fails on core.py's dataclasses");
-  assert.match(bare.stderr, /NoneType/);
-  const shimmed = spawnSync("python3", ["-I", "-c", UPSTREAM_HARNESS_SHIM, path.join(dir, "harness.py"), "upstream-resave", "--work", path.join(dir, "work")], { encoding: "utf8" });
-  assert.equal(shimmed.status, 0, shimmed.stderr);
-  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "work", "upstream_resave.json"), "utf8")), { status: "passed", name: "x" });
-  await rm(dir, { recursive: true });
+test("the upstream re-save exchange invokes the pinned inference harness directly for both phases", { skip: spawnSync("python3", ["--version"]).status !== 0 && "python3 unavailable" }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "sw7351-direct-exchange-"));
+  try {
+    const inference = path.join(root, "inference");
+    const script = path.join(inference, "scripts", "ci", "refmod_upstream_exchange.py");
+    await mkdir(path.dirname(script), { recursive: true });
+    const harness = [
+      "import json, sys", "from pathlib import Path",
+      "assert __name__ == '__main__' and sys.flags.isolated == 1",
+      "phase, flag, work_dir = sys.argv[1:]",
+      "assert flag == '--work'",
+      "work = Path(work_dir); work.mkdir(parents=True, exist_ok=True)",
+      "if phase == 'fetch': (work / 'fetch.json').write_text(json.dumps({'fetched': True}))",
+      "elif phase == 'upstream-resave':",
+      "    assert json.loads((work / 'fetch.json').read_text())['fetched']",
+      "    report = {'status': 'passed', 'torch': 'fixture', 'upstream_commit': 'pinned', 'rows': [{'stem': 'reference', 'ok': True, 'problems': [], 'object': {'latent_sha256': 'abc'}}]}",
+      "    (work / 'upstream_resave.json').write_text(json.dumps(report))",
+      "else: raise AssertionError(phase)",
+    ].join("\n");
+    await writeFile(script, harness);
+    const result = await runCase({ id: "at2.upstream-resave", kind: "exchange", op: "upstream-resave" }, {
+      captures: {}, inputs: { options: options() }, work: root,
+      env: { H3RM_INFERENCE_CHECKOUT: inference, H3RM_UPSTREAM_PYTHON: "python3" },
+    });
+    assert.deepEqual(result, { status: "passed", torch: "fixture", upstream_commit: "pinned", rows: [{ stem: "reference", ok: true, problems: [], latent_sha256: "abc" }] });
+  } finally {
+    await rm(root, { recursive: true });
+  }
 });
 
 // ── continuation geometry, and the re-import's documented naming rule ─────────────────────────

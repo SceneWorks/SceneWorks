@@ -116,7 +116,7 @@ export function sourceFacts(root, manifest, env, inspect = defaultInspect) {
   const merged=mergedRefs.some(ref=>spawnSync('git',['merge-base','--is-ancestor',snapshot.head,ref],{cwd:root}).status===0);
   assert(merged, 'workflowSource is not proven merged into the owning epic integration branch or main');
   const inferenceRoot=env.MOSS_INFERENCE_SOURCE_ROOT;
-  assert(inferenceRoot && existsSync(inferenceRoot), 'missing-source-access: provide a read-only inference/main checkout using existing SCENEWORKS_INFERENCE_READ_TOKEN; Cargo.lock alone is not ancestry proof');
+  assert(inferenceRoot && existsSync(inferenceRoot), 'missing-source-access: provide a read-only inference/main checkout of the public SceneWorks/inference repository; Cargo.lock alone is not ancestry proof');
   const ancestry=spawnSync('git',['merge-base','--is-ancestor',pin,'HEAD'],{cwd:inferenceRoot});
   const branch=spawnSync('git',['symbolic-ref','--short','HEAD'],{cwd:inferenceRoot,encoding:'utf8'});
   const remote=spawnSync('git',['remote','get-url','origin'],{cwd:inferenceRoot,encoding:'utf8'});

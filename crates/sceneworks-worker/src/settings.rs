@@ -53,7 +53,7 @@ pub struct Settings {
     /// Operator-configured directories outside the app data dir and the Hugging Face cache
     /// that may be read for model weights — typically an existing ComfyUI `models/` tree
     /// (epic 10451, sc-10452). Widens the confinement allow-list in
-    /// [`crate::paths::normalize_app_managed_lora_path`] **only**; it is never derived from a
+    /// `crate::paths::normalize_app_managed_lora_path` **only**; it is never derived from a
     /// job payload, so the LAN-exposed jobs API (epic 4484) cannot introduce a root. Empty
     /// (feature off) unless `SCENEWORKS_EXTERNAL_MODEL_ROOTS` is set, and always empty on
     /// macOS — see `sceneworks_core::external_roots`.

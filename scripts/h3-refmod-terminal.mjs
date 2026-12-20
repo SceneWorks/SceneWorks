@@ -46,27 +46,6 @@ const execFile = promisify(execFileCallback);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES = path.join(ROOT, "tests", "fixtures", "h3-refmod-acceptance");
 const PORT = 17962;
-/**
- * Runs the inference repo's refmod_upstream_exchange.py with its `load_upstream_core` replaced by
- * one that registers core.py in sys.modules before executing it (same sha256 check). Without that,
- * Python 3.12's dataclass processing of core.py (postponed annotations) looks the module up in
- * sys.modules, finds None and raises, so the harness exits before writing upstream_resave.json.
- * argv: <harness> <phase> --work <dir>.
- */
-export const UPSTREAM_HARNESS_SHIM = [
-  "import importlib.util, sys",
-  "spec = importlib.util.spec_from_file_location('refmod_upstream_exchange', sys.argv[1])",
-  "h = importlib.util.module_from_spec(spec); sys.modules[spec.name] = h; spec.loader.exec_module(h)",
-  "def load_upstream_core(work):",
-  "    core = work / 'upstream' / 'core.py'",
-  "    if h.sha256_file(core) != h.UPSTREAM_CORE_SHA256:",
-  "        raise h.ExchangeError('upstream core.py does not match the frozen commit')",
-  "    s = importlib.util.spec_from_file_location('h3refmod_upstream_core', core)",
-  "    m = importlib.util.module_from_spec(s); sys.modules[s.name] = m; s.loader.exec_module(m)",
-  "    return m",
-  "h.load_upstream_core = load_upstream_core",
-  "sys.exit(h.main(sys.argv[2:]))",
-].join("\n");
 // crates/sceneworks-core/src/refmod/portable.rs REFMOD_MAX_NAME_CHARS.
 const REFMOD_MAX_NAME_CHARS = 120;
 /**
@@ -496,8 +475,7 @@ export class OwnedApp {
    * command): the in-process CPU utility worker loops ON (`SCENEWORKS_RUN_UTILITY_INPROCESS`,
    * read at apps/rust-api/src/server.rs `run_utility_inprocess`, started by
    * apps/rust-api/src/lib.rs `spawn_inprocess_utility_worker`) and loopback trusted. No worker id
-   * or GPU id: the utility loops take their own (`rust-utility-worker`, gpu `cpu`), and giving the
-   * API the GPU worker's id would register both under one id.
+   * or GPU id: the utility loops take their own (`rust-utility-worker-inprocess-*`, gpu `cpu`).
    */
   apiEnv() {
     return { SCENEWORKS_RUN_UTILITY_INPROCESS: "true", SCENEWORKS_TRUST_LOOPBACK: "true" };
@@ -1420,10 +1398,7 @@ export async function runCase(c, ctx) {
     if (cs.op === "upstream-resave") {
       const harness = path.join(env.H3RM_INFERENCE_CHECKOUT, "scripts", "ci", "refmod_upstream_exchange.py");
       await execFile(env.H3RM_UPSTREAM_PYTHON, ["-I", harness, "fetch", "--work", dir], { maxBuffer: 1 << 24 });
-      // Run the harness through UPSTREAM_HARNESS_SHIM: its `load_upstream_core` executes core.py
-      // without registering it in sys.modules, and core.py's dataclasses (with postponed
-      // annotations) then fail on Python 3.12 before anything is written.
-      const result = spawnSync(env.H3RM_UPSTREAM_PYTHON, ["-I", "-c", UPSTREAM_HARNESS_SHIM, harness, "upstream-resave", "--work", dir], { encoding: "utf8", maxBuffer: 1 << 24 });
+      const result = spawnSync(env.H3RM_UPSTREAM_PYTHON, ["-I", harness, "upstream-resave", "--work", dir], { encoding: "utf8", maxBuffer: 1 << 24 });
       const reportFile = path.join(dir, "upstream_resave.json");
       if (!(await stat(reportFile).catch(() => null))) {
         const tail = String(result.stderr ?? "").trim().split(/\r?\n/).slice(-6).join(" | ");

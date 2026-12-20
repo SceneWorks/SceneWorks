@@ -166,7 +166,7 @@ const SUMMARY_RAW_ADAPTER_SETTINGS_KEYS: [&str; 6] = [
 /// Drop the replay-only bulk from a listed envelope, in place.
 ///
 /// Removed: top-level and `recipe.modelProvenance`, `recipe.loras`, every
-/// `recipe.rawAdapterSettings` key outside [`SUMMARY_RAW_ADAPTER_SETTINGS_KEYS`] (linked
+/// `recipe.rawAdapterSettings` key outside `SUMMARY_RAW_ADAPTER_SETTINGS_KEYS` (linked
 /// takes also keep their effective tier for continuing from a catalog entry),
 /// and the embedded generation set's `recipe` / `prompt` / `negativePrompt`
 /// (the set's identity — id, jobId, mode, model, count, createdAt — stays).
@@ -492,9 +492,10 @@ impl ProjectStore {
         run_ensure_ready_before_lock_hook(&project_path);
         let project_guard = lock_project_files(&project_path);
         let mut connection = connect_project_db_ready_locked(&project_path)?;
-        let total = connection.query_row("select count(*) from assets", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
+        let has_indexed_assets =
+            connection.query_row("select exists(select 1 from assets)", [], |row| {
+                row.get::<_, bool>(0)
+            })?;
         // Pre-migration projects (created before the `sidecar_path` column /
         // asset index existed) surface as EMPTY libraries even though their
         // assets are still on disk as `.sceneworks.json` sidecars (V-4). The
@@ -504,7 +505,7 @@ impl ProjectStore {
         // no work and there is no reindex loop. A failed reindex must not 500
         // the listing — fail open and return whatever the table currently
         // holds (possibly empty), which is strictly better than an error.
-        if total == 0 && project_has_sidecars(&project_path) {
+        if !has_indexed_assets && project_has_sidecars(&project_path) {
             if let Err(error) = reindex_project_path(project_id, &project_path, false) {
                 tracing::warn!(
                     event = "asset_list_auto_reindex_failed",

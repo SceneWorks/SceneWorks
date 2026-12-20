@@ -60,7 +60,7 @@ static SHARED_ATTENTION: LazyLock<sceneworks_options::lossy_attention::SharedAtt
         .expect("checked-in shared attention routing facts")
     });
 
-/// Every candle provider's shared-attention routing (see [`SHARED_ATTENTION`]).
+/// Every candle provider's shared-attention routing (see `SHARED_ATTENTION`).
 pub fn shared_attention_facts() -> &'static sceneworks_options::lossy_attention::SharedAttentionFacts
 {
     &SHARED_ATTENTION

@@ -387,6 +387,12 @@ describe("defaultTierSelection", () => {
     expect(defaultTierSelection(model, undefined)).toBe("q4");
   });
 
+  it("does not implicitly select an NVFP4 download default for generation", () => {
+    const model = matrixModel({ tiers: ["q4", "q8", "nvfp4"], installed: ["q4", "q8", "nvfp4"], defaultTier: "nvfp4" });
+    expect(defaultTierSelection(model, null, { nvfp4Eligible: true })).toBe("q8");
+    expect(defaultTierSelection(model, "nvfp4", { nvfp4Eligible: true })).toBe("nvfp4");
+  });
+
   it("prefers q8 by default when installed and no declared default/last-used applies (sc-10726)", () => {
     // No declared default, no last-used → the app-wide q8 base default is seeded when q8 is installed.
     const model = matrixModel({ installed: ["q4", "q8", "bf16"], defaultTier: "none" });
@@ -1147,6 +1153,17 @@ describe("qwen_image_2_1 per-tier memory floors in the Model Manager", () => {
     const mlxQ4 = Number(needsLabel(withInstalled(["q4"]), { backend: "mlx" }).match(/\d+/)[0]);
     expect(mlxQ4).toBeGreaterThanOrEqual(entry.mlx.minMemoryGbByTier.q4);
     expect(mlxQ4).toBeLessThan(entry.mlx.minMemoryGb);
+  });
+});
+
+describe("Simple Model Manager uses the actual default download memory tier", () => {
+  it("names the measured heavier default and falls back to a minimum when no default is known", () => {
+    const model = { ...matrixModel({ defaultTier: "q8" }), installState: "missing", memoryGuidance: { mlx: {
+      entryFloorGb: 8, tiers: { q4: { measuredHostGb: 12 }, q8: { measuredHostGb: 24 }, bf16: { measuredHostGb: 48 } },
+    } } };
+    expect(needsLabel(model, { backend: "mlx" })).toBe("needs 24 GB");
+    const unknown = { ...model, variants: model.variants.map((row) => ({ ...row, default: false })) };
+    expect(needsLabel(unknown, { backend: "mlx" })).toBe("from 12 GB");
   });
 });
 

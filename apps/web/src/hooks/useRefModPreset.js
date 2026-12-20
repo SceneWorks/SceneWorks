@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { editableRefModComposition, outgoingRefModComposition } from "../refModComposition.js";
 import { workflowModelType } from "../presetUtils.js";
-import { maxRefModsForModel, normalizeRefModSelections } from "../videoModelLimits.js";
+import { maxRefModsForModel, normalizeRefModSelections } from "../modelLimits.js";
 
 // A RefMod composition preset names each RefMod by its catalog id with its strength and options,
 // never what an accepted request recorded about it (the pinned file, its latent digest, the name it

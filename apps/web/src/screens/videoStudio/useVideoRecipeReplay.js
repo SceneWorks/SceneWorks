@@ -12,7 +12,7 @@ import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { stepCacheFromRecipe } from "../../stepCache.js";
 import { nagFromRecipe } from "../../nagControls.js";
-import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModSelections } from "../../modelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 

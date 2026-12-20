@@ -153,16 +153,30 @@ pub(crate) fn row_to_asset_record(row: &Row<'_>) -> rusqlite::Result<AssetRecord
 }
 
 pub(crate) fn asset_sidecars(project_path: &Path) -> ProjectStoreResult<Vec<PathBuf>> {
+    asset_sidecars_up_to(project_path, usize::MAX)
+}
+
+pub(crate) fn asset_sidecars_up_to(
+    project_path: &Path,
+    limit: usize,
+) -> ProjectStoreResult<Vec<PathBuf>> {
     let mut sidecars = Vec::new();
     for folder in ASSET_FOLDERS {
-        collect_sidecars(&project_path.join(folder), &mut sidecars)?;
+        if sidecars.len() >= limit {
+            break;
+        }
+        collect_sidecars(&project_path.join(folder), &mut sidecars, limit)?;
     }
     let timeline_dir = project_path.join("timelines");
     sidecars.retain(|path| !path.starts_with(&timeline_dir));
     Ok(sidecars)
 }
 
-pub(crate) fn collect_sidecars(path: &Path, sidecars: &mut Vec<PathBuf>) -> ProjectStoreResult<()> {
+fn collect_sidecars(
+    path: &Path,
+    sidecars: &mut Vec<PathBuf>,
+    limit: usize,
+) -> ProjectStoreResult<()> {
     record_asset_list_filesystem_operation(AssetListFilesystemOperation::PathStat);
     if !path.exists() {
         return Ok(());
@@ -172,13 +186,16 @@ pub(crate) fn collect_sidecars(path: &Path, sidecars: &mut Vec<PathBuf>) -> Proj
         let path = entry?.path();
         record_asset_list_filesystem_operation(AssetListFilesystemOperation::PathStat);
         if path.is_dir() {
-            collect_sidecars(&path, sidecars)?;
+            collect_sidecars(&path, sidecars, limit)?;
         } else if path
             .file_name()
             .and_then(|value| value.to_str())
             .is_some_and(|name| name.ends_with(ASSET_SIDECAR_PATTERN.trim_start_matches('*')))
         {
             sidecars.push(path);
+        }
+        if sidecars.len() >= limit {
+            break;
         }
     }
     Ok(())
@@ -656,5 +673,25 @@ mod origin_tests {
         let empty =
             json!({ "type": "video", "origin": "", "recipe": { "mode": "image_to_video" } });
         assert_eq!(asset_origin(&empty), "video_studio");
+    }
+}
+
+#[cfg(test)]
+mod sidecar_probe_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_sidecar_probe_stops_at_first_asset_folder() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let image = root.join("assets/images/nested/image.sceneworks.json");
+        let video = root.join("assets/videos/video.sceneworks.json");
+        let timeline = root.join("timelines/ignored.sceneworks.json");
+        for path in [&image, &video, &timeline] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+        }
+        assert_eq!(asset_sidecars_up_to(root, 1).unwrap(), vec![image.clone()]);
+        assert_eq!(asset_sidecars(root).unwrap(), vec![image, video]);
     }
 }

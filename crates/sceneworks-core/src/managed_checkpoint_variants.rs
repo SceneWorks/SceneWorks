@@ -20,8 +20,8 @@
 //!   because no function in this module maps a *model* to a variant. That is what makes
 //!   auto-selection structurally impossible rather than merely disabled, and it is why a caller
 //!   that wants "the NVFP4 build of this model" must name it.
-//! * **Never a bit count, never q4.** [`Self::quant_tier`] is the tier's own name and
-//!   [`Self::source_codec`] is the engine's codec id. Both are validated against the one
+//! * **Never a bit count, never q4.** [`ManagedCheckpointVariantV1::quant_tier`] is the tier's own name and
+//!   [`ManagedCheckpointVariantV1::source_codec`] is the engine's codec id. Both are validated against the one
 //!   vocabulary ([`QuantFormat::Nvfp4`]), so an entry cannot be edited into `q4` — or into any
 //!   tier derived from a number of bits — and still load.
 //! * **No conversion.** A variant names bytes that are ALREADY NVFP4 upstream. There is no
@@ -29,7 +29,7 @@
 //!   `size_bytes` and `sha256` describe the pinned upstream file exactly as served.
 //!
 //! A LINKED copy of the identical file is a separate, equally valid ownership mode and stays
-//! entirely outside SceneWorks: [`Self::linked_locator`] exists so a caller (and the test suite)
+//! entirely outside SceneWorks: [`ManagedCheckpointVariantV1::linked_locator`] exists so a caller (and the test suite)
 //! can prove the two compile to the same semantic plan without SceneWorks ever writing to the
 //! user's library.
 

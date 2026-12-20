@@ -281,6 +281,8 @@ export function ConfigureJobPanel({
   // epic 17625 — so without it the run reaches the worker and dies there. The same list is folded
   // into `configValidity` by the screen, which is what actually blocks Start training; this only
   // renders the offer. Empty for every LoRA target.
+  missingTrainingBase = null,
+  onDownloadTrainingBase,
   missingControlModels = [],
   // The de-distill training adapter this run's selected version needs but doesn't have (sc-25213);
   // folded into `configValidity` by the screen, rendered here as the download offer.
@@ -745,6 +747,29 @@ export function ConfigureJobPanel({
                   value: selectedTarget.id,
                 },
               },
+              missingTrainingBase ? {
+                key: "training-base-download",
+                render: () => (
+                  <div className="training-base-notice">
+                    <RequiredModelsNotice
+                      key={`${missingTrainingBase.model.id}:${missingTrainingBase.tier ?? "default"}`}
+                      models={[missingTrainingBase.model]}
+                      message={missingTrainingBase.message}
+                      downloadLabel={missingTrainingBase.downloadable
+                        ? missingTrainingBase.tier ? `Download ${missingTrainingBase.tier} tier` : "Download base model"
+                        : "Unavailable"}
+                      downloadJobs={controlModelDownloadJobs.filter((job) =>
+                        (job.payload?.variant ?? "default") === (missingTrainingBase.tier ?? "default"))}
+                      onDownload={missingTrainingBase.downloadable && onDownloadTrainingBase
+                        ? (model) => onDownloadTrainingBase(model, { variant: missingTrainingBase.tier }) : undefined}
+                      onCancelJob={onCancelJob}
+                      onOpenModels={onOpenModels}
+                      onOpenQueue={onOpenQueue}
+                      requireDownloadJob
+                    />
+                  </div>
+                ),
+              } : null,
               {
                 id: "training.presetId",
                 skipPredicate: true,

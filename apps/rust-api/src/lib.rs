@@ -830,17 +830,12 @@ fn parse_inprocess_utility_worker_count(raw: Option<String>) -> usize {
         .max(1)
 }
 
-/// Distinct worker id for the `index`-th in-process utility worker. Index 0 keeps the
-/// configured `worker_id` unchanged (so a single-worker setup registers exactly as
-/// before); each additional worker is suffixed `-1`, `-2`, ... to avoid a registration
-/// collision. Mirrors the standalone pool's `utility_worker_id` scheme.
+/// Distinct worker id for the `index`-th embedded utility worker, including worker zero.
+/// A separately launched GPU worker may inherit the same configured base id. Keep the
+/// embedded pool in its own namespace so an idle utility heartbeat cannot interrupt its job.
 #[cfg(any(test, feature = "worker"))]
 fn inprocess_utility_worker_id(base_worker_id: &str, index: usize) -> String {
-    if index == 0 {
-        base_worker_id.to_owned()
-    } else {
-        format!("{base_worker_id}-{index}")
-    }
+    format!("{base_worker_id}-inprocess-{index}")
 }
 
 /// GPU id for the in-process utility worker. Defaults to `cpu` so the embedded

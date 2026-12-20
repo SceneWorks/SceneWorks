@@ -182,6 +182,74 @@ fn nag_video_options(
     )
 }
 
+#[cfg(native_lane)]
+#[test]
+fn ltx_still_conditioning_uses_the_worker_ffmpeg_program() {
+    let expected = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let image = gen_core::Image {
+        width: 2,
+        height: 2,
+        pixels: vec![140; 12],
+    };
+    for engine_id in [
+        "ltx_2_3",
+        "ltx_2_3_distilled",
+        "ltx_2_5",
+        "ltx_2_5_distilled",
+    ] {
+        for conditioning in [
+            Conditioning::Reference {
+                image: image.clone(),
+                strength: Some(1.0),
+            },
+            Conditioning::Keyframe {
+                image: image.clone(),
+                frame_idx: 0,
+                strength: 1.0,
+            },
+            Conditioning::MultiReference {
+                images: vec![image.clone(), image.clone()],
+            },
+        ] {
+            let mut input = VideoGenInput {
+                engine_id,
+                conditioning: vec![conditioning],
+                ..Default::default()
+            };
+            let req = take_video_request(&mut input, &CancelFlag::new());
+            assert_eq!(
+                req.extensions.ltx.unwrap().image_recompression,
+                Some(gen_core::LtxImageRecompression::Ffmpeg {
+                    program: expected.clone().into()
+                })
+            );
+        }
+    }
+    for (engine_id, conditioning) in [
+        ("ltx_2_3", vec![]),
+        (
+            "minimax_h3",
+            vec![Conditioning::Reference {
+                image,
+                strength: None,
+            }],
+        ),
+    ] {
+        let mut input = VideoGenInput {
+            engine_id,
+            conditioning,
+            ..Default::default()
+        };
+        let req = take_video_request(&mut input, &CancelFlag::new());
+        assert!(req
+            .extensions
+            .ltx
+            .as_ref()
+            .and_then(|ltx| ltx.image_recompression.as_ref())
+            .is_none());
+    }
+}
+
 /// SW-7523: the bound `advanced.nag` reaches the engine request unchanged; an inactive config
 /// (exact bypass) and an absent one both leave the request NAG-free, and a malformed one is a
 /// typed binding refusal rather than a dropped field.
@@ -2618,7 +2686,7 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
     );
     assert!(
         VACE.contains(
-            "generate_video, resolve_wan_model_dir, resolve_wan_vace_adapters, wan_load_quant,"
+            "generate_video, resolve_wan_candidate, resolve_wan_vace_adapters, wan_load_quant,"
         ) && VACE.contains("VideoGenInput,"),
         "VACE macOS implementation must import generation and MLX-only Wan resolvers separately"
     );
@@ -3230,6 +3298,25 @@ fn available_disk_bytes_reports_real_free_space_on_windows() {
         free <= total,
         "available {free} must not exceed total {total}"
     );
+}
+
+#[test]
+fn video_preflight_refuses_geometry_below_the_declared_minimum() {
+    let payload = |width, height| {
+        request(json!({
+            "projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p",
+            "width": width, "height": height,
+            "modelManifestEntry": { "limits": { "minDimension": 480, "requiresDimensionsMultipleOf": 32 } }
+        }))
+    };
+    for (width, height) in [(448, 832), (832, 448)] {
+        let Err(WorkerError::InvalidPayload(message)) = video_preflight(&payload(width, height))
+        else {
+            panic!("invalid geometry must be refused before native load");
+        };
+        assert!(message.contains("480 pixels per side"));
+    }
+    assert!(video_preflight(&payload(832, 480)).is_ok());
 }
 
 /// sc-12297: the worker's backstop refuses a clip past the model's declared
@@ -21598,6 +21685,105 @@ fn shared_mlx_family_dirs_preserve_override_managed_and_snapshot_resolution() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn wan_and_scail2_complete_snapshot_selection_skips_partial_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: temp.path().join("data"),
+        ..offline_settings()
+    };
+    let hub = temp.path().join("hub");
+    let broken_wan = temp.path().join("broken-wan");
+    let broken_scail = temp.path().join("broken-scail");
+    for root in [&broken_wan, &broken_scail] {
+        std::fs::create_dir_all(root.join("q4")).unwrap();
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+    }
+    let cache_root = |repo: &str| {
+        let cache = hub.join(format!("models--{}", repo.replace('/', "--")));
+        let revision = "b".repeat(40);
+        let snapshot = cache.join("snapshots").join(&revision);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(cache.join("refs")).unwrap();
+        std::fs::write(cache.join("refs/main"), revision).unwrap();
+        snapshot
+    };
+    let wan_root = cache_root(WAN_TI2V_5B_REPO);
+    let wan_q4 = wan_root.join("q4");
+    std::fs::create_dir_all(&wan_q4).unwrap();
+    for file in WAN_TI2V_5B_TIER_FILES {
+        std::fs::write(wan_q4.join(file), "{}").unwrap();
+    }
+    let scail_root = cache_root(SCAIL2_REPO);
+    write_complete_scail2_tier(&scail_root, "q4");
+    let wan_managed = settings.data_dir.join("models/mlx/wan_2_2");
+    let scail_managed = settings.data_dir.join("models/mlx/scail2");
+    for root in [&wan_managed, &scail_managed] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+    }
+    temp_env_vars(
+        &[
+            ("SCENEWORKS_MLX_WAN5B_DIR", broken_wan.to_str().unwrap()),
+            ("SCENEWORKS_MLX_SCAIL2_DIR", broken_scail.to_str().unwrap()),
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ],
+        || {
+            let wan =
+                request(json!({"projectId":"p", "model":"wan_2_2", "advanced":{"mlxQuantize":4}}));
+            let scail = request(
+                json!({"projectId":"p", "model":"scail2_14b", "advanced":{"mlxQuantize":4}}),
+            );
+            assert_eq!(
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b").unwrap(),
+                (wan_q4.clone(), None)
+            );
+            assert_eq!(
+                resolve_scail2_tier_dir_and_quant(&settings, &scail).unwrap(),
+                (scail_root.join("q4"), None)
+            );
+
+            // The complete managed legacy flat layout still takes precedence over HF tiers.
+            for file in WAN_TI2V_5B_TIER_FILES {
+                std::fs::write(wan_managed.join(file), "{}").unwrap();
+            }
+            for file in sceneworks_core::mlx_tier_completeness::SCAIL2_TIER_FILES {
+                std::fs::write(scail_managed.join(file), "{}").unwrap();
+            }
+            let (wan_dir, quant) =
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b").unwrap();
+            assert_eq!(wan_dir, wan_managed);
+            assert_eq!(
+                quant,
+                wan_load_quant("wan2_2_ti2v_5b", &wan, false).unwrap()
+            );
+            assert_eq!(
+                resolve_scail2_tier_dir_and_quant(&settings, &scail).unwrap(),
+                (scail_managed.clone(), resolve_scail2_quant(&scail))
+            );
+
+            // No complete candidate means an actionable failure, not an incomplete flat fallback.
+            std::fs::remove_file(wan_managed.join("vae.safetensors")).unwrap();
+            std::fs::remove_file(wan_q4.join("vae.safetensors")).unwrap();
+            std::fs::remove_file(scail_managed.join("clip.safetensors")).unwrap();
+            std::fs::remove_file(scail_root.join("q4/clip.safetensors")).unwrap();
+            assert!(
+                resolve_wan_tier_dir_and_quant(&settings, &wan, "wan2_2_ti2v_5b")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("complete turnkey")
+            );
+            assert!(resolve_scail2_tier_dir_and_quant(&settings, &scail)
+                .unwrap_err()
+                .to_string()
+                .contains("complete turnkey"));
+        },
+    );
+}
+
 /// Filesystem-only regression: every video adapter family preserves the exact selection token
 /// through LoadSpec preparation. Neither a model nor an accelerator is loaded here.
 #[cfg(native_lane)]
@@ -23271,6 +23457,42 @@ async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_
         .expect("a 4:3 clip on a 4:3 canvas resolves")
         .expect("a continuation carries a guide");
     assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
+}
+
+/// Concurrent guide or reference decodes of the same job must own independent scratch files.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_decode_scratch_dirs_are_unique_for_the_same_job() {
+    use crate::video_jobs::minimax_h3::minimax_h3_decode_scratch_dir;
+
+    for index in [None, Some(0)] {
+        let first = minimax_h3_decode_scratch_dir("../job shared", index).expect("first creates");
+        let second = minimax_h3_decode_scratch_dir("../job shared", index).expect("second creates");
+        assert_ne!(first.path(), second.path());
+        for dir in [&first, &second] {
+            assert_eq!(dir.path().parent(), Some(std::env::temp_dir().as_path()));
+            assert!(dir
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("sw-minimax-h3-"));
+        }
+        let first_frame = first.path().join("frame_00000.png");
+        std::fs::write(&first_frame, b"first frame").expect("first writes");
+        let second_frame = second.path().join("frame_00000.png");
+        std::fs::write(&second_frame, b"second frame").expect("second writes");
+        let second_path = second.path().to_path_buf();
+        second.close().expect("second releases");
+        assert!(!second_path.exists());
+        assert_eq!(
+            std::fs::read(&first_frame).expect("first remains"),
+            b"first frame"
+        );
+        let first_path = first.path().to_path_buf();
+        drop(first);
+        assert!(!first_path.exists());
+    }
 }
 
 /// The worker loads RefMods from the imported request and sends them to its declared checkpoint.

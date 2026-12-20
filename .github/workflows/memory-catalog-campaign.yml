@@ -416,8 +416,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/moss-training-acceptance.yml
-    secrets:
-      SCENEWORKS_INFERENCE_READ_TOKEN: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN }}
     with:
       workflowSource: ${{ github.sha }}
       inference_sha: ${{ inputs.inference_sha }}
@@ -580,6 +578,7 @@ jobs:
       suite: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).suite || '' }}
       krea_performance: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).krea_performance == true }}
       krea_allocation: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).krea_allocation == true }}
+      krea_hires_copy: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).krea_hires_copy == true }}
       routes: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).routes }}
       hubs: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).hubs }}
       inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).inference_sha }}

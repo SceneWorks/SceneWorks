@@ -1399,6 +1399,7 @@ fn bounded_analyzer_snapshot(value: Option<&Value>) -> Option<Value> {
         "runtime",
         "runtimeVersion",
         "runtimeRevision",
+        "runtimeClosureDigest",
         "backend",
         "provider",
         "taxonomyVersion",

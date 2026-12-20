@@ -522,26 +522,21 @@ fn inprocess_utility_worker_count_defaults_to_two() {
 
 #[test]
 fn inprocess_utility_worker_ids_are_distinct_and_stable() {
-    // Index 0 keeps the configured id unchanged (a single-worker setup registers
-    // exactly as before); each extra worker gets a unique `-N` suffix so two loops
-    // never collide on registration.
-    assert_eq!(
-        inprocess_utility_worker_id("rust-utility-worker", 0),
-        "rust-utility-worker"
-    );
-    assert_eq!(
-        inprocess_utility_worker_id("rust-utility-worker", 1),
-        "rust-utility-worker-1"
-    );
-    assert_eq!(
-        inprocess_utility_worker_id("rust-utility-worker", 2),
-        "rust-utility-worker-2"
-    );
-    // Distinctness across a small pool.
-    let ids: std::collections::HashSet<_> = (0..4)
-        .map(|index| inprocess_utility_worker_id("host-a", index))
-        .collect();
-    assert_eq!(ids.len(), 4);
+    // Both processes can inherit the standalone environment default or an explicit base id.
+    for base in ["rust-utility-worker", "host-a"] {
+        let ids: std::collections::HashSet<_> = (0..4)
+            .map(|index| inprocess_utility_worker_id(base, index))
+            .collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(base));
+        assert!(!ids.contains(&format!("{base}-cpu")));
+        for index in 0..4 {
+            assert_eq!(
+                inprocess_utility_worker_id(base, index),
+                format!("{base}-inprocess-{index}")
+            );
+        }
+    }
 }
 
 /// The rust-api does not call the worker crate's top-level `run`; it owns and spawns
@@ -632,7 +627,7 @@ async fn parent_death_resolves_when_watched_parent_exits() {
 /// The Windows analogue: the parent-death watchdog is no longer unix-only (the
 /// candle `auto` supervisor's per-GPU children orphaned on every quit because
 /// `run_worker`/`shutdown_signal` never raced it off-unix). Spawn a dummy parent,
-/// confirm `pid_alive` (a `tasklist` probe) tracks it, kill it, and assert the
+/// confirm `pid_alive` (a zero-time process-handle wait) tracks it, kill it, and assert the
 /// watchdog then resolves.
 #[cfg(windows)]
 #[tokio::test]

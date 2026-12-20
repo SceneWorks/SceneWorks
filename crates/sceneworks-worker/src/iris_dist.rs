@@ -168,6 +168,10 @@ pub(crate) enum WireProgress {
         current: u32,
         total: u32,
     },
+    Resuming {
+        step: u32,
+        total: u32,
+    },
     Training {
         step: u32,
         total: u32,
@@ -196,6 +200,10 @@ impl WireProgress {
             P::LoadingModel => Self::LoadingModel,
             P::Caching { current, total } => Self::Caching {
                 current: *current,
+                total: *total,
+            },
+            P::Resuming { step, total } => Self::Resuming {
+                step: *step,
                 total: *total,
             },
             P::Training { step, total, loss } => Self::Training {
@@ -229,6 +237,7 @@ impl WireProgress {
             Self::Preparing => P::Preparing,
             Self::LoadingModel => P::LoadingModel,
             Self::Caching { current, total } => P::Caching { current, total },
+            Self::Resuming { step, total } => P::Resuming { step, total },
             Self::Training { step, total, loss } => P::Training { step, total, loss },
             Self::Checkpoint { step } => P::Checkpoint { step },
             Self::Sample {
@@ -402,7 +411,7 @@ pub(crate) fn apply_rank_world(
 // =============================================================================================
 
 /// The rank-process entry point. Call it FIRST in every binary that can host the worker: `None` when
-/// this process is not a rank (no [`RANK_SPEC_ENV`]); otherwise it trains one rank to completion
+/// this process is not a rank (no `RANK_SPEC_ENV`); otherwise it trains one rank to completion
 /// and returns the process exit code (0 trained, 3 canceled before the first step, 1 failed).
 pub fn iris_rank_entry() -> Option<i32> {
     let spec_path = PathBuf::from(std::env::var_os(RANK_SPEC_ENV)?);

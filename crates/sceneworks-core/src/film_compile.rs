@@ -36,11 +36,11 @@ use crate::MAX_PROMPT_CHARS;
 /// **2** (sc-23402): `CompiledRequest::model` is the RESOLVED partition id rather than the plan's
 /// declared family model, and `partitionReason` says why. The document's semantics changed, so a v1
 /// document is refused BY VERSION. Without the bump `partitionReason`'s `#[serde(default)]` would
-/// let a v1 document parse with an empty reason and then fail [`request_differences`] as
+/// let a v1 document parse with an empty reason and then fail `request_differences` as
 /// hand-edited, which blames the operator for a schema migration. The remedy either way is
 /// `film-harness compile`.
 /// **3** (sc-23406): a request carries the LoRAs it dispatches with and the step count it renders
-/// at. Both are DERIVED fields [`request_differences`] compares, so a v2 document read under this
+/// at. Both are DERIVED fields `request_differences` compares, so a v2 document read under this
 /// build would default them to "none / unknown" and then be blamed as hand-edited — the same
 /// migration trap the v2 bump above exists to avoid. The remedy is the same one line:
 /// `film-harness compile`.
@@ -48,26 +48,26 @@ use crate::MAX_PROMPT_CHARS;
 /// naming each reference's `<Picture N>`, and the inserted text is recorded separately in
 /// `insertedText`. A v3 document's prompt has no binding sentences and no `insertedText` key, so
 /// reading one under this build would default the field to empty and then blame the operator for a
-/// hand edit through [`request_differences`] — the same migration trap as the two bumps above. The
+/// hand edit through `request_differences` — the same migration trap as the two bumps above. The
 /// remedy is the same one line: `film-harness compile`.
 /// **5** (sc-24026): EVERY request's prompt now TRAILS with the shot's `Audio:` sentence, and a
 /// request whose shot places a dialogue line trails with [`NO_SPEECH_SENTENCE`] after it. Both are
 /// recorded as further `insertedText` entries. A v4 document's prompt carries neither, so reading
 /// one under this build would compare clean-but-different against a fresh compile and blame the
-/// operator for a hand edit through [`request_differences`] — the same migration trap as the three
+/// operator for a hand edit through `request_differences` — the same migration trap as the three
 /// bumps above. The remedy is the same one line: `film-harness compile`.
 /// **6** (sc-24025): every request may now carry the TEXT IDENTITY LOCK — the pack's description of
 /// each `continuityRoles` entry the shot does not bind to an image, inserted word for word and
 /// recorded as a further `insertedText` entry. It is not a reference feature: a plan whose shots
 /// bind nothing at all gains it, which is exactly the case it exists for. A v5 document's prompt
 /// carries none of it, so reading one under this build would compare clean-but-different against a
-/// fresh compile and blame the operator for a hand edit through [`request_differences`] — the same
+/// fresh compile and blame the operator for a hand edit through `request_differences` — the same
 /// migration trap as the four bumps above. The remedy is the same one line: `film-harness compile`.
 /// **7** (sc-24029): the document records the REFERENCE PACK it was compiled against
 /// ([`CompiledPlan::reference_pack_sha256`]), and [`CompiledPlan::staleness_findings`] compares it.
 /// The pack now decides the inserted text — a description edited in the pack changes every prompt
 /// that repeats it — so a document keyed on the plan alone stayed "current" across a pack edit and
-/// then failed [`request_differences`] at preflight, blaming the operator for a hand edit they did
+/// then failed `request_differences` at preflight, blaming the operator for a hand edit they did
 /// not make. A v6 document has no such key, so it is refused BY VERSION like the five bumps above
 /// rather than compared against a default. The remedy is the same one line: `film-harness compile`.
 pub const COMPILED_PLAN_SCHEMA_VERSION: u32 = 7;
@@ -387,13 +387,13 @@ fn role_phrase(role: &str) -> String {
 /// of spaces collapsed to a single space, and the ends trimmed (sc-24023).
 ///
 /// THE one place a description is normalized, because every kind of inserted text repeats one — the
-/// reference binding sentences here and the shot's own `audio` sentence ([`audio_text`], sc-24026)
+/// reference binding sentences here and the shot's own `audio` sentence (`audio_text`, sc-24026)
 /// — and a description that carried a newline or a control run would otherwise land raw in the
 /// dispatched prompt inside the one field [`CompiledPlan::conformance_findings`] treats as the
 /// compiler's own authored text and therefore never re-reads.
 ///
 /// WHITESPACE only. `<`, `>` and genuine control characters are refused at the document boundary:
-/// a pack entry's `description` by [`crate::film_plan::reference_pack_findings`] and a shot's
+/// a pack entry's `description` by the reference-pack validation in `film_plan` and a shot's
 /// `audio` by `validate_shot_structure`, both through the shared `inserted_prose_findings` helper
 /// — because text that forges `<Picture 3>` is an authoring mistake to name rather than something
 /// to silently rewrite.
@@ -864,7 +864,7 @@ pub struct CompiledPlan {
     /// sentence and every identity-lock sentence is written out of a pack entry's own description
     /// and locator. Editing a pack description is a first-class workspace action, so without this
     /// key a compiled document survived the edit marked current and was then refused by
-    /// [`request_differences`] — the wrong cause, naming a derived field instead of the pack.
+    /// `request_differences` — the wrong cause, naming a derived field instead of the pack.
     ///
     /// It hashes the PARSED pack, so the CLI's JSONC document and the workspace's typed pack agree
     /// on one value and a comment- or whitespace-only edit of the document does not stale a
@@ -1607,7 +1607,7 @@ impl CompiledPlan {
     ///
     /// `authoredPrompt` is NOT in that exemption either (sc-24029), although it sits beside the
     /// fields that are: it is a plain copy of `Shot::prompt`, so a fresh compile reproduces it and
-    /// a hand-edited one misreports what the refiner was given. [`prompt_differences`] checks it.
+    /// a hand-edited one misreports what the refiner was given. `prompt_differences` checks it.
     ///
     /// `insertedText` is NOT in that exemption (sc-24023): the compiler's own sentences are derived
     /// from the plan and the pack, a fresh compile reproduces them exactly, and a hand-edited
@@ -1616,7 +1616,7 @@ impl CompiledPlan {
     /// Neither is the prompt those sentences were composed INTO (sc-24029). `insertedText` is a
     /// record of what was written, not of where it ended up, and `prompt` is the field that becomes
     /// the job body: a document with pristine `insertedText` and a `prompt` with its bindings
-    /// deleted or its picture labels swapped used to pass. [`prompt_differences`] asks the question
+    /// deleted or its picture labels swapped used to pass. `prompt_differences` asks the question
     /// that closes it — see there for how a refined prompt is checked without a second rewrite.
     pub fn conformance_findings(
         &self,
