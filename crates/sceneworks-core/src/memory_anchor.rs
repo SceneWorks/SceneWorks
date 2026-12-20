@@ -7170,10 +7170,7 @@ impl MemoryAnchorStore {
             decoder: key.decoder,
         };
         let anchors = self.anchors_for_model_quant(&parent_key);
-        if anchors.resident.is_none()
-            && anchors.optimized.is_none()
-            && anchors.interim_source.is_none()
-        {
+        if anchors.resident.is_none() || anchors.optimized.is_none() {
             return None;
         }
         let child = self

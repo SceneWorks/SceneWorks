@@ -7336,9 +7336,22 @@ fn every_packaged_resident_large_anchor_pairs_and_reproduces_its_measurements() 
 /// same LTX shape, with its required auto-distill adapter charged separately.
 #[test]
 fn eros_uses_q4_base_evidence_and_charges_the_pinned_adapter() {
-    let store = store();
+    let mut store = store().clone();
     let parent = ModelQuantKey::video("ltx_2_3", AnchorBackend::Mlx, "q4", None, None);
     let alias = ModelQuantKey::video("ltx_2_3_eros", AnchorBackend::Mlx, "default", None, None);
+    if store.anchors_for_model_quant(&parent).optimized.is_none() {
+        // Supply a second endpoint in this arithmetic fixture while the actual base
+        // optimization capture is pending. The packaged store still reports it missing.
+        let mut optimized = store
+            .anchors_for_model_quant(&parent)
+            .resident
+            .unwrap()
+            .clone();
+        optimized.id = "test:ltx_2_3:mlx:q4:optimized".to_owned();
+        optimized.regime = Some(AnchorRegime::Optimized);
+        optimized.anchor_role = Some(AnchorRole::Optimized);
+        store.regime_anchors.push(optimized);
+    }
     let base = store.anchors_for_model_quant(&parent).resident.unwrap();
     let estimates = store
         .calibration_estimates(&alias)
@@ -7385,6 +7398,27 @@ fn moss_sft_uses_both_measured_mlx_base_endpoints() {
         );
     }
     assert_ne!(store.cell_minimum(&sft).basis, CellMinimumBasis::Measured);
+}
+
+#[test]
+fn moss_sft_requires_a_complete_canonical_parent_pair() {
+    let mut store = store().clone();
+    let base = ModelQuantKey::image("moss_image_base", AnchorBackend::Candle, "default");
+    let sft = ModelQuantKey::image("moss_image_sft", AnchorBackend::Candle, "default");
+    let is_optimized_base = |anchor: &MemoryAnchor| {
+        anchor.model_id == base.model_id
+            && anchor.backend == base.backend
+            && anchor.tier == base.tier
+            && anchor.anchor_role.is_some_and(|role| role.is_optimized())
+    };
+    store.anchors.retain(|anchor| !is_optimized_base(anchor));
+    store
+        .regime_anchors
+        .retain(|anchor| !is_optimized_base(anchor));
+    let pair = store.anchors_for_model_quant(&base);
+    assert!(pair.resident.is_some());
+    assert!(pair.optimized.is_none());
+    assert!(store.calibration_estimates(&sft).is_none());
 }
 
 #[test]

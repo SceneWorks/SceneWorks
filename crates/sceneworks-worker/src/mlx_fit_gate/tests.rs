@@ -3811,6 +3811,59 @@ fn unmeasured_provider_under_a_small_budget_selects_a_deep_estimate_rung() {
 }
 
 #[test]
+fn pulid_character_request_matches_native_identity_calibration() {
+    let mut generator = fixture_generator();
+    let contract = generator.contract.as_mut().expect("fixture contract");
+    contract.provider_id = "pulid_flux".to_owned();
+    contract.load_shape = gen_core::LoadShape::DeferredMaterialization;
+    let plan = MlxRequestPlan {
+        engine_id: "pulid_flux",
+        model_id: "pulid_flux_dev".to_owned(),
+        ..fixture_plan()
+    };
+    let mut inputs = fixture_inputs(1024, 1024);
+    inputs.mode = "character_image".to_owned();
+    inputs.overlay = Some("identity".to_owned());
+    inputs.has_reference = true;
+    inputs.reference_count = 1;
+    let (mode, mode_key) = provider_request_mode(plan.engine_id, &inputs);
+    assert_eq!(mode, MemoryMode::ImageToImage);
+    assert_eq!(mode_key, "image_to_image");
+    let geometry = MemoryGeometry {
+        width: inputs.width,
+        height: inputs.height,
+        batch: 1,
+        frames: 1,
+        reference_count: inputs.reference_count,
+    };
+    let anchor = mlx_image_anchor_match(
+        contract,
+        &plan,
+        mode_key,
+        inputs.overlay.as_deref(),
+        geometry,
+    )
+    .expect("qualified PuLID character-image evidence matches its native mode");
+    assert_eq!(anchor.model_id, plan.model_id);
+    assert_eq!(anchor.mode, "character_image");
+    assert!(anchor
+        .identity_resident_bytes
+        .is_some_and(|bytes| bytes > 0));
+    assert!(mlx_image_anchor_match(contract, &plan, mode_key, Some("lora"), geometry).is_none());
+    assert!(mlx_image_anchor_match(
+        contract,
+        &plan,
+        mode_key,
+        inputs.overlay.as_deref(),
+        MemoryGeometry {
+            reference_count: 2,
+            ..geometry
+        },
+    )
+    .is_none());
+}
+
+#[test]
 fn pulid_identity_route_is_estimated_only_and_refusal_is_terminal() {
     // sc-22667: the fixture's block count through the production facts seam.
     let _facts = crate::video_admission::inject_architecture_facts(FULL_LADDER_FIXTURE_FACTS);

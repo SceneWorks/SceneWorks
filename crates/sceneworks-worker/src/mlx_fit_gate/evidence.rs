@@ -623,12 +623,21 @@ pub(super) fn mlx_image_anchor_match(
 ) -> Option<&'static sceneworks_core::memory_anchor::MemoryAnchor> {
     use sceneworks_core::memory_anchor::{AnchorBackend, AnchorLoadShape};
 
-    let identity = sceneworks_core::memory_calibration::is_native_identity_target(
-        &plan.model_id,
-        plan.engine_id,
-        mode_key,
-        overlay.unwrap_or("none"),
-    ) && geometry.reference_count == 1;
+    let identity = matches!(mode_key, "character_image" | "image_to_image")
+        && sceneworks_core::memory_calibration::is_native_identity_target(
+            &plan.model_id,
+            plan.engine_id,
+            "character_image",
+            overlay.unwrap_or("none"),
+        )
+        && geometry.reference_count == 1;
+    // The native reference provider receives ImageToImage, while the catalog measures its
+    // dedicated character-image workload. Keep the provider request unchanged.
+    let evidence_mode_key = if identity {
+        "character_image"
+    } else {
+        mode_key
+    };
     if (!identity && (overlay.is_some() || geometry.reference_count != 0))
         || geometry.frames != 1
         || geometry.batch > 1
@@ -661,7 +670,7 @@ pub(super) fn mlx_image_anchor_match(
     };
     if anchor.route != plan.engine_id
         || anchor.provider != contract.provider_id
-        || anchor.mode != mode_key
+        || anchor.mode != evidence_mode_key
         || !matching_overlay
         || (!identity && anchor.underived_reason.is_some())
         || anchor_load_shape != contract.load_shape
