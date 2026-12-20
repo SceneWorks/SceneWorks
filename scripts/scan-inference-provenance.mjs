@@ -165,6 +165,10 @@ const SPECIAL_AREAS = new Map([
   // in-repo `vendor/candle-kernels/build.rs` whose -gencode flags it parses (sc-19545). It sits
   // outside `src/`, so the default rule would fold it into the crate's architecture-port area.
   ["crates/media/candle-gen/candle-gen/build.rs", "first-party:crates/media/candle-gen/candle-gen/build.rs"],
+  // Shared SceneWorks graph-workspace policy, separate from the audio architecture ports.
+  ["crates/audio/candle-audio/src/cuda_graph.rs", "first-party:crates/audio/candle-audio/src/cuda_graph.rs"],
+  // This adapted file retains an attribution distinct from the Candle library's own source.
+  ["crates/media/candle-gen/vendor/candle-nn/src/moe.rs", "attention-rs-source"],
 ]);
 
 
