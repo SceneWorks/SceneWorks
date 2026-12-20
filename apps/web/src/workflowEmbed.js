@@ -243,6 +243,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.videoConditioningStrength", L_SETTINGS],
   ["advanced.bridgeRightVideoConditioningStrength", L_SETTINGS],
   // SW-6060: the MiniMax-H3 continuation guide.
+  ["advanced.noAudio", L_SETTINGS],
   ["advanced.motionAnchorFrames", L_SETTINGS],
   ["advanced.trimOverlap", L_SETTINGS],
   ["refMods[].artifactSha256", L_REF_MODS],
@@ -313,6 +314,9 @@ export const WORKFLOW_FIELDS_NOT_IN_FILE = Object.freeze([
   ["replacementMode", N_PERSON],
   ["advanced.selectedPersonTrack", N_PERSON],
   ["advanced.replacementModeLabel", N_PERSON],
+  ["advanced.ltxContinuity", "settings and saved video and audio latents for linked LTX-2.3 takes"],
+  ["advanced.h3Continuity", "settings and saved video and audio latents for linked MiniMax-H3 takes"],
+  ["advanced.videoWindows", "continuous-video window prompts, timing and review settings"],
   ["advanced.timelineContext", N_TIMELINE],
   ["advanced.durationHint", N_ADVICE],
 ]);

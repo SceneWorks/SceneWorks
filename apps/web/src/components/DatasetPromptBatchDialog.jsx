@@ -299,7 +299,11 @@ export function resultMatchesImage(item, source, image) {
   const describedPath = source?.relativePath ?? item?.imagePath;
   if (describedPath && image.path && describedPath !== image.path) return false;
   if (item?.width && item?.height && image.width && image.height) {
-    return item.width === image.width && item.height === image.height;
+    // The described size is the photo as seen (upright, transparent padding trimmed); the dataset
+    // stores the file's own. It always fits inside the file, on either side up; a since-cropped
+    // file is smaller than what was described.
+    return (item.width <= image.width && item.height <= image.height) ||
+      (item.width <= image.height && item.height <= image.width);
   }
   return true;
 }

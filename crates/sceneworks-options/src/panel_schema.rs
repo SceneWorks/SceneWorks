@@ -194,6 +194,7 @@ fn predicate_mentions_video_only(predicate: Predicate) -> bool {
         Predicate::Modality("video")
         | Predicate::Family("ltx-video")
         | Predicate::Family("minimax-h3")
+        | Predicate::ModelId("ltx_2_3")
         | Predicate::Generator("ltx_2_5")
         | Predicate::Generator("ltx_2_5_distilled")
         | Predicate::Capability("extend_clip")

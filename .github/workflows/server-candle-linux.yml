@@ -739,8 +739,6 @@ jobs:
       output_path: ${{ fromJSON(inputs.campaign_run_id).output_path || '' }}
       case_id: ${{ fromJSON(inputs.campaign_run_id).case_id || '' }}
       campaign_request: ${{ inputs.campaign_run_id }}
-    secrets:
-      SCENEWORKS_INFERENCE_READ_TOKEN: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || secrets.INFERENCE_READ_TOKEN }}
 
   # SW-6062: the SW-F281 RefMod terminal campaign. Same bridge as h3-terminal: the reusable file
   # resolves at THIS caller commit, so it need not exist on main. campaign_run_id carries the

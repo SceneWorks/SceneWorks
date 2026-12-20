@@ -225,6 +225,10 @@ jobs:
           bash scripts/check-gen-core-skew.sh
       - name: Run Rust workspace checks
         run: node scripts/unit-hf-sandbox.mjs -- npm run rust:check
+      - name: Strict Rustdoc (portable workspace)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps --workspace --exclude sceneworks-desktop
       - name: Export prebuilt Rust binaries for the e2e/parity harnesses
         # `npm run rust:check` ends in `cargo build`, which builds both default-member
         # binaries into the cargo build folder. Point the pytest harnesses at them so the ~30

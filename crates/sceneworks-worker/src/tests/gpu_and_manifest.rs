@@ -90,7 +90,11 @@ fn ideogram46_publisher_tiers_advertise_from_the_shipped_registry() {
     assert_eq!(tiers(Some(8.6)), ["ideogram_4_6_nf4"]);
     assert_eq!(
         tiers(Some(8.9)),
-        ["ideogram_4_6_fp8", "ideogram_4_6_nf4", "ideogram_4_6_convrot"]
+        [
+            "ideogram_4_6_fp8",
+            "ideogram_4_6_nf4",
+            "ideogram_4_6_convrot"
+        ]
     );
 }
 
@@ -239,6 +243,9 @@ fn utility_worker_specs_scale_to_requested_count() {
 
 #[test]
 fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
+    use crate::gpu::{worker_capabilities_for_scope, UtilityJobScope};
+    use sceneworks_core::contracts::WorkerCapability;
+
     let cpu_capabilities = worker_capabilities_with_utility(&cpu_gpu(), true);
 
     assert!(cpu_capabilities
@@ -250,6 +257,11 @@ fn rust_cpu_capabilities_do_not_claim_gpu_generation_jobs() {
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "timeline_export"));
+    assert!(cpu_capabilities.contains(&WorkerCapability::LinkedSequenceExport));
+    let utilities_disabled = worker_capabilities_with_utility(&cpu_gpu(), false);
+    assert!(!utilities_disabled.contains(&WorkerCapability::LinkedSequenceExport));
+    let download_only = worker_capabilities_for_scope(&cpu_gpu(), UtilityJobScope::ModelDownload);
+    assert!(!download_only.contains(&WorkerCapability::LinkedSequenceExport));
     assert!(cpu_capabilities
         .iter()
         .any(|capability| capability.as_str() == "dataset_parquet_import"));
@@ -342,6 +354,7 @@ fn mlx_gpu_advertises_generation_capabilities_only() {
         "model_download",
         "model_import",
         "timeline_export",
+        "linked_sequence_export",
         "cpu",
         "placeholder",
     ] {
@@ -371,6 +384,11 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         // 7 registry-derived
         WorkerCapability::ImageGenerate,
         WorkerCapability::VideoGenerate,
+        // SW-F406: Native H3 continuous video and LTX-2.3 linked/continuous workflows.
+        WorkerCapability::H3Continuity,
+        WorkerCapability::VideoWindows,
+        WorkerCapability::LtxContinuity,
+        WorkerCapability::LtxVideoWindows,
         WorkerCapability::LoraTrain,
         WorkerCapability::LoraTrainExecute,
         WorkerCapability::TrainingCaption,
@@ -962,6 +980,16 @@ fn every_image_model_budgets_its_default_tier_against_a_measured_row() {
 /// q4) with `advanced` empty and `nvfp4` false. See the lint above for why this is a mirror and not a
 /// call; `default_tier_key_mirrors_the_production_resolver` keeps the two honest.
 fn default_tier_key(model: &Value) -> &'static str {
+    if let Some(entry) = model
+        .as_object()
+        .filter(|_| model["mlx"]["standardTierLayout"] == true)
+    {
+        if let Some(tier) =
+            sceneworks_core::image_request::declared_standard_image_default_tier(entry)
+        {
+            return tier;
+        }
+    }
     let bits = model
         .get("mlx")
         .and_then(|mlx| mlx.get("quantize"))

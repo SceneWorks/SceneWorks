@@ -4633,12 +4633,10 @@ def test_minimax_h3_shipped_notice_names_the_same_restrictions():
         "20 million US dollars in\n    yearly revenue",
     ):
         assert fragment in notice, fragment
-    # sc-17227 review: the notice must not assert, as fact, that the modified-files notice §III.2
-    # requires is currently served on the re-hosted repository — nothing in this repository checks
-    # that, and the re-host is owned by sc-17150. Verified by pinning the hedge, so restoring the
-    # bare claim fails here.
-    assert "is not verified by anything in this repository" in notice
-    assert "re-hosted repository is where that notice is served" not in notice
+    # SW-5633: the positive claim names the exact verified public revision.
+    evidence = json.loads((ROOT / "config/minimax-h3-rehost-notice-evidence.json").read_text())
+    assert "The re-hosted repository serves that notice" in notice
+    assert f"https://huggingface.co/{evidence['repo']}/blob/{evidence['published']}/NOTICE" in notice
 
 
 def test_minimax_h3_declares_the_section_iv_2_ui_attribution():

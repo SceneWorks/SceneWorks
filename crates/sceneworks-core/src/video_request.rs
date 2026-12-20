@@ -15,8 +15,11 @@
 //! TI2V-5B (sc-3522 / sc-3357). Unsupported modes are refused and remain queued. The native-worker
 //! routing decision is sc-3036.
 
+use sceneworks_options::video_request::normalized_dimensions;
+#[cfg(test)]
 use sceneworks_options::video_request::{
-    DEFAULT_DIMENSION_MULTIPLE, DEFAULT_HEIGHT, DEFAULT_WIDTH, MAX_DIMENSION, MIN_DIMENSION,
+    dimension_multiple_of, fit_to_max_pixels, floor_to_multiple, max_pixels_of, DEFAULT_HEIGHT,
+    DEFAULT_WIDTH,
 };
 use serde_json::Value;
 
@@ -42,8 +45,7 @@ pub use crate::limits::{
 // not have.
 use crate::memory_calibration::StrategyRung;
 use crate::payload_util::{
-    array_or_empty, clamped_u32, nonempty_string_or, object_or_empty, optional_i64, optional_id,
-    string_list,
+    array_or_empty, nonempty_string_or, object_or_empty, optional_i64, optional_id, string_list,
 };
 
 // These are effective controls, lowered once after the portable validator resolves the
@@ -113,6 +115,9 @@ video_option_fields! {
     motion_anchor_frames: i64 => integer("motionAnchorFrames"),
     // SW-6060: whether an H3 continuation trims its guided overlap from the output.
     trim_overlap: bool => boolean("trimOverlap"),
+    h3_continuity: JsonObject => structured("h3Continuity"),
+    ltx_continuity: JsonObject => structured("ltxContinuity"),
+    video_windows: JsonObject => structured("videoWindows"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -317,7 +322,8 @@ pub struct VideoRequest {
     pub prompt: String,
     pub negative_prompt: String,
     pub model: String,
-    /// Clip length in seconds, clamped to 1.0..=30.0 (Python `safe_float`).
+    /// Ordinary clip length in seconds, clamped to 1.0..=30.0 (Python `safe_float`).
+    /// Validated continuous video instead uses the duration of its largest native window.
     ///
     /// That blanket 30 is a payload-sanity bound, NOT the model's limit: each video model
     /// declares its own `limits.hardMaxDuration` (4–15 s), enforced as a *rejection* by
@@ -436,6 +442,11 @@ impl VideoRequest {
         request.options = Some(VideoOptions::bind(&BindingInput::new(authored, effective))?);
         request.advanced = object_or_empty(authored, "advanced");
         request.duration_was_explicit = parse_safe_float(authored.get("duration")).is_some();
+        // Continuous video derives the physical window from the validated plan. The ordinary
+        // single-clip parser's 1–30s safety clamp would alter legal short or large native windows.
+        if let Ok(Some(windows)) = request.video_windows() {
+            request.duration = windows.window_duration();
+        }
         if crate::source_precision::SourcePrecision::for_entry(&request.model_manifest_entry)
             .is_none()
         {
@@ -648,6 +659,15 @@ impl VideoRequest {
     /// drift from what the engine renders (sc-12371). The engine's `validate()` stays authoritative
     /// for the real models (sc-3034 / sc-3035); this is the pre-snap.
     pub fn frame_count(&self) -> u32 {
+        if self
+            .options
+            .as_ref()
+            .is_some_and(|options| options.video_windows.is_some())
+        {
+            if let Ok(Some(windows)) = self.video_windows() {
+                return windows.largest_window_frames();
+            }
+        }
         video_frame_count(&self.model, self.raw_frame_count())
     }
 
@@ -683,8 +703,127 @@ impl VideoRequest {
                 .trim_overlap
                 .as_ref()
                 .map(|bound| Value::Bool(bound.value)),
+            linked_take: options.h3_continuity.is_some(),
             frames: Some(self.frame_count()),
         }
+    }
+
+    pub fn h3_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<sceneworks_options::h3_continuity::H3ContinuityOptions>, String> {
+        use sceneworks_options::h3_continuity::{resolve_h3_continuity, H3ContinuityContext};
+        let options = self.options();
+        let Some(bound) = options.h3_continuity.as_ref() else {
+            return Ok(None);
+        };
+        let turbo = crate::minimax_h3_turbo::resolve_turbo_recipe(&self.model, &self.loras)?;
+        let steps = options
+            .steps
+            .as_ref()
+            .filter(|bound| turbo.is_none() || matches!(bound.origin, Origin::Authored { .. }))
+            .and_then(|bound| u32::try_from(bound.value).ok())
+            .or_else(|| turbo.map(|recipe| recipe.steps))
+            .unwrap_or(50);
+        let veda = options
+            .h3_veda_settings(&self.model, steps)?
+            .is_some_and(|veda| veda.enabled);
+        let continuity = resolve_h3_continuity(
+            &Value::Object(bound.value.clone()),
+            H3ContinuityContext {
+                model: &self.model,
+                mode: &self.mode,
+                fps: self.fps,
+                imported: self
+                    .model_manifest_entry
+                    .get("importPlan")
+                    .and_then(|plan| plan.get("checkpointId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.trim().is_empty()),
+                has_source: self.source_clip_asset_id.is_some(),
+                render_frames: Some(render_frames),
+                steps,
+                veda,
+            },
+        )?;
+        continuity.validate_nag(options.active_nag()?.is_some())?;
+        Ok(Some(continuity))
+    }
+
+    pub fn ltx_continuity(
+        &self,
+        render_frames: u32,
+    ) -> Result<Option<LtxContinuityOptions>, String> {
+        let options = self.options();
+        let Some(bound) = options.ltx_continuity.as_ref() else {
+            return Ok(None);
+        };
+        sceneworks_options::ltx_continuity::validate_ltx_continuity_guides(
+            &self.mode,
+            !self.source_clip_asset_ids.is_empty(),
+        )?;
+        sceneworks_options::ltx_continuity::resolve_ltx_continuity(
+            &Value::Object(bound.value.clone()),
+            self.mode == "extend_clip",
+            render_frames,
+            self.fps,
+            !options
+                .no_audio
+                .as_ref()
+                .is_some_and(|setting| setting.value),
+        )
+        .map(Some)
+    }
+
+    pub fn video_windows(&self) -> Result<Option<VideoWindowOptions>, String> {
+        use sceneworks_options::video_windows::{
+            effective_h3_window_steps, resolve_video_windows_for, VideoWindowFamily,
+            VIDEO_WINDOWS_NAG_REFUSAL,
+        };
+        let options = self.options();
+        let Some(bound) = options.video_windows.as_ref() else {
+            return Ok(None);
+        };
+        if options.active_nag()?.is_some() {
+            return Err(VIDEO_WINDOWS_NAG_REFUSAL.to_owned());
+        }
+        let steps = options
+            .steps
+            .as_ref()
+            .and_then(|bound| u32::try_from(bound.value).ok());
+        let authored = options
+            .steps
+            .as_ref()
+            .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
+            .and(steps);
+        let (family, steps, audio_enabled) = if sceneworks_options::ltx_continuity::is_catalog_ltx23(
+            &self.model,
+            &self.model_manifest_entry,
+        ) {
+            (
+                VideoWindowFamily::Ltx23,
+                steps.unwrap_or(8),
+                !options
+                    .no_audio
+                    .as_ref()
+                    .is_some_and(|setting| setting.value),
+            )
+        } else {
+            (
+                VideoWindowFamily::H3,
+                effective_h3_window_steps(&self.model, &self.loras, authored, steps)?,
+                true,
+            )
+        };
+        resolve_video_windows_for(
+            &Value::Object(bound.value.clone()),
+            steps,
+            self.seed.and_then(|seed| u64::try_from(seed).ok()),
+            family,
+            self.fps,
+            audio_enabled,
+        )
+        .map(Some)
     }
 
     /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.
@@ -697,6 +836,64 @@ impl VideoRequest {
             composition.trim_overlap.as_ref(),
         )
     }
+}
+
+pub use sceneworks_options::ltx_continuity::LtxContinuityOptions;
+pub use sceneworks_options::video_windows::{VideoWindowFamily, VideoWindowOptions};
+
+/// Bind a portable plan to the job's authorized storage. The strict native resume assertion
+/// belongs to the caller's durable recovery, never to authored options.
+pub fn native_video_window_request(
+    options: &VideoWindowOptions,
+    workspace: std::path::PathBuf,
+    checkpoint_byte_limit: Option<u64>,
+) -> gen_core::video_windows::VideoWindowRequest {
+    use gen_core::video_windows::{VideoWindowBlend, VideoWindowOverride, VideoWindowRequest};
+    use sceneworks_options::video_windows::VideoWindowBlend as PortableBlend;
+    VideoWindowRequest {
+        total_frames: options.total_frames as usize,
+        window_frames: options.window_frames as usize,
+        overlap_frames: options.overlap_frames as usize,
+        handoff_step: options.handoff_step as usize,
+        blend: match options.blend {
+            PortableBlend::Uniform => VideoWindowBlend::Uniform,
+            PortableBlend::Linear => VideoWindowBlend::Linear,
+            PortableBlend::Cosine => VideoWindowBlend::Cosine,
+        },
+        blend_strength: options.blend_strength,
+        seed: options.seed,
+        windows: options
+            .windows
+            .iter()
+            .map(|window| VideoWindowOverride {
+                window: window.window as usize,
+                prompt: window.prompt.clone(),
+                seed: window.seed,
+            })
+            .collect(),
+        workspace,
+        checkpoint_byte_limit,
+        pause_after_window: options.pause_after_window.map(|window| window as usize),
+        pause_after_blend_step: options.pause_after_blend_step.map(|step| step as usize),
+        require_resume_after_blend_step: None,
+        preview_on_pause: options.preview_on_pause,
+    }
+}
+
+/// Continuous scene protection uses the logical timeline's own clean origin at the handoff.
+pub fn h3_video_window_protection(
+    options: &VideoWindowOptions,
+) -> Option<Box<gen_core::h3_protection::H3Protection>> {
+    use gen_core::h3_protection::{H3Protection, H3SceneAnchor, H3SceneFrame};
+    (options.family == VideoWindowFamily::H3 && options.preserve_scene).then(|| {
+        Box::new(H3Protection {
+            front: Some(H3SceneAnchor {
+                frame: H3SceneFrame::Origin,
+                start_step: options.handoff_step as usize,
+            }),
+            ..H3Protection::default()
+        })
+    })
 }
 
 /// The catalog model id a payload renders under — the value [`VideoRequest::model`] resolves to,
@@ -801,21 +998,7 @@ pub fn is_minimax_h3_model(model: &str) -> bool {
 
 /// LTX-2.3 temporal stride: frames snap to the nearest `8k + 1`, minimum 9. Direct
 /// port of the Python `ltx_frame_count`.
-pub fn ltx_frame_count(raw_frames: u32) -> u32 {
-    let frame_count = raw_frames.max(9);
-    let lower = frame_count - ((frame_count - 1) % 8);
-    let upper = lower + 8;
-    if lower < 9 {
-        return upper;
-    }
-    let lower_delta = frame_count - lower;
-    let upper_delta = upper - frame_count;
-    if lower_delta <= upper_delta {
-        lower
-    } else {
-        upper
-    }
-}
+pub use sceneworks_options::video_request::ltx_frame_count;
 
 /// Wan2.2 temporal stride: the VAE math `t_lat = (frames − 1) / 4 + 1` requires
 /// `frames ≡ 1 (mod 4)`. Frames floor to the largest `4k + 1` at or below `raw`,
@@ -834,7 +1017,7 @@ const MOCHI_MIN_FRAMES: u32 = 7;
 /// Mochi 1 temporal stride: the AsymmVAE's 6× temporal ratio makes `t_lat` equal to
 /// `1 + (frames − 1) / 6`, so the engine's `validate_request` hard-rejects anything but
 /// `frames ≡ 1 (mod 6)`. Frames snap to the NEAREST `6k + 1` (ties → lower), minimum
-/// [`MOCHI_MIN_FRAMES`] — the LTX rule, deliberately NOT Wan's floor: flooring the shipped
+/// `MOCHI_MIN_FRAMES` — the LTX rule, deliberately NOT Wan's floor: flooring the shipped
 /// 5s @ 30fps default (150) would give 145, which the runtime happily accepts
 /// (`145 % 6 == 1`) while silently rendering 4.83s instead of the requested 5s. Nearest
 /// gives 151 (`1 + 6·25`), the frame count the manifest documents for the 5s default.
@@ -867,197 +1050,22 @@ pub fn is_mochi_model(model: &str) -> bool {
 
 /// `limits.hardMaxDuration` (seconds) from a resolved manifest entry, or `None` for **no cap**.
 ///
-/// The second constraint key core reads, after B3's [`dimension_multiple_of`] (sc-11993). It had
+/// The second constraint key core reads, after B3's `dimension_multiple_of` (sc-11993). It had
 /// ten declarations and zero readers — in Rust *and* in the web — for as long as it has existed
 /// (sc-12297): the word "hard" promised an enforcement that was never written, so every video
 /// model accepted any duration the blanket `1..=30` clamp allowed.
 ///
 /// Absent ⇒ no cap, so a model that declares nothing is byte-identical to before this key had a
 /// reader. Same never-block-without-evidence posture as `mlx_fit_gate`'s `fit_decision`, and the
-/// same typo'd-manifest tolerance as [`max_pixels_of`]: a non-positive or non-finite cap is not a
+/// same typo'd-manifest tolerance as `max_pixels_of`: a non-positive or non-finite cap is not a
 /// constraint anyone could satisfy (it would reject *every* request, including the model's own
 /// `defaults.duration`), so it falls back to no cap rather than bricking the model.
 pub use sceneworks_options::video_request::{
     allowed_fps, classify_reference_set, classify_reference_set_with_ref_mods, default_duration,
     default_fps, default_resolution, duration_limit_error, fps_limit_error, hard_max_duration,
-    hard_min_duration, reference_caps, reference_limit_error, resolve_duration, resolve_fps,
-    ReferenceCaps, ReferenceSetVerdict,
+    hard_min_duration, min_dimension_error, reference_caps, reference_limit_error,
+    resolve_duration, resolve_fps, ReferenceCaps, ReferenceSetVerdict, DEFAULT_DIMENSION_MULTIPLE,
 };
-
-/// Clamp + floor dimensions like the Python `normalized_dimensions`: parse (default
-/// 768x512), clamp to 256..=1920, floor to the model's dimension multiple, floor of 256.
-///
-/// The multiple comes from the resolved manifest entry's
-/// `limits.requiresDimensionsMultipleOf`, defaulting to [`DEFAULT_DIMENSION_MULTIPLE`].
-/// A blanket 32 silently rewrote Mochi's native (and only trained) 848x480 bucket to
-/// 832x480 — `848 % 32 == 16` — and the rewrite was invisible because `832 % 16 == 0`
-/// satisfies the engine's own ÷16 check (sc-11993). Models opt in by *declaring* the
-/// limit; the rest keep 32.
-///
-/// sc-12294 then swept every video model against its engine's real constraint, and the
-/// answer differed per model — the floor is not one number:
-///
-/// * **16** — the Wan A14B trio (t2v / i2v / vace-fun) ride a z16 VAE:
-///   `patch 2 × vae_stride 8`. The constraint is the engines' own divisibility check —
-///   candle `SIZE_MULTIPLE_14B = 16`, enforced via `is_multiple_of`, and mlx's `align_dim`
-///   rounding to `patch · vae_stride`. They now declare it, so an 848x480 default stops
-///   silently rendering as 832x480. `720 = 45·16` is ON this lattice, so these
-///   models advertise **true 720p** (`1280x720`) — see the area note below.
-/// * **32** — the dense Wan TI2V-5B (z48 vae22, `vae_stride 16` → candle `SIZE_MULTIPLE =
-///   32`) and scail2 (hardcoded `DIM_ALIGN`) genuinely need it. There the *advertisement*
-///   was wrong, so their 720p buckets were corrected to the 704 they always rendered (`704 =
-///   32·22`; 720 is off a 32 lattice); both keep this default.
-/// * **64** — ltx (`validate_request` hard-errors below it: stage-1 runs at `//2//32`). A
-///   declared 32 was too *loose* for it: it could floor onto a ÷32-but-not-÷64 size the engine
-///   then rejects.
-///
-/// (The descriptors' `min_size` corroborates each stride by convention, but it is NOT the
-/// evidence: gen-core checks `req.width < self.min_size` — a lower *bound*, not a lattice.
-/// The divisibility constants above are the actual constraint.)
-///
-/// So a declared value can be looser OR stricter than the default — it is the engine's
-/// truth, not a blanket policy.
-///
-/// The stride is only half the geometry. Some engines also cap **area**, and the stride
-/// floor does not imply the cap: a finer stride makes MORE over-cap sizes reachable, not
-/// fewer. Models whose engine caps declare `limits.maxPixels`, and the result is fitted
-/// into it by [`fit_to_max_pixels`]. A model that declares nothing is uncapped (sc-12294).
-fn normalized_dimensions(
-    width: Option<&Value>,
-    height: Option<&Value>,
-    model_manifest_entry: &JsonObject,
-) -> (u32, u32) {
-    let multiple = dimension_multiple_of(model_manifest_entry);
-    // An omitted side takes the model's declared `defaults.resolution`, not the blanket 768×512 —
-    // which 8 of the 10 shipped video models do not advertise anywhere, mochi_1's 848×480 native
-    // bucket being the case that matters (sc-12400). Each side falls back independently, exactly as
-    // the two blanket constants did, so a caller naming only one dimension is unchanged in shape.
-    let (default_width, default_height) =
-        default_resolution(model_manifest_entry).unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
-    let w = floor_to_multiple(
-        clamped_u32(width, default_width, MIN_DIMENSION, MAX_DIMENSION),
-        multiple,
-    );
-    let h = floor_to_multiple(
-        clamped_u32(height, default_height, MIN_DIMENSION, MAX_DIMENSION),
-        multiple,
-    );
-    match max_pixels_of(model_manifest_entry) {
-        Some(cap) if (w as u64) * (h as u64) > cap => fit_to_max_pixels(w, h, multiple, cap),
-        _ => (w, h),
-    }
-}
-
-/// The lower bound a [`max_pixels_of`] cap must clear to be honorable: [`floor_to_multiple`]
-/// hard-floors every dimension at 256, so a cap under 256×256 could never be satisfied.
-const MIN_HONORABLE_MAX_PIXELS: u64 = 256 * 256;
-
-/// `limits.maxPixels` from a resolved manifest entry, or `None` for **no cap** — the
-/// default-absent behavior, so every model that does not declare one is byte-identical to
-/// before this key existed (sc-12294).
-///
-/// A cap is declared only where the *engine* enforces one, and it is deliberately not a
-/// blanket: ltx / mochi have no area check in either backend, so they get no key.
-/// Where the two backends disagree the manifest carries the STRICTER truth, because one
-/// manifest serves both — see the per-model notes in `builtin.models.jsonc`.
-///
-/// Same infallibility posture as [`dimension_multiple_of`]: `from_payload` must survive a
-/// typo'd manifest, so a cap the geometry could never honor (zero / negative / non-integer /
-/// below the 256×256 floor) falls back to *no cap* rather than emitting a degenerate size.
-/// That matches the default-absent behavior instead of inventing a constraint from a typo.
-fn max_pixels_of(model_manifest_entry: &JsonObject) -> Option<u64> {
-    model_manifest_entry
-        .get("limits")
-        .and_then(Value::as_object)
-        .and_then(|limits| limits.get("maxPixels"))
-        .and_then(Value::as_u64)
-        .filter(|cap| *cap >= MIN_HONORABLE_MAX_PIXELS)
-}
-
-/// The largest `(width, height)` inside `max_pixels` that preserves the input aspect ratio and
-/// stays on the `multiple` lattice.
-///
-/// Keeps the shape of `generate_wan.py`'s `_best_output_size`: derive the ideal `(ow, oh)` from
-/// `√(max_area·ratio)`, then try width-first and height-first alignment and keep whichever distorts
-/// the ratio less.
-///
-/// **This is app-layer normalization, not a mirror of engine code (sc-12308).** It was originally
-/// ported from mlx's `best_output_size` so the app would agree with the backend that *silently
-/// rescaled*. Neither backend does that any more — mlx now rejects an over-cap request exactly as
-/// candle always did — so this function's job is to normalize a genuinely over-cap **custom** request
-/// into a legal geometry before it ever reaches an engine. It must never fire for an advertised
-/// bucket: with each model's cap corrected to its own engine's real budget, every bucket is a fixed
-/// point (pinned by `shipped_manifest_matches_each_engines_real_geometry`).
-///
-/// The `.max(d)` clamps guard against a degenerate area flooring a dimension to 0 (and a subsequent
-/// `area / 0` → NaN ratio). They cannot fire for any *shipped* cap, and are kept rather than trimmed.
-///
-/// The bound comes from the shipped caps, NOT from [`max_pixels_of`]'s filter — that distinction
-/// matters if a future cap is added. [`MIN_HONORABLE_MAX_PIXELS`] only guarantees a *square*
-/// 256×256 fits; it says nothing about a non-square fit, which drives the minor dimension well
-/// below 256 (a cap of exactly 65,536 — which passes the filter — fits 1920×256 to `(688, 80)` at
-/// stride 16, violating [`normalized_dimensions`]'s own 256 floor and every engine's `min_size`).
-/// What actually rules the clamps out is the reachable minimum: [`normalized_dimensions`] clamps
-/// both inputs to `[256, 1920]`, so the aspect ratio cannot exceed `1920/256 = 7.5`, and at the
-/// SMALLEST cap the manifest declares (the 5B's 901,120) the smaller ideal dimension is
-/// `√(901120/7.5) ≈ 346` — comfortably above every stride, so nothing floors to 0. (The 14B family's
-/// 921,600 is larger, so it is slacker still.) A cap below ~491,520 would put an extreme-ratio
-/// request back into clamp territory; the manifest's caps are test-pinned.
-fn fit_to_max_pixels(width: u32, height: u32, multiple: u32, max_pixels: u64) -> (u32, u32) {
-    let (w, h, d) = (width as f64, height as f64, multiple as f64);
-    let area = max_pixels as f64;
-    let ratio = w / h;
-    let ow = (area * ratio).sqrt();
-    let oh = area / ow;
-
-    // Option 1: align width first, derive height from the remaining area.
-    let ow1 = ((ow / d).floor() * d).max(d);
-    let oh1 = ((area / ow1 / d).floor() * d).max(d);
-    let ratio1 = ow1 / oh1;
-
-    // Option 2: align height first, derive width.
-    let oh2 = ((oh / d).floor() * d).max(d);
-    let ow2 = ((area / oh2 / d).floor() * d).max(d);
-    let ratio2 = ow2 / oh2;
-
-    let dist1 = (ratio / ratio1).max(ratio1 / ratio);
-    let dist2 = (ratio / ratio2).max(ratio2 / ratio);
-    if dist1 < dist2 {
-        (ow1 as u32, oh1 as u32)
-    } else {
-        (ow2 as u32, oh2 as u32)
-    }
-}
-
-/// `limits.requiresDimensionsMultipleOf` from a resolved manifest entry, else
-/// [`DEFAULT_DIMENSION_MULTIPLE`]. Read as a plain `u64` (the manifest is machine-authored
-/// — same reader as the `engines.rs` manifest checks). `from_payload` is infallible and
-/// must survive a typo'd manifest entry, so anything the geometry can't honor falls back
-/// to the 32 default rather than panicking or silently emitting an off-lattice dimension.
-///
-/// Accepted: a positive power of two that divides 256 (1/2/4/8/16/32/64/128/256 — Mochi's
-/// declared 16 and every shipped model's 32 are both in the set). Everything else falls
-/// back: zero / negative / non-integer (which would panic on `% 0` or fail `as_u64`), and
-/// — less obviously — any multiple that does not divide 256. [`floor_to_multiple`] clamps
-/// its result up to a hard floor of 256, and that `.max(256)` rescue is only on-lattice
-/// when the multiple divides 256. A typo'd `1024` would otherwise yield 256x256 with
-/// `256 % 1024 == 256 != 0`, breaking the multiple invariant with no fallback firing; so
-/// would an in-range-looking `96` (`256 % 96 == 64`). Divisibility is the real constraint
-/// here, not magnitude — a bare upper bound would let `96` through.
-fn dimension_multiple_of(model_manifest_entry: &JsonObject) -> u32 {
-    model_manifest_entry
-        .get("limits")
-        .and_then(Value::as_object)
-        .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
-        .and_then(Value::as_u64)
-        .and_then(|multiple| u32::try_from(multiple).ok())
-        .filter(|multiple| *multiple > 0 && 256 % *multiple == 0)
-        .unwrap_or(DEFAULT_DIMENSION_MULTIPLE)
-}
-
-fn floor_to_multiple(value: u32, multiple: u32) -> u32 {
-    (value - (value % multiple)).max(256)
-}
 
 /// The *parse* half of [`safe_float`], split out so "did the caller name a readable value?" is
 /// answered by the same code that resolves it. `Some` exactly when [`safe_float`] would use the
@@ -1249,7 +1257,7 @@ pub fn vae_full_res_channels(model: &str, _lane: VideoLane) -> Option<u32> {
 }
 
 /// The most **output frames** `model`'s VAE can decode in one pass at `width`×`height` before its
-/// widest full-resolution write exceeds [`MAX_WRITABLE_ELEMS`] — gen-core's
+/// widest full-resolution write exceeds `MAX_WRITABLE_ELEMS` — gen-core's
 /// `VaeTiling::writable_frame_cap`, `MAX_WRITABLE_ELEMS / (full_res_channels * out_h * out_w)`.
 /// `None` when the family's VAE is unmodelled (see [`vae_full_res_channels`]).
 ///
@@ -1908,6 +1916,74 @@ mod tests {
         assert_eq!(
             request("text_to_video", json!({"nag": {"phi": 0}})).resolved_nag(None),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn resolved_video_applies_nag_compatibility_to_linked_and_continuous_takes() {
+        let request = |model: &str, mode: &str, advanced: Value| {
+            let entry = crate::registry::builtin_model_spec(model)
+                .expect("shipped video model")
+                .project(None);
+            let effective = payload(json!({
+                "model": model, "mode": mode, "prompt": "a tree", "fps": 24,
+                "sourceClipAssetId": (mode == "extend_clip").then_some("parent"),
+                "modelManifestEntry": entry,
+                "advanced": advanced,
+            }));
+            VideoRequest::from_resolved(&effective, &effective).unwrap()
+        };
+        let nag = json!({"negativePrompt":"flicker","phi":3,"tau":2,"alpha":0.5});
+        let linked = request(
+            "ltx_2_3",
+            "extend_clip",
+            json!({"nag":nag,"ltxContinuity":{}}),
+        );
+        assert!(linked.ltx_continuity(65).unwrap().is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{"preset":"gentle"}}}),
+        );
+        assert!(linked.h3_continuity(192).unwrap().is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{"preset":"strong"}}}),
+        );
+        assert!(linked
+            .h3_continuity(192)
+            .unwrap()
+            .unwrap()
+            .protection
+            .unwrap()
+            .trailing
+            .is_some());
+        assert!(linked.resolved_nag(None).unwrap().is_some());
+
+        let linked = request(
+            "minimax_h3",
+            "extend_clip",
+            json!({"nag":nag,"h3Continuity":{"protection":{
+                "preset":"strong","attention":{"balance":0.5}
+            }}}),
+        );
+        assert!(linked
+            .h3_continuity(192)
+            .unwrap_err()
+            .contains("selective scene attention"));
+        let windows = request(
+            "ltx_2_3",
+            "text_to_video",
+            json!({"nag":nag,"videoWindows":{"totalFrames":1027}}),
+        );
+        assert_eq!(
+            windows.video_windows().unwrap_err(),
+            sceneworks_options::video_windows::VIDEO_WINDOWS_NAG_REFUSAL
         );
     }
 
@@ -2732,7 +2808,7 @@ mod tests {
         ("ltx_2_5", Some(64), None),
         // The 5B keeps 901,120 — upstream gives `ti2v-5B` exactly `1280*704` / `704*1280`, and its
         // z48 VAE's 32-px grid is why 704, not 720, is its real 720p.
-        ("wan_2_2", None, Some(901_120)),
+        ("wan_2_2", Some(32), Some(901_120)),
         // The 14B family carries upstream's own `1280*720` = 921,600 budget (sc-12308). It was
         // 901,120 here only because the engine constant had borrowed the 5B's number.
         ("wan_2_2_t2v_14b", Some(16), Some(921_600)),

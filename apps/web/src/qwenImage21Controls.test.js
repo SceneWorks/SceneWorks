@@ -34,7 +34,7 @@ import {
   evaluateModelDimensions,
   modelDimensionConstraints,
 } from "./resolutionOverride.js";
-import { minStepsForModel } from "./videoModelLimits.js";
+import { minStepsForModel } from "./modelLimits.js";
 import { QWEN_IMAGE_2_1_MODEL_ID } from "./constants.js";
 import { fallbackModels } from "./testSupport/builtinModels.js";
 import { buildImageJobAdvanced } from "./imageJobAdvanced.js";

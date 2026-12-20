@@ -126,9 +126,9 @@ jobs:
       CARGO_NET_OFFLINE: "true"
     # Guardrail so a wedged step fails fast instead of riding GitHub's 6-hour
     # default (sc-10420, sc-13603). Hosted runner; well above the healthy
-    # ~4-8 min desktop-crate test+clippy, with headroom for a cold rust-cache
-    # miss that recompiles the desktop dependency graph.
-    timeout-minutes: 30
+    # ~4-8 min desktop-crate test+clippy. Two cold runs passed the regression
+    # tests but exhausted 30 min in Clippy; allow 45 min for a cold rebuild.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -199,10 +199,18 @@ jobs:
       # step the probe never executes anywhere, since Windows is the only OS that compiles it.
       - name: Run Windows checkpoint inspector regressions
         run: cargo test -p sceneworks-core --test checkpoint_inspector
+      - name: Verify Windows process liveness under concurrent spawns
+        run: cargo test --locked -p sceneworks-core --lib process::tests::windows_probe_tracks_new_and_exited_children_under_concurrent_spawns -- --exact --nocapture
+      - name: Verify Windows API parent watchdog
+        run: cargo test --locked -p sceneworks-rust-api --no-default-features --lib tests::server::parent_death_resolves_when_watched_parent_exits_windows -- --exact --nocapture
       - name: Run desktop Rust tests
         run: cargo test -p sceneworks-desktop
       - name: Check desktop Rust lint
         run: npm run desktop:check
+      - name: Strict Rustdoc (desktop)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --no-deps -p sceneworks-desktop
 
   # Full candle/CUDA package smoke on the self-hosted RTX box. push:main + dispatch
   # only (never PRs). Same box as windows-candle.yml; see the header for why it lives

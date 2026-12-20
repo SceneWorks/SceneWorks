@@ -345,7 +345,7 @@ pub enum SeedMode {
     /// This is the OPT-IN escape hatch for a fully operator-provisioned config dir — a
     /// deployment that intentionally ships its OWN `builtin.*.jsonc` (e.g. a Compose bind
     /// mount of a customized catalog, or the contract-snapshot test harness) and wants it
-    /// used verbatim. Unlike [`SyncFromEmbedded`] it does NOT self-heal drift: the operator
+    /// used verbatim. Unlike [`SeedMode::SyncFromEmbedded`] it does NOT self-heal drift: the operator
     /// owns these files and is responsible for keeping them current, so a stale copy is
     /// preserved rather than refreshed. Never selected by default — the API reaches it only
     /// when the operator sets the explicit opt-in env (see `seed_mode_for_config_dir`).
@@ -370,7 +370,7 @@ fn manifest_needs_write(existing: Option<&[u8]>, embedded: &[u8], mode: SeedMode
 
 /// Write the builtin manifests into `config_dir/manifests` according to `mode`.
 ///
-/// Each file is written through [`store_util::atomic_write`], the house
+/// Each file is written through `crate::store_util::atomic_write`, the house
 /// atomic-write primitive: it stages into a uniquely-named temp in the same
 /// directory, `sync_all`s the temp (and best-effort the parent dir) so the bytes
 /// are durable *before* the rename, then renames into place. That closes the two

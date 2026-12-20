@@ -297,7 +297,7 @@ fn quarantine_orphaned_sidecar(
 }
 
 pub(super) fn project_has_sidecars(project_path: &Path) -> bool {
-    asset_sidecars(project_path).is_ok_and(|paths| !paths.is_empty())
+    crate::asset_index::asset_sidecars_up_to(project_path, 1).is_ok_and(|paths| !paths.is_empty())
 }
 
 impl ProjectStore {
@@ -322,7 +322,7 @@ impl ProjectStore {
     ///
     /// Deletes the index row and moves the orphaned `*.sceneworks.json` sidecar out
     /// of the scanned asset tree into the project's `.orphaned-sidecars/` quarantine
-    /// (see [`prune_orphaned_asset_rows`]). Quarantining rather than deleting keeps
+    /// (see `prune_orphaned_asset_rows`). Quarantining rather than deleting keeps
     /// the recipe metadata recoverable, and moving it out of the folders
     /// `asset_sidecars` scans stops a rebuild (`reindex` / the empty-table
     /// auto-reindex in `list_assets`) from resurrecting the row. Media lives beside

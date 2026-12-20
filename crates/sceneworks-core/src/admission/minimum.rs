@@ -1172,12 +1172,109 @@ impl MinimumProvider for VideoMinimumProvider {
             });
         };
         let tier = extract_video_tier(ctx.payload, &model_id);
-        let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
-        let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
         let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
+        let windows = match sceneworks_options::video_windows::video_windows_options(
+            ctx.payload,
+            &model_id,
+            &mode,
+        ) {
+            Ok(windows) => windows,
+            Err(reason) => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::Video),
+                    reason,
+                })
+            }
+        };
+        let carry_authored = sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload);
+        let ltx_authored = sceneworks_options::ltx_continuity::ltx_continuity_authored(ctx.payload);
+        let (width, height, frames) = if carry_authored || ltx_authored || windows.is_some() {
+            // Match the canvas and the full native window before the overlap is removed.
+            let request = crate::video_request::VideoRequest::from_payload(ctx.payload);
+            (
+                request.width,
+                request.height,
+                windows.as_ref().map_or_else(
+                    || request.frame_count(),
+                    |windows| windows.largest_window_frames(),
+                ),
+            )
+        } else {
+            let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
+            let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+            (width, height, frames)
+        };
         let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
+        let budget = |host: u64, device: u64| {
+            if domain == BudgetDomain::UnifiedMemory {
+                host.saturating_add(device)
+            } else {
+                device
+            }
+        };
+        let continuity_budget = (|| {
+            use sceneworks_options::video_windows::VideoWindowFamily;
+            if let Some(windows) = &windows {
+                return match windows.family {
+                    VideoWindowFamily::H3 => super::video_windows::estimate_h3_video_windows(
+                        &model_id,
+                        width,
+                        height,
+                        windows,
+                        ctx.payload,
+                    )
+                    .map(|allowance| budget(allowance.host_bytes, allowance.device_bytes)),
+                    VideoWindowFamily::Ltx23 => super::video_windows::estimate_ltx_video_windows(
+                        width,
+                        height,
+                        windows,
+                        ctx.payload,
+                    )
+                    .map(|allowance| budget(allowance.host_bytes, allowance.device_bytes)),
+                };
+            }
+            if ltx_authored {
+                use sceneworks_options::ltx_continuity::ltx_continuity_options;
+                let options = ltx_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
+                    .ok_or_else(|| "missing LTX-2.3 continuity options".to_owned())?;
+                return super::ltx_continuity::estimate_ltx_continuity(
+                    gen_core::ltx_continuity::LtxCarryGeometry {
+                        width,
+                        height,
+                        frames: frames as usize,
+                        fps: options.fps,
+                    },
+                    &options,
+                    ctx.payload,
+                )
+                .map(|allowance| budget(allowance.host_bytes, allowance.device_bytes));
+            }
+            if carry_authored {
+                use sceneworks_options::h3_continuity::h3_continuity_options;
+                let options = h3_continuity_options(ctx.payload, &model_id, &mode, Some(frames))?
+                    .ok_or_else(|| "missing MiniMax-H3 continuity options".to_owned())?;
+                return super::h3_continuity::estimate_carry_with_geometry(
+                    width,
+                    height,
+                    frames,
+                    &options,
+                    ctx.payload,
+                )
+                .map(|allowance| budget(allowance.host_bytes, allowance.device_bytes));
+            }
+            Ok(0)
+        })();
+        let continuity_budget = match continuity_budget {
+            Ok(bytes) => bytes,
+            Err(reason) => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::Video),
+                    reason,
+                })
+            }
+        };
 
         if let Some(store) = ctx.store {
             let manifest_entry = ctx
@@ -1205,8 +1302,12 @@ impl MinimumProvider for VideoMinimumProvider {
                     tier,
                     backend: backend_key.to_owned(),
                     domain,
-                    minimum_bytes: resolved.minimum_bytes,
-                    basis: resolved.basis,
+                    minimum_bytes: resolved.minimum_bytes.saturating_add(continuity_budget),
+                    basis: if continuity_budget == 0 {
+                        resolved.basis
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    },
                     source_anchor_id: Some(resolved.source_anchor_id),
                     reserve_rule: MinimumReserveRule::BackendDefault,
                     exact_replay_pinned,
@@ -2355,7 +2456,7 @@ pub fn extract_llm_vlm_scale_request(
 ///
 /// Resolution order (zero model-file reads, zero currency checks — `E7`):
 /// 1. Measured LLM/VLM anchor in `store.llm_vlm_anchors` (scaled to prompt+output tokens, image
-///    tokens, and batch via [`LlmVlmAnchor::scale_optimized_peak`]).
+///    tokens, and batch via [`crate::memory_anchor::LlmVlmAnchor::scale_optimized_peak`]).
 /// 2. Measured SenseNova-U1 unified anchor in `store.anchors` / `store.regime_anchors` (for
 ///    `ImageVqa` and `ImageInterleave`, scaled cross-mode via `E2`).
 /// 3. Catalog floor (`minMemoryGbByTier` / `vramGbByTier` / `minMemoryGb`, basis `Floor`,
@@ -2550,14 +2651,14 @@ impl MinimumProvider for LlmVlmMinimumProvider {
 /// Audio-lane [`MinimumProvider`] (`SW-7423` / `MMA-7`, `E1`, `E2`, `E7`).
 ///
 /// Covers:
-/// - YuE (`family == "yue"` / `yue_*`): measured optimized [`AudioMemoryAnchor`] scaled linearly in
+/// - YuE (`family == "yue"` / `yue_*`): measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled linearly in
 ///   tokens, falling back to the catalog-only staged-residency floor until MMA-9 captures anchors.
-/// - YuE2 (`payload.yue2`, non-transcription): measured optimized [`AudioMemoryAnchor`] scaled
+/// - YuE2 (`payload.yue2`, non-transcription): measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled
 ///   linearly in tokens, falling back to the catalog-only optimized-controls floor.
 /// - YuE2 cover transcription (`payload.yue2.kind == "transcribe"`, SheetSage2 + MERT-v2-FullSong):
-///   measured optimized [`AudioMemoryAnchor`] scaled linearly in window tokens/duration, falling
+///   measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] scaled linearly in window tokens/duration, falling
 ///   back to the catalog-only host/unified floor.
-/// - Any other audio model carrying a measured optimized [`AudioMemoryAnchor`] in `ctx.store`.
+/// - Any other audio model carrying a measured optimized [`crate::memory_anchor::AudioMemoryAnchor`] in `ctx.store`.
 pub struct AudioMinimumProvider;
 
 impl MinimumProvider for AudioMinimumProvider {
@@ -4193,6 +4294,18 @@ fn extract_image_tier(payload: &JsonObject) -> Option<String> {
     {
         return Some(tier);
     }
+    if let Some(entry) = payload.get("modelManifestEntry").and_then(Value::as_object) {
+        if entry
+            .get("mlx")
+            .and_then(|mlx| mlx.get("standardTierLayout"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            if let Some(tier) = crate::image_request::declared_standard_image_default_tier(entry) {
+                return Some(tier.to_owned());
+            }
+        }
+    }
     // Fall back to the payload's catalog manifest entry default download variant (catalog-only,
     // zero file reads).
     let downloads = payload
@@ -4318,6 +4431,26 @@ pub fn payload_has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn standard_image_admission_uses_the_declared_default_and_quality_floor() {
+        let request = |floor, advanced| {
+            let entry = serde_json::json!({"mlx": {"standardTierLayout": true, "quantize": 4, "minQualityTier": floor},
+                "downloads": [{"default": true, "variant": "q4"}]});
+            let payload = serde_json::json!({"model": "qwen_image_edit_2511", "advanced": advanced, "modelManifestEntry": entry});
+            super::extract_image_tier(payload.as_object().unwrap())
+        };
+        assert_eq!(request("", serde_json::json!({})).as_deref(), Some("q4"));
+        assert_eq!(request("q8", serde_json::json!({})).as_deref(), Some("q8"));
+        assert_eq!(
+            request("q8", serde_json::json!({"mlxQuantize": 4})).as_deref(),
+            Some("q4")
+        );
+        assert_eq!(
+            request("q8", serde_json::json!({"mlxQuantize": 0})).as_deref(),
+            Some("bf16")
+        );
+    }
+
     use super::*;
     use crate::admission::{
         AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, BudgetUnavailable,

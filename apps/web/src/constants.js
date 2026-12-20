@@ -27,6 +27,7 @@ export const BATCH_RENDER_CAP = 100;
 export const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
 
 // The served model catalog is the source of runtime model facts.
+export const LTX23_CONTINUITY_MODEL = "ltx_2_3";
 
 // Asset Library hygiene (sc-2024 / sc-8339): the Main Asset Library shows ONLY media
 // produced by the Image / Video / Document studios plus manual uploads. This is a

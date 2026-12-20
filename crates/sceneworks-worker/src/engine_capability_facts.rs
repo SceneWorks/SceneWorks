@@ -12,7 +12,7 @@
 //! - **Docker / RunPod** builds `sceneworks-rust-api --features embed-web` with **no**
 //!   `backend-candle`, while the *worker* image is built with it. Separate images.
 //!
-//! [`crate::inference_runtime::media`] returns an **empty** `ProviderRegistry` unless
+//! `crate::inference_runtime::media` returns an **empty** `ProviderRegistry` unless
 //! `target_os = "macos"` or `feature = "backend-candle"`, so a serve-time derivation would answer
 //! truthfully on desktop and report "nothing supports preview" on every server — a *wrong* answer,
 //! not a missing one, in the topology least exercised locally. `sceneworks-core`, which owns the
@@ -27,7 +27,7 @@
 //!    The **audio** registry is dumped alongside them into `config/engine-capabilities/audio/` —
 //!    see [the audio section](#the-audio-registry-is-a-second-dump-not-a-second-half-of-the-first).
 //! 2. `apps/web/scripts/generate-preview-support.mjs` derives the served catalog block from those
-//!    files, joined to SceneWorks model ids through [`crate::engines::MODEL_TABLE`], and
+//!    files, joined to SceneWorks model ids through `crate::engines::MODEL_TABLE`, and
 //!    `apps/web/src/data/previewSupportCatalog.test.js` re-derives it as a drift guard.
 //!
 //! Stage 2 depends only on checked-in files, so its guard runs on **every PR**. Stage 1 needs a
@@ -53,7 +53,7 @@
 //!
 //! # The audio registry is a second dump, not a second half of the first
 //!
-//! [`crate::inference_runtime::audio`] is a **separate** `ProviderRegistry` (epic 13400 / sc-13404):
+//! `crate::inference_runtime::audio` is a **separate** `ProviderRegistry` (epic 13400 / sc-13404):
 //! audio is candle-native on every platform and rides its own lane rather than the mlx media graph,
 //! which is why both runtime bundles carry it `default = ["media", "audio"]`. Until sc-17593 nothing
 //! dumped it, so `supports_preview` was absent from the derived catalog for **every** audio route on
@@ -68,10 +68,10 @@
 //!    One file per backend exists precisely so two lanes never rewrite the same file. Filing macOS's
 //!    audio facts under `mlx` instead would be a plain lie: those descriptors say `backend: candle`.
 //! 2. **The two registries' engine ids are independent namespaces joined by different rules.** Media
-//!    engine ids reach SceneWorks model ids through [`crate::engines::MODEL_TABLE`]; audio engine ids
+//!    engine ids reach SceneWorks model ids through `crate::engines::MODEL_TABLE`; audio engine ids
 //!    **are** SceneWorks model ids (`kokoro_82m`, `chatterbox_tts`, `acestep_v15_turbo`, …), which is
-//!    why [`crate::audio_jobs`] passes the payload's `model` straight into
-//!    [`crate::inference_runtime::load_audio`]. Nothing prevents the two namespaces from colliding;
+//!    why `crate::audio_jobs` passes the payload's `model` straight into
+//!    `crate::inference_runtime::load_audio`. Nothing prevents the two namespaces from colliding;
 //!    one file would need a per-entry discriminator to keep the joins apart anyway.
 //! 3. **A subdirectory, not a longer file name.** Stage 2 discovers media facts in three places
 //!    (`bump-inference.mjs`, `generate-preview-support.mjs`, and the vitest guard's
@@ -123,7 +123,7 @@ use sha2::{Digest, Sha256};
 /// Every backend SceneWorks can link a **media** registry for, and therefore every backend stage 2
 /// requires a checked-in facts file for (sc-17119).
 ///
-/// Scoped to [`crate::inference_runtime::media`]. [`crate::inference_runtime::audio`] is a separate
+/// Scoped to `crate::inference_runtime::media`. `crate::inference_runtime::audio` is a separate
 /// registry with its own declared set, [`SCENEWORKS_AUDIO_BACKENDS`] — and it needs one, because this
 /// list can never speak for it: audio is candle-native everywhere, so `candle` appearing here is
 /// satisfied by the *media* dump alone and says nothing about whether the audio registry was ever
@@ -139,7 +139,7 @@ use sha2::{Digest, Sha256};
 /// "unknown", which renders exactly as before — i.e. it looked fine.
 ///
 /// This is the **union across both lanes**, so no single build can verify it whole: a macOS build
-/// links only `mlx`, a `backend-candle` build only `candle` (see [`crate::inference_runtime::media`],
+/// links only `mlx`, a `backend-candle` build only `candle` (see `crate::inference_runtime::media`,
 /// whose two cfg arms are the definition this list mirrors). What each lane *can* enforce is that
 /// the backend it actually links is declared here — see `the_linked_backend_is_declared`. Between
 /// the two lanes every entry is covered by a real registry.
@@ -147,7 +147,7 @@ use sha2::{Digest, Sha256};
 /// Sorted and unique; stage 2 compares it against the sorted set of dumped files.
 pub const SCENEWORKS_BACKENDS: &[&str] = &["candle", "mlx"];
 
-/// Every backend the **audio** registry ([`crate::inference_runtime::audio`]) can register under,
+/// Every backend the **audio** registry (`crate::inference_runtime::audio`) can register under,
 /// and therefore every backend stage 2 requires an `audio/capabilities.<backend>.json` for (sc-17593).
 ///
 /// One entry, on purpose. `candle-audio-catalog::AUDIO_BACKEND` is `"candle"` on every platform —
@@ -1010,7 +1010,7 @@ pub fn memory_contract_facts_from_registry(
 /// Walk the linked provider registry weights-free and group it per backend.
 ///
 /// Reads only each registration's `descriptor` closure — no model load, no weights on disk — the
-/// same introspection `mlx-gen-catalog` and [`crate::engines::registry_capabilities`] do.
+/// same introspection `mlx-gen-catalog` and `crate::engines::registry_capabilities` do.
 pub fn collect_engine_capability_facts() -> Result<Vec<EngineCapabilityFacts>, String> {
     let registry = crate::inference_runtime::media();
     let mut facts = facts_from_registry(
@@ -1646,7 +1646,7 @@ impl From<sceneworks_core::sga_capabilities::ExportDisagreementError>
 /// Verify a live runtime `sga.capabilities/2` export against an expected embedded export (`REG-3`).
 ///
 /// The linked engine is authoritative at runtime; any disagreement between the live registry and
-/// the embedded export fails closed with a typed [`ExportDisagreementError`].
+/// the embedded export fails closed with a typed `ExportDisagreementError`.
 pub fn verify_runtime_export_against_expected(
     runtime: &sceneworks_core::sga_capabilities::CapabilitiesExportV2,
     expected: &sceneworks_core::sga_capabilities::CapabilitiesExportV2,

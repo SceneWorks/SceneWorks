@@ -136,7 +136,7 @@ pub struct LlmReply {
     pub peak_memory_bytes: Option<u64>,
     /// How the decode ENDED, as the backend reported it (sc-24029): `"stop"`, `"length"`, … A
     /// `"length"` reply is truncated mid-sentence, and the shot-rewrite caller must refuse it
-    /// rather than compile it — see [`compile_and_write`]. `None` when the backend reported none.
+    /// rather than compile it — see `compile_and_write`. `None` when the backend reported none.
     pub finish_reason: Option<String>,
 }
 

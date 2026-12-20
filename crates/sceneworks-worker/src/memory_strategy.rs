@@ -389,6 +389,58 @@ pub(crate) fn generate_video_with_scope_execution_report(
     )
 }
 
+/// Keep the physical-window memory policy active on the provider owner thread for the
+/// continuous render. The provider windows entry validates its own scene semantics.
+#[cfg(native_lane)]
+pub(crate) fn generate_video_windows_with_scope(
+    generator: &dyn gen_core::Generator,
+    request: &mut gen_core::GenerationRequest,
+    context: Option<&gen_core::MemoryRunContext>,
+    native_workspace_bytes: u64,
+    job: &gen_core::video_windows::VideoWindowRequest,
+    sink: &mut dyn gen_core::video_windows::VideoWindowSink,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> gen_core::Result<gen_core::video_windows::VideoWindowRun> {
+    // Candle's window entry adds its actual device delta to the active context and
+    // rechecks fit. Supply the admitted physical-window base once. MLX computes
+    // the native base and workspace independently of this scoped context.
+    let provider_context = context
+        .filter(|_| native_workspace_bytes != 0)
+        .map(|context| {
+            let mut provider = context.clone();
+            provider.predicted_peak_bytes = provider
+                .predicted_peak_bytes
+                .checked_sub(native_workspace_bytes)
+                .ok_or_else(|| {
+                    gen_core::Error::Msg("Window workspace exceeds the admitted video peak.".into())
+                })?;
+            Ok::<_, gen_core::Error>(provider)
+        })
+        .transpose()?;
+    let mut protection = request
+        .extensions
+        .h3
+        .as_mut()
+        .and_then(|h3| h3.protection.take());
+    let result = run_with_scope(
+        generator,
+        request,
+        provider_context.as_ref().or(context),
+        None,
+        on_progress,
+        |generator, request, _, progress| {
+            if let Some(protection) = protection.take() {
+                request.extensions.h3_mut().protection = Some(protection);
+            }
+            generator.generate_video_windows(request, job, sink, progress)
+        },
+    );
+    if let Some(protection) = protection {
+        request.extensions.h3_mut().protection = Some(protection);
+    }
+    result
+}
+
 fn run_with_scope<T>(
     generator: &dyn gen_core::Generator,
     request: &mut gen_core::GenerationRequest,
@@ -397,7 +449,7 @@ fn run_with_scope<T>(
     on_progress: &mut dyn FnMut(gen_core::Progress),
     run: impl FnOnce(
         &dyn gen_core::Generator,
-        &gen_core::GenerationRequest,
+        &mut gen_core::GenerationRequest,
         Option<&gen_core::PreparedMemoryExecution>,
         &mut dyn FnMut(gen_core::Progress),
     ) -> gen_core::Result<T>,
@@ -820,7 +872,7 @@ pub enum ReserveCharge<'p> {
     EveryCandidate,
     /// The reserve is subtracted from the pool only for candidates the predicate does NOT name;
     /// a named candidate's peak already carries the structural pad and compares against the
-    /// unreserved pool ([`Budget::unreserved_gb`]).
+    /// unreserved pool (`Budget::unreserved_gb`).
     ExceptPadCarrying(&'p dyn Fn(&Candidate<'_>) -> bool),
 }
 
@@ -2448,6 +2500,8 @@ mod tests {
 
     #[derive(Default)]
     struct LifecycleRecord {
+        #[cfg(native_lane)]
+        prepare_for_windows: Vec<(u64, bool)>,
         configure_calls: usize,
         finish_calls: Vec<MemoryRunOutcome>,
         drop_calls: usize,
@@ -2509,6 +2563,15 @@ mod tests {
             context: &MemoryRunContext,
             _plan: Option<&gen_core::RenderPlan>,
         ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+            #[cfg(native_lane)]
+            self.record.lock().unwrap().prepare_for_windows.push((
+                context.predicted_peak_bytes,
+                _request
+                    .extensions
+                    .h3
+                    .as_ref()
+                    .is_some_and(|h3| h3.protection.is_some()),
+            ));
             let execution =
                 gen_core::PreparedMemoryExecution::from_contract(&self.contract, context)?;
             let drop_counter = DropCounter(Arc::clone(&self.record));
@@ -2559,6 +2622,36 @@ mod tests {
                     "first device fault".into(),
                 )),
             }
+        }
+
+        #[cfg(native_lane)]
+        fn generate_video_windows(
+            &self,
+            request: &gen_core::GenerationRequest,
+            job: &gen_core::video_windows::VideoWindowRequest,
+            _sink: &mut dyn gen_core::video_windows::VideoWindowSink,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::video_windows::VideoWindowRun> {
+            use gen_core::video_windows::{VideoWindowRun, VideoWindowStatus};
+            {
+                let record = self.record.lock().unwrap();
+                assert_eq!(record.configure_calls, 1);
+                assert!(record.finish_calls.is_empty());
+            }
+            assert!(request.memory.unwrap().stage_residency);
+            assert!(request.extensions.h3.as_ref().unwrap().protection.is_some());
+            self.generate(request, on_progress)?;
+            Ok(VideoWindowRun {
+                status: VideoWindowStatus::Complete,
+                window_count: 1,
+                early_windows: 1,
+                blend_steps: 2,
+                reused_checkpoints: 0,
+                written_checkpoints: 4,
+                auxiliary_evaluations: 0,
+                frames: job.total_frames as u64,
+                sample_frames: 0,
+            })
         }
 
         fn generate_planned_with_memory_execution(
@@ -2678,6 +2771,77 @@ mod tests {
             record.drop_calls, 1,
             "healthy and ordinary failure handles are dropped"
         );
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn continuous_window_memory_scope_prepares_and_finishes_on_success_and_cancel() {
+        use gen_core::h3_protection::{H3Protection, H3SceneAnchor, H3SceneFrame};
+        use gen_core::video_windows::{
+            VideoWindowBlend, VideoWindowChunk, VideoWindowRequest, VideoWindowSink,
+        };
+
+        struct UnusedSink;
+        impl VideoWindowSink for UnusedSink {
+            fn push(&mut self, _: VideoWindowChunk<'_>) -> gen_core::Result<()> {
+                panic!("the lifecycle fixture never emits media")
+            }
+        }
+
+        let job = VideoWindowRequest {
+            total_frames: 124,
+            window_frames: 124,
+            overlap_frames: 22,
+            handoff_step: 2,
+            blend: VideoWindowBlend::Linear,
+            blend_strength: 1.0,
+            seed: 7,
+            windows: Vec::new(),
+            workspace: Default::default(),
+            checkpoint_byte_limit: None,
+            pause_after_window: None,
+            pause_after_blend_step: None,
+            require_resume_after_blend_step: None,
+            preview_on_pause: false,
+        };
+        for (generate, expected) in [
+            (MockGenerate::Complete, MemoryRunOutcome::Complete),
+            (MockGenerate::Canceled, MemoryRunOutcome::Canceled),
+        ] {
+            let generator = MockGenerator::new(generate, false);
+            let context = run_context();
+            let mut request = default_request_for_context(&context);
+            request.extensions.h3_mut().protection = Some(Box::new(H3Protection {
+                front: Some(H3SceneAnchor {
+                    frame: H3SceneFrame::Origin,
+                    start_step: 2,
+                }),
+                ..Default::default()
+            }));
+            let result = generate_video_windows_with_scope(
+                &generator,
+                &mut request,
+                Some(&context),
+                3,
+                &job,
+                &mut UnusedSink,
+                &mut |_| {},
+            );
+            match expected {
+                MemoryRunOutcome::Complete => assert!(result.is_ok()),
+                MemoryRunOutcome::Canceled => {
+                    assert!(matches!(result, Err(gen_core::Error::Canceled)))
+                }
+                _ => unreachable!(),
+            }
+            let record = generator.record.lock().unwrap();
+            assert_eq!(
+                record.prepare_for_windows,
+                [(context.predicted_peak_bytes - 3, false)]
+            );
+            assert_eq!(record.finish_calls, [expected]);
+            assert_eq!(record.drop_calls, 1);
+        }
     }
 
     #[test]

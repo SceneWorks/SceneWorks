@@ -1,13 +1,31 @@
-pub(crate) use sceneworks_core::hf_snapshot::{
-    huggingface_pinned_snapshot_dir, huggingface_snapshot_dir, is_pinned_hf_revision,
-};
-pub use sceneworks_core::hf_snapshot::{
-    convert_source_state, huggingface_pinned_tier_snapshot_dir, ConvertSourceState,
-};
 use sceneworks_core::hf_snapshot::resolve_renamed_hf_single_file;
 #[cfg(test)]
 use sceneworks_core::hf_snapshot::resolve_renamed_hf_single_file_using;
+pub use sceneworks_core::hf_snapshot::{
+    convert_source_state, huggingface_pinned_tier_snapshot_dir, ConvertSourceState,
+};
+pub(crate) use sceneworks_core::hf_snapshot::{
+    huggingface_pinned_snapshot_dir, huggingface_snapshot_dir, is_pinned_hf_revision,
+};
 
+/// Snapshot discovery can inspect a network-backed cache and materialize Windows
+/// hardlinks. Async download and conversion handlers use the blocking pool rather
+/// than holding up a Tokio executor thread. A supplied revision remains exact.
+async fn lookup_hf_snapshot(
+    data_dir: &Path,
+    repo: &str,
+    revision: Option<&str>,
+) -> WorkerResult<Option<PathBuf>> {
+    let data_dir = data_dir.to_path_buf();
+    let repo = repo.to_owned();
+    let revision = revision.map(str::to_owned);
+    tokio::task::spawn_blocking(move || match revision {
+        Some(revision) => huggingface_pinned_snapshot_dir(&data_dir, &repo, &revision),
+        None => huggingface_snapshot_dir(&data_dir, &repo),
+    })
+    .await
+    .map_err(|error| WorkerError::Engine(format!("Hugging Face snapshot lookup failed: {error}")))
+}
 
 /// Stage a superseded legacy tier in the Hugging Face cache layout: every carried file at its
 /// exact declared size (sparse, so multi-GB weights cost no disk), either as `../blobs/<id>`

@@ -182,6 +182,12 @@ pub struct VideoJobRequest<A = Value> {
     /// entry: the server resolves today's plan and refuses if it no longer matches this identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_imported_model_ref: Option<Value>,
+    /// The project's saved linked take whose input identities should be used when replaying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h3_recipe_asset_id: Option<String>,
+    /// Immutable project take supplying the private identities for an exact LTX recipe replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ltx_recipe_asset_id: Option<String>,
     /// Clip length in seconds, or `None` when the caller named none — which the MCP server does
     /// whenever *its* caller does (`server.rs` omits the key rather than sending a default).
     ///
@@ -334,8 +340,8 @@ pub struct AudioJobRequest {
     pub target_duration_secs: Option<f32>,
     /// A multi-speaker / long-form dialogue script (sc-13676) — an ordered list of spoken segments,
     /// each with its own text and an optional speaker label. Rides the worker-side
-    /// [`gen_core::AudioParams::script`], which a model advertising
-    /// [`gen_core::Capabilities::supports_multi_speaker`] (MOSS-TTSD) renders as one clip with each
+    /// `gen_core::AudioParams::script`, which a model advertising
+    /// `gen_core::Capabilities::supports_multi_speaker` (MOSS-TTSD) renders as one clip with each
     /// turn in its own voice. `None` (the default) is an ordinary single-voice request, byte-for-byte
     /// unaffected: a script sent to a model that does NOT advertise multi-speaker is a typed
     /// Unsupported at the gen-core floor. When a non-empty script is present the `prompt` may be empty
@@ -343,7 +349,7 @@ pub struct AudioJobRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<Vec<SpeechSegmentDto>>,
     /// CFG guidance scale for diffusion-audio models (Sound FX / MOSS-SoundEffect). Rides the
-    /// top-level [`gen_core::GenerationRequest::guidance`] the worker builds. `None` ⇒ the model's
+    /// top-level `gen_core::GenerationRequest::guidance` the worker builds. `None` ⇒ the model's
     /// default (MOSS: 4.0). Bounded to a blanket sane range here; the model's advertised guidance
     /// range is the real gate the generator's `validate` applies (sc-13409).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,37 +358,37 @@ pub struct AudioJobRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduler_shift: Option<f32>,
     /// Solver step count for diffusion-audio models (Sound FX / MOSS-SoundEffect + Music / ACE-Step).
-    /// Rides the top-level [`gen_core::GenerationRequest::steps`]. `None` ⇒ the model's default (MOSS:
+    /// Rides the top-level `gen_core::GenerationRequest::steps`. `None` ⇒ the model's default (MOSS:
     /// 100; ACE-Step turbo: 8). Bounded to a blanket sane ceiling here; the model's advertised step
     /// ceiling is the real gate the generator's `validate` applies (sc-13409 / sc-13410).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<u32>,
     /// Negative prompt — the traits to steer away from (music models that advertise it). Rides the
-    /// top-level [`gen_core::GenerationRequest::negative_prompt`]. `None` ⇒ unconditional. The
+    /// top-level `gen_core::GenerationRequest::negative_prompt`. `None` ⇒ unconditional. The
     /// guidance-distilled ACE-Step turbo advertises no negative-prompt support, so the studio never
     /// sends one to it; a value posted to such a model is a typed Unsupported at the gen-core floor
     /// (the "honor advertised knobs, let the model gate" contract). sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub negative_prompt: Option<String>,
     /// Musical tempo in beats per minute (music models — ACE-Step). Rides the worker-side
-    /// [`gen_core::AudioParams::bpm`]. `None` ⇒ the model derives its own tempo. sc-13410.
+    /// `gen_core::AudioParams::bpm`. `None` ⇒ the model derives its own tempo. sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bpm: Option<f32>,
     /// Musical key (e.g. `"C minor"`; music models). Free-form — rides
-    /// [`gen_core::AudioParams::musical_key`]; each model documents what it accepts. sc-13410.
+    /// `gen_core::AudioParams::musical_key`; each model documents what it accepts. sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub musical_key: Option<String>,
     /// Lyrics to sing / condition on (music models). Free-form, distinct from `prompt` — rides
-    /// [`gen_core::AudioParams::lyrics`]; empty ⇒ instrumental. sc-13410.
+    /// `gen_core::AudioParams::lyrics`; empty ⇒ instrumental. sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lyrics: Option<String>,
     /// Extend/edit SOURCE track (a library `type: "audio"` asset id) for prompted source-audio editing
     /// (music models that advertise `audio.editModes`). The worker resolves the asset's WAV and builds a
-    /// [`gen_core::Conditioning::AudioEdit`] from it. `None` ⇒ plain text-to-music. sc-13410.
+    /// `gen_core::Conditioning::AudioEdit` from it. `None` ⇒ plain text-to-music. sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_audio_asset_id: Option<String>,
     /// The edit operation for the source track — `"inpaint"` / `"repaint"` / `"extend"` / `"cover"`,
-    /// gated against the model's advertised [`gen_core::Capabilities::audio_edit_modes`] by the
+    /// gated against the model's advertised `gen_core::Capabilities::audio_edit_modes` by the
     /// generator's `validate`. Only consulted when `source_audio_asset_id` is set. sc-13410.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_mode: Option<String>,

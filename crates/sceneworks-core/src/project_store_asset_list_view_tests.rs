@@ -194,6 +194,28 @@ fn summary_view_drops_replay_bulk_but_keeps_catalog_fields_and_detail_stays_full
 }
 
 #[test]
+fn linked_take_summary_keeps_the_effective_h3_tier() {
+    let mut asset = json!({
+        "type": "video",
+        "file": { "width": 640, "height": 384 },
+        "h3Continuity": { "version": 1, "hasAudio": true, "tailFrames": 56 },
+        "recipe": {
+            "model": "minimax_h3",
+            "rawAdapterSettings": { "minimaxH3Tier": "q8", "mlxQuantize": 4 },
+        },
+        "generationSet": { "recipe": { "rawAdapterSettings": { "mlxQuantize": 4 } } },
+    });
+    super::summarize_listed_asset(&mut asset);
+    assert_eq!(asset["listView"], json!("summary"));
+    assert_eq!(
+        asset["recipe"]["rawAdapterSettings"],
+        json!({ "minimaxH3Tier": "q8" })
+    );
+    assert!(asset.pointer("/generationSet/recipe").is_none());
+    assert_eq!(asset["file"]["width"], json!(640));
+}
+
+#[test]
 fn change_cursor_returns_only_new_changed_and_removed_assets() {
     let fixture = fixture();
     let store = &fixture.store;

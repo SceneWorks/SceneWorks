@@ -213,6 +213,18 @@ function PickerCardGrid({ assets, isSelected, onSelect, onActivate, ariaMultisel
   );
 }
 
+// The name + type/date/id lines naming one selected asset, shared by every selection preview.
+export function AssetPreviewCopy({ asset }) {
+  return (
+    <>
+      <strong title={titleForAsset(asset)}>{titleForAsset(asset)}</strong>
+      <small title={asset.id}>
+        {typeLabel(asset)} | {compactDate(asset.createdAt ?? asset.updatedAt)} | ID {assetIdentity(asset)}
+      </small>
+    </>
+  );
+}
+
 export function AssetPreviewChips({ assets, emptyLabel = "No asset selected" }) {
   if (!assets.length) {
     return <div className="asset-picker-empty">{emptyLabel}</div>;
@@ -224,10 +236,7 @@ export function AssetPreviewChips({ assets, emptyLabel = "No asset selected" }) 
         <div className="asset-preview-chip" key={asset.id}>
           <AssetThumbnail asset={asset} />
           <span>
-            <strong>{titleForAsset(asset)}</strong>
-            <small title={asset.id}>
-              {typeLabel(asset)} | {compactDate(asset.createdAt ?? asset.updatedAt)} | ID {assetIdentity(asset)}
-            </small>
+            <AssetPreviewCopy asset={asset} />
           </span>
         </div>
       ))}
@@ -253,6 +262,7 @@ export function ImageEditSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  renderSelection,
   // Callers must resolve dataset IDs outside the catalog before opting in.
   reuseDatasetSources = false,
   value = "",
@@ -270,6 +280,7 @@ export function ImageEditSourcePickerField({
       importAsset={importAsset}
       label={label}
       mediaKind="image"
+      renderSelection={renderSelection}
       reuseDatasetSources={reuseDatasetSources}
       multiple={multiple}
       onChange={onChange}
@@ -330,6 +341,10 @@ export function MediaSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  // (assetFor) => node, drawn in place of the default preview chips. For callers whose selection is
+  // a sequence with per-item controls; `assetFor(id)` also resolves read-only dataset sources, and
+  // is undefined for an id that no longer resolves.
+  renderSelection,
   reuseDatasetSources = false,
   showCharacters = true,
   value = "",
@@ -349,9 +364,8 @@ export function MediaSourcePickerField({
   );
   const selectableById = useMemo(() => indexAssets(selectableAssets), [selectableAssets]);
   const assetsById = useMemo(() => indexAssets(assets), [assets]);
-  const selectedAssets = selectedIds
-    .map((id) => selectableById.get(id) ?? assetsById.get(id))
-    .filter(Boolean);
+  const assetFor = (id) => selectableById.get(id) ?? assetsById.get(id);
+  const selectedAssets = selectedIds.map(assetFor).filter(Boolean);
 
   function confirm(ids) {
     onChange(multiple ? ids : ids[0] ?? "");
@@ -375,7 +389,9 @@ export function MediaSourcePickerField({
           </button>
         </div>
       </div>
-      <AssetPreviewChips assets={selectedAssets} emptyLabel={emptyLabel} />
+      {renderSelection
+        ? renderSelection(assetFor)
+        : <AssetPreviewChips assets={selectedAssets} emptyLabel={emptyLabel} />}
       {open ? (
         <MediaSourcePickerModal
           assets={selectableAssets}

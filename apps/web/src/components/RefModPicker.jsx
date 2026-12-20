@@ -11,7 +11,7 @@ import {
   refModMatches,
 } from "../refMods.js";
 import { refModFrameCount, slotLabel } from "../imageRefModSlots.js";
-import { DEFAULT_REF_MOD_STRENGTH } from "../videoModelLimits.js";
+import { DEFAULT_REF_MOD_STRENGTH } from "../modelLimits.js";
 import { Icon } from "./Icons.jsx";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModComposition, RefModEntryOptions, RefModPromptHint } from "./RefModCompositionPanel.jsx";

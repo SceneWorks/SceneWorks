@@ -9,6 +9,8 @@ appliesTo:
   - advanced:Video
   - advanced:Video/dialog=guide#prompt-guide
   - advanced:Video/panel=refine#refine
+  - advanced:Video/results=linked#linked-takes
+  - advanced:Video/results=continuous#continuous-video
   - advanced:Video/results=upscale#upscale-video
   - advanced:Video/tab=model#model--output
   - advanced:Video/tab=loras#character--loras
@@ -43,8 +45,8 @@ your [Assets](help:assets), and you can assemble them into a longer piece in the
 
 The page has two columns. On the left are the mode picker, the prompt box, the inputs for the
 chosen mode and a row of settings tabs. On the right is the results area. The help icon opens
-the section for what you are working on: the open **Refine** card, the **Upscale video** view,
-the open settings tab, the Replace person comparison, or else the current mode.
+the section for what you are working on, such as the open **Refine** card, the **Linked takes**
+or **Upscale video** view, the open settings tab, the Replace person comparison, or the current mode.
 
 ## Make a clip
 
@@ -126,9 +128,15 @@ Continues a **Source clip** with new footage after its last frame.
   guide the motion. **Trim the overlap from the result (video
   and audio)** removes those guide frames from the result so it follows the source without a
   repeat. An optional **Last frame** sets where the continuation ends, and the reference model
-  also takes **Reference images**.
-- On other models, **Clip strength** under [Sampling](#sampling) sets how closely the new part
-  follows the source.
+  also takes **Reference images**. Use [Linked takes](#linked-takes) to carry saved video and audio
+  latents into the next render.
+- LTX-2.3 ordinary Extend guides the new shot with decoded frames and uses a compatible
+  IC-LoRA. If the source take has saved continuity, **Use linked continuation** carries
+  its native state directly. You can add separate **Decoded clip guides** with a compatible
+  IC-LoRA. Candle requires one opening frame plus groups of eight for these guides, such
+  as 65 frames. MLX can pad guides internally.
+- **Clip strength** under [Sampling](#sampling) sets how closely the new part follows
+  a decoded guide on supported models.
 
 ### Bridge
 
@@ -362,7 +370,9 @@ what it does, its range and default, and which models offer it.
 
 ## Results
 
-The switch at the top of the results area has two views: **Latest batch** and **Upscale video**.
+The switch at the top of the results area opens **Latest batch** and **Upscale video**.
+It also opens **Linked takes** when the project has a saved take and **Continuous video**
+when there are saved attempts or a continuous draft.
 Beside it, a summary shows the length, size and frame rate the next clip will have.
 
 ### Latest batch
@@ -386,6 +396,74 @@ under the batch.
 - **Side by Side** shows the **Original** next to the **Replacement**.
 - **A/B** shows one at a time; switch between **A** (original) and **B** (replacement) to spot
   differences in the same place.
+
+### Linked takes
+
+Enable **Save continuity for linked clips** before rendering a new MiniMax-H3 or
+LTX-2.3 clip. Studio saves the scene reference and recent motion with the take in the project. Choose **Continue
+linked clip** from the result, or select the take in **Extend** and enable **Use linked
+continuation**. Studio uses the source take’s model, tier and exact resolution. LTX-2.3
+also keeps the source frame rate and uses the source take’s installed LoRAs at their saved
+weights. Check **Character & LoRAs** to see or restore the required adapters. For LTX-2.3,
+a saved scene or end anchor must use the same LoRAs in the same order and at the same
+weights. Choose ordinary Extend if the saved state or required model is unavailable.
+
+- **Motion overlap** sets the shared span. **Regenerate overlap** redraws the end of that
+  span. **Audio hold** sets the amount of source audio to keep independently. Set it to
+  zero for a silent source.
+- On MiniMax-H3, **Gentle** applies a front scene anchor halfway through sampling. Use it to preserve
+  appearance while allowing changes in motion or framing. **Strong** also applies a trailing
+  anchor and can hold the original framing when the prompt asks for a turn.
+- Use **Scene reference** to inherit the scene, replace it with a compatible saved take, or
+  reset appearance while retaining motion. MiniMax-H3’s **Advanced continuity** includes
+  anchor start steps, context noise and attention. To use Normalized Attention Guidance (NAG),
+  turn off selective scene attention. In LTX-2.3, **Light** guides the first new
+  part of the clip with the saved scene. Use **Scene strength** to set the amount, or choose
+  **Reset scene and keep motion** to start a new appearance. LTX-2.3 preserves video in
+  groups of eight frames plus the opening frame.
+- An **End anchor take** uses a saved opening from another take. Keep **Save opening for
+  future end anchors** enabled when you want to use the new take this way. LTX-2.3
+  **Mute generated audio** is under **Model & output** for saved takes and continuous
+  video, and for ordinary clips on MLX.
+
+In **Linked takes**, choose a **Final take** to review the exact path leading to it. Use
+**Review from here** to visit an earlier take and see the takes that follow it. **Continue
+from this take** starts another branch. **Regenerate take as a branch** opens its saved
+recipe with the same parent. Original takes and their descendants stay available.
+
+The path preview shows the picture trims, retained audio and final duration. Set **Audio
+feather** to blend sound at joins, then choose **Export this path**. When the job finishes,
+use **Download sequence** to save the assembled movie.
+
+### Continuous video
+
+Enable **Continuous video** under **Model & output** on a supported MiniMax-H3 or LTX-2.3
+generation model. Set the exact number of frames for the output. Studio shows its duration
+at the selected frame rate, the audio sample count and the number of native windows.
+Turn off NAG before rendering continuous video.
+Use **Window length** and **Window overlap** to plan how much each window renders and
+shares with the next one. LTX-2.3 offers 24, 25 or 30 fps and renders audio at 48 kHz.
+MiniMax-H3 uses 24 fps and 32 kHz audio. For continuous LTX-2.3, decoded guides must fit
+both a window and the total duration. A guide needs an opening frame plus groups of eight
+frames, such as 65 frames.
+
+The main prompt directs the entire video. Under **Window direction**, choose a window number
+to give it its own prompt or seed. **Handoff and blending** sets when windows start sharing
+predictions and how much their predictions blend. MiniMax-H3 lets you choose whether to
+preserve the opening scene. LTX-2.3 guides both stages with the opening scene and shows
+the Stage 2 handoff derived from your Stage 1 choice. An empty master seed uses the main
+seed or 1. Windows with empty seeds derive their seeds from that master seed.
+
+Use **Render through** to finish the video, review a selected window, or pause after a
+blended step. A window review shows the local result before blending. The **Continuous video**
+results tab shows progress and saved attempts even after you clear the Queue. To change a
+window, select it, edit its prompt
+or seed, then choose **Review selected window** or **Resume final render**. Compatible checkpoints
+remain available after cancellation or restart. Input changes can require rebuilding dependent
+windows and blended steps. Finished movies stay in Assets when you render a new take.
+
+When you choose **Use this recipe**, **Keep seed** preserves the master seed and per-window
+seeds. Turn it off to vary the render while keeping the recorded window prompts.
 
 ### Upscale video
 

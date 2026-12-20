@@ -1,12 +1,15 @@
 import { VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { useEffect, useRef } from "react";
 import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
+import { preferredVideoResolution } from "../../studioDefaults.js";
 import { pickClosestResolution } from "../../resolutionMatch.js";
-import { DEFAULT_REF_MOD_STRENGTH } from "../../videoModelLimits.js";
+import { DEFAULT_REF_MOD_STRENGTH } from "../../modelLimits.js";
+import { videoResolutionOptions } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
   hasRestoredSource,
+  preserveLinkedSource = false,
   selectedAssetId,
   selectedAsset,
   setSourceAssetOrigin,
@@ -81,7 +84,9 @@ export function useVideoReferences({
       setSourceAssetOrigin("ambient");
       setSourceAssetId(selectedAsset.id);
     }
-    if (selectedAsset.type === "video") {
+    // The selected Library item is ambient. A linked draft keeps its parent until the
+    // user chooses another source in Studio or explicitly launches another recipe or clip.
+    if (selectedAsset.type === "video" && !preserveLinkedSource) {
       setSourceClipAssetId(selectedAsset.id);
     }
     // Asset object refreshes must not replay a user-selection transition.
@@ -192,8 +197,8 @@ export function useVideoReferences({
       return options.includes(Number(current)) ? current : selectedModel.defaults?.duration ?? options[0];
     });
     setResolution((current) => {
-      const options = selectedModel.limits?.resolutions ?? ["768x512"];
-      return options.includes(current) ? current : selectedModel.defaults?.resolution ?? options[0];
+      const options = videoResolutionOptions(selectedModel, ["768x512"]);
+      return options.includes(current) ? current : preferredVideoResolution(selectedModel, options) ?? current;
     });
     setFps((current) => {
       const options = selectedModel.limits?.fps ?? [24, 25, 30];
@@ -223,7 +228,7 @@ export function useVideoReferences({
     const width = asset?.file?.width;
     const height = asset?.file?.height;
     if (!width || !height) return;
-    const match = pickClosestResolution(width, height, selectedModel?.limits?.resolutions);
+    const match = pickClosestResolution(width, height, videoResolutionOptions(selectedModel));
     if (match) setResolution(match);
     // Source/model identities drive this probe; an unrelated asset catalog refresh does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps

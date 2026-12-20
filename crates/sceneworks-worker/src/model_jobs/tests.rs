@@ -1472,6 +1472,43 @@ mod co_requisite_tests {
         );
     }
 
+    #[tokio::test]
+    async fn async_snapshot_lookup_keeps_main_and_exact_revision_distinct() {
+        let _env = crate::test_env::isolate_hf_cache();
+        let data_dir = tempfile::tempdir().unwrap();
+        let repo = "SceneWorks/snapshot-test";
+        let repo_dir = huggingface_repo_cache_path(data_dir.path(), repo).unwrap();
+        let main_revision = "a".repeat(40);
+        let pinned_revision = "b".repeat(40);
+        let missing_revision = "c".repeat(40);
+        let main = repo_dir.join("snapshots").join(&main_revision);
+        let pinned = repo_dir.join("snapshots").join(&pinned_revision);
+        for root in [&main, &pinned] {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("config.json"), "{}").unwrap();
+        }
+        std::fs::create_dir_all(repo_dir.join("refs")).unwrap();
+        std::fs::write(repo_dir.join("refs/main"), main_revision).unwrap();
+        assert_eq!(
+            lookup_hf_snapshot(data_dir.path(), repo, None)
+                .await
+                .unwrap(),
+            Some(main)
+        );
+        assert_eq!(
+            lookup_hf_snapshot(data_dir.path(), repo, Some(&pinned_revision))
+                .await
+                .unwrap(),
+            Some(pinned)
+        );
+        assert_eq!(
+            lookup_hf_snapshot(data_dir.path(), repo, Some(&missing_revision))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
     #[test]
     fn snapshot_resolution_skips_an_empty_refs_main_and_falls_back_to_the_populated_snapshot() {
         // A `refs/main` clobbered to an empty placeholder snapshot (the sc-13834 cache-pollution

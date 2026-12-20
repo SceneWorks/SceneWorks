@@ -14,8 +14,8 @@ use subtle::ConstantTimeEq;
 
 use crate::contracts::{
     ContractNumber, ExtraFields, GenerationMetrics, GenerationMetricsRow, JobSnapshot, JobStatus,
-    JobType, ProgressStage, QueueSummary, WorkerCapability, WorkerSnapshot, WorkerStatus,
-    WorkerUtilizationSnapshot,
+    JobType, JsonObject, ProgressStage, QueueSummary, WorkerCapability, WorkerSnapshot,
+    WorkerStatus, WorkerUtilizationSnapshot,
 };
 use crate::model_artifacts::portable_binding::{
     validate_portable_source_claims, PortableSourceClaim,
@@ -893,7 +893,11 @@ pub struct PlatformReachabilitySweepStats {
 // SW-7190: version 5 routes by the top-level `variant` (bound over quantTier, mlxQuantize
 // and convRot), so a persisted pre-variant projection must be recomputed.
 // Version 7 gives LLM model/tier affinity its own key, including already queued requests.
-const CLAIM_ROUTING_FACTS_VERSION: i64 = 7;
+// Version 8 requires explicit worker support for continuous video.
+// Version 9 separates LTX native workflow jobs from older H3-aware workers.
+// Version 10 requires native H3 continuity support for authored latent take jobs.
+// Version 11 requires linked-sequence support for H3/LTX timeline exports.
+const CLAIM_ROUTING_FACTS_VERSION: i64 = 11;
 
 /// Payload-derived facts needed by worker compatibility and affinity scoring.
 ///
@@ -1148,7 +1152,7 @@ impl JobsStore {
     }
 
     /// Override how long this store's connections wait for a competing writer
-    /// (default [`crate::store_util::SQLITE_BUSY_TIMEOUT`], 5 s). Production keeps
+    /// (default `crate::store_util::SQLITE_BUSY_TIMEOUT`, 5 s). Production keeps
     /// the default. Cross-store contention tests take a longer wait: SQLite's busy
     /// handler polls rather than queueing, so on an oversubscribed host a waiter can
     /// lose the write lock to back-to-back writers for the whole 5 s and fail after
@@ -3025,6 +3029,48 @@ impl JobsStore {
         Ok(jobs)
     }
 
+    /// Project history independent of the Queue's clear operation and row limit. The
+    /// latest revision represents each durable workspace, including stopped reviews.
+    pub fn list_long_video_runs(
+        &self,
+        project_id: &str,
+        before_job_id: Option<&str>,
+        limit: u32,
+    ) -> JobsStoreResult<(Vec<JobSnapshot>, Option<String>)> {
+        let mut connection = self.open_connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let before = before_job_id
+            .map(|id| {
+                transaction
+                    .query_row(
+                        "select rowid from jobs where id = ?1 and project_id = ?2 \
+                         and type = 'video_generate' and json_type(payload_json, '$.longVideoRunId') = 'text'",
+                        params![id, project_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| JobsStoreError::NotFound(id.to_owned()))
+            })
+            .transpose()?;
+        let limit = limit.clamp(1, 100);
+        let mut statement = transaction.prepare(
+            "select jobs.* from jobs join (select max(rowid) as newest from jobs \
+             where project_id = ?1 and type = 'video_generate' \
+             and json_type(payload_json, '$.longVideoRunId') = 'text' \
+             group by json_extract(payload_json, '$.longVideoRunId')) runs on jobs.rowid = runs.newest \
+             where (?2 is null or jobs.rowid < ?2) order by jobs.rowid desc limit ?3",
+        )?;
+        let mut jobs =
+            collect_jobs(statement.query_map(params![project_id, before, limit + 1], row_to_job)?)?;
+        let next_before = if jobs.len() > limit as usize {
+            jobs.pop();
+            jobs.last().map(|job| job.id.clone())
+        } else {
+            None
+        };
+        Ok((jobs, next_before))
+    }
+
     /// Every job still queued or running (any status but completed, failed, canceled or
     /// interrupted), cleared or not, without the queue UI's row cap (SW-6062): an ownership check
     /// that must see every job able to publish or read a file cannot stop at the newest 500.
@@ -3553,7 +3599,7 @@ impl JobsStore {
     }
 
     /// Bulk-cancel every PENDING (not-yet-worker-owned) job — the fleet analog of the
-    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`cancel_job`] (issue: "cancel ALL
+    /// `queued`/`pending_caption`/`pending_workflow` fast path in [`Self::cancel_job`] (issue: "cancel ALL
     /// pending jobs"). Optionally scoped to one project (matching the queue's project
     /// filter); omitted / `None` cancels every project's pending jobs. Each matching
     /// row goes straight to terminal `canceled` in one UPDATE — no worker owns it to
@@ -3563,7 +3609,7 @@ impl JobsStore {
     ///
     /// Deliberately scoped to the API-owned pending states ([`PENDING_STATUSES`])
     /// ONLY. An active (worker-owned) job needs cooperative acknowledgement and is
-    /// left untouched — cancel those one at a time via [`cancel_job`] so the owning
+    /// left untouched — cancel those one at a time via [`Self::cancel_job`] so the owning
     /// worker self-terminates; already-terminal jobs never match either. The
     /// `pending_caption` guarded promotion (sc-9120) only ever advances a row that is
     /// STILL `pending_caption`, so flipping it to `canceled` here can't be resurrected
@@ -3733,6 +3779,66 @@ impl JobsStore {
         )
     }
 
+    /// The native solver owns compatibility of individual checkpoints. The store owns which
+    /// revision can launch that solver against a project workspace.
+    fn prepare_long_video_retry(
+        &self,
+        connection: &Connection,
+        job: &JobSnapshot,
+        payload: &mut JsonObject,
+    ) -> JobsStoreResult<u32> {
+        use crate::project_store::{LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY};
+
+        let Some(run_id) = job
+            .payload
+            .get(LONG_VIDEO_RUN_ID_KEY)
+            .and_then(Value::as_str)
+        else {
+            return Ok(job.attempts + 1);
+        };
+        if !is_terminal_status(job.status.as_str())
+            || self.progress_side_effects_pending_on_connection(connection, &job.id)?
+        {
+            return Err(JobsStoreError::InvalidResultItem(
+                "Wait for the current long video revision to finish or cancel it before retrying."
+                    .to_owned(),
+            ));
+        }
+        if job.status == JobStatus::Completed {
+            bind_fresh_long_video_workspace(payload)?;
+            return Ok(1);
+        }
+        let latest: String = connection.query_row(
+            "select id from jobs where project_id = ?1 and type = ?2 and \
+             json_extract(payload_json, '$.longVideoRunId') = ?3 order by rowid desc limit 1",
+            params![job.project_id, job.job_type.as_str(), run_id],
+            |row| row.get(0),
+        )?;
+        if latest != job.id {
+            return Err(JobsStoreError::InvalidResultItem(
+                "This long video revision was superseded. Resume its latest revision.".to_owned(),
+            ));
+        }
+        payload.insert(LONG_VIDEO_RUN_ID_KEY.to_owned(), serde_json::json!(run_id));
+        let revision = job
+            .payload
+            .get(LONG_VIDEO_REVISION_KEY)
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        payload.insert(
+            LONG_VIDEO_REVISION_KEY.to_owned(),
+            serde_json::json!(revision.saturating_add(1)),
+        );
+        let reviewed = job.status == JobStatus::Interrupted
+            && job
+                .result
+                .get("longVideo")
+                .and_then(|result| result.get("status"))
+                .and_then(Value::as_str)
+                == Some("paused");
+        Ok(if reviewed { 1 } else { job.attempts + 1 })
+    }
+
     /// [`Self::retry_job_with_portable_binding`], created in `initial_status`: `None` (claimable)
     /// or `PendingVerification` while the API still verifies the model files the retry binds
     /// (SW-7527). A pending retry carries the frozen binding it replays, or none when the
@@ -3751,7 +3857,7 @@ impl JobsStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let job = self.get_job_on_connection(&transaction, job_id)?;
         let previous_binding = Self::read_portable_binding(&transaction, job_id)?;
-        let exact_replay: Option<(String, String)> = transaction
+        let mut exact_replay: Option<(String, String)> = transaction
             .query_row(
                 "select exact_replay_expected_json, exact_replay_payload_sha256
                    from jobs where id = ?1 and exact_replay_expected_json is not null",
@@ -3759,11 +3865,6 @@ impl JobsStore {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if job.attempts >= MAX_JOB_ATTEMPTS {
-            return Err(JobsStoreError::RetryLimit {
-                max_attempts: MAX_JOB_ATTEMPTS,
-            });
-        }
         let same_source = !request.payload_changes.contains_key("model")
             && !request.payload_changes.contains_key("modelManifestEntry");
         let source_provenance = provenance.cloned().or_else(|| {
@@ -3775,7 +3876,7 @@ impl JobsStore {
                 })
                 .flatten()
         });
-        let mut payload = job.payload;
+        let mut payload = job.payload.clone();
         payload.extend(request.payload_changes);
         if let Some((_, expected_payload_sha256)) = &exact_replay {
             if crate::execution_receipt::json_sha256(&Value::Object(payload.clone()))?
@@ -3788,6 +3889,16 @@ impl JobsStore {
                     ),
                 ));
             }
+        }
+        let attempts = self.prepare_long_video_retry(&transaction, &job, &mut payload)?;
+        if attempts > MAX_JOB_ATTEMPTS {
+            return Err(JobsStoreError::RetryLimit {
+                max_attempts: MAX_JOB_ATTEMPTS,
+            });
+        }
+        if let Some((_, expected_payload_sha256)) = &mut exact_replay {
+            *expected_payload_sha256 =
+                crate::execution_receipt::json_sha256(&Value::Object(payload.clone()))?;
         }
         if let Some(binding) = download_binding {
             if !download_binding_matches_payload(binding, &payload) {
@@ -3827,7 +3938,7 @@ impl JobsStore {
                 requested_gpu: job.requested_gpu,
                 source_job_id: Some(job.id),
                 duplicate_of_job_id: None,
-                attempts: job.attempts + 1,
+                attempts,
                 // A retry re-enters the queue claimable: its payload is whatever the original
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
                 // so it never re-enters `pending_caption` (sc-9120). It waits only while its
@@ -3943,6 +4054,9 @@ impl JobsStore {
         });
         let mut payload = job.payload;
         payload.extend(request.payload_changes);
+        if payload.contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY) {
+            bind_fresh_long_video_workspace(&mut payload)?;
+        }
         if let Some(binding) = download_binding {
             if !download_binding_matches_payload(binding, &payload) {
                 return Err(JobsStoreError::InvalidStatus(
@@ -4065,7 +4179,7 @@ impl JobsStore {
 
     /// Soft-hide a single terminal job from the queue (sc-12231, issue #1556) —
     /// the per-card "×" dismiss, the individual-item twin of
-    /// [`clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
+    /// [`Self::clear_terminal_jobs`]. Stamps `cleared_at` so the row drops out of
     /// `list_jobs` / `queue_summary` while staying in the table for Generation
     /// Stats, and returns the updated snapshot.
     ///
@@ -4917,7 +5031,7 @@ impl JobsStore {
     ///
     /// "Live candle worker" = a worker advertising the exact `candle` marker capability that is not
     /// offline and has a heartbeat within `grace_seconds`. Capabilities are decoded through the same
-    /// typed parser as [`row_to_worker`], rather than substring-matching JSON.
+    /// typed parser as `row_to_worker`, rather than substring-matching JSON.
     /// While one exists (even merely busy) this is a no-op and candle-eligible jobs wait, so a
     /// transient candle crash the supervisor restarts inside the window never fails a job. Off
     /// (`!candle_required`) it returns immediately, leaving normal capability routing unaffected.
@@ -5004,7 +5118,7 @@ impl JobsStore {
     /// macOS it is inert by construction ([`video_request_is_claimable_on_platform`] returns `true`
     /// there unconditionally), so no Mac-served pair is touched.
     ///
-    /// Scoped to the four video job types via [`video_job_is_platform_unreachable`] — the same
+    /// Scoped to the four video job types via `video_job_is_platform_unreachable` — the same
     /// range `create_video_job` enqueues — so it can never reach an image, training or upscale job.
     /// Returns the jobs it failed so the caller can emit the structured event and publish updates.
     pub fn fail_platform_unreachable_jobs(
@@ -5528,6 +5642,114 @@ impl JobsStore {
         })
     }
 
+    /// Read-only authorization for checking the staged carry before accepting the terminal CAS.
+    /// Progress acceptance rechecks all credentials after the file read, including cancellation.
+    pub fn carry_preflight_project(
+        &self,
+        job_id: &str,
+        worker_id: &str,
+        attempt_id: &str,
+        token: &str,
+        capability: Option<&str>,
+        result: &Map<String, Value>,
+    ) -> JobsStoreResult<Option<(String, JsonObject)>> {
+        let connection = self.open_connection()?;
+        let current = self.get_job_on_connection(&connection, job_id)?;
+        if current.worker_id.as_deref() != Some(worker_id)
+            || is_terminal_status(current.status.as_str())
+            || current.cancel_requested
+        {
+            return Ok(None);
+        }
+        let credentials: Option<(String, Option<String>)> = connection
+            .query_row(
+                "select attempt_token, execution_claim_capability from jobs \
+                 where id = ?1 and attempt_id = ?2 and worker_id = ?3 and attempt_token is not null",
+                params![job_id, attempt_id, worker_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((actual_token, actual_capability)) = credentials else {
+            return Ok(None);
+        };
+        if !bool::from(actual_token.as_bytes().ct_eq(token.as_bytes()))
+            || actual_capability.as_deref().is_some_and(|actual| {
+                !capability
+                    .is_some_and(|value| bool::from(actual.as_bytes().ct_eq(value.as_bytes())))
+            })
+        {
+            return Ok(None);
+        }
+        crate::project_store::validate_h3_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
+            &current,
+            &JobStatus::Completed,
+            Some(result),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        Ok(current.project_id.map(|project| (project, current.payload)))
+    }
+
+    /// Preserve active or unpublished work, and allow recovery from the latest unsuccessful
+    /// revision for the configured checkpoint retention period.
+    pub fn keep_long_video_workspace(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        retention_days: u32,
+    ) -> JobsStoreResult<bool> {
+        let connection = self.open_connection()?;
+        let cutoff = format_unix_seconds(
+            now_unix_seconds().saturating_sub(i64::from(retention_days) * 86_400),
+        );
+        let verdict = connection
+            .query_row(
+                "select status, updated_at, progress_side_effects_pending from jobs \
+             where project_id = ?1 and type = 'video_generate' and \
+             json_extract(payload_json, '$.longVideoRunId') = ?2 order by rowid desc limit 1",
+                params![project_id, run_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(verdict.is_some_and(|(status, updated_at, publishing)| {
+            publishing
+                || !is_terminal_status(&status)
+                || status != JobStatus::Completed.as_str()
+                    && (retention_days == 0 || updated_at >= cutoff)
+        }))
+    }
+
+    /// Only the newest revision can offer playback or be resumed in a shared workspace.
+    pub fn long_video_review_attempt(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        run_id: &str,
+    ) -> JobsStoreResult<Option<String>> {
+        let connection = self.open_connection()?;
+        let latest: Option<(String, Option<String>)> = connection.query_row(
+            "select id, coalesce(committed_attempt_id, attempt_id) from jobs where project_id = ?1 \
+             and type = 'video_generate' and json_extract(payload_json, '$.longVideoRunId') = ?2 \
+             order by rowid desc limit 1",
+            params![project_id, run_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        Ok(latest
+            .filter(|(id, _)| id == job_id)
+            .and_then(|(_, attempt)| attempt))
+    }
+
     /// Return the winning or active `attempt_id` recorded on `job_id`, if any.
     pub fn job_attempt_id(&self, job_id: &str) -> JobsStoreResult<Option<String>> {
         let connection = self.open_connection()?;
@@ -5820,13 +6042,17 @@ impl JobsStore {
         let provenance = source
             .extra
             .get(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
+        let mut payload = source.payload;
+        if payload.contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY) {
+            bind_fresh_long_video_workspace(&mut payload)?;
+        }
         let replay = self.create_job_on_connection(
             &transaction,
             CreateJob {
                 job_type: source.job_type,
                 project_id: source.project_id,
                 project_name: source.project_name,
-                payload: source.payload,
+                payload,
                 requested_gpu: receipt.accepted_device.clone(),
                 source_job_id: Some(source.id),
                 duplicate_of_job_id: None,
@@ -6399,6 +6625,30 @@ impl JobsStore {
                 }
             }
         }
+        crate::project_store::validate_h3_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_ltx_continuity_result(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::h3_sequence::validate_linked_sequence_output(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
+        crate::project_store::validate_long_video_progress(
+            &current,
+            &update.status,
+            update.result.as_ref(),
+        )
+        .map_err(JobsStoreError::InvalidResultItem)?;
         if let Some(write) = update
             .result
             .as_ref()
@@ -6552,6 +6802,14 @@ impl JobsStore {
             })?;
             crate::execution_receipt::validate_worker_receipt(receipt, result)
                 .map_err(|error| JobsStoreError::InvalidResultItem(error.reason))?;
+            // The claim's backend selects a worker and its frozen source route. Audio jobs are
+            // dispatched through that runtime's dedicated Candle audio catalog on every platform,
+            // including Mac workers whose image/video route is MLX. The provider report names
+            // Candle, with the actual compute device recorded separately in the report.
+            let expected_execution_backend = match (&current.job_type, accepted_backend.as_str()) {
+                (JobType::AudioGenerate, "mlx" | "candle" | "cpu") => "candle",
+                _ => accepted_backend.as_str(),
+            };
             if std::iter::once(&receipt.execution)
                 .chain(
                     receipt
@@ -6565,7 +6823,7 @@ impl JobsStore {
                         && execution
                             .pointer("/identity/backend")
                             .and_then(Value::as_str)
-                            != Some(accepted_backend.as_str())
+                            != Some(expected_execution_backend)
                 })
             {
                 return Err(JobsStoreError::InvalidResultItem(
@@ -6641,8 +6899,16 @@ impl JobsStore {
         let side_effects_pending = track_terminal_side_effects && is_terminal;
         let completion_event_pending = side_effects_pending
             && update.status == JobStatus::Completed
-            && crate::job_classification::classify_job_type(&current.job_type).execution_class
-                == crate::job_classification::JobExecutionClass::GenerationLane;
+            && (crate::job_classification::classify_job_type(&current.job_type).execution_class
+                == crate::job_classification::JobExecutionClass::GenerationLane
+                || (crate::attempt_staging::is_staged_media_utility(&current.job_type)
+                    && result.as_ref().is_some_and(|result| {
+                        result.contains_key("personTrackWrite")
+                            || result
+                                .get("assetWrites")
+                                .and_then(Value::as_array)
+                                .is_some_and(|writes| !writes.is_empty())
+                    })));
         let committed_attempt_value = is_terminal
             .then(|| {
                 attempt_binding
@@ -6928,6 +7194,37 @@ impl JobsStore {
         Ok(job)
     }
 
+    /// Fail a winning terminal report whose required movie files cannot be published. Deliver
+    /// the resulting failed event from the same outbox.
+    pub fn fail_movie_publication(
+        &self,
+        expected: &JobSnapshot,
+        detail: &str,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = self.get_job_on_connection(&transaction, &expected.id)?;
+        if current.status != JobStatus::Completed
+            || current.worker_id != expected.worker_id
+            || current.result != expected.result
+            || !self.progress_side_effects_pending_on_connection(&transaction, &expected.id)?
+        {
+            return Ok(current);
+        }
+        transaction.execute(
+            "update jobs set status = 'failed', stage = 'failed', message = ?1, error = ?1, \
+                    result_json = '{}', execution_receipt_json = null, updated_at = ?2, \
+                    progress_side_effects_pending = 0, progress_side_effects_retry_count = 0, \
+                    progress_side_effects_retry_at = 0, completion_event_pending = 1 \
+              where id = ?3",
+            params![detail, utc_now(), expected.id],
+        )?;
+        let job = self.get_job_on_connection(&transaction, &expected.id)?;
+        transaction.commit()?;
+        Ok(job)
+    }
+
     fn progress_side_effects_pending_on_connection(
         &self,
         connection: &Connection,
@@ -7101,6 +7398,29 @@ impl JobsStore {
             )));
         }
         let mut request = request;
+        if request
+            .payload
+            .contains_key(crate::project_store::LONG_VIDEO_RUN_ID_KEY)
+        {
+            let project_id = request.project_id.as_deref().ok_or_else(|| {
+                JobsStoreError::InvalidResultItem(
+                    "Select a project for Continuous video.".to_owned(),
+                )
+            })?;
+            if request.job_type != JobType::VideoGenerate
+                || request
+                    .payload
+                    .get("projectId")
+                    .is_some_and(|value| value.as_str() != Some(project_id))
+            {
+                return Err(JobsStoreError::InvalidResultItem(
+                    "A Continuous video job must stay in its owning project.".to_owned(),
+                ));
+            }
+            request
+                .payload
+                .insert("projectId".to_owned(), serde_json::json!(project_id));
+        }
         if request.job_type == JobType::ModelImport {
             // Overwrite any raw caller field, and issue a new capability for every retry or
             // duplicate. An import's recovery commitment deliberately excludes this proof.
@@ -8346,6 +8666,17 @@ fn elapsed_seconds(started_at: &str, completed_at: Option<&str>) -> Option<Contr
     Some(Number::from(seconds))
 }
 
+fn bind_fresh_long_video_workspace(payload: &mut JsonObject) -> JobsStoreResult<()> {
+    use crate::project_store::{
+        new_long_video_run_id, LONG_VIDEO_REVISION_KEY, LONG_VIDEO_RUN_ID_KEY,
+    };
+    let run_id = new_long_video_run_id()
+        .map_err(|error| JobsStoreError::Io(std::io::Error::other(error.to_string())))?;
+    payload.insert(LONG_VIDEO_RUN_ID_KEY.to_owned(), Value::String(run_id));
+    payload.insert(LONG_VIDEO_REVISION_KEY.to_owned(), serde_json::json!(1));
+    Ok(())
+}
+
 fn is_active_status(status: &str) -> bool {
     ACTIVE_STATUSES.contains(&status)
 }
@@ -9181,6 +9512,30 @@ fn is_real_training_job(job: &JobSnapshot) -> bool {
 /// placeholder. Mirrors the dry-run training capability split.
 fn required_capability(job: &JobSnapshot) -> &str {
     match job.job_type {
+        JobType::TimelineExport if crate::h3_sequence::is_linked_sequence_export(job) => {
+            WorkerCapability::LinkedSequenceExport.as_str()
+        }
+        JobType::VideoGenerate
+        | JobType::VideoExtend
+        | JobType::VideoBridge
+        | JobType::PersonReplace
+            if sceneworks_options::h3_continuity::h3_continuity_authored(&job.payload) =>
+        {
+            WorkerCapability::H3Continuity.as_str()
+        }
+        JobType::VideoGenerate
+            if sceneworks_options::video_windows::video_windows_authored(&job.payload) =>
+        {
+            match job.payload.get("model").and_then(Value::as_str) {
+                Some("ltx_2_3") => WorkerCapability::LtxVideoWindows.as_str(),
+                _ => WorkerCapability::VideoWindows.as_str(),
+            }
+        }
+        JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge
+            if sceneworks_options::ltx_continuity::ltx_continuity_authored(&job.payload) =>
+        {
+            WorkerCapability::LtxContinuity.as_str()
+        }
         JobType::VectorGenerate => match job.payload.get("mode").and_then(Value::as_str) {
             Some("image_to_svg") => WorkerCapability::VectorImageToSvg.as_str(),
             Some("text_to_svg") => WorkerCapability::VectorTextToSvg.as_str(),

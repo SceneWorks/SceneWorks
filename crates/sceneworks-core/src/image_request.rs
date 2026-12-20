@@ -77,7 +77,7 @@ pub use sceneworks_options::image_request::BASE_MAX_IMAGE_STEPS;
 /// this value, and the web's mechanically pinned twin is checked by a cross-file drift test.
 pub use sceneworks_options::MAX_JOB_POSES;
 
-/// `defaults.count` from a resolved manifest entry, or `None` for the blanket [`DEFAULT_COUNT`].
+/// `defaults.count` from a resolved manifest entry, or `None` for the blanket `DEFAULT_COUNT`.
 ///
 /// The fifth and last dead `defaults.*` key, and the widest: **29 of the 45** image models declare
 /// `defaults.count: 1` while the API blanket-defaulted to **4**, so a caller that named no count got
@@ -97,11 +97,11 @@ pub use sceneworks_options::MAX_JOB_POSES;
 /// to this default.
 ///
 /// Same never-invent-from-a-typo posture as its siblings: a declared count outside
-/// [`MIN_COUNT`]`..=`[`MAX_COUNT`] is not a batch anyone meant, so it falls back to the blanket.
+/// `MIN_COUNT``..=`[`MAX_COUNT`] is not a batch anyone meant, so it falls back to the blanket.
 pub use sceneworks_options::image_request::default_count;
 
 /// `defaults.resolution` from a resolved manifest entry as `(width, height)`, or `None` for the
-/// blanket [`DEFAULT_DIMENSION`] square.
+/// blanket `DEFAULT_DIMENSION` square.
 ///
 /// The image half of the dead-`defaults.*` sweep (sc-12400 closed the video lane's fps / duration /
 /// resolution). The web honors this key (`ImageStudio.jsx:215`); Rust did not, so a raw API / MCP
@@ -110,7 +110,7 @@ pub use sceneworks_options::image_request::default_count;
 /// resolution, on the text/infographic family where pixels are the point) and `chroma1_flash` at
 /// `768x768`. (Those ids were retired in SW-F408; Infographic V3 / V3 fast still declare `2048x2048`.)
 ///
-/// Same never-invent-from-a-typo posture as its video twin; see [`declared_resolution`].
+/// Same never-invent-from-a-typo posture as its video twin; see [`sceneworks_options::payload_util::declared_resolution`].
 pub use sceneworks_options::image_request::default_resolution;
 
 /// The two caller-selectable PiD checkpoint fields; filename confinement remains a native
@@ -325,6 +325,24 @@ pub(crate) fn standard_tier_bits(tier: &str) -> Option<i64> {
         "bf16" => Some(0),
         _ => None,
     }
+}
+
+/// The explicit manifest default for a standard packed image layout, quality-clamped for an
+/// automatic choice. Callers with a request-selected or source-bound tier must honor it first.
+pub fn declared_standard_image_default_tier(entry: &JsonObject) -> Option<&'static str> {
+    let mlx = entry.get("mlx")?;
+    let bits = crate::payload_util::json_integer(mlx.get("quantize")?)?;
+    let floor = mlx
+        .get("minQualityTier")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    Some(if bits <= 0 || floor == Some("bf16") {
+        "bf16"
+    } else if bits > 4 || floor == Some("q8") {
+        "q8"
+    } else {
+        "q4"
+    })
 }
 
 impl ImageAdvanced {
@@ -1474,6 +1492,22 @@ impl ImageRequest {
             options.mlx_quantize.as_ref(),
             self.portable_aux.bound_tier(),
         )
+    }
+
+    /// The preferred standard packed tier before installed-artifact fallback. An explicit or
+    /// verified source-bound choice takes precedence over the model's automatic default.
+    pub fn standard_tier_preference(&self) -> Option<&'static str> {
+        self.resolved_quant_bits()
+            .map(|bits| {
+                if bits <= 0 {
+                    "bf16"
+                } else if bits <= 4 {
+                    "q4"
+                } else {
+                    "q8"
+                }
+            })
+            .or_else(|| declared_standard_image_default_tier(&self.model_manifest_entry))
     }
 
     /// Probe one exact artifact tier without rewriting the authored request or its verified

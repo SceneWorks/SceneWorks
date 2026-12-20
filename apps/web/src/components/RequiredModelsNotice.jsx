@@ -33,6 +33,8 @@ export function RequiredModelsNotice({
   models = [],
   feature,
   detail,
+  message,
+  downloadLabel = "Download",
   downloadJobs = [],
   onDownload,
   onOpenModels,
@@ -104,8 +106,8 @@ export function RequiredModelsNotice({
   return (
     <div className="required-models-notice" role="status">
       <p className="inline-warning">
-        {feature} needs {models.length === 1 ? "a model" : `${models.length} models`} that
-        {models.length === 1 ? " isn’t" : " aren’t"} installed yet.
+        {message ?? <>{feature} needs {models.length === 1 ? "a model" : `${models.length} models`} that
+          {models.length === 1 ? " isn’t" : " aren’t"} installed yet.</>}
         {detail ? ` ${detail}` : ""}
       </p>
       <ul className="required-models-list">
@@ -129,7 +131,7 @@ export function RequiredModelsNotice({
                   onClick={() => handleDownload(model)}
                   type="button"
                 >
-                  {job?.status || (pending ? "Queued" : "Download")}
+                  {job?.status || (pending ? "Queued" : downloadLabel)}
                 </button>
               </div>
               {job?.status ? (

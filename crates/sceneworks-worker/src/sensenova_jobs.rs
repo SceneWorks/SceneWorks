@@ -1083,13 +1083,8 @@ fn vqa_generate(
     // ImageNet-normalized inside `vqa`; pass [3,H,W] in [0,1], 32-aligned, within the understanding
     // pixel budget (default 768², `load_image_native` min 256²).
     let pixel_values = image_to_chw01(source, 256 * 256, max_image_pixels)?;
-    let (height, width) = smart_resize(
-        source.height as i32,
-        source.width as i32,
-        32,
-        256 * 256,
-        max_image_pixels,
-    );
+    let (height, width) =
+        reference_resize(source.height, source.width, 256 * 256, max_image_pixels)?;
     let context = sensenova_admitted_context(
         runtime.memory_contract(),
         &direct_admission,
@@ -1159,13 +1154,8 @@ fn vqa_generate(
     // ImageNet-normalized inside `vqa`; pass [3,H,W] in [0,1], 32-aligned, within the understanding
     // pixel budget (default 768², min 256²).
     let pixel_values = image_to_chw01_candle(source, 256 * 256, max_image_pixels)?;
-    let (height, width) = smart_resize(
-        source.height as i32,
-        source.width as i32,
-        32,
-        256 * 256,
-        max_image_pixels,
-    );
+    let (height, width) =
+        reference_resize(source.height, source.width, 256 * 256, max_image_pixels)?;
     let context = sensenova_admitted_context(
         runtime.memory_strategy_contract(),
         &direct_admission,
@@ -2121,19 +2111,36 @@ fn load_sensenova_model(weights_dir: &Path) -> WorkerResult<(T2iModel, TextToken
     Ok((model, tokenizer))
 }
 
+#[cfg(native_lane)]
+fn reference_resize(
+    height: u32,
+    width: u32,
+    min_pixels: i64,
+    max_pixels: i64,
+) -> WorkerResult<(i32, i32)> {
+    let invalid_dimension =
+        |_| WorkerError::InvalidPayload("SenseNova-U1 reference dimension exceeds i32".into());
+    let height = i32::try_from(height).map_err(invalid_dimension)?;
+    let width = i32::try_from(width).map_err(invalid_dimension)?;
+    smart_resize(height, width, 32, min_pixels, max_pixels).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("SenseNova-U1 image resize: {error}"))
+        })
+    })
+}
+
 /// Decode an [`Image`] (RGB8 HWC) to a `[3,H,W]` f32 tensor in `[0,1]`, smart-resized to a
 /// 32-aligned bucket within `[min_pixels, max_pixels]`. Replicates the engine's private
 /// `image_to_chw01` (its `preprocess_image` ImageNet-normalizes internally, so this stays in
 /// `[0,1]`). VQA passes the understanding budget; interleave passes the it2i source budget.
 #[cfg(target_os = "macos")]
 fn image_to_chw01(img: &Image, min_pixels: i64, max_pixels: i64) -> WorkerResult<Array> {
-    let (in_w, in_h) = (img.width as i32, img.height as i32);
-    let (out_h, out_w) = smart_resize(in_h, in_w, 32, min_pixels, max_pixels);
+    let (out_h, out_w) = reference_resize(img.height, img.width, min_pixels, max_pixels)?;
     // gen-core drift (sc-9940): imageops::resize_*_u8 became fallible.
     let hwc = resize_bicubic_u8(
         &img.pixels,
-        in_h as usize,
-        in_w as usize,
+        img.height as usize,
+        img.width as usize,
         out_h as usize,
         out_w as usize,
     )
@@ -2158,13 +2165,7 @@ fn image_to_chw01(img: &Image, min_pixels: i64, max_pixels: i64) -> WorkerResult
 /// worker's own device handle would mismatch the model's).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn image_to_chw01_candle(img: &Image, min_pixels: i64, max_pixels: i64) -> WorkerResult<Tensor> {
-    let (out_h, out_w) = smart_resize(
-        img.height as i32,
-        img.width as i32,
-        32,
-        min_pixels,
-        max_pixels,
-    );
+    let (out_h, out_w) = reference_resize(img.height, img.width, min_pixels, max_pixels)?;
     let rgb = image::ImageBuffer::<image::Rgb<u8>, &[u8]>::from_raw(
         img.width,
         img.height,
@@ -2266,6 +2267,25 @@ fn json_to_i64(value: &Value) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(native_lane)]
+    #[test]
+    fn reference_resize_checks_the_native_geometry() {
+        assert_eq!(
+            reference_resize(256, 384, 256 * 256, 768 * 768).unwrap(),
+            (256, 384)
+        );
+        for (height, width, min, max) in [
+            (0, 384, 1, 768 * 768),
+            (u32::MAX, 384, 1, 768 * 768),
+            (256, 384, 2, 1),
+        ] {
+            assert!(matches!(
+                reference_resize(height, width, min, max),
+                Err(WorkerError::InvalidPayload(_))
+            ));
+        }
+    }
 
     /// sc-9123: the engine's per-token/per-step cancel check surfaces the TYPED `Canceled`, and the
     /// worker mapping must preserve it as `WorkerError::Canceled` (with the shared terminal message)

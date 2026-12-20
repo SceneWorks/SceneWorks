@@ -392,6 +392,22 @@ test('API exit while request is pending aborts fetch/body and prevents any subse
   assert.equal(f.workerCount(), 0); assert.ok(f.requests.every((r) => r.method === 'GET'));
 });
 
+test('owned exchange handles an explicitly longer submission without retrying an expired POST', async (t) => {
+  const f = await ownershipFixture(t);
+  f.server.removeAllListeners('request');
+  f.server.on('request', (req, res) => {
+    f.requests.push({ method: req.method, url: req.url });
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/v1/health') { res.end(JSON.stringify(f.health)); return; }
+    setTimeout(() => res.end(JSON.stringify({ accepted: true })), 50);
+  });
+  await assert.rejects(f.endpoint.exchange('POST', '/api/v1/image/jobs', {}, { timeoutMs: 5 }), /owned API exchange unavailable/);
+  assert.equal(f.requests.filter((r) => r.method === 'POST').length, 1);
+  const accepted = await f.endpoint.exchange('POST', '/api/v1/image/jobs', {}, { timeoutMs: 1000 });
+  assert.deepEqual(accepted, { status: 200, body: { accepted: true } });
+  assert.equal(f.requests.filter((r) => r.method === 'POST').length, 2);
+});
+
 test('each mutation independently refuses a listener whose paths changed after initial verification', async (t) => {
   const f = await ownershipFixture(t); await f.endpoint.verify();
   f.health.directories.jobsDb = path.join(path.dirname(f.identity.state), 'other.db');

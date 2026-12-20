@@ -87,7 +87,7 @@ pub const NEGATIVE_PROMPT_LABEL: &str = "Negative prompt: ";
 /// choice: it is the boundary between a settings line and a line of prompt text, for every reader
 /// this chunk is written for.
 ///
-/// [`settings_line`] treats it as a floor and withholds the whole line below it — see the reasoning
+/// `settings_line` treats it as a floor and withholds the whole line below it — see the reasoning
 /// there. Public so the corpus in `crates/sceneworks-core/tests/workflow_parameters.rs` can pin the
 /// lanes against it; that file's `parse_a1111` keeps its own literal threshold, because a parser
 /// that took its rule from the renderer it is measuring would agree with it by construction.

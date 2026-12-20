@@ -1794,7 +1794,12 @@ fn bound_shared_tier_and_exact_snapshots_reach_native_loadspec_despite_distracti
                 Some(bits) => imported_minimax_h3_request_with_quant("bound_h3", &entry, bits),
                 None => imported_minimax_h3_request("bound_h3", &entry),
             };
-            let raw = drive_bound_component_import(&settings,&request,&probe).unwrap_or_else(|error| panic!("tier={tier}, explicit={explicit:?}, main_complete={main_complete}: {error}"));
+            let raw =
+                drive_bound_component_import(&settings, &request, &probe).unwrap_or_else(|error| {
+                    panic!(
+                        "tier={tier}, explicit={explicit:?}, main_complete={main_complete}: {error}"
+                    )
+                });
             let spec = probe.spec.lock().unwrap().clone().unwrap();
             assert!(
                 matches!(&spec.weights,WeightsSource::Dir(root) if canonical(root)==canonical(&base_a))

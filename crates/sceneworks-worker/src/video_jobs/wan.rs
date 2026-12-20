@@ -193,28 +193,36 @@ pub(super) fn wan_available(request: &VideoRequest, settings: &Settings) -> bool
 
 /// Resolve the converted MLX snapshot directory for a Wan model (mirrors the Python
 /// `_resolve_wan_mlx`): an env override, then the app-managed `<data>/models/mlx/<id>`,
-/// then (T2V-14B only) the turnkey HF MLX snapshot. Errors clearly if none is present.
+/// then the corresponding turnkey HF MLX snapshot. Final tier selection validates the load files.
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_wan_model_dir(
     settings: &Settings,
     model: &str,
     _engine_id: &str,
 ) -> WorkerResult<PathBuf> {
-    let (env, local_id, hf_repo): (&str, &str, Option<&str>) = match model {
-        "wan_2_2" => (
-            "SCENEWORKS_MLX_WAN5B_DIR",
-            "wan_2_2",
-            Some("SceneWorks/wan2.2-ti2v-5b-mlx"),
-        ),
+    resolve_wan_candidate(settings, model, discover_mlx_family_root)
+}
+
+/// Resolve a Wan root or a family-specific directory inside it, in the existing
+/// override / converted / HF-cache order. An incomplete candidate cannot hide
+/// a complete one in a later location.
+#[cfg(target_os = "macos")]
+pub(super) fn resolve_wan_candidate<T>(
+    settings: &Settings,
+    model: &str,
+    select: impl Fn(&Path) -> Option<T>,
+) -> WorkerResult<T> {
+    let (env, local_id, repo) = match model {
+        "wan_2_2" => ("SCENEWORKS_MLX_WAN5B_DIR", "wan_2_2", WAN_TI2V_5B_REPO),
         "wan_2_2_t2v_14b" => (
             "SCENEWORKS_MLX_WAN14B_T2V_DIR",
             "wan_2_2_t2v_14b",
-            Some("SceneWorks/wan2.2-t2v-a14b-mlx"),
+            WAN_T2V_14B_REPO,
         ),
         "wan_2_2_i2v_14b" => (
             "SCENEWORKS_MLX_WAN14B_I2V_DIR",
             "wan_2_2_i2v_14b",
-            Some("SceneWorks/wan2.2-i2v-a14b-mlx"),
+            WAN_I2V_14B_REPO,
         ),
         other => {
             return Err(WorkerError::InvalidPayload(format!(
@@ -222,30 +230,21 @@ pub(super) fn resolve_wan_model_dir(
             )))
         }
     };
-    if let Some(dir) = local_mlx_dir(settings, env, local_id) {
-        return Ok(dir);
-    }
-    if let Some(repo) = hf_repo {
-        if let Some(dir) = huggingface_snapshot_dir(&settings.data_dir, repo) {
-            return Ok(dir);
-        }
-    }
-    Err(WorkerError::InvalidPayload(format!(
-        "{model}: no MLX weights found. Convert/download the Wan checkpoint into {}{}.",
-        settings
-            .data_dir
-            .join("models")
-            .join("mlx")
-            .join(local_id)
-            .display(),
-        hf_repo
-            .map(|repo| format!(" (or download the turnkey repo {repo})"))
-            .unwrap_or_default(),
-    )))
+    resolve_mlx_family_candidate(settings, env, local_id, repo, select)
 }
 
-/// Shared family-root lookup. Delegates to existing local and HF resolvers so installed symlinks,
-/// snapshot revision selection, legacy roots and tier-specific pinned downloads remain intact.
+/// Shared family-root lookup for pre-fetch routing. A local conversion has a
+/// config; a tier repository can have only a tier directory. Final load
+/// selection below checks the family files after the optional tier fetch.
+#[cfg(target_os = "macos")]
+fn discover_mlx_family_root(root: &Path) -> Option<PathBuf> {
+    (root.join("config.json").is_file()
+        || ["q4", "q8", "bf16"]
+            .iter()
+            .any(|tier| root.join(tier).is_dir()))
+    .then(|| root.to_path_buf())
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_mlx_family_dir(
     settings: &Settings,
@@ -253,30 +252,32 @@ pub(super) fn resolve_mlx_family_dir(
     name: &str,
     repo: &str,
 ) -> WorkerResult<PathBuf> {
-    local_mlx_dir(settings, env_key, name)
-        .or_else(|| huggingface_snapshot_dir(&settings.data_dir, repo))
-        .ok_or_else(|| WorkerError::InvalidPayload(format!(
-            "{name}: no MLX weights found. Download the turnkey {repo} snapshot via the Model Manager, set ${env_key}, or place a converted snapshot at {}.",
-            settings.data_dir.join("models").join("mlx").join(name).display()
-        )))
+    resolve_mlx_family_candidate(settings, env_key, name, repo, discover_mlx_family_root)
 }
 
-/// A locally-converted MLX dir for the model (env override, then
-/// `<data>/models/mlx/<id>`), counted only when it holds a `config.json` — mirrors the
-/// Python `_local_mlx_dir`, so a locally-quantized conversion supersedes a turnkey download.
+/// The common precedence is independent of whether the caller needs a complete
+/// model tier, a legacy flat root, or a set of shared assembly components.
 #[cfg(target_os = "macos")]
-pub(super) fn local_mlx_dir(settings: &Settings, env: &str, local_id: &str) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(override_dir) = std::env::var(env) {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            candidates.push(PathBuf::from(trimmed));
-        }
-    }
-    candidates.push(settings.data_dir.join("models").join("mlx").join(local_id));
-    candidates
-        .into_iter()
-        .find(|dir| dir.join("config.json").is_file())
+pub(super) fn resolve_mlx_family_candidate<T>(
+    settings: &Settings,
+    env_key: &str,
+    name: &str,
+    repo: &str,
+    select: impl Fn(&Path) -> Option<T>,
+) -> WorkerResult<T> {
+    let override_dir = std::env::var(env_key).ok().and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    });
+    let managed = settings.data_dir.join("models").join("mlx").join(name);
+    override_dir.into_iter()
+        .chain(std::iter::once(managed.clone()))
+        .chain(std::iter::once_with(|| huggingface_snapshot_dir(&settings.data_dir, repo)).flatten())
+        .find_map(|root| select(&root))
+        .ok_or_else(|| WorkerError::InvalidPayload(format!(
+            "{name}: no usable MLX weights found. Download the complete turnkey {repo} snapshot via the Model Manager, set ${env_key}, or place a converted snapshot at {}.",
+            managed.display()
+        )))
 }
 
 /// The turnkey SceneWorks Wan2.2 **T2V-A14B** MLX repo (sc-9942, epic 8506). Hosts the quant matrix
@@ -492,13 +493,17 @@ pub(super) fn resolve_wan_tier_dir_and_quant(
     request: &VideoRequest,
     engine_id: &'static str,
 ) -> WorkerResult<(PathBuf, Option<Quant>)> {
-    let root = resolve_wan_model_dir(settings, &request.model, engine_id)?;
     // The load quant is the product's decision for (route, pick, packed tier?): a packed tier's
-    // config is authoritative, a legacy flat root takes the pick.
-    let (dir, packed_tier) = match wan_tier_subdir(&root, request) {
-        Some(tier) => (tier, true),
-        None => (root, false),
-    };
+    // config is authoritative, a complete legacy flat root takes the pick. Search every candidate
+    // in precedence order so a torn earlier root cannot mask a loadable checkout.
+    let (dir, packed_tier) = resolve_wan_candidate(settings, &request.model, |root| {
+        wan_tier_subdir(root, request)
+            .map(|tier| (tier, true))
+            .or_else(|| {
+                wan_tier_is_complete(root, wan_tier_files(&request.model))
+                    .then(|| (root.to_path_buf(), false))
+            })
+    })?;
     Ok((dir, wan_load_quant(engine_id, request, packed_tier)?))
 }
 
@@ -1592,6 +1597,9 @@ pub(super) struct VideoGenInput {
     /// `H3Extension::refmods` unchanged. `None` = the identity composition. Per-RefMod options ride
     /// on each `Conditioning::RefModLatent` in `conditioning`.
     pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
+    pub(super) h3_continuity: Option<gen_core::h3_continuity::H3Continuity>,
+    pub(super) h3_protection: Option<Box<gen_core::h3_protection::H3Protection>>,
+    pub(super) ltx_continuity: Option<gen_core::ltx_continuity::LtxContinuity>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1731,6 +1739,9 @@ impl Default for VideoGenInput {
             reference_image_resize_mode: None,
             h3_checkpoint: None,
             h3_ref_mod_composition: None,
+            h3_continuity: None,
+            h3_protection: None,
+            ltx_continuity: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2361,11 +2372,15 @@ pub(super) fn take_video_request(
     req.features.nag = input.nag.take();
     let veda = input.veda.take();
     let ref_mod_composition = input.h3_ref_mod_composition.take();
+    let continuity = input.h3_continuity.take();
+    let protection = input.h3_protection.take();
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
         || input.h3_checkpoint.is_some()
         || ref_mod_composition.is_some()
+        || continuity.is_some()
+        || protection.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2379,15 +2394,39 @@ pub(super) fn take_video_request(
         h3.checkpoint = input.h3_checkpoint;
         // SW-6059: the request-level RefMod composition, exactly as the job authored it.
         h3.refmods = ref_mod_composition;
+        h3.continuity = continuity;
+        h3.protection = protection;
     }
+    let ltx_continuity = input.ltx_continuity.take();
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
         || input.use_uncensored_enhancer
+        || ltx_continuity.is_some()
     {
         let ltx = req.extensions.ltx_mut();
         ltx.auto_duration = input.auto_duration;
         ltx.temporal_upsample_rounds = input.temporal_upsample_rounds;
         ltx.use_uncensored_enhancer = input.use_uncensored_enhancer;
+        ltx.continuity = ltx_continuity;
+    }
+    // LTX's native I2V conditioning needs the same resolved libx264-enabled FFmpeg binary
+    // as the rest of the worker (including the packaged desktop path and Windows reparse
+    // resolution). Only attach this host capability to requests that actually encode a still.
+    if matches!(
+        input.engine_id,
+        "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
+    ) && req.conditioning.iter().any(|entry| {
+        matches!(
+            entry,
+            Conditioning::Reference { .. }
+                | Conditioning::Keyframe { .. }
+                | Conditioning::MultiReference { .. }
+        )
+    }) {
+        req.extensions.ltx_mut().image_recompression =
+            Some(gen_core::LtxImageRecompression::Ffmpeg {
+                program: sceneworks_core::media_process::ffmpeg_program("ffmpeg").into(),
+            });
     }
     if let Some(softness) = input.softness {
         req.extensions.seedvr2_mut().softness = Some(softness);
@@ -2452,6 +2491,7 @@ pub(super) fn run_prepared_video_generation(
         plan,
         on_progress,
         None,
+        0,
     )
 }
 
@@ -2463,12 +2503,29 @@ fn run_prepared_video_generation_with_receipts(
     plan: Option<(&gen_core::VideoRenderPlan, &LoadSpec)>,
     on_progress: &mut dyn FnMut(Progress),
     receipts: Option<&gen_core::CheckpointReceiptScope>,
+    continuity_bytes: u64,
 ) -> WorkerResult<DecodedVideo> {
+    // The admitted peak includes carry for rung selection and reporting. On this inference pin
+    // the H3 providers add that exact allowance inside prepare_memory_execution.
+    let provider_context = match context {
+        Some(context) if continuity_bytes != 0 => {
+            let mut provider = context.clone();
+            provider.predicted_peak_bytes = provider
+                .predicted_peak_bytes
+                .checked_sub(continuity_bytes)
+                .ok_or_else(|| {
+                    WorkerError::Engine("H3 continuity exceeds the admitted peak".to_owned())
+                })?;
+            Some(provider)
+        }
+        _ => None,
+    };
+    let execution_context = provider_context.as_ref().or(context);
     let mut generate = || match plan {
         Some((plan, spec)) => crate::memory_strategy::generate_video_with_scope_execution_report(
             generator,
             request,
-            context,
+            execution_context,
             plan,
             spec,
             on_progress,
@@ -2476,7 +2533,7 @@ fn run_prepared_video_generation_with_receipts(
         None => crate::memory_strategy::generate_with_scope_execution_report(
             generator,
             request,
-            context,
+            execution_context,
             on_progress,
         ),
     };
@@ -2516,6 +2573,7 @@ fn run_prepared_video_generation_with_receipts(
             step_cache,
             nag,
             execution_report: Some(completed.execution),
+            continuity_capture: None,
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
                 strategy: ctx.selection.strategy,
                 backend: if cfg!(target_os = "macos") {
@@ -2665,6 +2723,15 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
             reference_image_short_edge: input.reference_image_short_edge,
             reference_image_resize_mode: input.reference_image_resize_mode,
             refmods: input.h3_ref_mod_composition.as_ref(),
+            trailing_scene: input
+                .h3_protection
+                .as_ref()
+                .is_some_and(|protection| protection.trailing.is_some()),
+            nag_negative_prompt: input
+                .nag
+                .as_ref()
+                .filter(|nag| nag.is_active())
+                .map(|nag| nag.negative_prompt.as_str()),
         },
     ))
 }
@@ -2999,11 +3066,63 @@ pub(super) async fn generate_video_using(
         &sceneworks_core::video_request::VideoOptions,
         &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
     ),
-    mut input: VideoGenInput,
+    input: VideoGenInput,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
         + 'static,
 ) -> WorkerResult<DecodedVideo> {
+    match generate_video_with_windows_using(
+        api,
+        settings,
+        job,
+        backend,
+        resolved,
+        input,
+        None,
+        load_generator,
+    )
+    .await?
+    {
+        VideoLaneOutput::Clip(clip) => Ok(*clip),
+        VideoLaneOutput::Windows(_) => Err(WorkerError::Engine(
+            "Native video returned an unexpected window result.".into(),
+        )),
+    }
+}
+
+#[cfg(native_lane)]
+pub(super) enum VideoLaneOutput {
+    Clip(Box<DecodedVideo>),
+    Windows(Box<super::long_video::WindowOutput>),
+}
+
+#[cfg(native_lane)]
+impl VideoLaneOutput {
+    fn memory_decision_mut(&mut self) -> &mut Option<super::VideoMemoryDecisionStamp> {
+        match self {
+            Self::Clip(output) => &mut output.memory_decision,
+            Self::Windows(output) => &mut output.memory_decision,
+        }
+    }
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn generate_video_with_windows_using(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    backend: &str,
+    resolved: (
+        &sceneworks_core::video_request::VideoOptions,
+        &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
+    ),
+    mut input: VideoGenInput,
+    mut windows: Option<super::long_video::WindowExecution>,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+) -> WorkerResult<VideoLaneOutput> {
     let (options, portable_aux) = resolved;
     if input.veda.as_ref().is_some_and(|veda| veda.enabled) {
         if portable_aux.has_paths() {
@@ -3126,6 +3245,7 @@ pub(super) async fn generate_video_using(
     // No closure lookup here (sc-22738): a packaged curve or anchor matches this request on its
     // identity alone, whether or not the provider's compile closure has moved since capture.
 
+    let window_run = windows.is_some();
     let cancel = CancelFlag::new();
     let stall_policy = video_stall_timeout(&input)?;
     let stall_timeout = stall_policy.timeout;
@@ -3149,7 +3269,7 @@ pub(super) async fn generate_video_using(
     let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
     let chunk_collector =
         std::sync::Arc::new(std::sync::Mutex::new(gen_core::TerminalChunkCollector::<
-            DecodedVideo,
+            VideoLaneOutput,
         >::new(cancel.clone())));
     let measured_facts_slot = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
         sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
@@ -3292,7 +3412,19 @@ pub(super) async fn generate_video_using(
             let prepare_mode = admission_mode.clone();
             let prepared = crate::load_progress::spawn_blocking(move || {
                 let request = take_video_request(&mut input, &prepare_cancel);
+                if windows.is_some() && request.active_nag().is_some() {
+                    return Err(WorkerError::InvalidPayload(
+                        "Continuous video windows require disabling active Normalized Attention Guidance (NAG).".into(),
+                    ));
+                }
                 refuse_undeclared_video_nag(engine_id, &request, &checkpoint_variant_choices)?;
+                let ltx_carry =
+                    super::ltx_continuity::memory_allowance(&request).map_err(|error| {
+                        crate::classify_engine_error(
+                            "LTX-2.3 continuity memory planning failed",
+                            error,
+                        )
+                    })?;
                 let character_count = if engine_id == "scail2_14b" {
                     gen_core::generator::Scail2CharacterReferences::from_request(
                         engine_id, &request,
@@ -3328,13 +3460,21 @@ pub(super) async fn generate_video_using(
                 } else {
                     None
                 };
-                let plan = prepare_video_reservation(
-                    &spec,
-                    &input,
-                    &request,
-                    &prepare_model,
-                    &prepare_mode,
-                )?;
+                // Native windows have their own timeline-aware plan. The ordinary clip
+                // planner cannot interpret an absolute logical keyframe on a physical window.
+                let (plan, window_plan) = match windows.as_mut() {
+                    Some(windows) => (None, Some(windows.prepare(&request)?)),
+                    None => (
+                        prepare_video_reservation(
+                            &spec,
+                            &input,
+                            &request,
+                            &prepare_model,
+                            &prepare_mode,
+                        )?,
+                        None,
+                    ),
+                };
                 let plural_fit = match evidence {
                     Some((probe, rows)) => {
                         let p = plan.as_ref().ok_or_else(|| {
@@ -3351,7 +3491,16 @@ pub(super) async fn generate_video_using(
                     }
                     None => None,
                 };
-                Ok::<_, WorkerError>((input, request, plan, spec, plural_fit))
+                Ok::<_, WorkerError>((
+                    input,
+                    request,
+                    plan,
+                    spec,
+                    plural_fit,
+                    windows,
+                    window_plan,
+                    ltx_carry,
+                ))
             })
             .await
             .map_err(|error| WorkerError::Engine(error.to_string()))?;
@@ -3360,7 +3509,8 @@ pub(super) async fn generate_video_using(
                     "Video generation canceled during reservation preparation.".into(),
                 ));
             }
-            let (input, mut request, plan, spec, plural_fit) = prepared?;
+            let (input, mut request, plan, spec, plural_fit, windows, window_plan, ltx_carry) =
+                prepared?;
             let is_plural = plural_fit.is_some();
             let cold_fit = plural_fit.clone();
             let fit_cancel = cancel.clone();
@@ -3506,13 +3656,23 @@ pub(super) async fn generate_video_using(
                         "Imported H3 acquired a generator with its sealed file closure; not an executed-tensor or peak-memory receipt"
                     );
                 }
-                let sparse_bound = query_video_workspace_bound(
-                    generator,
-                    &mut request,
-                    input.width,
-                    input.height,
-                    input.frames,
-                )?;
+                let sparse_bound = if windows.is_some() {
+                    if !generator.supports_video_windows() {
+                        return Err(WorkerError::InvalidPayload(
+                            super::long_video::ROUTE_REQUIRED.into(),
+                        ));
+                    }
+                    // The window provider computes the workspace for each local request.
+                    None
+                } else {
+                    query_video_workspace_bound(
+                        generator,
+                        &mut request,
+                        input.width,
+                        input.height,
+                        input.frames,
+                    )?
+                };
                 let planned = plan
                     .as_ref()
                     .map(|reservation| {
@@ -3578,8 +3738,36 @@ pub(super) async fn generate_video_using(
                         },
                         evaluations: input.steps,
                     });
+                let carry_allowance = super::h3_continuity::run_memory_allowance(
+                    &request,
+                    crate::video_admission::LANE,
+                )
+                .map_err(|error| {
+                    crate::classify_engine_error("H3 continuity memory planning failed", error)
+                })?;
+                let window_allowance = window_plan.as_ref().map(|(_, allowance)| *allowance);
+                let continuity_bytes = match (window_allowance, crate::video_admission::LANE) {
+                    (Some(windows), sceneworks_core::video_request::VideoLane::Mlx) => {
+                        windows.combined_bytes()
+                    }
+                    (Some(windows), sceneworks_core::video_request::VideoLane::Candle) => {
+                        windows.device_bytes
+                    }
+                    (None, lane) => carry_allowance.map_or(0, |carry| match lane {
+                        sceneworks_core::video_request::VideoLane::Mlx => carry.combined_bytes(),
+                        sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
+                    }),
+                };
+                let continuity_bytes =
+                    continuity_bytes.saturating_add(ltx_carry.map_or(0, |carry| {
+                        match crate::video_admission::LANE {
+                            sceneworks_core::video_request::VideoLane::Mlx => carry.unified_bytes(),
+                            sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
+                        }
+                    }));
                 let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {
                     planned,
+                    continuity_bytes,
                     native_quant_request,
                     model_id: &admission_model_id,
                     model_family: &admission_model_family,
@@ -3698,8 +3886,17 @@ pub(super) async fn generate_video_using(
                                 WorkerError::InvalidPayload(error.to_string())
                             })
                         })?;
+                    let carry_bytes = super::h3_continuity::additional_cuda_host_bytes(
+                        &request,
+                        carry_allowance.map_or(0, |carry| carry.host_bytes),
+                    )
+                    .map_err(|error| {
+                        crate::classify_engine_error("H3 continuity host planning failed", error)
+                    })?;
                     crate::video_admission::admit_h3_host_bytes(
-                        host_bytes,
+                        host_bytes.saturating_add(carry_bytes).saturating_add(
+                            window_allowance.map_or(0, |windows| windows.host_bytes),
+                        ),
                         host_probe_runtime
                             .block_on(crate::admission::budget::probe_host_available_bytes()),
                     )?;
@@ -3715,6 +3912,22 @@ pub(super) async fn generate_video_using(
                 }
                 let run_memory_warning = outcome.memory_warning.clone();
                 let context = apply_video_admission_outcome(&mut request, outcome)?;
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                let context = if let Some(carry) = ltx_carry {
+                    super::ltx_continuity::admit_host(
+                        carry.capture_storage_bytes,
+                        host_probe_runtime
+                            .block_on(crate::admission::budget::probe_host_available_bytes()),
+                    )?;
+                    context.map(|mut context| {
+                        context.mode = gen_core::MemoryMode::Other(
+                            super::ltx_continuity::CARRY_MEMORY_MODE.into(),
+                        );
+                        context
+                    })
+                } else {
+                    context
+                };
                 if let Some(warning) = run_memory_warning {
                     host_probe_runtime.block_on(crate::progress::report_memory_warning(
                         &warning_api,
@@ -3789,6 +4002,41 @@ pub(super) async fn generate_video_using(
                 }
                 let receipt_scope = comfyui_receipts.as_ref().map(|receipts| &receipts.scope);
                 let mut generate = || {
+                    if let (Some(windows), Some((window_plan, allowance))) =
+                        (&windows, &window_plan)
+                    {
+                        let native_workspace_bytes = match crate::video_admission::LANE {
+                            sceneworks_core::video_request::VideoLane::Mlx => 0,
+                            sceneworks_core::video_request::VideoLane::Candle => {
+                                allowance.device_bytes
+                            }
+                        };
+                        let mut output = windows.render(
+                            generator,
+                            &mut request,
+                            context.as_ref(),
+                            native_workspace_bytes,
+                            window_plan,
+                            &host_probe_runtime,
+                            &mut on_progress,
+                            (&tx, stall_policy.basis != "operator_override"),
+                        )?;
+                        output.memory_decision =
+                            context
+                                .as_ref()
+                                .map(|context| super::VideoMemoryDecisionStamp {
+                                    strategy: context.selection.strategy,
+                                    backend: if cfg!(target_os = "macos") {
+                                        "mlx"
+                                    } else {
+                                        "candle"
+                                    },
+                                    predicted_peak_bytes: context.predicted_peak_bytes,
+                                    minimum_bytes: None,
+                                    minimum_basis: None,
+                                });
+                        return Ok(VideoLaneOutput::Windows(Box::new(output)));
+                    }
                     run_prepared_video_generation_with_receipts(
                         generator,
                         &mut request,
@@ -3797,20 +4045,23 @@ pub(super) async fn generate_video_using(
                             .map(|reservation| (&reservation.plan, &admission_spec)),
                         &mut on_progress,
                         receipt_scope,
+                        continuity_bytes,
                     )
+                    .map(|decoded| VideoLaneOutput::Clip(Box::new(decoded)))
                 };
                 let mut result = match &plural_fit {
                     Some(fit) => fit.with_execution(generate),
                     None => generate(),
                 };
-                if let (Ok(ref mut decoded), Some(ref min)) = (&mut result, &resolved_minimum) {
-                    match &mut decoded.memory_decision {
+                if let (Ok(ref mut output), Some(ref min)) = (&mut result, &resolved_minimum) {
+                    let decision = output.memory_decision_mut();
+                    match decision {
                         Some(stamp) => {
                             stamp.minimum_bytes = Some(min.minimum_bytes);
                             stamp.minimum_basis = Some(min.basis);
                         }
                         None => {
-                            decoded.memory_decision = Some(super::VideoMemoryDecisionStamp {
+                            *decision = Some(super::VideoMemoryDecisionStamp {
                                 strategy: gen_core::MemoryStrategy::Resident,
                                 backend: if cfg!(target_os = "macos") {
                                     "mlx"
@@ -4050,6 +4301,7 @@ pub(super) async fn generate_video_using(
     // (`SW-7062` / `LANE-4` / `PIPE-16`), guaranteeing producer cancellation + bounded join on
     // every exit path while preserving the dynamic load-vs-step stall watchdog and video metrics.
     struct VideoStreamSink<'a> {
+        window_run: bool,
         api: &'a ApiClient,
         job: &'a JobSnapshot,
         backend: &'a str,
@@ -4057,7 +4309,7 @@ pub(super) async fn generate_video_using(
         video_settings: &'a VideoSettingsSnapshot,
         manifest_entry: &'a JsonObject,
         chunk_collector:
-            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<DecodedVideo>>>,
+            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<VideoLaneOutput>>>,
         measured_facts: std::sync::Arc<
             std::sync::Mutex<
                 Vec<sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1>,
@@ -4072,6 +4324,9 @@ pub(super) async fn generate_video_using(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
+                if self.window_run {
+                    return Ok(());
+                }
                 update_job(
                     self.api,
                     &self.job.id,
@@ -4188,10 +4443,9 @@ pub(super) async fn generate_video_using(
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
                     if let Some(chunk) = collector_guard.chunk() {
-                        record_video_veda_metrics(
-                            &mut metrics,
-                            chunk.payload.veda_execution.as_ref(),
-                        );
+                        if let VideoLaneOutput::Clip(clip) = &chunk.payload {
+                            record_video_veda_metrics(&mut metrics, clip.veda_execution.as_ref());
+                        }
                     }
                 }
                 crate::job_metrics::post_generation_metrics(self.api, &self.job.id, &metrics).await;
@@ -4220,6 +4474,7 @@ pub(super) async fn generate_video_using(
     );
     let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
     let mut sink = VideoStreamSink {
+        window_run,
         api,
         job,
         backend,

@@ -247,9 +247,10 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // (SceneWorks/chroma1-{hd,base,flash}-{mlx,candle} and
 // SceneWorks/sensenova-u1-8b{,-fast,-infographic-v2{,-fast}}-{mlx,candle}): 182 keys; every other
 // row is unchanged.
+// SW-5633 re-records MiniMax-H3 MLX with four published notices and 141 identical prior paths.
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "9b4a46c577310987cc16b6374f6d7cbaa6a44ed0b5c9d5e53dfa63e16a042513";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "8778124f9be6887224e5f0cc5c72718b31d13247cf9d53cd98bbfd065c79f2a8";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

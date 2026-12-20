@@ -1,11 +1,11 @@
-//! Unified training admission decisions (worker & API submit-time) through [`AdmissionPipeline`]
+//! Unified training admission decisions (worker & API submit-time) through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline)
 //! (`SW-7054` / `APP-4`).
 //!
 //! Covers:
 //! - Worker-side Iris-3B training floor admission (`AdmissionRouteFamily::TrainingIrisWorker`).
 //! - API submit-time Iris-3B training preflight (`AdmissionRouteFamily::TrainingIrisApiSubmit`),
 //!   replacing bare `Option<String>` (`iris_plan_memory_error`) with typed [`AdmissionDecision`] /
-//!   [`AdmissionRefusal`] (`ADM-1`, `ADM-4`, `ADM-8`).
+//!   [`AdmissionRefusal`](sceneworks_core::admission::AdmissionRefusal) (`ADM-1`, `ADM-4`, `ADM-8`).
 
 use sceneworks_core::admission::{
     AdmissionDecision, AdmissionRouteFamily, EvidenceBasis, LegacyRefusalVerdict,
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 pub use sceneworks_core::iris_training::{admit_iris_training_api, admit_iris_training_floor};
 
-/// Worker-side Iris-3B training admission through [`AdmissionPipeline`]
+/// Worker-side Iris-3B training admission through [`AdmissionPipeline`](sceneworks_core::admission::AdmissionPipeline)
 /// (`AdmissionRouteFamily::TrainingIrisWorker`).
 pub fn admit_iris_training_worker(
     lane: &'static str,
@@ -183,7 +183,7 @@ impl Default for TrainingExecutionAdmission {
     }
 }
 
-/// Derive [`TrainingExecutionAdmission`] from the claiming worker's pre-guard [`PreGuardDecision`]
+/// Derive [`TrainingExecutionAdmission`] from the claiming worker's pre-guard [`PreGuardDecision`](sceneworks_core::admission::PreGuardDecision)
 /// and optional scaled resident peak (`SW-7422` / `MMA-6`, `D4`, `E5`, `E6`).
 pub fn training_execution_admission_from_pre_guard(
     decision: &sceneworks_core::admission::PreGuardDecision,

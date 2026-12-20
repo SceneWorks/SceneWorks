@@ -9,7 +9,7 @@
 // same inference revision. Those revs must move in lockstep with the direct crates. This
 // rewrites every `tag = "..."` / `rev = "..."` pin in those manifests and regenerates the lockfile.
 //
-// The direct `mlx-rs` pin (michaeltrefry/mlx-rs, a DIFFERENT url) is intentionally left alone -- but
+// The direct `mlx-rs` pin (SceneWorks/mlx-rs, a separate repository) is intentionally left alone, but
 // it must resolve to the same fork the pinned inference uses or Cargo builds two mlx-rs and the
 // Array types diverge. After the bump this verifies no gen-core OR mlx-rs skew (reusing the repo's
 // own check-gen-core-skew.sh) and fails loudly if the direct mlx-rs pin needs realigning.

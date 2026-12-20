@@ -904,8 +904,7 @@ pub(crate) async fn post_job_terminal_with_redelivery(
     job_id: &str,
     payload: ProgressRequest,
 ) -> WorkerResult<JobSnapshot> {
-    let payload = prepare_job_progress_payload(api, payload).await?;
-    let attempt = current_attempt_context();
+    // Binding the receipt can hash a large output before the transport even starts.
     // A terminal commit can outlast the 90s stale-worker sweep: the API promotes and indexes the
     // job's assets before it answers, and redelivery retries up to five 30s timeouts. A worker that
     // sends no heartbeat meanwhile is marked offline, and the stranded-job sweep then fails every
@@ -913,6 +912,8 @@ pub(crate) async fn post_job_terminal_with_redelivery(
     let _heartbeat = JOB_SETTINGS
         .try_with(|settings| HeartbeatPump::start_overdue(api, settings, job_id))
         .ok();
+    let payload = prepare_job_progress_payload(api, payload).await?;
+    let attempt = current_attempt_context();
     let transport = crate::generation_lane::staging::ApiTerminalTransport::new(api);
     crate::generation_lane::staging::commit_terminal_with_redelivery(
         &transport,

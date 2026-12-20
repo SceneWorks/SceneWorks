@@ -1483,7 +1483,7 @@ fn push_distinct(list: &mut Vec<Value>, entries: impl IntoIterator<Item = Value>
 /// The usage policies of `asset_ids` in `project_id`, deduplicated. A missing asset is an
 /// [unresolved](unresolved_lineage) entry, never an empty policy set; any other read failure is an
 /// error.
-fn usage_policies_of(
+pub(crate) fn usage_policies_of(
     store: &ProjectStore,
     project_id: &str,
     asset_ids: impl IntoIterator<Item = String>,
@@ -1540,6 +1540,13 @@ fn fact_input_asset_ids(fact: &Value) -> Vec<String> {
                     .map(str::to_owned),
             ),
             _ => {}
+        }
+    }
+    if let Some(continuity) = fact.get("h3Continuity") {
+        for key in ["sceneSourceAssetId", "endAnchorAssetId"] {
+            if let Some(id) = continuity.get(key).and_then(Value::as_str) {
+                ids.push(id.to_owned());
+            }
         }
     }
     ids.sort();

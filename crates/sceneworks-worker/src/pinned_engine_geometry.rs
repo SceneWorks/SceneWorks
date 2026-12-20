@@ -1,6 +1,5 @@
-//! Ties the shipped video manifest's geometry (`limits.maxPixels`, and the wan-family
-//! `requiresDimensionsMultipleOf`) to the constants of the engine that ACTUALLY SHIPS — the one
-//! pinned by `Cargo.toml`'s `runtime-*` tag — instead of to a hand-copied literal.
+//! Ties the shipped video manifest's area, stride and declared minimum size to the pinned engine
+//! instead of to a hand-copied literal.
 //!
 //! **sc-12409.** sc-12308 corrected both the engine cap and the catalog, but the catalog PR
 //! merged first, so `main` advertised a `1280x720` A14B geometry the pinned engine still
@@ -24,13 +23,8 @@
 //! The consts come from the same pinned tag and each backend's `config.rs` documents them as
 //! mirrors of the other, so a single mapping serves both lanes.
 //!
-//! **Scope (sc-12409 point 4 — "does the class generalize?").** `maxPixels` is tied for every
-//! video model. `requiresDimensionsMultipleOf` is tied for the wan 14B grid-16 family only —
-//! that is the axis reachable through the `wan::config` import this test already holds. The
-//! ltx / mochi strides live in other engine crates (each a new, candle-uncompilable-here
-//! import), and the 5B / scail2 `None`-stride needs a different `None == core_default` assertion;
-//! extending the pinned tie to them is tracked in **sc-12587**. Until then those strides stay
-//! guarded only by `ENGINE_GEOMETRY`'s literals in `sceneworks-core`.
+//! Every active video model is tied on both area and stride. An omitted stride
+//! inherits the request default, which must also agree with the pinned engine.
 
 // The pinned inference bundle for this platform, routed through `inference_runtime`.
 use crate::inference_runtime as platform_runtime;
@@ -40,7 +34,10 @@ use crate::inference_runtime as platform_runtime;
 // `MAX_AREA_14B` rather than declaring their own, so it is authoritative for the whole 14B family.
 // `SIZE_MULTIPLE_14B` is the same `pub const ... = 16` on both backends.
 use platform_runtime::memory_helpers::ltx::SIZE_MULTIPLE as LTX_SIZE_MULTIPLE;
-use platform_runtime::memory_helpers::wan::config::{MAX_AREA_14B, MAX_AREA_5B, SIZE_MULTIPLE_14B};
+use platform_runtime::memory_helpers::wan::config::{
+    MAX_AREA_14B, MAX_AREA_5B, MIN_SIZE as WAN_5B_MIN_SIZE, SIZE_MULTIPLE as WAN_5B_SIZE_MULTIPLE,
+    SIZE_MULTIPLE_14B,
+};
 use serde_json::Value;
 
 // MiniMax-H3's enforced area budget, read off the pinned provider's own `pipeline.rs` (sc-19721).
@@ -58,7 +55,7 @@ use serde_json::Value;
 // path was a guess that was never compiled against the real provider. Both backends declare the
 // identical `pub const CANVAS_MAX_PIXELS: u32 = 768 * 1344`, so one mapping serves both lanes,
 // exactly like the wan consts above.
-use platform_runtime::memory_helpers::minimax_h3::pipeline::CANVAS_MAX_PIXELS;
+use platform_runtime::memory_helpers::minimax_h3::pipeline::{CANVAS_MAX_PIXELS, SPATIAL_STRIDE};
 
 /// What this guard can say about one model's `limits.maxPixels`.
 ///
@@ -115,32 +112,20 @@ fn expected_max_pixels(id: &str) -> PinnedAreaCap {
     }
 }
 
-/// The pinned engine stride a video model's `requiresDimensionsMultipleOf` must equal, for the
-/// models whose stride this guard ties to a pinned const. `Some(n)` = assert the manifest
-/// declares exactly `n`; a model absent here is not stride-tied yet (see the module note /
-/// sc-12587) and remains covered only by `ENGINE_GEOMETRY`.
-///
-/// The wan 14B grid-16 family renders on the `SIZE_MULTIPLE_14B = 16` lattice: the three A14B ids
-/// through their own engine. `scail2_14b` and the 5B declare no stride (their `None` means "engine
-/// stride == core's default floor"), and mochi lives in another engine crate — deferred to sc-12587. LTX-2.5 is tied
-/// here because SC-18782 requires its new manifest row to land against the provider's exported
-/// `SIZE_MULTIPLE`, rather than another hand-copied 64.
-///
-/// **MiniMax-H3 (sc-17158) stays in the untied `_` arm** even now that sc-19721's pin bump makes
-/// its engine importable, because the reason that survives is the load-bearing one: its
-/// `SPATIAL_STRIDE = 32` is not `SIZE_MULTIPLE_14B`, and it declares no
-/// `requiresDimensionsMultipleOf` at all — 32 IS core's default floor. `Some(n)` here means
-/// "assert the manifest declares exactly `n`", so tying it would demand a key the manifest
-/// deliberately omits. "Not tied" and "declares nothing" agree here, which is why this axis never
-/// needed the third state the area cap did. sc-12587 owns turning this into an
-/// engine-stride-equals-core-default assertion for the whole untied group at once.
-fn pinned_stride(id: &str) -> Option<u64> {
+/// The pinned engine's explicit dimension stride, including models using the app default.
+fn pinned_stride(id: &str) -> u32 {
     match id {
-        "ltx_2_5" => Some(u64::from(LTX_SIZE_MULTIPLE)),
-        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" => {
-            Some(SIZE_MULTIPLE_14B as u64)
-        }
-        _ => None,
+        "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5" => LTX_SIZE_MULTIPLE,
+        "wan_2_2" => WAN_5B_SIZE_MULTIPLE,
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" => SIZE_MULTIPLE_14B,
+        "minimax_h3" | "minimax_h3_ref" => SPATIAL_STRIDE,
+        "scail2_14b" => platform_runtime::media_descriptor(id)
+            .expect("the pinned runtime registers SCAIL-2")
+            .capabilities
+            .size_floor
+            .explicit_size_multiple()
+            .expect("SCAIL-2 publishes its explicit dimension grid"),
+        other => panic!("video model {other:?} has no pinned engine stride mapping"),
     }
 }
 
@@ -207,24 +192,50 @@ fn manifest_max_pixels_matches_the_pinned_engine_area_cap() {
     }
 }
 
-/// For the wan 14B grid-16 family, `limits.requiresDimensionsMultipleOf` must equal the engine's
-/// PINNED `SIZE_MULTIPLE_14B`. Same drift class as the area cap, one axis over; the remaining
-/// video strides are tracked in sc-12587.
+/// Check both explicit manifest strides and models inheriting the request's default stride.
 #[test]
 fn manifest_dimension_multiple_matches_the_pinned_engine_stride() {
+    use sceneworks_core::video_request::DEFAULT_DIMENSION_MULTIPLE;
+
     for (id, limits) in shipped_video_limits() {
-        let Some(want) = pinned_stride(&id) else {
-            continue;
-        };
+        let want = u64::from(pinned_stride(&id));
         let declared = limits
             .get("requiresDimensionsMultipleOf")
             .and_then(Value::as_u64);
+        let expected = match id.as_str() {
+            "scail2_14b" | "minimax_h3" | "minimax_h3_ref" => None,
+            _ => Some(want),
+        };
         assert_eq!(
-            declared,
-            Some(want),
-            "{id}: manifest `limits.requiresDimensionsMultipleOf` disagrees with the PINNED \
-             engine stride (this backend: SIZE_MULTIPLE_14B={SIZE_MULTIPLE_14B}). The catalog and \
-             the `runtime-*` tag in Cargo.toml must move together — see sc-12409."
+            declared, expected,
+            "{id}: incorrect manifest stride declaration"
+        );
+        assert_eq!(
+            declared.unwrap_or(u64::from(DEFAULT_DIMENSION_MULTIPLE)),
+            want,
+            "{id}: effective manifest stride disagrees with the pinned engine"
+        );
+    }
+}
+
+#[test]
+fn wan_5b_minimum_dimension_matches_the_pinned_engine() {
+    let limits = shipped_video_limits()
+        .remove("wan_2_2")
+        .expect("Wan 5B ships");
+    let min = u64::from(WAN_5B_MIN_SIZE);
+    assert_eq!(
+        limits.get("minDimension").and_then(Value::as_u64),
+        Some(min)
+    );
+    for resolution in limits["resolutions"]
+        .as_array()
+        .expect("Wan 5B resolution menu")
+    {
+        let (width, height) = resolution.as_str().unwrap().split_once('x').unwrap();
+        assert!(
+            width.parse::<u64>().unwrap() >= min && height.parse::<u64>().unwrap() >= min,
+            "Wan 5B advertises {resolution}, below its pinned minimum {min}"
         );
     }
 }
