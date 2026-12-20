@@ -5308,6 +5308,136 @@
       }
     },
     {
+      "id": "iris_3b:mlx:q4:base:base:iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-5ff533f3484b2c3356d6",
+      "modelQuantId": "iris_3b:mlx:q4",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-evidence.json",
+        "sha256": "e750faa1e32c48e3ed475d5cd30c7459205c5c08cd62f6706cae912cdad7f114",
+        "recordId": "imc-5ff533f3484b2c3356d6",
+        "calibrationFingerprint": "iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 6995675964,
+        "denoise": 7020841800,
+        "decode": 4722035488
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 13776238544,
+        "denoise": 13938046932,
+        "decode": 4722035488
+      },
+      "overallAllocatorEnvelopeBytes": 19083528934,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "iris_3b:mlx:q8:base:base:iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-47802131d40f761ca498",
+      "modelQuantId": "iris_3b:mlx:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-evidence.json",
+        "sha256": "3f32ed5af241174cefa8b6edcf7bae48a4b40b485e90817c6703a32f2c2845a0",
+        "recordId": "imc-47802131d40f761ca498",
+        "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10305803084,
+        "denoise": 10330968920,
+        "decode": 8032162608
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17077141472,
+        "denoise": 17248174052,
+        "decode": 8032162608
+      },
+      "overallAllocatorEnvelopeBytes": 22385129830,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "kolors:candle:bf16:base:base:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-3a5f3a5b311067c778c3",
       "modelQuantId": "kolors:candle:bf16",
       "modelId": "kolors",
@@ -17881,28 +18011,6 @@
       }
     },
     {
-      "id": "analytic:iris_3b:mlx:q4",
-      "modelId": "iris_3b",
-      "modelFamily": "iris",
-      "route": "iris_3b",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:iris_3b:mlx:q8",
-      "modelId": "iris_3b",
-      "modelFamily": "iris",
-      "route": "iris_3b",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:ltx_2_3_eros:mlx:default",
       "modelId": "ltx_2_3_eros",
       "modelFamily": "ltx-video",
@@ -27711,6 +27819,140 @@
         "decode": 395671920
       },
       "overallAllocatorEnvelopeBytes": 2467651952,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:iris_3b:mlx:q4:base:base:optimized:iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-b5679bc39339cd938fb8",
+      "modelQuantId": "iris_3b:mlx:q4",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-optimized-evidence.json",
+        "sha256": "53fee723499c0ac1bfa78d623f0e1e0b162b051b7b07b04c21a592721711c15f",
+        "recordId": "imc-b5679bc39339cd938fb8",
+        "calibrationFingerprint": "iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3441983256,
+        "denoise": 8303742360,
+        "decode": 1898220832
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3441983256,
+        "denoise": 21595708638,
+        "decode": 1898220832
+      },
+      "overallAllocatorEnvelopeBytes": 21595708638,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:iris_3b:mlx:q8:base:base:optimized:iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized:imc-c51233143486f32f3c24",
+      "modelQuantId": "iris_3b:mlx:q8",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-optimized-evidence.json",
+        "sha256": "c3ff3df6cffd457b44f10024e77ef9550e0b8da75ff9cedccb911b6d21ef891d",
+        "recordId": "imc-c51233143486f32f3c24",
+        "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
+        "loaderClosureDigest": "25a8f3e9b45ddc5b8f34771ae69403e13ccec4e18f7d57cd6b60296d52916aa7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5258641064,
+        "denoise": 9708735368,
+        "decode": 3391690032
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5258641064,
+        "denoise": 22891907422,
+        "decode": 3391690032
+      },
+      "overallAllocatorEnvelopeBytes": 22891907422,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 8882829131,

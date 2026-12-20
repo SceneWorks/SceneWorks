@@ -1,0 +1,197 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "speridlabs/iris-3b",
+        "resolvedRevision": "7445443349bc9abe3c96f01ff793e2098ca012b3",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
+      "capturedAt": "2026-12-20T17:08:29Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 10305803084
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 10330968920
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 8032162608
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 22385129830
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "iris-3b-mlx-q8-1024-seed22732-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-47802131d40f761ca498",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "speridlabs/iris-3b@7445443349bc9abe3c96f01ff793e2098ca012b3:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-1f801292c1e857ecbea5",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 10305803084,
+          "allocatorBytes": 17077141472,
+          "reclaimableBytes": 6771338388
+        },
+        "decode": {
+          "activeBytes": 8032162608,
+          "allocatorBytes": 8032162608,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 10330968920,
+          "allocatorBytes": 17248174052,
+          "reclaimableBytes": 6917205132
+        },
+        "overall": {
+          "activeBytes": 14275479944,
+          "allocatorBytes": 22385129830,
+          "reclaimableBytes": 8109649886
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 17985175552,
+        "decode": 8455716864,
+        "denoise": 18119393280,
+        "overall": 23555211264
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "5fa648466d6cc18ffbcf5da930187ed131c0a7b0be030a5997f3e807eb5bff7f",
+          "dirty": false,
+          "revision": "929f5f079d82f8806ff2eb6af2619e2c3ec2f00b"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:631b2b12637879c8dc6e6e627b86fce0e32ad225",
+          "revision": "62636cceb2bae0dbb4fcbb3a702db1d7a1ad0607"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 23555211264,
+          "name": "exact_fit",
+          "predictedBytes": 23555211264,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route iris_3b (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "iris_3b",
+        "overlay": "none",
+        "provider": "iris_3b",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
