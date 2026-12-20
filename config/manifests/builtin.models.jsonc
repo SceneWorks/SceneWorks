@@ -10819,7 +10819,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "default": true,
           "files": ["q4/transformer/*"],
@@ -10843,7 +10843,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "files": ["q8/transformer/*"],
           "platforms": ["macos"],
@@ -10865,7 +10865,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16",
           "files": ["bf16/transformer/*"],
           // ⚠️ DELIBERATELY STILL `macos`-ONLY while the q4/q8 rows above are not (sc-20267). Two
@@ -10904,7 +10904,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "coRequisite": true,
           "componentId": "text_encoder",
@@ -10930,7 +10930,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "coRequisite": true,
           "componentId": "text_encoder",
@@ -11121,7 +11121,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "coRequisite": true,
           "files": ["q4/transformer_ref/*"],
@@ -11152,7 +11152,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "coRequisite": true,
           "files": ["q8/transformer_ref/*"],
@@ -11174,7 +11174,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16",
           "coRequisite": true,
           "files": ["bf16/transformer_ref/*"],
@@ -11708,7 +11708,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "default": true,
           "files": ["q4/transformer_ref/*"],
@@ -11735,7 +11735,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "files": ["q8/transformer_ref/*"],
           "platforms": ["macos"],
@@ -11757,7 +11757,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16",
           "files": ["bf16/transformer_ref/*"],
           "platforms": ["macos", "windows", "linux"],
@@ -11773,7 +11773,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "coRequisite": true,
           "componentId": "text_encoder",
@@ -11799,7 +11799,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "coRequisite": true,
           "componentId": "text_encoder",
@@ -11926,7 +11926,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "coRequisite": true,
           "files": ["q4/transformer/*"],
@@ -11948,7 +11948,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "coRequisite": true,
           "files": ["q8/transformer/*"],
@@ -11970,7 +11970,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "bf16",
           "coRequisite": true,
           "files": ["bf16/transformer/*"],
@@ -12252,7 +12252,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q4",
           "coRequisite": true,
           "componentId": "text_encoder",
@@ -12278,7 +12278,7 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/minimax-h3-mlx",
-          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "revision": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
           "variant": "q8",
           "coRequisite": true,
           "componentId": "text_encoder",

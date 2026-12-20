@@ -2998,6 +2998,15 @@ fn sw7054_video_audio_training_and_utility_admission_paths_flow_through_pipeline
             .is_some()
     );
 
+    let mlx_missing = utility::admit_sensenova_direct("mlx", "q8", None, None);
+    assert!(mlx_missing.admitted().unwrap().budget_snapshot.is_none());
+    assert!(mlx_missing.admitted().unwrap().unpriced_legacy_admitted);
+    let candle_missing = utility::admit_sensenova_direct("candle", "q8", None, None);
+    assert_eq!(
+        candle_missing.refusal().unwrap().reason_code,
+        "unpriced_recipe"
+    );
+
     // Utility: Iris Restoration admits probe-unavailable; Iris Depth & StarVector fail closed.
     assert!(utility::admit_iris_restoration("mlx", 12.0, 4.0, None)
         .admitted()

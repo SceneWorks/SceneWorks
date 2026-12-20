@@ -958,6 +958,95 @@ fn adm8_probe_failure_returns_budget_unavailable_and_follows_route_posture() {
 }
 
 #[test]
+fn unavailable_probe_still_validates_recipe_and_route_pricing_evidence() {
+    let unavailable = BudgetUnavailable::new(
+        BudgetDomain::DeviceVram,
+        "vram_probe_unavailable",
+        "nvidia-smi timed out",
+    );
+    let failing_budget = MockBackendBudget::plan_then_run(
+        "candle",
+        Err(unavailable.clone()),
+        Err(unavailable.clone()),
+        MarginPolicy::ZERO,
+    );
+    let make_request = |pricing, policy| {
+        AdmissionRequest::new(
+            "test_route",
+            "candle",
+            "q4",
+            BudgetDomain::DeviceVram,
+            vec![CandidateFeature::equivalent(
+                None,
+                MemoryStrategy::Resident,
+                MemoryStrategyParameters::default(),
+                pricing,
+                "resident",
+            )],
+        )
+        .with_failure_policy(policy)
+    };
+    let ordinary = RouteFailurePolicy::legacy_ordinary();
+    let unpriced = PricingPlan::unpriced(
+        "denoise",
+        MemoryPhase::Denoise,
+        BudgetDomain::DeviceVram,
+        EvidenceBasis::Unknown,
+    );
+    let legacy_request = make_request(unpriced.clone(), ordinary.clone());
+    let admitted = AdmissionPipeline::admit_plan(&legacy_request, &failing_budget);
+    assert!(admitted.admitted().unwrap().unpriced_legacy_admitted);
+    assert!(admitted.admitted().unwrap().budget_snapshot.is_none());
+
+    let recipe = make_request(
+        unpriced.clone().with_new_recipe("low_res_start"),
+        ordinary.clone(),
+    );
+    let evidence_required = make_request(
+        unpriced,
+        ordinary.clone().with_unpriced_posture(
+            "candle",
+            EvidenceBasis::Unknown,
+            FailurePosture::RefuseUnpriced,
+        ),
+    );
+    let plan_request = make_request(
+        PricingPlan::single_stage(
+            "denoise",
+            MemoryPhase::Denoise,
+            BudgetDomain::DeviceVram,
+            10 * GIB,
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            EvidenceBasis::Measured,
+        ),
+        ordinary,
+    );
+    let plan_then_unavailable = MockBackendBudget::plan_then_run(
+        "candle",
+        Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, 24 * GIB, 0, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        )),
+        Err(unavailable),
+        MarginPolicy::ZERO,
+    );
+    let previous = AdmissionPipeline::admit_plan(&plan_request, &plan_then_unavailable)
+        .admitted()
+        .cloned()
+        .unwrap();
+    for request in [recipe, evidence_required] {
+        let plan = AdmissionPipeline::admit_plan(&request, &failing_budget);
+        let refusal = plan
+            .refusal()
+            .expect("missing probe cannot admit unpriced evidence");
+        assert_eq!(refusal.reason_code, "unpriced_recipe");
+        assert_eq!(refusal.domain_kind(), BudgetDomain::DeviceVram);
+        let run = AdmissionPipeline::admit_run(&previous, &request, &plan_then_unavailable);
+        assert_eq!(run.refusal().unwrap().reason_code, "unpriced_recipe");
+    }
+}
+
+#[test]
 fn plan_to_run_rechecks_live_state_preserves_plan_when_valid_and_reprices_on_fresh_tightening() {
     let resident = CandidateFeature::equivalent(
         None,

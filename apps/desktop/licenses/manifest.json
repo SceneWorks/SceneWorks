@@ -769,13 +769,14 @@
     {
       "id": "flux2-dev",
       "models": [
-        "flux2_dev"
+        "flux2_dev",
+        "flux2_vae"
       ],
       "name": "FLUX.2 [dev]",
       "publisher": "Black Forest Labs Inc.",
       "license": "FLUX.2 [dev] Non-Commercial License",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.2-dev",
-      "usage": "Flagship image generation model. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-dev-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-dev-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
+      "usage": "Flagship image generation model. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-dev-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-dev-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted. The separately selectable FLUX.2 VAE uses the identical license from the pinned bf16/vae rehost.",
       "documents": [
         {
           "label": "FLUX.2 [dev] Non-Commercial License",
@@ -2315,6 +2316,243 @@
         {
           "label": "Model and native source provenance",
           "key": "moss-image-provenance"
+        }
+      ]
+    },
+    {
+      "id": "flux3-image-klein-base",
+      "models": [
+        "flux3_klein_base"
+      ],
+      "name": "FLUX 3 Image Klein Base + bundled Qwen text encoder",
+      "publisher": "Black Forest Labs; Alibaba Qwen Team",
+      "license": "FLUX Kommunity License v1.0 (weights); Apache-2.0 (text encoder)",
+      "homepage": "https://huggingface.co/black-forest-labs/flux-3-image-klein-base/tree/1469d27cfb9bb1bd81d3a93f5a023b39dbf136e4",
+      "usage": "The undistilled FLUX 3 Image Klein Base package is downloaded directly from this gated, pinned upstream repository. Its LICENSE.md is byte-identical to the distilled package’s FLUX Kommunity License v1.0; its bundled text_encoder/LICENSE and README declare Apache-2.0.",
+      "documents": [
+        {
+          "label": "FLUX Kommunity License v1.0",
+          "key": "flux3-image-klein-flux-kommunity-license"
+        },
+        {
+          "label": "Apache License 2.0 (bundled text encoder)",
+          "key": "flux3-image-klein-base-qwen-apache"
+        }
+      ]
+    },
+    {
+      "id": "flux3-image-klein-pup",
+      "models": [
+        "flux3_image_klein_pup"
+      ],
+      "name": "FLUX 3 Image Klein Prompt Upsampler",
+      "publisher": "Black Forest Labs; Alibaba Qwen Team",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/black-forest-labs/flux-3-image-klein-pup/tree/8b069751eb5dcab23829d9c5eccb470eb8b8a4ed",
+      "usage": "Downloaded directly from the pinned Qwen3.5-9B-derived prompt-upsampling checkpoint. Its model card declares Apache-2.0.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "flux3-image-klein-pup-apache"
+        }
+      ]
+    },
+    {
+      "id": "tiny-image-autoencoders",
+      "models": [
+        "taef1",
+        "taesdxl",
+        "taesd3",
+        "taeqi2_1"
+      ],
+      "name": "Tiny image autoencoders (TAEF1, TAESDXL, TAESD3, TAEQI2.1)",
+      "publisher": "Ollin Boer Bohan",
+      "license": "MIT",
+      "homepage": "https://github.com/madebyollin/taesd",
+      "usage": "The four checkpoint repositories at their pinned revisions (madebyollin/taef1, madebyollin/taesdxl, madebyollin/taesd3, madebyollin/taeqi2_1) declare MIT and link their common upstream TAESD project. SceneWorks downloads these lightweight autoencoders for previews or training losses.",
+      "documents": [
+        {
+          "label": "MIT License (TAESD upstream)",
+          "key": "tiny-image-autoencoders-mit"
+        }
+      ]
+    },
+    {
+      "id": "zimage-turbo-training-adapters",
+      "models": [
+        "zimage_turbo_training_adapter_v1",
+        "zimage_turbo_training_adapter_v2"
+      ],
+      "name": "Z-Image Turbo training adapters v1 and v2",
+      "publisher": "ostris",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/ostris/zimage_turbo_training_adapter/tree/654cd1bf8b3589d9442cb1c5e35221879e1af4f3",
+      "usage": "The pinned repository contains both training adapter files and declares Apache-2.0. SceneWorks downloads the requested adapter for Z-Image Turbo training.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "zimage-turbo-training-adapters-apache"
+        }
+      ]
+    },
+    {
+      "id": "tiny-video-autoencoders",
+      "models": [
+        "taew2_1",
+        "taew2_2",
+        "taeltx2_3"
+      ],
+      "name": "Tiny video autoencoders (TAEW2.1, TAEW2.2, TAELTX2.3)",
+      "publisher": "Ollin Boer Bohan; Kijai (repackaging)",
+      "license": "MIT",
+      "homepage": "https://github.com/madebyollin/taehv",
+      "usage": "TinyVAE checkpoints from madebyollin/taehv, whose LICENSE declares MIT and whose repository publishes the three named models. SceneWorks downloads safetensors repackaged by Kijai from pinned Kijai/WanVideo_comfy (8260d429d19fd7a72304cad059160b95d843913f) and Kijai/LTX2.3_comfy (6d980fde0d330f2fed6ff8dfdfddb06d88a004e5); both pinned cards explicitly attribute the tiny VAE to that upstream project.",
+      "documents": [
+        {
+          "label": "MIT License (TAEHV upstream)",
+          "key": "tiny-video-autoencoders-mit"
+        }
+      ]
+    },
+    {
+      "id": "mp-facemesh-v2",
+      "models": [
+        "mp_facemesh_v2"
+      ],
+      "name": "MediaPipe FaceMesh v2",
+      "publisher": "Google / MediaPipe",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/SceneWorks/mp-facemesh-v2/tree/4e65de94fd007bde5eccd557bd83f067cbd3d596",
+      "usage": "Native safetensors re-container and lowered graph of the face-landmark detector for frozen differentiable training loss. The pinned SceneWorks card records conversion provenance and Apache-2.0; Google’s MediaPipe FaceMesh V2 model card identifies Apache-2.0.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "mp-facemesh-v2-apache"
+        }
+      ]
+    },
+    {
+      "id": "depth-anything-v2-small",
+      "models": [
+        "depth_anything_v2_small"
+      ],
+      "name": "Depth Anything V2 Small",
+      "publisher": "Depth Anything V2 authors",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf/tree/5426e4f0f36572d16453bbda7a8389317b1bef99",
+      "usage": "The pinned ViT-S monocular depth checkpoint is downloaded directly and used as a frozen depth-anchoring training model. Its card declares Apache-2.0.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "depth-anything-v2-small-apache"
+        }
+      ]
+    },
+    {
+      "id": "depth-anything-v2-base-large",
+      "models": [
+        "depth_anything_v2_base",
+        "depth_anything_v2_large"
+      ],
+      "name": "Depth Anything V2 Base and Large",
+      "publisher": "Depth Anything V2 authors",
+      "license": "CC BY-NC 4.0",
+      "homepage": "https://huggingface.co/depth-anything/Depth-Anything-V2-Base-hf/tree/b1958afc87fb45a9e3746cb387596094de553ed8",
+      "usage": "The pinned ViT-B and ViT-L weights for depth anchoring declare CC BY-NC 4.0. Large checkpoint: depth-anything/Depth-Anything-V2-Large-hf@7581137eff8d4e94f6e796d3baea0e9fa79b22d2. Use is subject to the noncommercial license and attribution requirements.",
+      "documents": [
+        {
+          "label": "Creative Commons Attribution-NonCommercial 4.0 International",
+          "key": "depth-anything-v2-base-large-cc-by-nc"
+        }
+      ]
+    },
+    {
+      "id": "vitpose-plus-base",
+      "models": [
+        "vitpose_plus_base"
+      ],
+      "name": "ViTPose+ Base",
+      "publisher": "University of Sydney / ViTPose authors",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/usyd-community/vitpose-plus-base/tree/92be54d7a29e42fad47b6e2ca01dd9e685a61e0d",
+      "usage": "The pinned pose-estimation model card declares Apache-2.0 for the model. SceneWorks downloads its frozen checkpoint for training losses.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "vitpose-plus-base-apache"
+        }
+      ]
+    },
+    {
+      "id": "hybrik-resnet34",
+      "models": [
+        "hybrik_resnet34"
+      ],
+      "name": "HybrIK ResNet-34",
+      "publisher": "Machine Vision and Intelligence Group, Shanghai Jiao Tong University",
+      "license": "MIT",
+      "homepage": "https://huggingface.co/SceneWorks/hybrik-resnet34/tree/534e2815976bfd4bcecde552a2b863f92e0e53e0",
+      "usage": "SceneWorks re-containers the upstream HybrIK ResNet-34 checkpoint in safetensors for frozen body-shape training loss. The pinned card documents source SHA-256, conversion and MIT license from github.com/Jeff-sjtu/HybrIK.",
+      "documents": [
+        {
+          "label": "MIT License (HybrIK upstream)",
+          "key": "hybrik-resnet34-mit"
+        }
+      ]
+    },
+    {
+      "id": "sapiens-normal-0.3b",
+      "models": [
+        "sapiens_normal_0_3b"
+      ],
+      "name": "Sapiens Normal 0.3B",
+      "publisher": "Meta Platforms",
+      "license": "CC BY-NC 4.0",
+      "homepage": "https://huggingface.co/SceneWorks/sapiens-normal-0.3b/tree/4cc2d8618fafb8aab1b24907dcf4c765fb70daf0",
+      "usage": "SceneWorks safetensors re-container of facebook/sapiens-normal-0.3b@ada60522133d083464e5b70172adab7568ce6f49, used for frozen surface-normal training loss. Attribution: Meta Platforms, Sapiens: Foundation for Human Vision Models. The pinned card identifies inherited CC BY-NC 4.0 and documents source and conversion.",
+      "documents": [
+        {
+          "label": "Creative Commons Attribution-NonCommercial 4.0 International",
+          "key": "sapiens-normal-0.3b-cc-by-nc"
+        }
+      ]
+    },
+    {
+      "id": "elatentlpips-weights",
+      "models": [],
+      "name": "E-LatentLPIPS weight license clarification",
+      "publisher": "Minguk Kang et al.",
+      "license": "Undetermined (pinned model card: MIT; author’s implementation: CC BY-NC 4.0)",
+      "homepage": "https://huggingface.co/Mingguksky/elatentlpips/tree/0ff7f3f693029324916ed2a392a20694e5f219f3",
+      "usage": "The exact three downloaded checkpoints are identified in the notice. The MIT model-card declaration and separate CC BY-NC author implementation license need scope clarification; the existing noncommercial model description is retained.",
+      "documents": [
+        {
+          "label": "Upstream licensing declarations",
+          "key": "elatentlpips-weights-notice"
+        }
+      ],
+      "appliesToModels": [
+        "elatentlpips_sdxl",
+        "elatentlpips_sd3",
+        "elatentlpips_flux"
+      ]
+    },
+    {
+      "id": "attention-rs-source",
+      "models": [],
+      "name": "attention-rs source (adapted MoE)",
+      "publisher": "Guoqing Bao / attention-rs contributors",
+      "license": "MIT (package declaration)",
+      "homepage": "https://github.com/guoqingbao/attention.rs",
+      "usage": "The vendored Candle candle-nn includes an adapted MoE source file with an explicit upstream attribution. The upstream package metadata declares MIT but publishes no separate copyright or license file.",
+      "documents": [
+        {
+          "label": "Source attribution",
+          "key": "attention-rs-source-notice"
+        },
+        {
+          "label": "MIT License (SPDX template)",
+          "key": "attention-rs-source-mit"
         }
       ]
     }

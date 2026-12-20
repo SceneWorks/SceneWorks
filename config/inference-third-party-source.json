@@ -1,7 +1,7 @@
 {
-  "_comment": "Current source inventory re-scanned at inference pin 89c06f33: 716 provenance candidates and 141 production-Rust crate prefixes. This bump integrates SW-F346 ENG-14 audio + LLM adoption (unified CancelFlag, TextLoadSpec source pins, and audio/LLM contract alignment). Existing source classifications remain as reviewed on main; unclassified source areas remain open items reported by check-license-coverage.",
-  "inferenceRevision": "16854b9b1d426a029fffe59cad6d5576bca4f25f",
-  "auditDigest": "2bfb7766999a761c57592e6e4d60ec2b196a05a0156e4d9286331d8fc7ee540e",
+  "_comment": "Current source inventory re-scanned and dispositions reviewed at inference pin d121768a: 671 provenance candidates and 140 production-Rust crate prefixes. Removed areas for retired Bernini, Boogu, Chroma, Lens, SVD, Mage, Krea Realtime and the retired Cephes path; moved layer and shared-graph classifications to current owners. Added FLUX 3, Kandinsky ImageSR, iOS composition and vendored Candle NN/regex attribution; existing Cargo notice coverage remains mapped. The shared tokenizer assets moved from six Anima and Mochi inclusion sites to two canonical sites; their Git blobs are unchanged. Report-only check is preserved.",
+  "inferenceRevision": "ed7f579b138392e83f2acf8f7055037ddf577dcd",
+  "auditDigest": "7b6ea352a02e3231d9aab7755c8c89424624e14c7b6837dcd7426fc50b24a609",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "16854b9b1d426a029fffe59cad6d5576bca4f25f",
+    "revision": "ed7f579b138392e83f2acf8f7055037ddf577dcd",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
     "matchedFiles": 671,
-    "populationSha256": "77e9c67facddbce7a8bf22b08c5fccfd685bbe813f5a1bae42c3e0e905e810fd"
+    "populationSha256": "87cff3b62626a0edb345b7f9648a9402f2133fa743b680cd5cc72ac73b0630a7"
   },
   "portedSourceAreas": [
     {
@@ -261,15 +261,6 @@
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
     },
     {
-      "id": "first-party:crates/media/candle-gen/candle-gen/build.rs",
-      "paths": [
-        "crates/media/candle-gen/candle-gen/build.rs"
-      ],
-      "provenance": "The scanner matches the word \"vendored\" in this build script's docs, naming the in-repo `vendor/candle-kernels/build.rs` whose `-gencode` flags it parses to bake the quantized-kernel architecture ladder into the binary for the runtime diagnostic in src/cuda_arch.rs (sc-19545).",
-      "disposition": "first-party-source",
-      "evidence": "SceneWorks-authored build script: a string parser over a sibling file of the same repository plus cargo `rustc-env` output. It ports nothing; the vendored candle-kernels crate it reads is classified separately by its own area."
-    },
-    {
       "id": "architecture:crates/kernels/candle-quant-kernels",
       "pathPrefix": "crates/kernels/candle-quant-kernels/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
@@ -279,27 +270,6 @@
     {
       "id": "architecture:crates/media/candle-gen/candle-gen-anima",
       "pathPrefix": "crates/media/candle-gen/candle-gen-anima/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/candle-gen/candle-gen-bernini",
-      "pathPrefix": "crates/media/candle-gen/candle-gen-bernini/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/candle-gen/candle-gen-boogu",
-      "pathPrefix": "crates/media/candle-gen/candle-gen-boogu/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/candle-gen/candle-gen-chroma",
-      "pathPrefix": "crates/media/candle-gen/candle-gen-chroma/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
       "disposition": "architecture-reimplementation-existing-terms",
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
@@ -374,13 +344,6 @@
     {
       "id": "architecture:crates/media/candle-gen/candle-gen-krea",
       "pathPrefix": "crates/media/candle-gen/candle-gen-krea/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/candle-gen/candle-gen-lens",
-      "pathPrefix": "crates/media/candle-gen/candle-gen-lens/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
       "disposition": "architecture-reimplementation-existing-terms",
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
@@ -484,13 +447,6 @@
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
     },
     {
-      "id": "architecture:crates/media/candle-gen/candle-gen-svd",
-      "pathPrefix": "crates/media/candle-gen/candle-gen-svd/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
       "id": "architecture:crates/media/candle-gen/candle-gen-wan",
       "pathPrefix": "crates/media/candle-gen/candle-gen-wan/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
@@ -538,27 +494,6 @@
     {
       "id": "architecture:crates/media/mlx-gen/mlx-gen-anima",
       "pathPrefix": "crates/media/mlx-gen/mlx-gen-anima/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-bernini",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-bernini/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-boogu",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-boogu/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-chroma",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-chroma/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
       "disposition": "architecture-reimplementation-existing-terms",
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
@@ -623,35 +558,11 @@
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
     },
     {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-krea-realtime",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-krea-realtime/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest (Krea Realtime 14B is Wan 2.1 T2V 14B weight-for-weight); the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-lens",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-lens/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
       "id": "architecture:crates/media/mlx-gen/mlx-gen-ltx",
       "pathPrefix": "crates/media/mlx-gen/mlx-gen-ltx/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
       "disposition": "architecture-reimplementation-existing-terms",
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-mage",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-mage/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are mapped in the About manifest (the microsoft/Mage MIT component); the candidate inventory pins the exact source blob and normalized provenance markers.",
-      "excludePaths": [
-        "crates/media/mlx-gen/mlx-gen-mage/src/latent.rs"
-      ]
     },
     {
       "id": "architecture:crates/media/mlx-gen/mlx-gen-iris",
@@ -769,13 +680,6 @@
       "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
     },
     {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-svd",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-svd/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Applicable upstream model/provider terms for this concrete crate are already mapped in the About manifest; the candidate inventory pins the exact source blob and normalized provenance markers."
-    },
-    {
       "id": "architecture:crates/media/mlx-gen/mlx-gen-wan",
       "pathPrefix": "crates/media/mlx-gen/mlx-gen-wan/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
@@ -809,15 +713,6 @@
       "provenance": "Verbatim or faithful source ports from Hugging Face Candle transformer implementations, including both FLUX VAE variants, packed CLIP/T5 forwards, and the Kolors UNet base.",
       "disposition": "about-license",
       "component": "candle-transformers-source"
-    },
-    {
-      "id": "cephes-source",
-      "paths": [
-        "crates/media/mlx-gen/mlx-gen-mage/src/latent.rs"
-      ],
-      "provenance": "The Mage latent module transcribes the Cephes ndtri/erf/erfc routines and coefficient tables (Stephen L. Moshier, BSD-3-Clause).",
-      "disposition": "about-license",
-      "component": "cephes"
     },
     {
       "id": "cfgpp-formula",
@@ -868,13 +763,6 @@
       "component": "opencv-source"
     },
     {
-      "id": "architecture:crates/media/mlx-gen/mlx-gen-supra2",
-      "pathPrefix": "crates/media/mlx-gen/mlx-gen-supra2/src/",
-      "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Native Supra2-IMG provider (sc-24213 MLX, epic sc-24212 Candle): independently written Rust reimplements the SupraLabs/Supra2-IMG SupraDiT architecture and sampling loop at revision 10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b (Apache-2.0 model card), conditioned on google/flan-t5-base (Apache-2.0) and decoded by stabilityai/sd-vae-ft-mse (MIT). No upstream Python is compiled into production. The supra2-img About component displays the Apache-2.0 text and the MIT declaration for exactly these components."
-    },
-    {
       "id": "architecture:crates/media/candle-gen/candle-gen-supra2",
       "pathPrefix": "crates/media/candle-gen/candle-gen-supra2/src/",
       "provenance": "Marker-bearing production Rust source within this concrete crate prefix describes an architectural, backend, or formula port.",
@@ -887,6 +775,120 @@
       "provenance": "YOLO11 MLX forward/decode/NMS, DWPose numerical preprocessing/postprocessing and Real-ESRGAN execution extracted from SceneWorks/SceneWorks worker source at a1d95e2c43eef4a34a3fe5bf420bb2cc2abe181f; shared ORT policy retains the caller-owned final session load seam.",
       "disposition": "architecture-reimplementation-existing-terms",
       "evidence": "Reviewed crates/media/gen-cv/Cargo.toml, LICENSE, NOTICE and all production Rust files at inference 6eb1abea589c5b492f75444448792d100ae67fd0. The crate preserves SceneWorks source AGPL-3.0-or-later, copyright 2026 Michael Trefry and SceneWorks contributors; LICENSE is byte-identical to the source repository root license (SHA256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0). This is an ownership move, not an Apache-2.0 relicense. NOTICE records the original person_jobs.rs, pose_jobs.rs and upscale_jobs.rs paths. Existing About entries yolo11 (AGPL), dwpose (Apache-2.0) and real-esrgan (BSD-3-Clause) retain their separately applicable model/provider terms. runtime-macos/runtime-cuda include this AGPL crate only through explicit cv opt-in; SceneWorks worker enables cv. No weights are included in this crate."
+    },
+    {
+      "id": "first-party:crates/audio/candle-audio/src/cuda_graph.rs",
+      "paths": [
+        "crates/audio/candle-audio/src/cuda_graph.rs"
+      ],
+      "provenance": "SceneWorks shared CUDA-graph workspace and eligibility policy (SW-7446).",
+      "disposition": "first-party-source",
+      "evidence": "Header describes an authored budget planner; actual graph capture and replay are delegated to candle-llm’s existing GraphRunner. The marker is a reference to shared implementation, not copied upstream content."
+    },
+    {
+      "id": "architecture:crates/layers/candle-layers",
+      "paths": [
+        "crates/layers/candle-layers/build.rs",
+        "crates/layers/candle-layers/src/adapt.rs",
+        "crates/layers/candle-layers/src/cuda_arch.rs",
+        "crates/layers/candle-layers/src/nag.rs",
+        "crates/layers/candle-layers/src/nvfp4_kitchen.rs",
+        "crates/layers/candle-layers/src/qkv.rs",
+        "crates/layers/candle-layers/src/quant.rs"
+      ],
+      "provenance": "Shared Candle Layer Kit II implementation and internal migrations.",
+      "disposition": "first-party-source",
+      "evidence": "build.rs parses the vendored local kernel architecture list; cuda_arch.rs verifies it. adapt.rs consolidates former in-tree Wan/Anima adapters, qkv.rs ports SceneWorks’ mlx_layers::qkv, nag.rs uses gen_core operations, quant.rs and nvfp4_kitchen.rs re-export shared in-tree kernel constructors. These marker-bearing files describe internal reuse, not separately copied third-party source."
+    },
+    {
+      "id": "architecture:crates/layers/mlx-layers",
+      "paths": [
+        "crates/layers/mlx-layers/src/adapters.rs"
+      ],
+      "provenance": "Shared MLX adapter implementation, moved from SceneWorks adapter spike sc-2338.",
+      "disposition": "first-party-source",
+      "evidence": "Header identifies in-tree LoRA/LoKr residual framework. Its reference to fork-parity goldens describes evidence, not copied upstream source."
+    },
+    {
+      "id": "architecture:crates/media/candle-gen/candle-gen-catalog",
+      "paths": [
+        "crates/media/candle-gen/candle-gen-catalog/src/lib.rs"
+      ],
+      "provenance": "First-party provider composition and component-license manifest wiring.",
+      "disposition": "first-party-source",
+      "evidence": "The reviewable registry and license union use gen_core::LICENSE_FAMILIES and MEDIA_COMPONENT_LICENSES. No external source is reproduced by the marker-bearing catalog wiring."
+    },
+    {
+      "id": "architecture:crates/media/candle-gen/candle-gen-flux3",
+      "pathPrefix": "crates/media/candle-gen/candle-gen-flux3/src/",
+      "provenance": "Native Candle implementation of the pinned Black Forest Labs FLUX 3 Image Klein pipeline and Qwen3-VL text encoder.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "flux3-image-klein",
+      "evidence": "lib.rs identifies the frozen upstream pipeline, nn.rs reproduces its declared precision policy, and text_encoder.rs describes the text-conditioning graph. Existing About FLUX 3 entries attribute the source terms and checkpoint/encoder licenses."
+    },
+    {
+      "id": "architecture:crates/media/mlx-gen/mlx-gen-flux3",
+      "pathPrefix": "crates/media/mlx-gen/mlx-gen-flux3/src/",
+      "provenance": "Native MLX implementation of the pinned Black Forest Labs FLUX 3 Image Klein pipeline.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "flux3-image-klein",
+      "evidence": "lib.rs and text_encoder.rs describe the frozen upstream inference graph; nn.rs preserves its precision policy and training/optim.rs implements the bias-corrected AdamW formula. The About FLUX 3 entries disclose the source and weight terms."
+    },
+    {
+      "id": "architecture:crates/media/candle-gen/candle-gen-kandinsky-imagesr",
+      "pathPrefix": "crates/media/candle-gen/candle-gen-kandinsky-imagesr/src/",
+      "provenance": "Native Candle implementation of Kandinsky ImageSR 2.0.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "kandinsky-imagesr-2",
+      "evidence": "transformer.rs names the frozen upstream baked_transformer.py and Diffusers behavior. Existing About Kandinsky ImageSR component carries MIT and Apache-2.0 terms."
+    },
+    {
+      "id": "architecture:crates/media/mlx-gen/mlx-gen-kandinsky-imagesr",
+      "pathPrefix": "crates/media/mlx-gen/mlx-gen-kandinsky-imagesr/src/",
+      "provenance": "Native MLX implementation of Kandinsky ImageSR 2.0.",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "kandinsky-imagesr-2",
+      "evidence": "transformer.rs names the frozen upstream baked transformer architecture, with the MIT and Apache-2.0 terms disclosed by the existing About component."
+    },
+    {
+      "id": "architecture:crates/media/candle-gen/vendor/candle-nn",
+      "pathPrefix": "crates/media/candle-gen/vendor/candle-nn/",
+      "provenance": "Vendored Candle candle-nn 0.10.2 from 1e6aa85e867eb007cba1b8bae517a10d1aaf0c0d (VENDORED.md). The two variable-length attention files explicitly name upstream Candle PR #3250.",
+      "disposition": "about-license",
+      "component": "cargo-dependencies",
+      "excludePaths": [
+        "crates/media/candle-gen/vendor/candle-nn/src/moe.rs"
+      ]
+    },
+    {
+      "id": "attention-rs-source",
+      "paths": [
+        "crates/media/candle-gen/vendor/candle-nn/src/moe.rs"
+      ],
+      "provenance": "File header explicitly attributes adaptation to guoqingbao/attention.rs/src/moe.rs; upstream package Cargo.toml declares MIT. The upstream repository does not publish a standalone license or copyright notice.",
+      "disposition": "about-license",
+      "component": "attention-rs-source"
+    },
+    {
+      "id": "architecture:crates/media/mlx-gen/mlx-gen-ios-catalog",
+      "pathPrefix": "crates/media/mlx-gen/mlx-gen-ios-catalog/",
+      "provenance": "First-party iOS catalog composition and deterministic execution-source identity build procedure.",
+      "disposition": "first-party-source",
+      "evidence": "lib.rs selects a device-appropriate provider catalog; build.rs hashes the linked execution-source inventory and documents the reference inputs. No external source is reproduced by that build logic."
+    },
+    {
+      "id": "architecture:vendor/clip-regex/regex-automata",
+      "pathPrefix": "vendor/clip-regex/regex-automata/",
+      "provenance": "Vendored Rust regex-automata 0.4.15. Its manifest names the upstream rust-lang/regex project and declares MIT OR Apache-2.0; LICENSE-MIT and LICENSE-APACHE are present.",
+      "disposition": "about-license",
+      "component": "cargo-dependencies"
+    },
+    {
+      "id": "architecture:vendor/clip-regex/regex-syntax",
+      "pathPrefix": "vendor/clip-regex/regex-syntax/",
+      "provenance": "Vendored Rust regex-syntax 0.8.11. Its manifest names rust-lang/regex and declares MIT OR Apache-2.0; both license files and src/unicode_tables/LICENSE-UNICODE are present.",
+      "disposition": "about-license",
+      "component": "cargo-dependencies"
     }
   ],
   "includeSites": [
@@ -922,18 +924,18 @@
       "evidence": "Fixed mel-filter coefficients generated from the public signal-processing formula; no copied expressive source or separate notice."
     },
     {
-      "source": "crates/media/candle-gen/candle-gen-anima/src/tokenizer.rs:20",
-      "included": "assets/qwen_tokenizer.json",
+      "source": "crates/contracts/gen-core-tokenizer/src/vendored.rs:8",
+      "included": "../assets/qwen_tokenizer.json",
       "disposition": "model-asset",
       "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
+      "evidence": "Canonical offline Qwen tokenizer used by both Anima providers. Its Git blob is identical to the former Anima copies (949e1ec83f61520a25c75426edc4a43acc36f29a), covered by the displayed Anima terms."
     },
     {
-      "source": "crates/media/candle-gen/candle-gen-anima/src/tokenizer.rs:22",
-      "included": "assets/t5_tokenizer.json",
+      "source": "crates/contracts/gen-core-tokenizer/src/vendored.rs:11",
+      "included": "../assets/t5_tokenizer.json",
       "disposition": "model-asset",
       "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
+      "evidence": "Canonical offline T5 tokenizer shared by Anima and Mochi; its Git blob is identical to all four former copies (0459c61d8bbc88c41d288c8b252b7b8db59c14bc). Anima terms remain displayed; Mochi is compiled but is not an exposed SceneWorks model."
     },
     {
       "source": "crates/media/candle-gen/candle-gen-flux/src/pipeline.rs:1467",
@@ -948,12 +950,6 @@
       "evidence": "CLIP tokenizer is a model co-requisite; every shipped FLUX family using it has an About entry."
     },
     {
-      "source": "crates/media/candle-gen/candle-gen-mochi/src/tokenizer.rs:17",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-data-no-separate-notice",
-      "evidence": "Standard tokenizer vocabulary data, not a hand-ported source implementation; this crate is compiled into the catalog but Mochi is not exposed as a SceneWorks model."
-    },
-    {
       "source": "crates/media/candle-gen/candle-gen-seedvr2/src/pipeline.rs:555",
       "included": "data/neg_embed.safetensors",
       "disposition": "model-asset",
@@ -961,7 +957,7 @@
       "evidence": "Fixed negative-conditioning numeric tensor, not source code; it is part of the SeedVR2 model assembly, which sc-17632 declared as the installable `seedvr2_upscaler` catalog entry whose upstream terms are displayed."
     },
     {
-      "source": "crates/kernels/candle-quant-kernels/src/cublaslt.rs:272",
+      "source": "crates/kernels/candle-quant-kernels/src/cublaslt.rs:271",
       "included": "nvfp4_quant.cu",
       "disposition": "first-party-source",
       "evidence": "SceneWorks inference source compiled at runtime by NVRTC; not third-party source and covered by the project license."
@@ -977,20 +973,6 @@
       "included": "nvfp4_gemv.cu",
       "disposition": "first-party-source",
       "evidence": "SceneWorks inference source compiled at runtime by NVRTC; not third-party source and covered by the project license."
-    },
-    {
-      "source": "crates/media/mlx-gen/mlx-gen-anima/src/tokenizer.rs:23",
-      "included": "assets/qwen_tokenizer.json",
-      "disposition": "model-asset",
-      "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
-    },
-    {
-      "source": "crates/media/mlx-gen/mlx-gen-anima/src/tokenizer.rs:25",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-asset",
-      "component": "anima",
-      "evidence": "Tokenizer asset distributed as part of the Anima model assembly and covered by its displayed upstream terms."
     },
     {
       "source": "crates/media/mlx-gen/mlx-gen-flux/src/loader.rs:41",
@@ -1019,12 +1001,6 @@
       "evidence": "Gemma enhancement prompt is part of the LTX/Gemma assembly whose two applicable terms are displayed."
     },
     {
-      "source": "crates/media/mlx-gen/mlx-gen-mochi/src/tokenizer.rs:17",
-      "included": "assets/t5_tokenizer.json",
-      "disposition": "model-data-no-separate-notice",
-      "evidence": "Standard tokenizer vocabulary data, not a hand-ported source implementation; this crate is compiled into the catalog but Mochi is not exposed as a SceneWorks model."
-    },
-    {
       "source": "crates/media/mlx-gen/mlx-gen-seedvr2/src/pipeline.rs:680",
       "included": "data/neg_embed.safetensors",
       "disposition": "model-asset",
@@ -1041,7 +1017,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "16854b9b1d426a029fffe59cad6d5576bca4f25f",
+    "revision": "ed7f579b138392e83f2acf8f7055037ddf577dcd",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 140,
     "cratePopulationSha256": "8ca2166fa09c49c692d8fbaf1c14ce6a74b5bccf9547028903440312f9aa4626"
@@ -1171,11 +1147,6 @@
       "evidence": "NOT first-party: `src/prompt.rs` REPRODUCES upstream JoyCaption content, and that content IS licensed — Apache-2.0. Provenance chain re-verified 2026-07-27: the model card at https://huggingface.co/fancyfeast/llama-joycaption-beta-one-hf-llava (rev ebf414ea497a020da0f82df3913e5b6cb8e9663a) declares no `license:` in cardData but links https://github.com/fpgaminer/joycaption as the project source; that repository carries a root LICENSE = Apache License 2.0 (GitHub API `license.spdx_id: Apache-2.0`, and the fetched text carries the real copyright line `Copyright 2024 fpgaminer@bitcoin-mining.com`, not the unfilled template). The reproduced content lives in that repo at `gradio-app/app.py`, git blob d50843fab9dbe0a4389d1be33de7aae0260c85ff at commit 8445b2e55db7856d522e44ae84e7415fcf3413f6 (826 lines; `CAPTION_TYPE_MAP` at line 194, `NAME_OPTION` at line 256) — byte-identical to the same map the `fancyfeast/joy-caption-beta-one` Space serves at revision d0a1b8c39494884aa6ad4ff768189076ad054794. The 12 `CAPTION_TYPES` keys and the `PROMPT_TEMPLATES` bodies are upstream's `CAPTION_TYPE_MAP`, same entries in the same order, near-verbatim (punctuation normalized: em-dash to hyphen, curly to straight quotes, backticks dropped, `(if any)` to `, if any,`); the sole substantive SceneWorks MODIFICATION is in the Straightforward body, which folds upstream's `Note any watermarks, signatures, or compression artifacts.` into its `Never mention...` clause. `JOY_NAME_OPTION` is character-for-character upstream's `NAME_OPTION`. `CAPTION_LENGTHS` is upstream's length dropdown minus `very long`. `build_prompt` reproduces upstream's index-0/1/2 template selection, extra-option join, and {name}/{length}/{word_count} substitution with the `{NAME}` placeholder. `SYSTEM_PROMPT` is verbatim from the model card usage example. First-party here is only the capability bounds, the trigger-word post-processing, and the gen-core contract adaptation. Apache-2.0 §4 obligations: (a) the license text ships — the verbatim upstream LICENSE, copyright line included, is mapped as the `joycaption-source` About component (apps/desktop/licenses/joycaption-source/Apache-2.0.txt); (b) attribution is retained in that component (publisher fpgaminer, homepage github.com/fpgaminer/joycaption); (c) upstream ships NO NOTICE file, so §4(d) does not apply; (d) MODIFICATION MARKING was owed in the inference repo and is now SATISFIED — sc-15443 (inference `478d127f`) gave `src/prompt.rs` and the MLX sibling `crates/media/mlx-gen/src/caption/joycaption.rs` byte-identical module-header attribution/modification notices; it was tracked separately because inference is a separate repository (sc-15191 follow-up). Those notices are what make both files marker-bearing, so both are now named directly in this component's `paths` rather than the MLX sibling being covered indirectly via the `architecture:crates/media/mlx-gen` area. SEPARATE QUESTION, still open: the JoyCaption model WEIGHTS declare no license of their own — that remains in check-license-coverage.mjs's UNDETERMINED list and is NOT settled by this entry."
     },
     {
-      "prefix": "crates/media/candle-gen/candle-gen-mage",
-      "disposition": "architecture-reimplementation-existing-terms",
-      "evidence": "Candle/CUDA Mage-Flow provider — the sibling of the already-audited `architecture:crates/media/mlx-gen/mlx-gen-mage` area, reimplementing the same NR-MMDiT / MSRoPE / one-step-VAE surfaces. It carries no marker sentence, so without this entry the Candle half of a port whose MLX half IS audited would be invisible; upstream Mage terms are mapped in the About manifest."
-    },
-    {
       "prefix": "crates/media/candle-gen/candle-gen-moss-image",
       "disposition": "architecture-reimplementation-existing-terms",
       "component": "moss-image-sft",
@@ -1222,6 +1193,76 @@
       "prefix": "crates/media/mlx-gen/mlx-gen-perceptual",
       "disposition": "first-party-original",
       "evidence": "SceneWorks MLX trainer composition twin: selects configured auxiliary loss arms, computes footprints, and builds the shared decoded-x0 perceptual path from native crates. The production crate is a single Rust module with no matched upstream-source marker or copied-content inventory row; model and decoder terms remain separate."
+    },
+    {
+      "prefix": "crates/bundles/runtime-ios",
+      "disposition": "first-party-original",
+      "evidence": "Cargo.toml and lib.rs define the supported iPhone/iPad composition of the in-tree MLX media, LLM and snapshot registries. No provider implementation is copied here."
+    },
+    {
+      "prefix": "crates/contracts/gen-backend",
+      "disposition": "first-party-original",
+      "evidence": "TensorBackend/LayerBackend zero-tensor-dependency interfaces for shared model graphs. The source defines the SceneWorks backend contract and delegates actual kernels."
+    },
+    {
+      "prefix": "crates/contracts/gen-core-kandinsky-imagesr",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "kandinsky-imagesr-2",
+      "evidence": "lib.rs identifies tensor-free Kandinsky ImageSR 2.0 config, plan and host geometry math matching the upstream pipeline. Existing model/source disclosure covers the underlying Kandinsky and Diffusers terms."
+    },
+    {
+      "prefix": "crates/contracts/gen-core-pag-policy",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "evidence": "SW-7173 extracted portable PAG request, capability, report and step-window policy, with no tensor or platform dependencies. It carries the same independently written guidance policy as gen-core."
+    },
+    {
+      "prefix": "crates/contracts/load-progress",
+      "disposition": "first-party-original",
+      "evidence": "lib.rs implements request-local file-reader observation contexts, callback routing and progress reporting. This is SceneWorks orchestration."
+    },
+    {
+      "prefix": "crates/layers/candle-checkpoint",
+      "disposition": "first-party-original",
+      "evidence": "Internal checkpoint loading, logical-weight planning and mapped VarBuilder integration; nvfp4_kitchen.rs re-exports the in-tree kernel constructor. This is the native source-selection and loading seam."
+    },
+    {
+      "prefix": "crates/layers/candle-layers",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "evidence": "Shared SceneWorks layer implementations, adapters, weight formats and backend dispatch extracted into a common Candle layer crate. The concrete marker files are reviewed separately; the provider architecture terms and vendored native dependency notices already accompany the product."
+    },
+    {
+      "prefix": "crates/layers/mlx-layers",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "evidence": "Shared SceneWorks MLX layer operations, adapter framework and backend dispatch, extracted from media/LLM backend implementations. The concrete adapter marker is reviewed separately; model terms and native dependency notices remain mapped in About."
+    },
+    {
+      "prefix": "crates/media/gen-model-flux3",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "flux3-image-klein",
+      "evidence": "Backend-generic FLUX 3 Klein DiT (SW-7024), shared by existing MLX and Candle providers; dit.rs carries the independently written graph and both providers’ actual backend kernels."
+    },
+    {
+      "prefix": "crates/media/gen-model-supra2",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "supra2-img",
+      "evidence": "Backend-generic Supra2-IMG DiT and Euler flow sampler (SW-7023), sharing the audited Supra2 architecture and the existing Flan-T5/SD VAE components."
+    },
+    {
+      "prefix": "crates/media/mlx-gen/mlx-gen-supra2",
+      "disposition": "architecture-reimplementation-existing-terms",
+      "component": "supra2-img",
+      "evidence": "The native MLX wrapper now binds backend-generic gen-model-supra2 (SW-7023); the original marker-bearing graph moved to shared model code. The Supra2-IMG model and text encoder/VAE terms remain mapped in About."
+    },
+    {
+      "prefix": "ios-host/smoke",
+      "disposition": "first-party-original",
+      "evidence": "On-device test harness for bundled metallib discovery and numerical kernel smoke on iOS; Cargo manifest marks it non-publishable. It exercises existing kernel code."
+    },
+    {
+      "prefix": "vendor/clip-regex/regex",
+      "disposition": "upstream-content-existing-terms",
+      "component": "cargo-dependencies",
+      "evidence": "Vendored Rust regex 1.13.0. The manifest declares MIT OR Apache-2.0, includes both license files, and the generated Cargo dependency corpus lists this exact git-pinned package."
     }
   ]
 }

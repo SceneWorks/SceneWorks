@@ -12,7 +12,7 @@ use crate::execution_receipt::ReplayUnavailable;
 use super::{
     discover_equivalent_candidates, AdmissionDecision, AdmissionPhase, AdmissionRefusal,
     AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, CandidateFeature, EvidenceBasis,
-    FailurePosture, MemoryBudgetSnapshot, PricingError, PricingOutcome, PricingPlan,
+    FailurePosture, MarginPolicy, MemoryBudgetSnapshot, PricingError, PricingOutcome, PricingPlan,
 };
 
 /// Two-phase memory admission pipeline (`E1`, `ADM-1..8`, `MEM-3`, `MEM-4`, `DEC-8`, `OPT-6`).
@@ -392,6 +392,18 @@ impl AdmissionPipeline {
                 };
                 return match posture {
                     FailurePosture::AdmitOnProbeUnavailable => {
+                        if let Some(candidate) = request.candidates.iter().find(|candidate| {
+                            candidate.is_admission_eligible()
+                                && plan_admitted.matches_candidate(candidate)
+                        }) {
+                            if let Some(refusal) = Self::pricing_refusal_without_budget(
+                                request,
+                                candidate,
+                                AdmissionPhase::Run,
+                            ) {
+                                return AdmissionDecision::Refuse(refusal);
+                            }
+                        }
                         let mut carried = plan_admitted.clone();
                         carried.phase = AdmissionPhase::Run;
                         carried.budget_snapshot = None;
@@ -612,6 +624,9 @@ impl AdmissionPipeline {
                     "no equivalent admission candidates available",
                 ));
             };
+            if let Some(refusal) = Self::pricing_refusal_without_budget(request, candidate, phase) {
+                return AdmissionDecision::Refuse(refusal);
+            }
             let domain_peaks = BTreeMap::new();
             let plan_digest = AdmittedPlan::compute_plan_digest(
                 &request.route_id,
@@ -838,6 +853,54 @@ impl AdmissionPipeline {
         ))
     }
 
+    /// A missing live budget may admit an otherwise valid plan under the route's existing
+    /// posture. The pricing evidence and live-set structure are independent of that probe.
+    fn pricing_refusal_without_budget(
+        request: &AdmissionRequest,
+        candidate: &CandidateFeature,
+        phase: AdmissionPhase,
+    ) -> Option<AdmissionRefusal> {
+        candidate
+            .pricing_plan
+            .price(
+                &request.route_id,
+                &request.backend,
+                request.default_domain,
+                &request.failure_policy,
+                |_| MarginPolicy::ZERO,
+            )
+            .err()
+            .map(|error| Self::pricing_refusal(request, phase, error))
+    }
+
+    fn pricing_refusal(
+        request: &AdmissionRequest,
+        phase: AdmissionPhase,
+        error: PricingError,
+    ) -> AdmissionRefusal {
+        match error {
+            PricingError::UnpricedRecipe {
+                domain,
+                stage_id,
+                reason,
+                ..
+            } => AdmissionRefusal::unpriced_recipe(
+                phase,
+                stage_id,
+                domain,
+                request.tried_tiers.clone(),
+                request.suggestions.clone(),
+                reason,
+            ),
+            PricingError::InvalidPlan { detail, .. } => AdmissionRefusal::invalid_plan(
+                &request.route_id,
+                phase,
+                request.default_domain,
+                detail,
+            ),
+        }
+    }
+
     fn evaluate_one_candidate(
         request: &AdmissionRequest,
         candidate: &CandidateFeature,
@@ -855,27 +918,14 @@ impl AdmissionPipeline {
             |domain| budget_provider.margins(domain),
         ) {
             Ok(outcome) => outcome,
-            Err(PricingError::UnpricedRecipe {
-                domain,
-                stage_id,
-                reason,
-                ..
-            }) => {
-                return CandidateFit::UnpricedRecipeRefusal(AdmissionRefusal::unpriced_recipe(
-                    phase,
-                    stage_id,
-                    domain,
-                    request.tried_tiers.clone(),
-                    request.suggestions.clone(),
-                    reason,
+            Err(error @ PricingError::UnpricedRecipe { .. }) => {
+                return CandidateFit::UnpricedRecipeRefusal(Self::pricing_refusal(
+                    request, phase, error,
                 ));
             }
-            Err(PricingError::InvalidPlan { detail, .. }) => {
-                return CandidateFit::InvalidPlanRefusal(AdmissionRefusal::invalid_plan(
-                    &request.route_id,
-                    phase,
-                    request.default_domain,
-                    detail,
+            Err(error @ PricingError::InvalidPlan { .. }) => {
+                return CandidateFit::InvalidPlanRefusal(Self::pricing_refusal(
+                    request, phase, error,
                 ));
             }
         };
