@@ -187,9 +187,10 @@ pub(crate) fn watch_job_cancel(api: &ApiClient, settings: &Settings, job_id: &st
             loop {
                 interval.tick().await;
                 let _ = heartbeat(&api, &settings, WorkerStatus::Busy, Some(&job_id)).await;
-                if crate::cancel_requested_peek(&api, &job_id).await {
+                // Cancellation can arrive inside a codec call that must finish before the
+                // worker settles the job. Keep heartbeating until its owner drops the watch.
+                if !flag.is_cancelled() && crate::cancel_requested_peek(&api, &job_id).await {
                     flag.cancel();
-                    return;
                 }
             }
         }

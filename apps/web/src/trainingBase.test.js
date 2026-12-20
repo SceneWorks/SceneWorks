@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainingBaseState, trainingBaseTier } from "./trainingBase.js";
+import { missingSelectedTrainingBase, missingTrainingBase, trainingBaseState, trainingBaseTier } from "./trainingBase.js";
 
 // A /models-shaped base with per-variant install states (sc-8508). `installState` is the string the
 // catalog emits per tier ("installed" / "missing").
@@ -79,4 +79,35 @@ describe("trainingBaseState", () => {
     const weird = { installState: "installed", variants: [{ variant: "training" }] };
     expect(trainingBaseState(weird)).toBe("missing");
   });
+});
+
+describe("missingTrainingBase", () => {
+  const target = { id: "krea_lora" };
+  it("uses the server's actual training admission verdict over a generation install state", () => {
+    const model = { id: "krea", name: "Krea", ...base([v("q4", "installed"), v("bf16", "installed")]),
+      trainingBaseStatuses: { [target.id]: { state: "tierMissing" } } };
+    expect(missingTrainingBase(model, target)).toMatchObject({ tier: "bf16", message: expect.stringContaining("installed for generation") });
+    model.trainingBaseStatuses[target.id].state = "ready";
+    expect(missingTrainingBase(model, target)).toBeNull();
+  });
+  it("distinguishes an uninstalled base and respects a selectable training tier", () => {
+    const model = { id: "krea", name: "Krea", ...base([v("q4", "missing"), v("bf16", "missing")], "missing") };
+    expect(missingTrainingBase(model, target).message).toBe("Install Krea (bf16 tier) before starting training.");
+    const h3Target = { id: "h3", limits: { baseTiers: ["auto", "bf16", "q8", "q4"] } };
+    model.variants[0].installState = "installed";
+    expect(missingTrainingBase(model, h3Target, "auto")).toBeNull();
+    expect(missingTrainingBase(model, h3Target, "bf16").tier).toBe("bf16");
+  });
+});
+
+
+it("uses Iris depth parent admission even when the depth export is missing", () => {
+  const target = { id: "iris_3b_depth", kernel: "iris_train", baseModel: "iris_3b_depth" };
+  const generation = { id: "iris_3b", name: "Iris 3B", installState: "installed" };
+  const depth = { id: target.id, name: "Iris 3B Depth", installState: "missing",
+    trainingBaseStatuses: { [target.id]: { depthParent: { state: "ready" } } } };
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "parent" })).toBeNull();
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "export" })).toMatchObject({ model: { id: target.id } });
+  depth.trainingBaseStatuses[target.id].depthParent = { state: "coRequisiteMissing", detail: "The generation backbone is missing." };
+  expect(missingSelectedTrainingBase([generation, depth], target, { depthInit: "parent" })).toMatchObject({ model: { id: "iris_3b" }, message: "The generation backbone is missing." });
 });

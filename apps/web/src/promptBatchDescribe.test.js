@@ -27,6 +27,7 @@ describe("snapRatio", () => {
     expect(snapRatio(768, 1024)).toBe("3:4");
     expect(snapRatio(1000, 1000)).toBe("1:1");
     expect(snapRatio(2560, 1080)).toBe("21:9");
+    expect(snapRatio(1080, 2560)).toBe("9:21");
     expect(snapRatio(1080, 1920)).toBe("9:16");
     expect(snapRatio(0, 10)).toBeNull();
   });

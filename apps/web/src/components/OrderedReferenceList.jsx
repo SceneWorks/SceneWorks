@@ -1,14 +1,24 @@
 import React from "react";
 import { moveReference, referenceOrdinalLabel } from "../imageReferenceLimits.js";
+import { AssetPreviewCopy } from "./AssetPicker.jsx";
+import { AssetThumbnail } from "./assetMedia.jsx";
+import { Icon } from "./Icons.jsx";
 
 // The ordered-reference rail, shared by Image Studio and the Simple shell (sc-24113).
 //
-// # Why a list beside the picker rather than a change to the picker
+// # Why its own component rather than a change to the picker
 //
-// `AssetPickerField` is used by many screens for sets whose ORDER means nothing, and it renders a
-// selection, not a sequence. Teaching it about order would push an ordering concept onto every
+// The asset pickers are used by many screens for sets whose ORDER means nothing, and they render a
+// selection, not a sequence. Teaching them about order would push an ordering concept onto every
 // caller that has none. This renders the order the picker's array already has, and is mounted only
 // where order is semantic.
+//
+// # Two presentations
+//
+// With `assetFor`, each reference is one card holding its thumbnail, name and controls; Image Studio
+// draws it through the picker's `renderSelection`, so an image and the controls that act on it are
+// never in two places. Without it, the rows are text only, for surfaces that show the images
+// themselves.
 //
 // # Why order is semantic here
 //
@@ -39,6 +49,11 @@ export function OrderedReferenceList({
   // null. With `onInsertToken`, each row offers to insert it — so a single reference is listed too.
   tokenFor,
   onInsertToken,
+  // (id) => asset | undefined. Switches the rows to thumbnail cards; an id that does not resolve
+  // keeps its card (labelled by `labelFor`) so it can still be moved or removed.
+  assetFor,
+  // Shown inside the list when it is mounted with no references.
+  emptyLabel,
 }) {
   const inserts = typeof tokenFor === "function" && typeof onInsertToken === "function";
   // Only a model whose prompt actually names its references lists a lone reference; for any other
@@ -49,14 +64,18 @@ export function OrderedReferenceList({
     return null;
   }
   const move = (from, to) => onMove ? onMove(from, to) : onChange(moveReference(assetIds, from, to));
+  const cards = typeof assetFor === "function";
+  const label = (id) => (typeof labelFor === "function" ? labelFor(id) : id);
   return (
-    <ol className={`ordered-references ${className}`.trim()}>
-      {assetIds.map((id, index) => (
+    <ol className={["ordered-references", cards && "ordered-reference-cards", className].filter(Boolean).join(" ")}>
+      {!assetIds.length && emptyLabel ? <li className="asset-picker-empty">{emptyLabel}</li> : assetIds.map((id, index) => (
         <li className="ordered-reference" key={itemKeys?.[index] ?? `${id}:${index}`}>
           <span className="ordered-reference-ordinal">{referenceOrdinalLabel(index + firstOrdinal - 1)}</span>
-          <span className="ordered-reference-label">
-            {typeof labelFor === "function" ? labelFor(id) : id}
-          </span>
+          {cards ? (
+            <ReferenceCardBody asset={assetFor(id)} fallbackLabel={label(id)} />
+          ) : (
+            <span className="ordered-reference-label">{label(id)}</span>
+          )}
           <span className="ordered-reference-actions">
             <button
               aria-label={`Move ${referenceOrdinalLabel(index + firstOrdinal - 1)} earlier`}
@@ -65,7 +84,7 @@ export function OrderedReferenceList({
               onClick={() => move(index, index - 1)}
               type="button"
             >
-              ↑
+              {cards ? <Icon.ArrowLeft size={14} /> : "↑"}
             </button>
             <button
               aria-label={`Move ${referenceOrdinalLabel(index + firstOrdinal - 1)} later`}
@@ -74,10 +93,12 @@ export function OrderedReferenceList({
               onClick={() => move(index, index + 1)}
               type="button"
             >
-              ↓
+              {cards ? <Icon.ArrowRight size={14} /> : "↓"}
             </button>
             {onRemove ? <button aria-label={`Remove ${referenceOrdinalLabel(index + firstOrdinal - 1)}`}
-              className="secondary-action" type="button" onClick={() => onRemove(index)}>Remove</button> : null}
+              className="secondary-action ordered-reference-remove" type="button" onClick={() => onRemove(index)}>
+              {cards ? <Icon.Close size={14} /> : "Remove"}
+            </button> : null}
             {inserts && tokenFor(index + firstOrdinal - 1) ? (
               <button
                 aria-label={`Insert ${tokenFor(index + firstOrdinal - 1)} into the prompt`}
@@ -92,5 +113,18 @@ export function OrderedReferenceList({
         </li>
       ))}
     </ol>
+  );
+}
+
+function ReferenceCardBody({ asset, fallbackLabel }) {
+  return (
+    <>
+      <span className="ordered-reference-thumb">
+        {asset ? <AssetThumbnail asset={asset} /> : <span aria-hidden="true">?</span>}
+      </span>
+      <span className="ordered-reference-label">
+        {asset ? <AssetPreviewCopy asset={asset} /> : <strong title={fallbackLabel}>{fallbackLabel}</strong>}
+      </span>
+    </>
   );
 }
