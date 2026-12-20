@@ -1,0 +1,15 @@
+attention-rs — source attribution
+
+Source: https://github.com/guoqingbao/attention.rs/blob/main/src/moe.rs
+Publisher: Guoqing Bao / attention-rs contributors
+The upstream Cargo.toml declares MIT:
+https://github.com/guoqingbao/attention.rs/blob/main/Cargo.toml
+
+SceneWorks' vendored Candle candle-nn at inference revision
+b7442545fb26e2de3df57d5a18f5b4cd3c13e44d includes an adapted MoE source
+file (crates/media/candle-gen/vendor/candle-nn/src/moe.rs) whose header names
+this upstream. The adaptation retains that source attribution. The upstream
+repository declares MIT in its package metadata and does not publish a
+standalone license or copyright notice.
+
+MIT license text: https://spdx.org/licenses/MIT.html

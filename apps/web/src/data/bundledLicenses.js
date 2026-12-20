@@ -9,6 +9,20 @@
 import imageAnalysisNotice from "../../../desktop/licenses/image-ai-analysis/NOTICE.txt?url&no-inline";
 import mossTurbo4Declaration from "../../../desktop/licenses/moss-image-sft-4-steps/LICENSE-DECLARATION.txt?url&no-inline";
 import manifest from "../../../desktop/licenses/manifest.json";
+import flux3ImageKleinPupApache from "../../../desktop/licenses/flux3-image-klein-pup/Apache-2.0.txt?url&no-inline";
+import zimageTurboTrainingAdaptersApache from "../../../desktop/licenses/zimage-turbo-training-adapters/Apache-2.0.txt?url&no-inline";
+import mpFacemeshV2Apache from "../../../desktop/licenses/mp-facemesh-v2/Apache-2.0.txt?url&no-inline";
+import depthAnythingV2SmallApache from "../../../desktop/licenses/depth-anything-v2-small/Apache-2.0.txt?url&no-inline";
+import vitposePlusBaseApache from "../../../desktop/licenses/vitpose-plus-base/Apache-2.0.txt?url&no-inline";
+import sapiensNormalCcByNc from "../../../desktop/licenses/sapiens-normal-0.3b/CC-BY-NC-4.0.txt?url&no-inline";
+import flux3BaseQwenApache from "../../../desktop/licenses/flux3-image-klein-base/Qwen-Text-Encoder-Apache-2.0.txt?url&no-inline";
+import tinyImageAutoencodersMit from "../../../desktop/licenses/tiny-image-autoencoders/MIT.txt?url&no-inline";
+import tinyVideoAutoencodersMit from "../../../desktop/licenses/tiny-video-autoencoders/MIT.txt?url&no-inline";
+import depthAnythingV2CcByNc from "../../../desktop/licenses/depth-anything-v2-base-large/CC-BY-NC-4.0.txt?url&no-inline";
+import hybrikMit from "../../../desktop/licenses/hybrik-resnet34/MIT.txt?url&no-inline";
+import elatentlpipsWeightsNotice from "../../../desktop/licenses/elatentlpips-weights/NOTICE.txt?url&no-inline";
+import attentionRsSourceNotice from "../../../desktop/licenses/attention-rs-source/NOTICE.txt?url&no-inline";
+import attentionRsSourceMit from "../../../desktop/licenses/attention-rs-source/MIT.txt?url&no-inline";
 import ffmpegNotice from "../../../desktop/licenses/ffmpeg/NOTICE.txt?url&no-inline";
 import ffmpegGpl from "../../../desktop/licenses/ffmpeg/COPYING.GPLv3?url&no-inline";
 import onnxruntimeNotice from "../../../desktop/licenses/onnxruntime/NOTICE.txt?url&no-inline";
@@ -224,6 +238,20 @@ import npmDependencyNotices from "../../../desktop/licenses/npm-dependencies/NPM
 // files under apps/desktop/licenses/<id>/, list them in manifest.json, and wire
 // their keys here. Vite emits these with the app instead of embedding the full corpus in JavaScript.
 const DOCUMENT_URL = {
+  "flux3-image-klein-base-qwen-apache": flux3BaseQwenApache,
+  "tiny-image-autoencoders-mit": tinyImageAutoencodersMit,
+  "tiny-video-autoencoders-mit": tinyVideoAutoencodersMit,
+  "depth-anything-v2-base-large-cc-by-nc": depthAnythingV2CcByNc,
+  "flux3-image-klein-pup-apache": flux3ImageKleinPupApache,
+  "zimage-turbo-training-adapters-apache": zimageTurboTrainingAdaptersApache,
+  "mp-facemesh-v2-apache": mpFacemeshV2Apache,
+  "depth-anything-v2-small-apache": depthAnythingV2SmallApache,
+  "vitpose-plus-base-apache": vitposePlusBaseApache,
+  "sapiens-normal-0.3b-cc-by-nc": sapiensNormalCcByNc,
+  "hybrik-resnet34-mit": hybrikMit,
+  "elatentlpips-weights-notice": elatentlpipsWeightsNotice,
+  "attention-rs-source-notice": attentionRsSourceNotice,
+  "attention-rs-source-mit": attentionRsSourceMit,
   "cargo-dependencies-notices": cargoDependencyNotices,
   "npm-dependencies-notices": npmDependencyNotices,
   "moss-image-base-apache": mossImageBaseApache,
