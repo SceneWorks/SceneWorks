@@ -30480,6 +30480,81 @@
       }
     },
     {
+      "id": "regime:minimax_h3:candle:bf16:base:base:optimized:minimax-h3-bf16-candle-staged-joint-av-v1:imc-634b8d35c8e383215528",
+      "modelQuantId": "minimax_h3:candle:bf16",
+      "modelId": "minimax_h3",
+      "modelFamily": "minimax-h3",
+      "route": "minimax_h3",
+      "provider": "minimax_h3",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-candle/minimax-h3-bf16-candle-optimized-evidence.json",
+        "sha256": "1aa0e9d42a730535129c158f1fa1f5f8a8ea0e86dd01e292b4e502244b77e10c",
+        "recordId": "imc-634b8d35c8e383215528",
+        "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+        "loaderClosureDigest": "849fc6ab913d011183931db5ddcb720d8e1451ce46f8a5f96fc8c2f43d0d5dc1"
+      },
+      "geometry": {
+        "width": 576,
+        "height": 320,
+        "frames": 124,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5326766080,
+        "denoise": 5662310400,
+        "decode": 8346664960
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5326766080,
+        "denoise": 5662310400,
+        "decode": 8346664960
+      },
+      "overallAllocatorEnvelopeBytes": 8346664960,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 30692925060,
+        "transformer": 33250668815,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "extend_clip": 1168487688,
+        "first_last_frame": 1168487688,
+        "image_to_video": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:minimax_h3:candle:bf16:base:base:resident:minimax-h3-bf16-candle-staged-joint-av-v1:imc-71481396ab03a82f9c1e",
       "modelQuantId": "minimax_h3:candle:bf16",
       "modelId": "minimax_h3",
