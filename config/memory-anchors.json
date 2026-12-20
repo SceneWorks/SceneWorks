@@ -7297,7 +7297,7 @@
       }
     },
     {
-      "id": "ltx_2_5:mlx:bf16:distilled:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-4e1b3a02a6ced3434824",
+      "id": "ltx_2_5:mlx:bf16:distilled:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-8a12a3af073fa5f648eb",
       "modelQuantId": "ltx_2_5:mlx:bf16:distilled:conv",
       "modelId": "ltx_2_5",
       "modelFamily": "ltx-video",
@@ -7307,7 +7307,7 @@
       "tier": "bf16",
       "transformerVariant": "distilled",
       "decoder": "conv",
-      "anchorRole": "optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -7317,37 +7317,37 @@
       "mode": "text_to_video",
       "overlay": null,
       "referenceCount": 0,
-      "loadShape": "deferred_materialization",
+      "loadShape": "eager_materialization",
       "measuredRegime": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-18791/ltx25-mlx-evidence.seed.json",
-        "sha256": "6038f39e21feaa5fcde9490c7a0791a2906bff6695386f734c013569de77b725",
-        "recordId": "imc-4e1b3a02a6ced3434824",
+        "path": "docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-conv-evidence.json",
+        "sha256": "7bfe5d00235539bf4a3b2e15b9a3de617ec25a1a2be185c30c29bb444894e8a2",
+        "recordId": "imc-8a12a3af073fa5f648eb",
         "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
-        "loaderClosureDigest": "1a052c97a7f1d6d00c314c17c981eb91f1fb2db1027acb4132eafaf1b345f0ea"
+        "loaderClosureDigest": "2651c69793e294581f5e7ed8b8a9439ee71fb469ff5fdc605dd5a65222ec9ba9"
       },
       "geometry": {
-        "width": 1280,
-        "height": 704,
+        "width": 512,
+        "height": 768,
         "frames": 145,
         "fps": 24
       },
       "phaseActivePeakBytes": {
-        "conditioning": 11725368252,
-        "denoise": 8148677508,
-        "decode": 8229179000
+        "conditioning": 42802363046,
+        "denoise": 48685627550,
+        "decode": 23565233126
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12389051376,
-        "denoise": 8148677508,
-        "decode": 8229179000
+        "conditioning": 45385306054,
+        "denoise": 48685627550,
+        "decode": 23565233126
       },
-      "overallAllocatorEnvelopeBytes": 12389051376,
+      "overallAllocatorEnvelopeBytes": 51268570558,
       "componentBytes": {
         "conditioning": 30296263381,
         "transformer": 37976263464,
@@ -30214,6 +30214,80 @@
         "first_last_frame": 637919600,
         "extend_clip": 637919600,
         "video_bridge": 637919600
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ltx_2_5:mlx:bf16:distilled:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-4e1b3a02a6ced3434824",
+      "modelQuantId": "ltx_2_5:mlx:bf16:distilled:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5",
+      "provider": "ltx_2_5",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sc-18791/ltx25-mlx-evidence.seed.json",
+        "sha256": "6038f39e21feaa5fcde9490c7a0791a2906bff6695386f734c013569de77b725",
+        "recordId": "imc-4e1b3a02a6ced3434824",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+        "loaderClosureDigest": "1a052c97a7f1d6d00c314c17c981eb91f1fb2db1027acb4132eafaf1b345f0ea"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 704,
+        "frames": 145,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 11725368252,
+        "denoise": 8148677508,
+        "decode": 8229179000
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12389051376,
+        "denoise": 8148677508,
+        "decode": 8229179000
+      },
+      "overallAllocatorEnvelopeBytes": 12389051376,
+      "componentBytes": {
+        "conditioning": 30296263381,
+        "transformer": 37976263464,
+        "decoder": 814384915
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919586,
+        "first_last_frame": 637919586,
+        "extend_clip": 637919586,
+        "video_bridge": 637919586
       },
       "architectureFacts": {
         "attentionHeads": 32,
