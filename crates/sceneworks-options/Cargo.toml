@@ -9,10 +9,10 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = { workspace = true }
-sceneworks-gen-core-moss-image-policy = { git = "https://github.com/SceneWorks/inference", rev = "7c9c84f7a90e19696771f6e5ab98398520a102da" }
-sceneworks-gen-core-pag-policy = { git = "https://github.com/SceneWorks/inference", rev = "7c9c84f7a90e19696771f6e5ab98398520a102da" }
-sceneworks-gen-core-nag-policy = { git = "https://github.com/SceneWorks/inference", rev = "7c9c84f7a90e19696771f6e5ab98398520a102da" }
-sceneworks-gen-core-supra2-policy = { git = "https://github.com/SceneWorks/inference", rev = "7c9c84f7a90e19696771f6e5ab98398520a102da" }
+sceneworks-gen-core-moss-image-policy = { git = "https://github.com/SceneWorks/inference", rev = "1b3d6453131797b1c855a15b7256b12f4271c9a6" }
+sceneworks-gen-core-pag-policy = { git = "https://github.com/SceneWorks/inference", rev = "1b3d6453131797b1c855a15b7256b12f4271c9a6" }
+sceneworks-gen-core-nag-policy = { git = "https://github.com/SceneWorks/inference", rev = "1b3d6453131797b1c855a15b7256b12f4271c9a6" }
+sceneworks-gen-core-supra2-policy = { git = "https://github.com/SceneWorks/inference", rev = "1b3d6453131797b1c855a15b7256b12f4271c9a6" }
 
 [lints]
 workspace = true
