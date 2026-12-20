@@ -72,7 +72,8 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
-import { minStepsForModel, normalizeRefModSelections, referenceCaps, videoResolutionOptions } from "../videoModelLimits.js";
+import { minStepsForModel, normalizeRefModSelections } from "../modelLimits.js";
+import { referenceCaps, videoResolutionOptions } from "../videoModelLimits.js";
 import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition as composeOutgoingRefMods, unnamedAxisRefModMessage } from "../refModComposition.js";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";

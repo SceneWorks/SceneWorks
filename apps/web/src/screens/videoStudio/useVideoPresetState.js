@@ -3,7 +3,7 @@ import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
-import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModSelections } from "../../modelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { refModPresetDefaults } from "../../hooks/useRefModPreset.js";
 import { nagFromRecipe } from "../../nagControls.js";

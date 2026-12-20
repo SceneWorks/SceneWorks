@@ -48,16 +48,12 @@ import {
   dimensionConstraintMessage,
   isFlux3ReferenceRequest,
 } from "../resolutionOverride.js";
-// sc-24113. `minStepsForModel` lives in videoModelLimits.js only because video declared
-// `limits.hardMinSteps` first; the reader is model-agnostic and reading it here is what stops this
-// screen from offering a step count the enqueue gate will refuse.
-
 import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
 import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
 import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
 import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
-import { normalizeRefModSelections } from "../videoModelLimits.js";
+import { normalizeRefModSelections } from "../modelLimits.js";
 import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";

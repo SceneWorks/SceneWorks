@@ -3,7 +3,8 @@ import { useEffect, useRef } from "react";
 import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
 import { preferredVideoResolution } from "../../studioDefaults.js";
 import { pickClosestResolution } from "../../resolutionMatch.js";
-import { DEFAULT_REF_MOD_STRENGTH, videoResolutionOptions } from "../../videoModelLimits.js";
+import { DEFAULT_REF_MOD_STRENGTH } from "../../modelLimits.js";
+import { videoResolutionOptions } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
