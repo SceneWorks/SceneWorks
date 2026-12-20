@@ -1345,6 +1345,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-evidence.json"
