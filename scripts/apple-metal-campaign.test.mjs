@@ -277,7 +277,7 @@ test("app start/reload uses the same binary-bound private shader without changin
 
 function assertCampaignSources(workflow, inference, launcher) {
   assert.match(workflow, /name: Use the dev-host build slot[\s\S]*?env --format github --project sceneworks/);
-  assert.doesNotMatch(workflow, /cargo-target/);
+  assert.doesNotMatch(workflow, /\/cargo-target(?!-dir\.mjs)/); // the old ../cargo-target folder, not the lookup helper
   assert.match(workflow, /ADAPTER=%CARGO_TARGET_DIR%\\release\\memory-candle-adapter\.exe/);
   assert.match(workflow, /--message-format=json-render-diagnostics[^\n]*[\s\S]*bind-metallib\.mjs/);
   assert.doesNotMatch(inference, /checkout --force|reset --hard|clean -ffdx|rev-parse FETCH_HEAD|rm -rf/);
