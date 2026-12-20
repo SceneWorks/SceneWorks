@@ -28634,6 +28634,77 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:candle:q8:base:base:optimized:krea-2-raw-q8-cuda-staged-residency-v1:imc-d0666b13194d8beaa09a",
+      "modelQuantId": "krea_2_raw:candle:q8",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-q8-candle-optimized-evidence.json",
+        "sha256": "b4886e3ebf00723ed488fa10cfbe0d6b9e97576b359111525a51f8f7cb0472f6",
+        "recordId": "imc-d0666b13194d8beaa09a",
+        "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
+        "loaderClosureDigest": "2ea5e7c971278338aa3424e9e1b52195079f1b338a3a2f91b3690eb45007bfa8"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5358223360,
+        "denoise": 5257560064,
+        "decode": 4555014144
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5358223360,
+        "denoise": 5257560064,
+        "decode": 4555014144
+      },
+      "overallAllocatorEnvelopeBytes": 5358223360,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513591,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:candle:q8:base:base:resident:krea-2-raw-q8-cuda-staged-residency-v1:imc-742dd1c560ceb942e103",
       "modelQuantId": "krea_2_raw:candle:q8",
       "modelId": "krea_2_raw",
