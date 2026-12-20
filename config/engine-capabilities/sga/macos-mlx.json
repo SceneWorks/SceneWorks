@@ -206,7 +206,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'acestep_v15_turbo' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'acestep_v15_turbo': route is resident-only"
             }
           ],
           "relations": {
@@ -1216,7 +1216,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'chatterbox_tts' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'chatterbox_tts': route is resident-only"
             }
           ],
           "relations": {
@@ -2258,7 +2258,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'kokoro_82m' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'kokoro_82m': route is resident-only"
             }
           ],
           "relations": {
@@ -3267,7 +3267,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'mmaudio_large_44k' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'mmaudio_large_44k': route is resident-only"
             }
           ],
           "relations": {
@@ -4279,7 +4279,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'mmaudio_small_16k' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'mmaudio_small_16k': route is resident-only"
             }
           ],
           "relations": {
@@ -5285,7 +5285,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'moss_sfx_v2' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'moss_sfx_v2': route is resident-only"
             }
           ],
           "relations": {
@@ -6284,7 +6284,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'moss_tts_realtime' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'moss_tts_realtime': route is resident-only"
             }
           ],
           "relations": {
@@ -7310,7 +7310,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'moss_ttsd_v05' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'moss_ttsd_v05': route is resident-only"
             }
           ],
           "relations": {
@@ -8336,7 +8336,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_medium' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_medium': route is resident-only"
             }
           ],
           "relations": {
@@ -9358,7 +9358,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_medium_base' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_medium_base': route is resident-only"
             }
           ],
           "relations": {
@@ -10380,7 +10380,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_small_music' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_small_music': route is resident-only"
             }
           ],
           "relations": {
@@ -11402,7 +11402,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_small_music_base' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_small_music_base': route is resident-only"
             }
           ],
           "relations": {
@@ -12424,7 +12424,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_small_sfx' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_small_sfx': route is resident-only"
             }
           ],
           "relations": {
@@ -13446,7 +13446,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'stable_audio_3_small_sfx_base' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'stable_audio_3_small_sfx_base': route is resident-only"
             }
           ],
           "relations": {
@@ -14429,6 +14429,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -14443,8 +14447,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 28,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -15428,6 +15437,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -15442,8 +15455,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -16443,6 +16461,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -16457,8 +16479,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -17461,6 +17488,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -17475,8 +17506,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -18477,6 +18513,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -18491,8 +18531,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -19494,6 +19539,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -19508,8 +19557,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -20509,6 +20563,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -20523,8 +20581,13 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4
+              ],
               "default": 1,
-              "max": 32,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -21760,7 +21823,7 @@
       "family": "flux",
       "features": [
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -21777,13 +21840,18 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 24,
+              "max": 64,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'flux1_dev_control': no declared load surface supports block residency"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -25196,6 +25264,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -25210,8 +25282,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -26041,6 +26116,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -26055,8 +26134,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -27209,6 +27291,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -27223,8 +27309,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -27978,10 +28067,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -28259,6 +28348,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -28273,8 +28366,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -29028,10 +29124,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -29309,6 +29405,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -29323,8 +29423,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -30078,10 +30181,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -30392,7 +30495,7 @@
           "class": "equivalent",
           "conditioned_routes": {
             "flux1_dev_control": {
-              "applicable": true,
+              "applicable": false,
               "class": "equivalent",
               "feature_id": "block_residency",
               "hook_points": [
@@ -30409,13 +30512,18 @@
                 "version": 1,
                 "window_size": {
                   "default": 1,
-                  "max": 24,
+                  "max": 64,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
                 }
               },
-              "reasons": [],
+              "reasons": [
+                {
+                  "code": "missing_streamable_block_layout",
+                  "message": "route 'flux1_dev_control': no declared load surface supports block residency"
+                }
+              ],
               "relations": {
                 "after": [
                   "hires_fix"
@@ -30515,6 +30623,12 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -30529,8 +30643,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 24,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -33637,7 +33754,7 @@
       "family": "flux",
       "features": [
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -33654,13 +33771,18 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 24,
+              "max": 64,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'flux1_dev_control': no declared load surface supports block residency"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -34780,6 +34902,12 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -34794,8 +34922,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 24,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -36564,6 +36695,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -36578,8 +36715,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -37333,10 +37473,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -37667,6 +37807,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -37681,8 +37827,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -38775,6 +38924,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -38789,8 +38944,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -39544,10 +39702,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -39852,6 +40010,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -39866,8 +40030,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -40950,6 +41117,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -40964,8 +41137,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -42048,6 +42224,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -42062,8 +42244,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 8,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -43111,8 +43296,14 @@
       "family": "flux3",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -43127,19 +43318,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'flux3_klein' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -43945,10 +44134,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -44213,8 +44402,14 @@
       "family": "flux3",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -44229,19 +44424,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'flux3_klein_base' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -45043,10 +45236,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -45292,6 +45485,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -45306,8 +45504,12 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                4
+              ],
               "default": 1,
-              "max": 34,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -46350,6 +46552,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -46364,8 +46571,12 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                4
+              ],
               "default": 1,
-              "max": 34,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -47418,6 +47629,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -47432,8 +47648,12 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                4
+              ],
               "default": 1,
-              "max": 34,
+              "max": 4,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -48391,7 +48611,10 @@
         },
         "supported_family_extensions": [],
         "supported_guidance_methods": [],
-        "supported_quants": [],
+        "supported_quants": [
+          "q4",
+          "q8"
+        ],
         "supported_steps": {
           "kind": "unconstrained"
         },
@@ -48520,8 +48743,13 @@
       "family": "instantid",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -48536,19 +48764,20 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                5,
+                10
+              ],
               "default": 1,
-              "max": 64,
+              "max": 10,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'instantid' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -49354,10 +49583,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -49366,7 +49595,10 @@
       "preview": "unsupported",
       "quant": {
         "component_precision_floors": [],
-        "supported_tiers": []
+        "supported_tiers": [
+          "q4",
+          "q8"
+        ]
       },
       "route_id": "instantid",
       "schedules": [
@@ -49596,6 +49828,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -49610,8 +49847,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -50412,10 +50652,10 @@
             "phase": "denoise"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -50686,8 +50926,12 @@
       "family": "kolors",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -50702,19 +50946,20 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                5,
+                10
+              ],
               "default": 1,
-              "max": 64,
+              "max": 10,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'kolors' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -51458,10 +51703,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -51769,6 +52014,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -51783,8 +52033,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -52901,6 +53154,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -52915,8 +53173,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -53997,6 +54258,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -54011,8 +54277,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -55037,6 +55306,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -55051,8 +55325,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -56159,6 +56436,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -56173,8 +56455,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 28,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -57278,6 +57563,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -57292,8 +57583,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 48,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -58622,6 +58920,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -58636,8 +58940,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 48,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -59714,6 +60025,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -59728,8 +60043,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 50,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -60803,6 +61121,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -60817,8 +61139,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 50,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -61886,6 +62211,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -61900,8 +62231,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 48,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -62958,8 +63296,15 @@
       "family": "moss_image",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters",
+            "dense weight tier"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -62974,19 +63319,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'moss_image_base' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -63790,10 +64133,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -64059,8 +64402,15 @@
       "family": "moss_image",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters",
+            "dense weight tier"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -64075,19 +64425,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'moss_image_sft' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -64891,10 +65239,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -65204,6 +65552,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -65218,8 +65571,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 24,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -66292,6 +66648,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -66306,8 +66667,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 60,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -67376,6 +67740,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -67390,8 +67758,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 32,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -68145,10 +68520,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -68460,6 +68835,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -68474,8 +68853,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 32,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -69229,10 +69615,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -69535,7 +69921,7 @@
       "family": "qwen-image",
       "features": [
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -69552,13 +69938,18 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 60,
+              "max": 64,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'qwen_image_control': route does not implement block residency"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -70640,6 +71031,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -70654,8 +71050,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 60,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -71702,7 +72101,7 @@
       "family": "sana",
       "features": [
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -71719,13 +72118,18 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 20,
+              "max": 64,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'sana_1600m': bounded transformer residency is WITHHELD: the measured caption window reduces its conditioning phase by about 45.1% but leaves image-decode and full-request peaks unchanged; the historical DiT delta was inside measurement noise"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -72735,7 +73139,7 @@
       "family": "sana",
       "features": [
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -72752,13 +73156,18 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 20,
+              "max": 64,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'sana_sprint_1600m': bounded transformer residency is WITHHELD: the measured caption window reduces its conditioning phase by about 45.1% but leaves image-decode and full-request peaks unchanged; the historical DiT delta was inside measurement noise"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -73823,6 +74232,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -73837,8 +74251,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -74911,6 +75331,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -74925,8 +75351,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 38,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -75970,6 +76399,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -75984,8 +76419,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 38,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -77029,6 +77467,12 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -77043,8 +77487,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 24,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -78099,8 +78546,12 @@
       "family": "sdxl",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -78115,19 +78566,20 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                5,
+                10
+              ],
               "default": 1,
-              "max": 64,
+              "max": 10,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'sdxl' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -78873,10 +79325,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -82186,8 +82638,13 @@
       "family": "sensenova-u1",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -82202,19 +82659,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'sensenova_u1_8b' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -83226,8 +83681,13 @@
       "family": "sensenova-u1",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -83242,19 +83702,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'sensenova_u1_8b_fast' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -84263,7 +84721,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'starvector_1b' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'starvector_1b': route does not declare a streamable block layout"
             }
           ],
           "relations": {
@@ -85246,7 +85704,7 @@
           "reasons": [
             {
               "code": "missing_streamable_block_layout",
-              "message": "route 'starvector_8b' does not declare a streamable indexed block layout in WeightPlan.blocks"
+              "message": "route 'starvector_8b': route does not declare a streamable block layout"
             }
           ],
           "relations": {
@@ -86247,8 +86705,15 @@
       "family": "supra2",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays",
+            "dense weight tier"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -86263,19 +86728,17 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 64,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'supra2_img' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -87073,10 +87536,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -87336,6 +87799,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -87350,8 +87818,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -88405,6 +88879,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -88419,8 +88898,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -89498,6 +89983,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -89512,8 +90002,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 30,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -90601,6 +91097,11 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -90615,8 +91116,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -92766,6 +93273,10 @@
             "z_image_control": {
               "applicable": true,
               "class": "equivalent",
+              "conditions": [
+                "reopenable checkpoint directory",
+                "deferred materialization"
+              ],
               "feature_id": "block_residency",
               "hook_points": [
                 "attention_block"
@@ -92780,8 +93291,11 @@
               "parameter_schema": {
                 "version": 1,
                 "window_size": {
+                  "allowed_values": [
+                    1
+                  ],
                   "default": 1,
-                  "max": 36,
+                  "max": 1,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
@@ -92805,6 +93319,10 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -92819,8 +93337,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -94259,10 +94780,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -94548,6 +95069,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -94562,8 +95087,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -95317,10 +95845,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -95623,6 +96151,10 @@
             "z_image_turbo_control": {
               "applicable": true,
               "class": "equivalent",
+              "conditions": [
+                "reopenable checkpoint directory",
+                "deferred materialization"
+              ],
               "feature_id": "block_residency",
               "hook_points": [
                 "attention_block"
@@ -95637,8 +96169,11 @@
               "parameter_schema": {
                 "version": 1,
                 "window_size": {
+                  "allowed_values": [
+                    1
+                  ],
                   "default": 1,
-                  "max": 36,
+                  "max": 1,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
@@ -95662,6 +96197,10 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -95676,8 +96215,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -97124,10 +97666,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [
@@ -97413,6 +97955,10 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -97427,8 +97973,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -98182,10 +98731,10 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "selectable",
+        "staged_residency_availability": "unconditionally_engaged",
         "supports_kv_cache": false,
         "supports_sequential_offload": true,
-        "unconditionally_engages_staged_residency": false
+        "unconditionally_engages_staged_residency": true
       },
       "modality": "image",
       "modes": [

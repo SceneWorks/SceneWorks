@@ -1083,6 +1083,7 @@ impl FeatureSpec for SyntheticCoreSharedRung {
                     min: 2,
                     max: 16,
                     default: Some(4),
+                    allowed_values: None,
                 },
                 description: "Synthetic shared-layer window factor",
             }],
@@ -1327,6 +1328,9 @@ fn route_structure(
         tiling_law: Some(KL2D_16CH_TILING_LAW),
         supports_bounded_attention: true,
         streamable_block_count: Some(32),
+        block_residency_windows: None,
+        block_residency_unavailable_reason: None,
+        block_residency_conditions: Vec::new(),
         conditioning_modules: Vec::new(),
     }
 }

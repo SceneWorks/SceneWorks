@@ -166,6 +166,15 @@ pub(super) fn resolve_imported_sdxl_pin(
         .transpose()
 }
 
+/// Select the registered operation consistently in routing, lane planning and execution.
+pub(super) fn sdxl_imported_operation(request: &ImageRequest) -> gen_core::ImportedModelOperation {
+    if request.mode == "edit_image" {
+        gen_core::ImportedModelOperation::Edit
+    } else {
+        gen_core::ImportedModelOperation::Generate
+    }
+}
+
 #[cfg(test)]
 pub(super) fn sdxl_imported_request_shape_available(request: &ImageRequest) -> bool {
     sdxl_imported_request_shape_available_with_pose_count(request, pose_entries(request).len())
@@ -189,11 +198,7 @@ fn sdxl_imported_request_shape_available_with_pose_count(
     ) {
         return false;
     }
-    let operation = if request.mode == "edit_image" {
-        gen_core::ImportedModelOperation::Edit
-    } else {
-        gen_core::ImportedModelOperation::Generate
-    };
+    let operation = sdxl_imported_operation(request);
     let Some(descriptor) = crate::inference_runtime::imported_model_descriptor(
         "sdxl",
         gen_core::ImportedModelSource::FusedCheckpoint,
@@ -1489,11 +1494,7 @@ pub(super) async fn generate_sdxl_imported_stream(
         0.0..=30.0,
     );
     let (sampler, scheduler, scheduler_shift) = read_resolved_image_sampling_knobs(request);
-    let operation = if request.mode == "edit_image" {
-        gen_core::ImportedModelOperation::Edit
-    } else {
-        gen_core::ImportedModelOperation::Generate
-    };
+    let operation = sdxl_imported_operation(request);
     let descriptor = crate::inference_runtime::imported_model_descriptor(
         "sdxl",
         gen_core::ImportedModelSource::FusedCheckpoint,
