@@ -680,7 +680,7 @@ test("Windows FlashAttention objects persist in the listener cache, outside the 
     const selected = selectWindowsCargoCache({ runnerName, cargoHome: `D:\\cargo-home-${i}`, runnerToolCache: "C:\\tools" });
     const directory = flashAttentionBuildDirectory(selected.cache);
     assert.equal(directory, `${selected.cache}\\candle-flash-attn`);
-    assert.doesNotMatch(directory, /\\_work\\|\\target(\\|$)/i);
+    assert.doesNotMatch(directory, /\\_work\\|\\target(\\|$)/i); // dev-host: allow-path test asserts the path is not a build folder
     directories.add(directory);
   }
   assert.equal(directories.size, 4);
@@ -1321,10 +1321,12 @@ test("persistent Qwen weights are an opt-in MLX step before both catalog passes"
 test("persistent Qwen cache binding preserves existing snapshots and rejects unrelated scope", async () => {
   const home = await mkdtemp(path.join(await realpath(tmpdir()), "qwen-persistent-"));
   const githubEnv = path.join(home, "github-env");
-  const env = { HOME: home, GITHUB_ENV: githubEnv, BACKEND: "mlx", MODELS_INPUT: "qwen_image_2_1" };
+  const hub = path.join(home, "huggingface", "hub");
+  await mkdir(hub, { recursive: true });
+  const env = { HF_HUB_CACHE: hub, GITHUB_ENV: githubEnv, BACKEND: "mlx", MODELS_INPUT: "qwen_image_2_1" };
   try {
     const root = await bindQwenPersistentCache(env);
-    assert.equal(root, path.join(home, "sceneworks-rw-weights", "hub"));
+    assert.equal(root, hub);
     const snapshot = path.join(root, "models--Qwen--Qwen-Image-2.1", "snapshots", "790c92633540aa0cb11d9abf19eb46d861714758");
     await mkdir(snapshot, { recursive: true });
     await writeFile(path.join(snapshot, "preserve"), "immutable fixture");
@@ -1339,16 +1341,23 @@ test("persistent Qwen cache binding preserves existing snapshots and rejects unr
     for (const invalid of [
       { BACKEND: "candle" }, { MODELS_INPUT: "" }, { MODELS_INPUT: "qwen_image_2_1 flux" },
       { HF_CACHE_INPUT: "/Volumes/Models/huggingface/hub" }, { ANCHORS_INPUT: "flux:q4:mlx" },
-      { ANCHORS_INPUT: "qwen_image_2_1:q4:candle" }, { HOME: "relative" },
+      { ANCHORS_INPUT: "qwen_image_2_1:q4:candle" }, { HF_HUB_CACHE: "relative" },
       // An anchor of a Qwen id the walk did not select is out of scope, in both directions.
       { ANCHORS_INPUT: "qwen_image_2_1_turbo:q4:mlx" },
       { MODELS_INPUT: "qwen_image_2_1_turbo", ANCHORS_INPUT: "qwen_image_2_1:q4:mlx" },
       { MODELS_INPUT: "qwen_image_2_1_turbo", ANCHORS_INPUT: "qwen_image_2_1_turbo:q4:candle" },
     ]) await assert.rejects(() => bindQwenPersistentCache({ ...env, ...invalid }));
-    const linkedHome = path.join(home, "linked-home");
-    await mkdir(linkedHome);
-    await symlink(path.join(home, "sceneworks-rw-weights"), path.join(linkedHome, "sceneworks-rw-weights"), process.platform === "win32" ? "junction" : "dir");
-    await assert.rejects(() => bindQwenPersistentCache({ ...env, HOME: linkedHome }), /physical directory/);
+    // A missing hub (an unmounted share) is refused and never created.
+    const missing = path.join(home, "unmounted", "hub");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: missing }), /existing directory/);
+    await assert.rejects(() => stat(missing), { code: "ENOENT" });
+    // A linked hub, or a hub inside a linked folder, is refused: it could point anywhere.
+    const linkedHub = path.join(home, "linked-hub");
+    await symlink(hub, linkedHub, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: linkedHub }), /physical directory/);
+    const linkedParent = path.join(home, "linked-huggingface");
+    await symlink(path.dirname(hub), linkedParent, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(() => bindQwenPersistentCache({ ...env, HF_HUB_CACHE: path.join(linkedParent, "hub") }), /physical directory/);
     assert.equal(await readFile(path.join(snapshot, "preserve"), "utf8"), "immutable fixture");
   } finally { await rm(home, { recursive: true, force: true }); }
 });
@@ -1694,7 +1703,8 @@ test("macos-mlx browser fixture artifact is hosted, exclusive, and non-gating", 
   assert.match(job, /node-version: "20"/);
   assert.match(job, /Validate browser fixture producer selection contracts/);
   assert.match(job, /node --test --test-reporter=spec scripts\/platform-review-contracts\.test\.mjs scripts\/remote-macos-verification\.test\.mjs/);
-  assert.match(job, /CARGO_TARGET_DIR=\$root\/target/);
+  assert.doesNotMatch(job, /CARGO_TARGET_DIR/);
+  assert.match(job, /cargo_target="\$\(node scripts\/lib\/cargo-target-dir\.mjs\)"/);
   assert.match(job, /BROWSER_FIXTURE_OUTPUT=\$root\/output/);
   for (const entry of [
     'CARGO_PROFILE_DEV_DEBUG: "0"',
@@ -1751,8 +1761,11 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   assert.equal(defaults.run_imported_nvfp4_proof, "false");
   const events = standalone.slice(standalone.indexOf("\non:\n") + 1, standalone.indexOf("\npermissions:"));
   assert.deepEqual([...events.matchAll(/^ {2}([\w-]+):/gm)].map((match) => match[1]), ["workflow_dispatch"]);
-  assert.deepEqual([...events.matchAll(/^ {6}([\w-]+):$/gm)].map((match) => match[1]), ["format", "cache_backend", "mac_runner"]);
+  assert.deepEqual([...events.matchAll(/^ {6}([\w-]+):$/gm)].map((match) => match[1]), ["format", "cache_backend", "mac_runner", "scalar_fp8_checkpoint", "convrot_checkpoint", "nvfp4_checkpoint", "fp8_adapter", "sdxl_fp8_checkpoint", "bf16_checkpoint"]);
+  // Checkpoint paths are inputs so any fine-tune in a supported format can be validated; they reach steps only through env.
+  assert.doesNotMatch(standalone.slice(standalone.indexOf("\njobs:")), /run:[^\n]*\$\{\{ inputs\.\w*(checkpoint|adapter)/);
   assert.match(events, /^ {8}default: nvfp4$/m);
+  assert.match(events, /^ {6}nvfp4_checkpoint:\n(?: {8}.*\n)*? {8}default: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/m);
   assert.match(events, /options: \[nvfp4, fp8, convrot, all, sdxl-fp8-reference, quantization-cache\]/);
   assert.doesNotMatch(events, /pull_request|push|schedule|workflow_call/);
   const bridge = workflowJob(ordinary, "imported-nvfp4-worker-smoke");
@@ -1768,8 +1781,9 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
     assert.match(job, /^ {6}group: imported-nvfp4-proof-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/m);
     assert.match(job, /^ {6}cancel-in-progress: false$/m);
     assert.match(job, /^ {4}runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]$/m);
-    assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'$/m);
-    assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/);
+    assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'(?: # dev-host: allow-path [^\n]+)?$/m);
+    // The standalone job reads the dispatch input, whose default is the same pinned file.
+    assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: (?:'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'|\$\{\{ inputs\.nvfp4_checkpoint \}\})/);
     // CI_IMPACT: source-only scope checks; runner context is valid in steps, not job env.
     assert.doesNotMatch(job.slice(0, job.indexOf("    steps:")), /\$\{\{ runner\./);
     assert.doesNotMatch(job, /cargo (?:test|run).*imported_nvfp4_worker_gpu_smoke|continue-on-error:/);
@@ -1787,7 +1801,7 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   const nativeUpload = workflowStep(standaloneJob, "Retain bounded generated outputs, receipts and physical resource evidence");
   assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}"));
   assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}-h3/cuda.reduced.real-independent-fl2va"));
-  assert.doesNotMatch(nativeUpload, /-h3\/(?:inputs|services)|target\/|huggingface\/hub/);
+  assert.doesNotMatch(nativeUpload, /-h3\/(?:inputs|services)|target\/|huggingface\/hub/); // dev-host: allow-path test asserts the path is not a build folder
   const reject = workflowStep(bridge, "Refuse combined imported NVFP4 proof profiles");
   assert.match(reject, /if \(\$otherProfiles -contains 'true'\) \{ throw/);
   assert.ok(bridge.indexOf(reject) < bridge.indexOf("python -I scripts/ci/imported-nvfp4-cuda-guard.py"));
@@ -1955,7 +1969,9 @@ test("windows-candle runs the YuE2 terminal acceptance and profile only on dispa
   const acceptance = step("Run the YuE2 terminal acceptance matrix (CUDA)");
   assert.match(acceptance, /if: \$\{\{ !inputs\.yue2_fp8_profile_only \}\}/);
   assert.match(acceptance, vcvars);
-  assert.match(acceptance, /node scripts\\yue2-acceptance\.mjs --platform cuda .*--data-dir "%YUE2_TERMINAL_STATE%\\app-data" --hf-home "%YUE2_TERMINAL_STATE%\\hf-home" --api-bin target\\release\\sceneworks-rust-api\.exe/);
+  assert.match(acceptance, /node scripts\\yue2-acceptance\.mjs --platform cuda .*--data-dir "%YUE2_TERMINAL_STATE%\\app-data" --hf-home "%YUE2_TERMINAL_STATE%\\hf-home" --ffmpeg-bin /);
+  // The API binary comes from the cargo build folder (yue2-acceptance.mjs default), not a fixed path.
+  assert.doesNotMatch(acceptance, /--api-bin/);
   const profile = step("Run the YuE2 memory profile campaign (CUDA)");
   assert.match(profile, /if: \$\{\{ !inputs\.yue2_acceptance_only && !inputs\.yue2_fp8_profile_only \}\}/);
   assert.match(profile, vcvars);
@@ -2544,8 +2560,8 @@ test("desktop builds run independently and publish signed assets after all succe
   const publisher = workflowJob(workflow, "publish-desktop");
   assert.match(publisher, /^    needs: \[macos, windows, linux\]$/m);
   assert.doesNotMatch(publisher, /always\(\)|secrets\.(TAURI_SIGNING|APPLE_|AZURE_)/);
-  assert.match(publisher, /tar -xf release-artifacts\/windows\/release-windows.tar -C target\/release\/bundle/);
-  assert.match(publisher, /tar -xf release-artifacts\/linux\/release-linux.tar -C target\/release\/bundle/);
+  assert.match(publisher, /tar -xf release-artifacts\/windows\/release-windows.tar -C publish\/bundle/);
+  assert.match(publisher, /tar -xf release-artifacts\/linux\/release-linux.tar -C publish\/bundle/);
   assert.ok(publisher.indexOf("--target windows-x86_64") < publisher.indexOf("--target linux-x86_64"));
   assert.equal((publisher.match(/gh release download "\$TAG" -p latest.json --clobber/g) ?? []).length, 2);
   assert.equal((publisher.match(/gh release upload "\$TAG" --clobber latest.json/g) ?? []).length, 2);
@@ -2556,7 +2572,7 @@ test("Linux release scan bounds the measured CUDA sidecar without changing other
   const release = await source(".github/workflows/release.yml");
   const job = workflowJob(release, "linux");
   const step = workflowStep(job, guard);
-  assert.match(step, /check-no-nc-weights\.mjs --dir target\/release\/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736/);
+  assert.match(step, /check-no-nc-weights\.mjs --dir "\$SCENEWORKS_TARGET_DIR"\/release\/bundle --scan-archives --skip-uninspectable --max-entry-bytes 1610612736/);
   assert.doesNotMatch(step, /--max-(?:archive-bytes|uncompressed|entries|depth)|continue-on-error/);
   assert.ok(job.indexOf(`- name: ${guard}`) > job.indexOf("- name: Reject host NVIDIA drivers"));
   for (const platform of ["macos", "windows"]) {
@@ -2805,15 +2821,16 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
     workflow,
     /models--SceneWorks--qwen-image-mlx\/snapshots\/\$QWEN_REVISION\/\$QWEN_TIER/,
   );
+  // The snapshot lives in the Hugging Face hub cache the runner configures (HF_HUB_CACHE, then
+  // HF_HOME/hub, then the Tower models hub; never ~/.cache). Never the SceneWorks app's data folder (E10).
   const huggingFaceRoot =
-    "$HOME/.cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
-  const sceneWorksRoot =
-    "$HOME/Library/Application Support/SceneWorks/data/cache/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
+    "$HF_HUB_ROOT/models--SceneWorks--qwen-image-mlx/snapshots/$QWEN_REVISION/$QWEN_TIER";
   assert.equal(workflow.split(huggingFaceRoot).length - 1, 1);
-  assert.equal(workflow.split(sceneWorksRoot).length - 1, 1);
-  assert.ok(workflow.indexOf(huggingFaceRoot) < workflow.indexOf(sceneWorksRoot));
+  assert.match(workflow, /HF_HUB_ROOT="\$\{HF_HUB_CACHE:-\$\{HF_HOME:\+\$HF_HOME\/hub\}\}"/);
+  assert.equal((workflow.match(/export HF_HUB_CACHE="\$\{HF_HUB_CACHE:-\/Volumes\/Models\/huggingface\/hub\}"/g) ?? []).length, 2, "both snapshot provisioning steps pin the Tower hub");
+  assert.doesNotMatch(workflow, /HF_HUB_ROOT:-\$HOME\/\.cache/); // dev-host: allow-path test fixture
   assert.match(workflow, /if \[\[ -d "\$QWEN_HF_ROOT" \]\]; then/);
-  assert.match(workflow, /elif \[\[ -d "\$QWEN_APP_ROOT" \]\]; then/);
+  assert.doesNotMatch(workflow, /Application Support|QWEN_APP_ROOT|Z_IMAGE_APP_ROOT|application_cache/);
   assert.doesNotMatch(workflow, /\bfind\b.*qwen|\bls\b.*qwen/i);
   assert.match(workflow, /command -v python3\.12 >\/dev\/null/);
   assert.match(workflow, /python3\.12 --version \| grep -E '\^Python 3\\\.12\\\.'/);
@@ -2836,16 +2853,7 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
   assert.match(workflow, /token=False/);
   assert.match(workflow, /HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"/);
   assert.match(workflow, /HF_HUB_DISABLE_PROGRESS_BARS: "1"/);
-  assert.match(workflow, /repository_cache = os\.path\.join\(/);
-  assert.match(
-    workflow,
-    /huggingface_cache\s+if os\.path\.isdir\(repository_cache\)\s+else application_cache/,
-  );
   assert.doesNotMatch(workflow, /raise SystemExit\(0\)/);
-  assert.match(
-    workflow,
-    /"Library",\s+"Application Support",\s+"SceneWorks",\s+"data",\s+"cache",\s+"huggingface",\s+"hub"/,
-  );
   const provisioning = workflow.slice(
     workflow.indexOf("- name: Set up runner Python 3.12 for Qwen provisioning"),
     workflow.indexOf("- name: Resolve exact Qwen calibration snapshot"),
@@ -4547,12 +4555,10 @@ const MLX_FATAL_GUARDS = [
   },
   {
     step: "Resolve exact Qwen calibration snapshot",
-    detects: "the Qwen snapshot is in NEITHER the HF cache nor the Application Support cache",
+    detects: "the Qwen snapshot is not in the runner's Hugging Face hub cache",
     branch: [
       'if [[ -d "$QWEN_HF_ROOT" ]]; then',
       'QWEN_ROOT="$QWEN_HF_ROOT"',
-      'elif [[ -d "$QWEN_APP_ROOT" ]]; then',
-      'QWEN_ROOT="$QWEN_APP_ROOT"',
       "else",
     ],
     diagnostic:
@@ -4576,12 +4582,10 @@ const MLX_FATAL_GUARDS = [
   },
   {
     step: "Resolve exact Z-Image reference snapshot",
-    detects: "the Z-Image snapshot is in NEITHER the HF cache nor the Application Support cache",
+    detects: "the Z-Image snapshot is not in the runner's Hugging Face hub cache",
     branch: [
       'if [[ -d "$Z_IMAGE_HF_ROOT" ]]; then',
       'Z_IMAGE_ROOT="$Z_IMAGE_HF_ROOT"',
-      'elif [[ -d "$Z_IMAGE_APP_ROOT" ]]; then',
-      'Z_IMAGE_ROOT="$Z_IMAGE_APP_ROOT"',
       "else",
     ],
     diagnostic:

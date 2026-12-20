@@ -160,7 +160,7 @@ test("terminated metadata owners release their process-bound lock without cache 
 });
 async function nativeFixture(t, prebuilt = false, profile = "release", consumer) {
   const artifactName = consumer === "app" ? "sceneworks-rust-api" : ["iris", "supra2"].includes(consumer) ? "sceneworks_worker" : profile === "release" ? "memory-mlx-adapter" : "dump-engine-capabilities";
-  const directory = await temporary(t), target = path.join(directory, "target"), output = path.join(target, profile, "build", "pmetal-mlx-sys-fixture", "out");
+  const directory = await temporary(t), target = path.join(directory, "target"), output = path.join(target, profile, "build", "pmetal-mlx-sys-fixture", "out"); // dev-host: allow-path test fixture
   await mkdir(output, { recursive: true });
   const library = prebuilt ? path.join(directory, "pinned-prebuilt", "Release-metal") : path.join(output, "lib");
   await mkdir(library, { recursive: true });
@@ -204,7 +204,7 @@ for (const prebuilt of [false, true]) test(`Debug ${prebuilt ? "prebuilt" : "sou
   const environment = path.join(fixture.temporaryRoot, "github-env"); await writeFile(environment, "");
   await run(process.execPath, [path.join(root, "scripts/ci/memory-catalog/bind-metallib.mjs"), fixture.messages, "--debug-worker"], {
     cwd: fixture.temporaryRoot,
-    env: { ...process.env, CARGO_TARGET_DIR: fixture.targetRoot, RUNNER_TEMP: fixture.temporaryRoot,
+    env: { ...process.env, CARGO_TARGET_DIR: fixture.targetRoot, RUNNER_TEMP: fixture.temporaryRoot, // dev-host: allow-path test fixture
       GITHUB_ENV: environment, WORK_DIR_NATIVE: fixture.temporaryRoot, PMETAL_METALLIB_PATH: "", PMETAL_MLX_PREBUILT_DIR: "" },
   });
   assert.match(await readFile(environment, "utf8"), /PMETAL_METALLIB_PATH=.*memory-catalog-metallib-/);
@@ -276,7 +276,8 @@ test("app start/reload uses the same binary-bound private shader without changin
 });
 
 function assertCampaignSources(workflow, inference, launcher) {
-  assert.match(workflow, /CARGO_TARGET_DIR: \$\{\{ github.workspace \}\}\/\.\.\/cargo-target/);
+  assert.match(workflow, /name: Use the dev-host build slot[\s\S]*?env --format github --project sceneworks/);
+  assert.doesNotMatch(workflow, /\/cargo-target(?!-dir\.mjs)/); // the old ../cargo-target folder, not the lookup helper
   assert.match(workflow, /ADAPTER=%CARGO_TARGET_DIR%\\release\\memory-candle-adapter\.exe/);
   assert.match(workflow, /--message-format=json-render-diagnostics[^\n]*[\s\S]*bind-metallib\.mjs/);
   assert.doesNotMatch(inference, /checkout --force|reset --hard|clean -ffdx|rev-parse FETCH_HEAD|rm -rf/);

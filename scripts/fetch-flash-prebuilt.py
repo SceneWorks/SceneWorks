@@ -4,6 +4,7 @@
 import hashlib
 import errno
 import json
+import os
 import pathlib
 import platform
 import re
@@ -133,9 +134,21 @@ def fetch(crate, cache):
     return destination
 
 
+def cache_root(env=None):
+    """This host's dev-host cache folder (<DEV_HOST_ROOT>/hosts/<host>/cache/sceneworks, from
+    `dev-host lock-dir`) when DEV_HOST_ROOT is set off Windows, else the home cache."""
+    env = os.environ if env is None else env
+    if env.get("DEV_HOST_ROOT") and sys.platform != "win32":
+        installed = pathlib.Path(env.get("HOME", "")) / ".local/bin/dev-host"  # dev-host: allow-path documented install folder
+        binary = env.get("DEV_HOST_BIN") or (str(installed) if env.get("HOME") and installed.exists() else "dev-host")
+        lock_dir = subprocess.run([binary, "lock-dir"], check=True, capture_output=True, text=True, env=dict(env)).stdout.strip()
+        return pathlib.Path(lock_dir).parent / "cache" / "sceneworks"
+    return pathlib.Path.home() / ".cache/sceneworks"  # dev-host: allow-path fallback without DEV_HOST_ROOT (hosted runners, developer machines; Windows until SW-F409)
+
+
 if __name__ == "__main__":
     try:
-        directory = fetch(pinned_crate(), pathlib.Path.home() / ".cache/sceneworks/flash-attn")
+        directory = fetch(pinned_crate(), cache_root() / "flash-attn")
         if directory:
             print(directory)
         else:

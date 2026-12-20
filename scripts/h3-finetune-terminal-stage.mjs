@@ -126,11 +126,11 @@ export function selectStageFiles(book, setIds = [SINGULARITY_SET]) {
 // Known HF hub cache roots only. Read-only exact-file probes; never a cache tree scan.
 export function cacheHub({ platform = process.platform, env = process.env } = {}) {
   if (platform === 'win32') {
-    const hub = env.HF_HUB_CACHE ?? path.win32.join('E:\\', 'huggingface', 'hub');
+    const hub = env.HF_HUB_CACHE ?? path.win32.join('E:\\', 'huggingface', 'hub'); // dev-host: allow-path models mount, E2
     assert.ok(path.win32.isAbsolute(hub), 'known Windows HF hub cache must be absolute');
     return hub;
   }
-  const hub = env.HF_HUB_CACHE ?? path.join(env.HF_HOME ?? path.join(env.HOME ?? os.homedir(), '.cache', 'huggingface'), 'hub');
+  const hub = env.HF_HUB_CACHE ?? path.join(env.HF_HOME ?? path.join(env.HOME ?? os.homedir(), '.cache', 'huggingface'), 'hub'); // dev-host: allow-path huggingface_hub default
   assert.ok(path.isAbsolute(hub), 'known HF hub cache must be absolute');
   return hub;
 }
@@ -229,25 +229,31 @@ export function fileAcknowledgments(authority, files) {
 // volume needs no cross-volume link; the case roots that hard-link staged files sit beside the
 // staging root under the same work root, on the same volume.
 export const WINDOWS_WEIGHTS_DRIVE = 'E:';
-export const DEFAULT_WORK_ROOTS = Object.freeze({ win32: 'D:\\sc26691-campaign', posix: '~/sc26691-campaign' });
+export const DEFAULT_WORK_ROOTS = Object.freeze({ win32: 'D:\\sc26691-campaign' }); // dev-host: allow-path Windows host path until SW-F409
+/** The default macOS work root: $DEV_HOST_ROOT/campaigns/sceneworks/sc26691 (campaign work outlives a job). */
+export function defaultWorkRoot({ platform = process.platform, env = process.env } = {}) {
+  if (platform === 'win32') return DEFAULT_WORK_ROOTS.win32;
+  assert.ok(env.DEV_HOST_ROOT && path.isAbsolute(env.DEV_HOST_ROOT), 'DEV_HOST_ROOT (absolute) is required to derive the campaign work root; set it or pass H3_WORK_ROOT / request.work_root');
+  return path.join(env.DEV_HOST_ROOT, 'campaigns', 'sceneworks', 'sc26691');
+}
 // Host path semantics off Windows (as the HF-home derivation always used), win32 semantics for Windows.
 const pathApi = platform => (platform === 'win32' ? path.win32 : path);
 /** Expand a leading `~/` against the runner's home; anything else must already be absolute. */
 export function expandHomePath(value, { platform = process.platform, env = process.env } = {}) {
   assert.ok(typeof value === 'string' && value.length > 0, 'a non-empty path is required');
   const api = pathApi(platform);
-  if (value === '~' || value.startsWith('~/')) {
-    const home = env.HOME ?? os.homedir();
-    assert.ok(api.isAbsolute(home), 'an absolute HOME is required to expand ~/');
+  if (value === '~' || value.startsWith('~/')) { // dev-host: allow-path user-supplied path
+    const home = env.HOME ?? os.homedir(); // dev-host: allow-path user-supplied path
+    assert.ok(api.isAbsolute(home), 'an absolute HOME is required to expand ~/'); // dev-host: allow-path user-supplied path
     return api.join(home, value.slice(2));
   }
-  assert.ok(api.isAbsolute(value), `absolute path or ~/ path required, got ${value}`);
+  assert.ok(api.isAbsolute(value), `absolute path or ~/ path required, got ${value}`); // dev-host: allow-path user-supplied path
   return api.normalize(value);
 }
 /** The read-only weights roots of this platform: never a write target. */
 export function weightsRoots({ platform = process.platform, env = process.env } = {}) {
   const api = pathApi(platform), roots = [];
-  if (platform === 'win32') roots.push(api.join('E:\\', 'huggingface'));
+  if (platform === 'win32') roots.push(api.join('E:\\', 'huggingface')); // dev-host: allow-path models mount, E2
   else if (env.HF_HOME) roots.push(env.HF_HOME);
   roots.push(api.dirname(cacheHub({ platform, env })));
   return [...new Set(roots.map(root => api.resolve(root)))];
@@ -266,7 +272,7 @@ export function weightsRoots({ platform = process.platform, env = process.env } 
 const plainWindowsWritePath = (target, what) => {
   let value = target.replace(/\//g, '\\');
   if (/^\\\\\?\\[A-Za-z]:\\/.test(value)) value = value.slice(4);
-  if (value.startsWith('\\\\')) throw stageError('H3_WRITE_PATH_NOT_PLAIN', `${what} ${target} uses a device, UNC or verbatim namespace; only a plain local drive path (X:\\...) is accepted, so E: cannot be reached by another name`);
+  if (value.startsWith('\\\\')) throw stageError('H3_WRITE_PATH_NOT_PLAIN', `${what} ${target} uses a device, UNC or verbatim namespace; only a plain local drive path (X:\\...) is accepted, so E: cannot be reached by another name`); // dev-host: allow-path drive-letter pattern in an error message, not a path
   if (!/^[A-Za-z]:\\/.test(value)) throw stageError('H3_WRITE_PATH_NOT_PLAIN', `${what} ${target} is not an absolute local drive path`);
   return value;
 };
@@ -312,7 +318,7 @@ export function assertWritePathOffWeights(target, { platform = process.platform,
 }
 /** The campaign work root: H3_WORK_ROOT, else the per-platform default; never on the weights volume. */
 export function campaignWorkRoot({ platform = process.platform, env = process.env } = {}) {
-  const raw = env.H3_WORK_ROOT || (platform === 'win32' ? DEFAULT_WORK_ROOTS.win32 : DEFAULT_WORK_ROOTS.posix);
+  const raw = env.H3_WORK_ROOT || defaultWorkRoot({ platform, env });
   return assertWritePathOffWeights(expandHomePath(raw, { platform, env }), { platform, env, what: 'work root' });
 }
 export function privateRunRoot({ backend, platform, env = process.env, runId, attempt }) {

@@ -13,21 +13,23 @@ accepts the epic's `config.advanced` fields. The `lora_train_driver` test builds
 ## Isolation
 
 Everything the harness writes goes under `--root`, which defaults to
-`~/.cache/sceneworks-epic-2123-ab`:
+`$DEV_HOST_ROOT/campaigns/sceneworks/epic-2123-ab` on a dev-host machine (without `DEV_HOST_ROOT`,
+`~/.cache/sceneworks-epic-2123-ab`):
 
 | Path | Contents |
 | --- | --- |
-| `data/`, `config/` | The API's `SCENEWORKS_DATA_DIR` and `SCENEWORKS_CONFIG_DIR` |
+| `data/`, `config/`, `credentials/` | The API's `SCENEWORKS_DATA_DIR`, `SCENEWORKS_CONFIG_DIR` and `SCENEWORKS_CREDENTIALS_DIR` |
 | `logs/` | One API log and one worker log per invocation |
 | `samples/<model>/<row>/` | `<prompt>_s<seed>.png` and `prompts.json`; checkpoint sub-rows use `<row>@<step>/` |
 | `eval/<model>/<row>.json` | The full `lora_eval_harness` report (`<row>@<step>.json` for a checkpoint) |
 | `report/` | `results.json`, `report.md`, `grid-<model>.png` |
 | `state.json` | Resume state: ids, job ids, finished rows, timings, metrics |
 
-The desktop app's data directory is never used. Model weights come from the shared Hugging Face
-cache. `HF_HOME` defaults to `~/.cache/huggingface`, which is how the app itself resolves models,
-so a snapshot that is already cached shows as `installed` and is read in place. Nothing is copied,
-linked or downloaded again. Use `--hf-home` to point at a different cache.
+The desktop app's data and credentials folders are never used. Model weights come from the shared
+Hugging Face hub: the caller's `HF_HUB_CACHE`, else `--hf-home`/hub or `HF_HOME`/hub, else the models
+share's `/Volumes/Models/huggingface/hub`. The harness hands the API and worker that same hub as
+`HF_HUB_CACHE`, so a snapshot that is already cached shows as `installed` and is read in place.
+Nothing is copied, linked or downloaded again. Use `--hf-home` to point at a different cache.
 
 ## GPU discipline
 

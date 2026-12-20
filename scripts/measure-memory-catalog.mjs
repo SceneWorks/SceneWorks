@@ -2850,18 +2850,21 @@ function tierDownloadRevision(models, modelId, repo, tier, declared) {
   return tierDownload(models, modelId, repo, tier).revision ?? null;
 }
 
-export function hubRoots(hfCache = []) {
-  // Explicit --hf-cache roots first (repeatable), then the HF env convention, then the app cache.
-  const roots = [
+export const TOWER_HF_HUB = "/Volumes/Models/huggingface/hub"; // dev-host: allow-path models mount, E2
+
+/** The hub when neither HF_HUB_CACHE nor HF_HOME is set: the Tower hub on a self-hosted Mac. */
+export function defaultHubRoot(env = process.env, platform = process.platform) {
+  if (env.DEV_HOST_ROOT && platform === "darwin") return TOWER_HF_HUB;
+  return path.join(os.homedir(), ".cache", "huggingface", "hub"); // dev-host: allow-path huggingface_hub default when DEV_HOST_ROOT is unset
+}
+
+export function hubRoots(hfCache = [], env = process.env, platform = process.platform) {
+  // Explicit --hf-cache roots first (repeatable), then the HF env convention. Never the SceneWorks
+  // app's own data folder: measurement runs do not read or write user app data (E10).
+  return [
     ...hfCache,
-    process.env.HF_HUB_CACHE ?? (process.env.HF_HOME ? path.join(process.env.HF_HOME, "hub") : path.join(os.homedir(), ".cache", "huggingface", "hub")),
+    env.HF_HUB_CACHE ?? (env.HF_HOME ? path.join(env.HF_HOME, "hub") : defaultHubRoot(env, platform)),
   ];
-  if (process.platform === "darwin") {
-    roots.push(path.join(
-      os.homedir(), "Library", "Application Support", "SceneWorks", "data", "cache", "huggingface", "hub",
-    ));
-  }
-  return roots;
 }
 
 export function snapshotPath(hub, repo, revision, ...rest) {

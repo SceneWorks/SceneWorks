@@ -7,7 +7,7 @@ import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inferenceRevision } from '../lib/inference-provenance.mjs';
-import { SCOPE, digest, requireReplayQualification, validatePlan } from './sdxl-exact-replay-proof.mjs';
+import { SCOPE, digest, privateReplayDir, requireReplayQualification, validatePlan } from './sdxl-exact-replay-proof.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const REVIEW_URL = 'https://github.com/SceneWorks/inference/pull/1464';
@@ -40,7 +40,7 @@ async function main() {
   assert.equal(sourceSha, process.env.GITHUB_SHA, 'source changed');
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim(), '', 'checkout dirty');
   const pin = await inferenceRevision(ROOT);
-  const privateDir = await realpath(path.join(process.env.LOCALAPPDATA, 'SceneWorks', 'sdxl-exact-replay'));
+  const privateDir = await realpath(privateReplayDir());
   const planPath = await realpath(process.env.SDXL_REPLAY_PLAN);
   assert.equal(path.dirname(planPath).toLowerCase(), privateDir.toLowerCase(), 'plan escaped private directory');
   const plan = JSON.parse(await readFile(planPath, 'utf8'));

@@ -3,6 +3,8 @@ import { fileSha256 as hash } from "./lib/file-sha256.mjs";
 // The production API submits/resumes both jobs and registers their final adapters.
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
+import { cargoBinary, cargoBuildEnv, cargoTargetDir } from "./lib/cargo-target-dir.mjs";
+import { sharedHub } from "./lib/shared-hub.mjs";
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -139,6 +141,11 @@ async function safetensorsMetadata(file) {
 async function physicalDirectory(directory) {
   const entry = await lstat(directory); requireFact(entry.isDirectory() && !entry.isSymbolicLink() && await realpath(directory) === directory, "physical task-owned directory required");
 }
+/** The shared hub may hold other revisions and dot-files (.DS_Store); only the frozen one must be there. */
+export function assertFrozenSnapshotPresent(names) {
+  requireFact(names.includes(BASE_REVISION), `dense repo must contain the frozen snapshot ${BASE_REVISION}`);
+}
+
 export async function assertDenseSnapshotLayout(base) {
   // Frozen Qwen 2.1 uses Qwen3-VL's processor tree, not the older tokenizer/ layout.
   for (const file of ["model_index.json", "transformer/config.json", "text_encoder/config.json", "vae/config.json", "processor/tokenizer_config.json", "processor/tokenizer.json"]) {
@@ -226,9 +233,11 @@ export async function runLifecycle(env = process.env, runtime = {}) {
     const manifests = await Promise.all(["Cargo.toml", "crates/sceneworks-worker/Cargo.toml", "crates/sceneworks-memory-adapter/Cargo.toml"].map((file) => readFile(path.join(root, file), "utf8")));
     assertPins(manifests, await readFile(path.join(root, "Cargo.lock"), "utf8"), env.QWEN_APP_INFERENCE_SHA);
     if (runtime.preflightOnly) { receipt.status = "passed"; return receipt; }
-    const home = await realpath(env.HOME), weights = path.join(home, "sceneworks-rw-weights"), hub = path.join(weights, "hub"), xet = path.join(weights, "xet"), repo = path.join(hub, "models--Qwen--Qwen-Image-2.1"), snapshots = path.join(repo, "snapshots"), base = path.join(snapshots, BASE_REVISION);
+    // The shared Hugging Face hub (scripts/lib/shared-hub.mjs); Xet's cache is this attempt's own scratch.
+    const { weights, hub } = await sharedHub(env), xet = path.join(await realpath(output), "xet"), repo = path.join(hub, "models--Qwen--Qwen-Image-2.1"), snapshots = path.join(repo, "snapshots"), base = path.join(snapshots, BASE_REVISION);
+    await mkdir(xet);
     for (const directory of [weights, hub, xet, repo, snapshots, base]) await physicalDirectory(directory);
-    requireFact((await readdir(snapshots)).every((name) => name === BASE_REVISION), "dense repo must contain only the frozen snapshot");
+    assertFrozenSnapshotPresent(await readdir(snapshots));
     await assertDenseSnapshotLayout(base);
     receipt.snapshot_files = await snapshotInventory(base, hub);
     const state = path.join(output, "state"); await mkdir(state); await mkdir(path.join(state, "data")); await mkdir(path.join(state, "credentials")); await cp(path.join(root, "config"), path.join(state, "config"), { recursive: true });
@@ -239,14 +248,16 @@ export async function runLifecycle(env = process.env, runtime = {}) {
     assertOwnedCacheEnv(childEnv, { weights, hub, xet });
     Object.assign(receipt.identity, { base_revision: BASE_REVISION, base_snapshot: base, worker_id: workerId, hf_home: weights, hf_hub_cache: hub, hf_xet_cache: xet });
     await save();
-    await checkedCommand("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics"], { ...env, CARGO_TARGET_DIR: path.join(root, "target") }, "build");
+    // The checkout's dev-host build slot, else cargo's default build folder.
+    const buildEnv = cargoBuildEnv(root, { env });
+    await checkedCommand("cargo", ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics"], buildEnv, "build");
     const native = await bindMetallib({ messages: path.join(evidence, "build.log"), lockFile: path.join(root, "Cargo.lock"),
-      targetRoot: path.join(root, "target"), temporaryRoot: env.RUNNER_TEMP, consumer: "app",
+      targetRoot: cargoTargetDir(root, { env: buildEnv }), temporaryRoot: env.RUNNER_TEMP, consumer: "app",
       explicitOverride: env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: env.PMETAL_MLX_PREBUILT_DIR ?? "" });
     await copyFile(native.receipt, path.join(evidence, "native-metallib-binding.json"));
     childEnv.PMETAL_METALLIB_PATH = native.path;
     requireFact(await git("status", "--porcelain") === "", "build changed the pinned checkout");
-    const binary = path.join(root, "target", "release", "sceneworks-rust-api"); receipt.identity.binary_sha256 = await hash(binary);
+    const binary = cargoBinary("sceneworks-rust-api", { root, env: buildEnv }); receipt.identity.binary_sha256 = await hash(binary);
     await checkedCommand(binary, [], { ...childEnv, SCENEWORKS_GPU_CHECK: "1" }, "metal-preflight");
     await launch(binary, [], childEnv, "api", true);
     await launch(binary, [], { ...childEnv, SCENEWORKS_WORKER_ONLY: "1" }, "worker", true);

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { fileSha256 } from '../lib/file-sha256.mjs';
 import { inferenceRevision } from '../lib/inference-provenance.mjs';
 import { RUNTIME_INPUTS, selectProofDevice } from './sdxl-exact-replay-census.mjs';
-import { REQUEST, digest, validatePlan } from './sdxl-exact-replay-proof.mjs';
+import { REQUEST, digest, privateReplayDir, validatePlan } from './sdxl-exact-replay-proof.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let stage = 'dispatch';
@@ -41,7 +41,7 @@ async function main() {
   const pin = await inferenceRevision(ROOT);
 
   stage = 'private-census';
-  const privateDir = await realpath(path.join(process.env.LOCALAPPDATA, 'SceneWorks', 'sdxl-exact-replay'));
+  const privateDir = await realpath(privateReplayDir());
   const censusPath = await realpath(input.censusPath);
   assert.equal(path.dirname(censusPath).toLowerCase(), privateDir.toLowerCase(), 'census escaped private directory');
   const census = JSON.parse(await readFile(censusPath, 'utf8'));

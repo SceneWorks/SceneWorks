@@ -129,10 +129,10 @@ jobs:
           import path from "node:path";
           const env = process.env, win = process.platform === "win32";
           assert.equal(env.GITHUB_SHA, env.H3RM_SCENEWORKS_SHA, "dispatch the caller at the exact sceneworks_sha");
-          const home = (p) => p.startsWith("~/") ? path.join(env.HOME || env.USERPROFILE, p.slice(2)) : p;
-          const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
-          if (win && !env.WORK_INPUT) assert.ok(env.DEV_HOST_ROOT, "Windows scratch goes under DEV_HOST_ROOT/t (AGENTS.md), and this runner does not set DEV_HOST_ROOT");
-          const work = home(env.WORK_INPUT || (win ? path.join(env.DEV_HOST_ROOT, "t", "sw-refmod") : "~/sw6062-refmod-campaign"));
+          const home = (p) => p.startsWith("~/") ? path.join(env.HOME || env.USERPROFILE, p.slice(2)) : p; // dev-host: allow-path user-supplied path
+          const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface")); // dev-host: allow-path models mount, E2
+          if (!env.WORK_INPUT) assert.ok(env.DEV_HOST_ROOT, "the default work root goes under DEV_HOST_ROOT (Windows scratch in t/, macOS campaign work in campaigns/sceneworks/), and this runner does not set DEV_HOST_ROOT; pass work_root or set it");
+          const work = home(env.WORK_INPUT || (win ? path.join(env.DEV_HOST_ROOT, "t", "sw-refmod") : path.join(env.DEV_HOST_ROOT, "campaigns", "sceneworks", "sw6062-refmod")));
           if (win) assert.ok(!/^e:/i.test(path.resolve(work)), "work_root must not be on the weights volume E:");
           assert.ok(!path.resolve(work).startsWith(path.resolve(library)), "work_root must not be inside the model library");
           const id = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
@@ -186,6 +186,17 @@ jobs:
           [ -n "$pin" ]
           echo "RUSTUP_TOOLCHAIN=$pin" >> "$GITHUB_ENV"
           rustup toolchain install "$pin" --profile minimal --no-self-update
+      - name: Use the dev-host build slot
+        if: ${{ inputs.backend == 'mlx' && inputs.phase != 'preflight' }}
+        timeout-minutes: 5
+        # Inline (not a local action) so a checkout of an older source SHA still runs it.
+        # After the toolchain step: dev-host keys the slot by toolchain (SW-F366 E4).
+        shell: bash
+        run: |
+          if [ -z "${DEV_HOST_ROOT:-}" ]; then echo "No DEV_HOST_ROOT on this runner, so cargo keeps its default build folder."; exit 0; fi
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path documented installed CLI, independent of launchd PATH
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE/sceneworks" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" >> "$GITHUB_ENV"
       - name: Fetch Release libmlx or use its source build
         timeout-minutes: 30
         if: ${{ inputs.backend == 'mlx' && inputs.phase != 'preflight' }}

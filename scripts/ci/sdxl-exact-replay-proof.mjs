@@ -25,6 +25,14 @@ export function canonical(value) {
     ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : entry);
 }
 export const digest = (value) => createHash('sha256').update(canonical(value)).digest('hex');
+// SW-7130 (E10): CI never reads or writes the user's SceneWorks app data. Runner-local private
+// records live in the dev-host campaigns folder on the Windows runner, never under %LOCALAPPDATA%.
+// Callers keep the realpath containment and exclusive-create checks on this directory.
+export function privateReplayDir(env = process.env) {
+  assert(typeof env.DEV_HOST_ROOT === 'string' && /^[A-Za-z]:[\\/]/.test(env.DEV_HOST_ROOT),
+    'DEV_HOST_ROOT must be set to an absolute Windows path on the self-hosted runner');
+  return path.win32.join(env.DEV_HOST_ROOT, 'campaigns', 'sceneworks', 'sdxl-exact-replay');
+}
 const same = (a, b, message) => assert.equal(digest(a), digest(b), message);
 const fact = (value) => { assert.equal(value?.state, 'resolved', 'missing completed fact'); return value.value; };
 

@@ -99,7 +99,7 @@ case "$scenario" in
 
   overrides)
     export SCENEWORKS_DATA_DIR=/workspace/isolated/data SCENEWORKS_CONFIG_DIR=/workspace/isolated/config SCENEWORKS_CREDENTIALS_DIR=/workspace/isolated/tokens
-    export HF_HOME=/workspace/isolated/hf HUGGINGFACE_HUB_CACHE=/workspace/isolated/legacy-hub SCENEWORKS_JOBS_DB_PATH=/tmp/private-jobs/queue/jobs.db ;;
+    export HF_HOME=/workspace/isolated/hf HUGGINGFACE_HUB_CACHE=/workspace/isolated/legacy-hub SCENEWORKS_JOBS_DB_PATH=/tmp/private-jobs/queue/jobs.db ;; # dev-host: allow-path container path
   reused|nested|nested-fault|external-link|world-content|mixed-owner)
     setpriv --reuid=1000 --regid=1000 --clear-groups bash -euc '
       umask 077; mkdir -p /workspace/cache/huggingface/hub/{blobs,snapshot} /workspace/data
@@ -122,7 +122,7 @@ case "$scenario" in
   unknown) export SCENEWORKS_PERMISSION_STRATEGY=unknown ;;
   unsafe) chmod 777 /workspace ;;
   inaccessible) chmod 700 /workspace ;;
-  symlink) ln -s /tmp /workspace/config ;;
+  symlink) ln -s /tmp /workspace/config ;; # dev-host: allow-path container path
 esac
 # New paths need a safe existing creation ancestor. The provider root remains
 # untouched by the initializer; this fixture deliberately grants pre-existing
@@ -145,20 +145,20 @@ case "$scenario" in
     exec bash /test/runpod-entrypoint.sh ;;
 esac
 set +e
-bash /test/runpod-entrypoint.sh > /tmp/owned-startup.log 2>&1
+bash /test/runpod-entrypoint.sh > /tmp/owned-startup.log 2>&1 # dev-host: allow-path container path
 status=$?
 set -e
-cat /tmp/owned-startup.log
+cat /tmp/owned-startup.log # dev-host: allow-path container path
 [[ "$status" == 1 ]]
-! grep -q ':ready' /tmp/owned-startup.log
+! grep -q ':ready' /tmp/owned-startup.log # dev-host: allow-path container path
 [[ "$(stat -c %u:%g:%a /workspace)" == "$before" ]]
 [[ "$(stat -c %u:%g:%a /workspace/unrelated)" == 0:0:600 && "$(< /workspace/unrelated)" == original ]]
-[[ -z "$(find /workspace /home/sceneworks /tmp/sceneworks -name '.sceneworks-owned-test.*' -print 2>/dev/null)" ]]
+[[ -z "$(find /workspace /home/sceneworks /tmp/sceneworks -name '.sceneworks-owned-test.*' -print 2>/dev/null)" ]] # dev-host: allow-path container path
 if [[ "$scenario" == root-legacy ]]; then
   [[ "$(stat -c %u:%g:%a /workspace/config/legacy/file)" == 0:0:600 && "$(< /workspace/config/legacy/file)" == preserved ]]
 fi
 case "$scenario" in unknown|unsafe|inaccessible|symlink|root-legacy|mixed-owner|world-content|external-link)
-  [[ ! -e /workspace/credentials && ! -e /tmp/sceneworks ]]
+  [[ ! -e /workspace/credentials && ! -e /tmp/sceneworks ]] # dev-host: allow-path container path
   [[ "$(stat -c %u:%g:%a /home/sceneworks)" == 1000:1000:755 ]] ;;
 esac
 printf 'OWNED_REFUSAL=PASS %s\n' "$scenario"

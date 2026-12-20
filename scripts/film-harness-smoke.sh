@@ -5,7 +5,8 @@
 # native GPU worker from THIS checkout, waits for both to register, renders the selected shots of
 # the courier/workshop fixture through `film-harness run`, prints the run record path, and tears
 # both processes down. Everything the run touches lives under $SCENEWORKS_SMOKE_DIR (default
-# ./film-harness-runs/smoke-<utc>) except the model weights, which come from the ambient HF cache.
+# ./film-harness-runs/smoke-<utc>) except the model weights, which come from the caller's HF_HUB_CACHE,
+# else HF_HOME/hub, else the models volume's hub.
 #
 #   scripts/film-harness-smoke.sh                       # SH010 + SH020 on MiniMax-H3 q4 (MLX)
 #   SHOTS=SH010 scripts/film-harness-smoke.sh           # one shot
@@ -88,13 +89,15 @@ if [ -z "${SCENEWORKS_FFMPEG:-}" ] && ! command -v ffmpeg >/dev/null 2>&1; then
   exit 1
 fi
 
+TARGET_DIR="$(node "$ROOT/scripts/lib/cargo-target-dir.mjs" --root "$ROOT")"
+: "${TARGET_DIR:?cargo build folder unknown}"
 echo "film-harness-smoke: building sceneworks-rust-api + film-harness ($PROFILE)"
 if [ "$PROFILE" = "release" ]; then
-  cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/release"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --release --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/release"
 else
-  cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness
-  BIN_DIR="$ROOT/target/debug"
+  (cd "$ROOT" && cargo build -p sceneworks-rust-api --bin sceneworks-rust-api --bin film-harness)
+  BIN_DIR="$TARGET_DIR/debug"
 fi
 
 API_PID=""
@@ -118,6 +121,9 @@ trap cleanup EXIT INT TERM
 
 export SCENEWORKS_DATA_DIR="$SMOKE_DIR/data"
 export SCENEWORKS_CONFIG_DIR="$SMOKE_DIR/config"
+export SCENEWORKS_CREDENTIALS_DIR="$SMOKE_DIR/credentials"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
+export HF_HUB_CACHE="${HF_HUB_CACHE:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
 export SCENEWORKS_API_HOST=127.0.0.1
 export SCENEWORKS_API_PORT="$PORT"
 export SCENEWORKS_RUN_UTILITY_INPROCESS=1

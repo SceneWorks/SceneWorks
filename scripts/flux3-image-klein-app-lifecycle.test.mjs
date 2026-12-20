@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
-import { assertCheckoutIdentity, assertModel, assertDownload, imageBody, assertAccepted, assertSavedAsset, assertServedPng, redactSensitiveText, runLifecycle, attemptIdentity, assertClaimedWithin, assertDiskBudget, BUILD_HEADROOM_BYTES, DECLARED_REPO_BYTES, measureDisk, presentRepoBytes, STATE_HEADROOM_BYTES, assertDownloadWorker, assertOwnedHealth, bindOwnedEnv, CLAIM_WINDOW_SECONDS, utilityWorkerId, boundApiUrl, ownedApiController, stopOwnedChildren } from "./flux3-image-klein-app-lifecycle.mjs";
+import { assertCheckoutIdentity, assertModel, assertDownload, imageBody, assertAccepted, assertSavedAsset, assertServedPng, redactSensitiveText, runLifecycle, attemptIdentity, assertClaimedWithin, assertDiskBudget, sharedHub, BUILD_HEADROOM_BYTES, DECLARED_REPO_BYTES, measureDisk, presentRepoBytes, STATE_HEADROOM_BYTES, assertDownloadWorker, assertOwnedHealth, bindOwnedEnv, CLAIM_WINDOW_SECONDS, utilityWorkerId, boundApiUrl, ownedApiController, stopOwnedChildren } from "./flux3-image-klein-app-lifecycle.mjs";
 
 const sha = "a".repeat(40), inference = "b".repeat(40);
 const revision = "8454017f9ebaada30c998fccd9f67a80c7580f68";
@@ -470,4 +470,14 @@ test('combined catalog may expose exact soft PUP without changing the plain life
     const mutated = model(); mutated.downloads.push({ ...pup, ...change }); assert.throws(() => assertModel(mutated));
   }
   const duplicate = model(); duplicate.downloads.push(pup, pup); assert.throws(() => assertModel(duplicate));
+});
+
+test("the shared Hugging Face hub comes from HF_HUB_CACHE, must be named hub, and refuses an unreachable parent", async () => {
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "flux3-shared-hub-")));
+  try {
+    await mkdir(path.join(directory, "hub"));
+    assert.deepEqual(await sharedHub({ HF_HUB_CACHE: path.join(directory, "hub") }), { weights: directory, hub: path.join(directory, "hub") });
+    await assert.rejects(sharedHub({ HF_HUB_CACHE: path.join(directory, "models") }), /folder named hub/);
+    await assert.rejects(sharedHub({ HF_HUB_CACHE: path.join(directory, "absent", "hub") }), /unreachable/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

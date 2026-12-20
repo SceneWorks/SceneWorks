@@ -14,7 +14,7 @@ const required = (value) => {
 export function linuxFlashCacheIdentity({ lock, nvcc, hostCompiler, arch, target, nvccPrependFlags = "", nvccAppendFlags = "" }) {
   const pin = lockedInferenceRevision(required(lock));
   if (!/^[0-9]{2,3}$/.test(arch ?? "") || !/^[a-z0-9_]+-unknown-linux-gnu$/.test(target ?? "")) {
-    throw new Error("missing or unsupported FlashAttention arch/target");
+    throw new Error("missing or unsupported FlashAttention arch/target"); // dev-host: allow-path error message names a target triple, not a build folder
   }
   if ([nvccPrependFlags, nvccAppendFlags].some((flags) => typeof flags !== "string" || flags.includes("\0"))) {
     throw new Error("invalid NVCC environment flags");
@@ -37,7 +37,7 @@ export function selectCudaforgeNvcc({ env, pathNvcc, exists }) {
   const candidates = [
     ...(env.CUDA_HOME !== undefined ? [path.posix.join(env.CUDA_HOME, "bin", "nvcc")] : []),
     ...(env.CUDA_PATH !== undefined ? [path.posix.join(env.CUDA_PATH, "bin", "nvcc.exe")] : []),
-    ...["/usr/local/cuda", "/opt/cuda", "/usr/lib/cuda", "/usr", "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA", "C:/CUDA"]
+    ...["/usr/local/cuda", "/opt/cuda", "/usr/lib/cuda", "/usr", "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA", "C:/CUDA"] // dev-host: allow-path toolchain install folder (CUDA toolkit)
       .map((root) => path.posix.join(root, "bin", "nvcc")),
   ];
   const selected = candidates.find((candidate) => exists(candidate));
