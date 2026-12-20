@@ -861,6 +861,9 @@ fn sw7066_pat3_assemble_project_validate_and_admit_new_model_in_existing_class()
         tiling_law: Some(KL2D_16CH_TILING_LAW),
         supports_bounded_attention: true,
         streamable_block_count: Some(30),
+        block_residency_windows: None,
+        block_residency_unavailable_reason: None,
+        block_residency_conditions: Vec::new(),
         conditioning_modules: Vec::new(),
     };
     let contract = pat3_memory_contract_for(PAT3_MODEL_ID);

@@ -1633,7 +1633,7 @@
           "class": "equivalent",
           "conditioned_routes": {
             "flux1_dev_control": {
-              "applicable": true,
+              "applicable": false,
               "class": "equivalent",
               "feature_id": "block_residency",
               "hook_points": [
@@ -1650,13 +1650,18 @@
                 "version": 1,
                 "window_size": {
                   "default": 1,
-                  "max": 24,
+                  "max": 64,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
                 }
               },
-              "reasons": [],
+              "reasons": [
+                {
+                  "code": "missing_streamable_block_layout",
+                  "message": "route 'flux1_dev_control': no declared load surface supports block residency"
+                }
+              ],
               "relations": {
                 "after": [
                   "hires_fix"
@@ -1756,6 +1761,12 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -1770,8 +1781,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 24,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -4728,6 +4742,10 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -4742,8 +4760,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 32,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -5638,6 +5663,7 @@
         }
       },
       "features": {
+        "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
@@ -5645,6 +5671,56 @@
         "pag": true
       },
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "allowed_values": [
+                1
+              ],
+              "default": 1,
+              "max": 1,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "bounded_attention": {
           "applicable": true,
           "class": "equivalent",
@@ -6520,6 +6596,12 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -6534,8 +6616,15 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8,
+                16
+              ],
               "default": 1,
-              "max": 48,
+              "max": 16,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -7139,6 +7228,11 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -7153,8 +7247,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -8012,11 +8112,61 @@
         }
       },
       "features": {
+        "block_residency": true,
         "bounded_attention": true,
         "head_chunked_attention": true,
         "nag": true
       },
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime overlays"
+          ],
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "allowed_values": [
+                1
+              ],
+              "default": 1,
+              "max": 1,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "bounded_attention": {
           "applicable": true,
           "class": "equivalent",
@@ -8446,6 +8596,11 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "no runtime adapters"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -8460,8 +8615,14 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1,
+                2,
+                4,
+                8
+              ],
               "default": 1,
-              "max": 40,
+              "max": 8,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -8872,6 +9033,7 @@
         }
       },
       "features": {
+        "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
@@ -8879,6 +9041,57 @@
         "pag": true
       },
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters",
+            "dense weight tier"
+          ],
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "allowed_values": [
+                1
+              ],
+              "default": 1,
+              "max": 1,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "bounded_attention": {
           "applicable": true,
           "class": "equivalent",
@@ -9425,6 +9638,7 @@
         }
       },
       "features": {
+        "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
@@ -9432,6 +9646,57 @@
         "pag": true
       },
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime adapters",
+            "dense weight tier"
+          ],
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "allowed_values": [
+                1
+              ],
+              "default": 1,
+              "max": 1,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "bounded_attention": {
           "applicable": true,
           "class": "equivalent",
@@ -9817,12 +10082,64 @@
         }
       },
       "features": {
+        "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
         "head_chunked_attention": true,
         "nag": true
       },
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization",
+            "staged residency with sequential offload policy",
+            "no runtime overlays",
+            "dense weight tier"
+          ],
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "allowed_values": [
+                1
+              ],
+              "default": 1,
+              "max": 1,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "bounded_attention": {
           "applicable": true,
           "class": "equivalent",
@@ -10698,6 +11015,10 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -10712,8 +11033,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 50,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -11567,6 +11891,10 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -11581,8 +11909,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 50,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -12203,6 +12534,10 @@
         "block_residency": {
           "applicable": true,
           "class": "equivalent",
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -12217,8 +12552,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 50,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -14308,7 +14646,7 @@
             "class": "equivalent",
             "conditioned_routes": {
               "flux1_dev_control": {
-                "applicable": true,
+                "applicable": false,
                 "class": "equivalent",
                 "feature_id": "block_residency",
                 "hook_points": [
@@ -14325,13 +14663,18 @@
                   "version": 1,
                   "window_size": {
                     "default": 1,
-                    "max": 24,
+                    "max": 64,
                     "min": 1,
                     "required": true,
                     "type": "integer_range"
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "code": "missing_streamable_block_layout",
+                    "message": "route 'flux1_dev_control': no declared load surface supports block residency"
+                  }
+                ],
                 "relations": {
                   "after": [
                     "hires_fix"
@@ -14431,6 +14774,12 @@
                 "version": 1
               }
             },
+            "conditions": [
+              "reopenable checkpoint directory",
+              "deferred materialization",
+              "staged residency with sequential offload policy",
+              "no runtime overlays"
+            ],
             "feature_id": "block_residency",
             "hook_points": [
               "attention_block"
@@ -14445,8 +14794,11 @@
             "parameter_schema": {
               "version": 1,
               "window_size": {
+                "allowed_values": [
+                  1
+                ],
                 "default": 1,
-                "max": 24,
+                "max": 1,
                 "min": 1,
                 "required": true,
                 "type": "integer_range"
