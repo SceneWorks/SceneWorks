@@ -10,16 +10,14 @@ part of the required text.
 
 Powered by MiniMax H3.
 
-SceneWorks does not redistribute the original MiniMax H3 checkpoints byte for
-byte. On Apple Silicon it downloads on first use an MLX-converted copy of the
-two diffusion transformers, re-hosted at SceneWorks/minimax-h3-mlx; the text
-encoder and both autoencoders are fetched directly from the upstream
-MiniMaxAI/MiniMax-H3 repository and are not re-hosted. The converted
-transformer files are modified files within the meaning of Section III.2, which
-requires them to carry a prominent notice stating that they were modified. That
-notice belongs on the re-hosted repository, which SceneWorks controls; whether it
-is currently present there is not verified by anything in this repository, and
-this file does not assert that it is.
+On Apple Silicon, SceneWorks downloads MLX-converted copies of the two
+MiniMax H3 diffusion transformers from SceneWorks/minimax-h3-mlx. The same
+repository supplies packed Q4 and Q8 copies of the Qwen text encoder. The
+original text encoder and autoencoders are available from the upstream
+MiniMaxAI/MiniMax-H3 repository. Section III.2 requires a prominent notice
+for modified files. The re-hosted repository serves that notice, along with
+the original licenses, at the immutable revision used by SceneWorks:
+https://huggingface.co/SceneWorks/minimax-h3-mlx/blob/8e92722c1138e3e2f179d035c4edc269f6f16f75/NOTICE
 
 The full MiniMax H3 Community License Agreement ships alongside this notice in
 this directory and is shown in the application under About → Licenses. Read it
@@ -47,8 +45,9 @@ before use. Four of its terms bind every user directly, not only SceneWorks:
     training studio, so this is the restriction the product's own features are
     most likely to reach.
 
-The text encoder is byte-for-byte identical to Qwen/Qwen3-VL-32B-Instruct and
-remains under the Apache License 2.0; that licence text is in this directory as
+The original text encoder weights are byte-for-byte identical to
+Qwen/Qwen3-VL-32B-Instruct. The original and the packed Q4 and Q8 copies
+remain under the Apache License 2.0; that licence text is in this directory as
 Apache-2.0.txt. Both notices apply.
 
 SceneWorks' own source code is licensed under the GNU Affero General Public

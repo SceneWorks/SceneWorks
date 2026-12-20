@@ -1,0 +1,24 @@
+{
+  "repo": "SceneWorks/minimax-h3-mlx",
+  "previous": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+  "published": "8e92722c1138e3e2f179d035c4edc269f6f16f75",
+  "unchanged_prior_paths": 141,
+  "new_paths": {
+    "Apache-2.0.txt": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "size": 11358
+    },
+    "LICENSE": {
+      "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+      "size": 17604
+    },
+    "NOTICE": {
+      "sha256": "dcb1fda4dc4d77dc62b9bb14fbac2ae505b975586ccad9904139f3c3e95da34e",
+      "size": 890
+    },
+    "README.md": {
+      "sha256": "ea90f82ccd5fec89bc613c80477876f060d883ce80f5fbe9791997ed554102d5",
+      "size": 1146
+    }
+  }
+}
