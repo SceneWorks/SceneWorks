@@ -296,6 +296,7 @@ fn hydrate_asset(
     generation_sets: &mut GenerationSetCache,
     index_poster: bool,
 ) -> ProjectStoreResult<Option<IndexedPoster>> {
+    crate::project_store::redact_h3_input_bindings(asset);
     // Guarantee every API response carries an `origin`, even for legacy sidecars
     // written before the field existed (sc-2024).
     let origin = asset_origin(asset);
@@ -548,9 +549,11 @@ fn read_indexed_poster(
 pub(crate) fn hydrate_indexed_asset_cached(
     _project_id: &str,
     _project_path: &Path,
-    asset: Value,
+    mut asset: Value,
     _generation_sets: &mut GenerationSetCache,
 ) -> ProjectStoreResult<Value> {
+    // Older builds may have serialized the sidecar's private history into project.db.
+    crate::project_store::redact_h3_input_bindings(&mut asset);
     crate::store_util::upgrade_history(asset)
 }
 

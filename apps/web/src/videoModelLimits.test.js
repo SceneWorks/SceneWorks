@@ -11,17 +11,15 @@ import { fileURLToPath } from "node:url";
 import JSON5 from "json5";
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_MAX_REF_MODS,
   DEFAULT_MAX_REFERENCE_ASSETS,
   DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
   DEFAULT_MAX_SOURCE_CLIP_ASSETS,
   formatDurationOption,
   formatDurationSeconds,
-  minStepsForModel,
-  normalizeRefModSelections,
   referenceCaps,
   videoResolutionOptions,
 } from "./videoModelLimits.js";
+import { DEFAULT_MAX_REF_MODS, maxRefModsForModel, minStepsForModel, normalizeRefModSelections } from "./modelLimits.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = resolve(HERE, "../../../config/manifests/builtin.models.jsonc");
@@ -160,6 +158,22 @@ describe("RefMod caps and selections", () => {
     expect(minimaxH3Ref.limits.maxRefMods).toBeGreaterThan(0);
     expect(referenceCaps(minimaxH3Ref).refMods).toBe(minimaxH3Ref.limits.maxRefMods);
     expect(referenceCaps({ limits: { maxRefMods: 2.5 } }).refMods).toBe(0);
+  });
+
+  it("uses the same RefMod cap in the shared form helper and the video reference limits", () => {
+    for (const [model, expected] of [
+      [null, 0],
+      [{ limits: {} }, 0],
+      [{ limits: { maxRefMods: 0 } }, 0],
+      [{ limits: { maxRefMods: 2 } }, 2],
+      [{ limits: { maxRefMods: -1 } }, 0],
+      [{ limits: { maxRefMods: 2.5 } }, 0],
+      [{ limits: { maxRefMods: "2" } }, 0],
+      [minimaxH3Ref, minimaxH3Ref.limits.maxRefMods],
+    ]) {
+      expect(maxRefModsForModel(model)).toBe(expected);
+      expect(referenceCaps(model).refMods).toBe(expected);
+    }
   });
 
   it("normalizes restored selections to unique ids with strengths in 0..1", () => {

@@ -1791,7 +1791,7 @@ pub(super) fn validate_minimax_h3_keyframes(
 /// Async since sc-18650: the clip AND audio references decode through ffmpeg (the audio ones to
 /// satisfy `Ref2VaReferences::check_audio`'s rate gate, fact 5 above), and the shared runner that
 /// owns the heartbeat and the cancel poll is async. Only the still-image half stays synchronous.
-#[cfg(native_lane)]
+#[cfg(all(native_lane, test))]
 pub(super) async fn resolve_minimax_h3_conditioning(
     api: &ApiClient,
     settings: &Settings,
@@ -1799,6 +1799,28 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     request: &VideoRequest,
     project_path: &Path,
     frames: u32,
+) -> WorkerResult<Vec<Conditioning>> {
+    resolve_minimax_h3_conditioning_for_span(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        frames,
+        None,
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+async fn resolve_minimax_h3_conditioning_for_span(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    frames: u32,
+    logical_span: Option<u32>,
 ) -> WorkerResult<Vec<Conditioning>> {
     let load = |asset_id: &str| {
         load_reference_image(
@@ -1844,9 +1866,18 @@ pub(super) async fn resolve_minimax_h3_conditioning(
         resolve_minimax_h3_clip_conditioning(api, settings, job, request, project_path, frames)
             .await?;
     // SW-6060: a continuation's guide clip (the source clip's tail and soundtrack).
-    let guide = resolve_minimax_h3_continuation(api, settings, job, request, project_path).await?;
+    let guide = if logical_span.is_some()
+        || request
+            .h3_continuity(frames)
+            .map_err(WorkerError::InvalidPayload)?
+            .is_some()
+    {
+        None
+    } else {
+        resolve_minimax_h3_continuation(api, settings, job, request, project_path).await?
+    };
     let mut conditioning = minimax_h3_conditioning(
-        frames,
+        logical_span.unwrap_or(frames),
         first_frame,
         last_frame,
         reference_images,
@@ -1854,8 +1885,11 @@ pub(super) async fn resolve_minimax_h3_conditioning(
         reference_audio,
     );
     compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
-    validate_minimax_h3_keyframes(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
-    validate_minimax_h3_guides(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
+    if logical_span.is_none() {
+        validate_minimax_h3_keyframes(&conditioning, frames)
+            .map_err(WorkerError::InvalidPayload)?;
+        validate_minimax_h3_guides(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
+    }
     Ok(conditioning)
 }
 
@@ -1911,6 +1945,71 @@ pub(super) fn minimax_h3_continuation_record(
     }))
 }
 
+#[cfg(native_lane)]
+struct PreparedH3Video {
+    input: VideoGenInput,
+    carry: Option<super::h3_continuity::PreparedH3Take>,
+    raw_settings: Value,
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn generate_h3_windows(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    backend: &str,
+    options: &sceneworks_core::video_request::VideoWindowOptions,
+    execution: super::long_video::WindowExecution,
+) -> WorkerResult<(super::long_video::WindowOutput, Value, &'static str)> {
+    if imported_minimax_h3_checkpoint_id(request).is_some() {
+        return Err(WorkerError::InvalidPayload(
+            "Continuous video requires a catalog MiniMax-H3 checkpoint.".into(),
+        ));
+    }
+    let PreparedH3Video {
+        mut input,
+        raw_settings,
+        ..
+    } = prepare_minimax_h3_video(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        backend,
+        Some(options),
+    )
+    .await?;
+    input.h3_protection = sceneworks_core::video_request::h3_video_window_protection(options);
+    input.seed = options.seed;
+    let generated = super::wan::generate_video_with_windows_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        Some(execution),
+        crate::inference_runtime::load,
+    )
+    .await?;
+    let super::wan::VideoLaneOutput::Windows(output) = generated else {
+        return Err(WorkerError::Engine(
+            "Continuous video provider returned a short clip.".into(),
+        ));
+    };
+    #[cfg(target_os = "macos")]
+    let adapter = MINIMAX_H3_ADAPTER;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let adapter = CANDLE_MINIMAX_H3_ADAPTER;
+    Ok((*output, raw_settings, adapter))
+}
+
 /// Real MLX MiniMax-H3 generation (epic 17137 / sc-19508): build the [`VideoGenInput`] and run the
 /// shared [`generate_video`](super::wan::generate_video) heartbeat funnel.
 ///
@@ -1963,6 +2062,47 @@ pub(super) async fn generate_minimax_h3_using(
         + Send
         + 'static,
 ) -> WorkerResult<(DecodedVideo, Value)> {
+    let PreparedH3Video {
+        input,
+        carry,
+        raw_settings,
+    } = prepare_minimax_h3_video(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        backend,
+        None,
+    )
+    .await?;
+    let decoded = generate_video_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        load_generator,
+    )
+    .await
+    .map_err(|error| super::h3_continuity::explain_native_refusal(carry.as_ref(), error))?;
+    super::h3_continuity::finish_capture(carry, decoded, raw_settings)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_minimax_h3_video(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    backend: &str,
+    window_options: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+) -> WorkerResult<PreparedH3Video> {
     // An IMPORTED dense DiT (sc-26680) resolves and re-verifies its plan FIRST — a drifted plan, a
     // stale binding or a builtin id refuses before any media is decoded — and then runs this same
     // arm with the explicitly declared task's SEMANTICS (`semantics`) while every identity-bearing
@@ -1996,10 +2136,26 @@ pub(super) async fn generate_minimax_h3_using(
     // clip is truncated to the generated frame count, so the two must be the same number. Deriving
     // it twice from `request` would be one edit away from conditioning a 145-frame render on a
     // 209-frame reference.
-    let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
-    let conditioning =
-        resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)
-            .await?;
+    let frames = window_options.map_or_else(
+        || video_frame_count(&semantics.model, semantics.raw_frame_count()),
+        |options| options.largest_window_frames(),
+    );
+    let mut carry = if window_options.is_some() {
+        None
+    } else {
+        super::h3_continuity::PreparedH3Take::resolve(settings, job, request, project_path, frames)
+            .await?
+    };
+    let conditioning = resolve_minimax_h3_conditioning_for_span(
+        api,
+        settings,
+        job,
+        semantics,
+        project_path,
+        frames,
+        window_options.map(|options| options.total_frames),
+    )
+    .await?;
     let (load, shared_tier) = match imported.as_ref() {
         Some(dit) => resolve_imported_minimax_h3_load(settings, request, dit)?,
         None => {
@@ -2095,19 +2251,15 @@ pub(super) async fn generate_minimax_h3_using(
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
+        h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
+        h3_protection: carry.as_mut().and_then(|carry| carry.protection.take()),
         ..VideoGenInput::default()
     };
-    let decoded = generate_video_using(
-        api,
-        settings,
-        job,
-        backend,
-        (request.options(), &request.portable_aux),
+    Ok(PreparedH3Video {
         input,
-        load_generator,
-    )
-    .await?;
-    Ok((decoded, raw_settings))
+        carry,
+        raw_settings,
+    })
 }
 
 /// The exact tier selected by the product's shared `mlxQuantize` request field. MiniMax-H3's
@@ -2245,6 +2397,47 @@ pub(super) async fn generate_candle_minimax_h3_using(
         + Send
         + 'static,
 ) -> WorkerResult<(DecodedVideo, Value)> {
+    let PreparedH3Video {
+        input,
+        carry,
+        raw_settings,
+    } = prepare_minimax_h3_video(
+        api,
+        settings,
+        job,
+        request,
+        project_path,
+        engine_id,
+        backend,
+        None,
+    )
+    .await?;
+    let decoded = generate_video_using(
+        api,
+        settings,
+        job,
+        backend,
+        (request.options(), &request.portable_aux),
+        input,
+        load_generator,
+    )
+    .await
+    .map_err(|error| super::h3_continuity::explain_native_refusal(carry.as_ref(), error))?;
+    super::h3_continuity::finish_capture(carry, decoded, raw_settings)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_minimax_h3_video(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+    engine_id: &'static str,
+    backend: &str,
+    window_options: Option<&sceneworks_core::video_request::VideoWindowOptions>,
+) -> WorkerResult<PreparedH3Video> {
     // Imported weights resolve first; declared task semantics do not replace checkpoint identity.
     if imported_minimax_h3_checkpoint_id(request).is_some() {
         tracing::info!(event = "h3_import_load_start", jobId = %job.id, provider = engine_id,
@@ -2264,10 +2457,26 @@ pub(super) async fn generate_candle_minimax_h3_using(
     }
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
-    let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
-    let conditioning =
-        resolve_minimax_h3_conditioning(api, settings, job, semantics, project_path, frames)
-            .await?;
+    let frames = window_options.map_or_else(
+        || video_frame_count(&semantics.model, semantics.raw_frame_count()),
+        |options| options.largest_window_frames(),
+    );
+    let mut carry = if window_options.is_some() {
+        None
+    } else {
+        super::h3_continuity::PreparedH3Take::resolve(settings, job, request, project_path, frames)
+            .await?
+    };
+    let conditioning = resolve_minimax_h3_conditioning_for_span(
+        api,
+        settings,
+        job,
+        semantics,
+        project_path,
+        frames,
+        window_options.map(|options| options.total_frames),
+    )
+    .await?;
     // sc-23402. Parsed (and RANGE-REFUSED) here rather than left to the engine's own `validate` so a
     // typo costs a payload parse instead of a 53 GB text-encoder load. The engine still refuses it
     // independently — this is the earlier of two gates, not a replacement for it.
@@ -2349,20 +2558,16 @@ pub(super) async fn generate_candle_minimax_h3_using(
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         h3_ref_mod_composition: ref_mod_composition,
+        h3_continuity: carry.as_mut().and_then(|carry| carry.native_request.take()),
+        h3_protection: carry.as_mut().and_then(|carry| carry.protection.take()),
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };
-    let decoded = generate_video_using(
-        api,
-        settings,
-        job,
-        backend,
-        (request.options(), &request.portable_aux),
+    Ok(PreparedH3Video {
         input,
-        load_generator,
-    )
-    .await?;
-    Ok((decoded, raw_settings))
+        carry,
+        raw_settings,
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -641,6 +641,7 @@ export function useWorkflowDrop({
       assets,
       models,
       chainedValidation: activeChainedValidation,
+      macCapabilities,
     });
     const outcome = await launchRecipe({
       recipe,
@@ -708,6 +709,7 @@ export function useWorkflowDrop({
       inputPicks: fixes.inputPicks,
       onPickInput: pickInput,
       chainedValidation,
+      macCapabilities,
     }),
     [
       substituteModels,

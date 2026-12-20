@@ -1559,6 +1559,7 @@ pub(crate) fn worker_capabilities_with_utility(
         capabilities.extend([
             WorkerCapability::FrameExtract,
             WorkerCapability::TimelineExport,
+            WorkerCapability::LinkedSequenceExport,
             WorkerCapability::ModelDownload,
             WorkerCapability::ModelImport,
             WorkerCapability::ModelConvert,

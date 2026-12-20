@@ -300,6 +300,18 @@ pub fn parse_nag_wire_value(value: &Value) -> Result<NagWireConfig, ValidationRe
 pub fn validate_standalone_nag_value(value: &Value) -> Result<NagConfig, ValidationRefusal> {
     parse_nag_wire_value(value)?.to_policy_config()
 }
+
+/// Parse the authored config, treating an absent or neutral config as NAG off.
+pub(crate) fn authored_active_nag(
+    advanced: &JsonObject,
+) -> Result<Option<NagConfig>, ValidationRefusal> {
+    let Some(raw) = advanced.get(NAG_KEY).filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let config = validate_standalone_nag_value(raw)?;
+    Ok(config.is_active().then_some(config))
+}
+
 pub fn capability_from_entry(
     entry: &JsonObject,
 ) -> Result<Option<NagCapability>, ValidationRefusal> {
@@ -585,10 +597,7 @@ pub fn requested_nag_for_kind(
     if NAG_REQUEST_KINDS.contains(&kind) {
         return requested_nag(model, payload, advanced, entry);
     }
-    let Some(raw) = advanced.get(NAG_KEY).filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    if !validate_standalone_nag_value(raw)?.is_active() {
+    if authored_active_nag(advanced)?.is_none() {
         return Ok(None);
     }
     Err(ValidationRefusal::new(
@@ -616,12 +625,14 @@ pub fn requested_nag(
     advanced: &JsonObject,
     entry: &JsonObject,
 ) -> Result<Option<NagConfig>, ValidationRefusal> {
-    let Some(raw) = advanced.get(NAG_KEY).filter(|v| !v.is_null()) else {
+    let Some(cfg) = authored_active_nag(advanced)? else {
         return Ok(None);
     };
-    let cfg = validate_standalone_nag_value(raw)?;
-    if !cfg.is_active() {
-        return Ok(None);
+    if advanced.contains_key(crate::video_windows::VIDEO_WINDOWS_KEY) {
+        return Err(ValidationRefusal::new(
+            "advanced.nag",
+            crate::video_windows::VIDEO_WINDOWS_NAG_REFUSAL,
+        ));
     }
     if let Some(carrier) = nag_blocking_conditioning(advanced) {
         return Err(strict_control_refusal(model, carrier));
@@ -694,7 +705,7 @@ pub fn requested_nag(
         refusal.detail = format!("{model}: {}", refusal.detail);
         refusal
     })?;
-    Ok(cfg.is_active().then_some(cfg))
+    Ok(Some(cfg))
 }
 pub fn sanitize_share_nag(value: &Value) -> Option<Value> {
     let wire = parse_nag_wire_value(value).ok()?;

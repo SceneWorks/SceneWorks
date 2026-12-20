@@ -8,7 +8,7 @@ import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
 import { AppContext } from "../context/AppContext.js";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { editableRefModOptions, normalizeRefModOptions, refModAxisIndex } from "../refModComposition.js";
-import { normalizeRefModSelections } from "../videoModelLimits.js";
+import { normalizeRefModSelections } from "../modelLimits.js";
 
 const CATALOG = {
   refMods: [

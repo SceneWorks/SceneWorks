@@ -5,11 +5,14 @@ import { noPresetId } from "../../presetUtils.js";
 import { recipeReferenceResize } from "../../minimaxH3ReferenceResize.js";
 import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
+import { recipeVideoWindows } from "../../videoRecipeFields.js";
+import { LTX23_CONTINUITY_MODEL } from "../../ltxContinuity.js";
+import { replayVideoWindowSeeds } from "../../videoWindows.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { stepCacheFromRecipe } from "../../stepCache.js";
 import { nagFromRecipe } from "../../nagControls.js";
-import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModSelections } from "../../modelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
@@ -31,6 +34,7 @@ export function useVideoRecipeReplay({
   setSeed,
   setResolution,
   setDuration,
+  setVideoWindowsDraft,
   setFps,
   setQuality,
   setSelectedLoraIds,
@@ -70,6 +74,10 @@ export function useVideoRecipeReplay({
   setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
+  setContinuityDraft,
+  setLtxNoAudio,
+  setLtxGuideAssetIds,
+  setVideoWindowsModel,
   setFitMode,
   setCharacterId,
   setCharacterLookId,
@@ -103,6 +111,13 @@ export function useVideoRecipeReplay({
     setReplayReferenceResize(recipeReferenceResize(recipe));
     const settings = recipe.normalizedSettings ?? {};
     const rawSettings = recipe.rawAdapterSettings ?? {};
+    const replaySeed = launchRequest.replaySeed;
+    const keepSeed = launchRequest.keepSeed ?? (replaySeed != null && replaySeed !== "");
+    const recordedVideoWindows = recipeVideoWindows(recipe);
+    const videoWindows = recordedVideoWindows ? replayVideoWindowSeeds(recordedVideoWindows, keepSeed) : null;
+    setVideoWindowsDraft?.(videoWindows);
+    setVideoWindowsModel?.(videoWindows ? (recipe.model ?? null) : null);
+    setLtxNoAudio?.((settings.noAudio ?? rawSettings.noAudio) === true);
     const { loraIds, loraWeights: recipeWeights } = recipeLoraSelection(recipe);
     // A recorded mode the tabs no longer expose (the video-edit modes retired with Bernini and
     // Krea Realtime, SW-7541) keeps its identity: the studio names it and refuses to generate until
@@ -140,8 +155,7 @@ export function useVideoRecipeReplay({
     // Seed stays random by default, so "Use this recipe" makes a close variation; the viewer's
     // "Keep seed" resolves replaySeed to THIS clip's own seed for an exact rerun. Guard with
     // `!= null` so a legitimate seed of 0 replays instead of reading as absent.
-    const replaySeed = launchRequest.replaySeed;
-    setSeed(replaySeed != null && replaySeed !== "" ? String(replaySeed) : "");
+    setSeed(videoWindows?.seed == null && replaySeed != null && replaySeed !== "" ? String(replaySeed) : "");
 
     // The resolution the user PICKED, not the resolved dims — see recipeRequestedResolution. The
     // model-limits snap re-checks it against the model's options, so a stale one still snaps.
@@ -150,7 +164,7 @@ export function useVideoRecipeReplay({
       setResolution(resolutionFromRecipe);
     }
     const durationValue = finiteRecipeNumber(settings.duration);
-    if (durationValue) {
+    if (durationValue && !videoWindows) {
       setDuration(durationValue);
     }
     const fpsValue = finiteRecipeNumber(settings.fps);
@@ -214,7 +228,7 @@ export function useVideoRecipeReplay({
     // same-model q4/q8 SCAIL Candle replays used to escape the narrowed tier set through this setter,
     // then serialize no mlxQuantize and silently run bf16.
     const recipeTier = sourcePrecisionLabel(videoModels.find((item) => item.id === recipe.model))
-      ? null : quantizeTier(rawSettings.mlxQuantize);
+      ? null : (rawSettings.ltx23Tier ?? quantizeTier(rawSettings.mlxQuantize));
     // An unavailable recipe model blocks Generate on its own until the user picks a replacement,
     // and that pick retires the tier request, so there is no tier to hold for it.
     if (recipeTier && recipeModelAvailable) {
@@ -255,6 +269,37 @@ export function useVideoRecipeReplay({
         : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
     );
     setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
+    const ltxContinuity = settings.ltxContinuity ?? rawSettings.ltxContinuity;
+    setLtxGuideAssetIds?.(recipe.model === LTX23_CONTINUITY_MODEL && (ltxContinuity || videoWindows) &&
+      Array.isArray(settings.sourceClipAssetIds) ? settings.sourceClipAssetIds : []);
+    const continuity = ltxContinuity ?? settings.h3Continuity ?? rawSettings.h3Continuity;
+    const recipeAssetId = ltxContinuity ? launchRequest.ltxRecipeAssetId : launchRequest.h3RecipeAssetId;
+    const replace = ltxContinuity ? launchRequest.replaceLtxTake : launchRequest.replaceH3Take;
+    setContinuityDraft?.(continuity && typeof continuity === "object" && !Array.isArray(continuity)
+      ? {
+          kind: nextMode === "extend_clip" ? "linked" : "capture",
+          ...(ltxContinuity ? { family: "ltx" } : {}),
+          settings: {
+            ...(continuity.captureTailFrames != null ? { captureTailFrames: continuity.captureTailFrames } : {}),
+            ...(continuity.overlapFrames != null ? { overlapFrames: continuity.overlapFrames } : {}),
+            ...(continuity.regenerateFrames != null ? { regenerateFrames: continuity.regenerateFrames } : {}),
+            ...(continuity.audioHoldFrames != null ? { audioHoldFrames: continuity.audioHoldFrames } : {}),
+            ...(continuity.captureHeadFrames != null ? { captureHeadFrames: continuity.captureHeadFrames } : {}),
+            ...(continuity.protection != null ? { protection: continuity.protection } : {}),
+            ...(continuity.endAnchor != null ? { endAnchor: continuity.endAnchor } : {}),
+            ...(continuity.scene != null ? { scene: continuity.scene } : {}),
+            ...(replace ? { replacesAssetId: launchRequest.assetId } : {}),
+          },
+          ...(recipeAssetId ? {
+            recipeIdentity: {
+              assetId: recipeAssetId,
+              sourceClipAssetId: settings.sourceClipAssetId ?? null,
+              sceneAssetId: continuity.scene?.assetId ?? continuity.protection?.sceneAssetId ?? null,
+              endAssetId: continuity.endAnchor?.assetId ?? null,
+            },
+          } : {}),
+        }
+      : null);
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");
     setCharacterLookId(settings.characterLookId ?? "");
