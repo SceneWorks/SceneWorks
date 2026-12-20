@@ -1,11 +1,11 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "ed7f579b138392e83f2acf8f7055037ddf577dcd",
+  "inferenceRevision": "e489acac5c4f9bcc55899fe2a0059de1c121eac4",
   "providers": {
     "candle:flux1_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "128fbc1c11e895412b50c1af90eb089cf7c90a21820e63bc3f4beafc19c845b3",
+      "digest": "4f6961cda0b35abc7e752bac728901686ba0b838cc31f45a61bd9dba5e45c860",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -53,7 +53,7 @@
     },
     "candle:flux1_schnell": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "13c75d4e09ec7a6c2a9d16950873dba72f29fbebe4c79520fa4af808a5a4996d",
+      "digest": "4560813f1902018acfc9aa013be83b22e425bf85476eaed19eca6eadac4b6b4f",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -407,7 +407,7 @@
     },
     "candle:instantid": {
       "crate": "crates/media/candle-gen/candle-gen-instantid",
-      "digest": "4a121aa7cd3673f901774fae9bfa1c7ac8a2102265b366c81c0cbdd9ef6339af",
+      "digest": "6d26e15b22411803fc6ffad9d35ef84f529d182889fb029e091160f082432b33",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -587,7 +587,7 @@
     },
     "candle:kolors": {
       "crate": "crates/media/candle-gen/candle-gen-kolors",
-      "digest": "88c9bf0bb7538ce533d607bb861f5998443c28cd398e888c56d17ee073c8e3c7",
+      "digest": "65e653020b47430d6dcae478d168e85faee13a72c5f40287ba36902a6d192b08",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -959,7 +959,7 @@
     },
     "candle:pulid_flux": {
       "crate": "crates/media/candle-gen/candle-gen-pulid",
-      "digest": "b7f1dba36b0682adc93c4be2fb5a76de7d1fbcf85e4982f44dc81bb2a4c14e2e",
+      "digest": "7f38ca7c704af4b6bf6ef27f81722d71f0cb3a35b0b35f2862669a5a16c3d552",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1450,7 +1450,7 @@
     },
     "candle:sdxl": {
       "crate": "crates/media/candle-gen/candle-gen-sdxl",
-      "digest": "484c4fa5fe888852e10e8c5c25c8f1e1cc9a78761c408033bb28b0e6a161203d",
+      "digest": "02eca30c6e48538c74b1b63313ed3e458ff3ed5dcd5c31258530e56d227bc4a4",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1579,7 +1579,7 @@
     },
     "candle:supra2_img": {
       "crate": "crates/media/candle-gen/candle-gen-supra2",
-      "digest": "9a53403ffb107c0fd115bd3cb449dd44ee7fbbadab652dfbfcd1251509a5e6c6",
+      "digest": "894078a1da0961b8436039d4132178ae8f5c3bb9f84232ca7d22bace892010e2",
       "sharedContractDigest": "17d440a23d10713ff56f596abac81157335372870d900e8cf5c520ec3de3512d",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3707,7 +3707,7 @@
   "catalogSemantic": {
     "candle:semanticEmbedding": {
       "crate": "crates/media/candle-gen/candle-gen-clip",
-      "digest": "8639ded9e7399dc4f9588a4f92469aba57a8c45589825e5e8b38fa7b8ccdfbe6",
+      "digest": "20fa2e443b49dba1d4fbc310aa84162f7f3caa1fef87402f6550348f958797ab",
       "routingSources": [
         "crates/bundles/runtime-catalog/Cargo.toml",
         "crates/bundles/runtime-catalog/src/lib.rs",
