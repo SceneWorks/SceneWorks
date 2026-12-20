@@ -1249,6 +1249,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-candle/minimax-h3-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/minimax-h3-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-candle/moss-image-base-default-candle-resident-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7549-candle/moss-image-base-default-candle-resident-evidence.json"
