@@ -7394,6 +7394,8 @@ mod tests {
         let facts = anchor
             .resolved_architecture_facts()
             .expect("SDXL architecture");
+        assert!(anchor.optimized_request_regime().staged);
+        assert!(facts.transformer_blocks.is_none(), "SDXL uses a UNet");
         let mut scale = OptimizedImageScaleRequest::new(1024, 1024);
         scale.mode = Some("image_generation".into());
         let base_phases = if anchor.anchor_role.is_some_and(|role| role.is_optimized()) {
@@ -7403,20 +7405,22 @@ mod tests {
         }
         .expect("selected SDXL phase estimates");
         assert_eq!(base_phases.peak_bytes(), base_sdxl.minimum_bytes);
-        let regime = anchor.optimized_request_regime();
-        // The imported weight record changes only the components resident in each phase.
-        // An optimized base may stage components and window the transformer, so adding
-        // the entire checkpoint delta to the peak would double-count released weights.
-        let expected_minimum = |bytes, transformer_only| {
-            adjust_phases_by_import_weight_delta(
-                base_phases,
-                bytes,
-                sdxl_components,
-                transformer_only,
-                regime,
-                facts,
-            )
-            .peak_bytes()
+        let expected_fused = |import_bytes: u64| {
+            // A larger or smaller fused file changes the component share of each staged phase.
+            // The conditioning, UNet and decoder do not all contribute to every phase peak.
+            let phase = |peak: u64, component: u64| {
+                let scaled = (u128::from(component) * u128::from(import_bytes))
+                    .div_ceil(u128::from(sdxl_total)) as u64;
+                peak.checked_sub(component).unwrap() + scaled
+            };
+            [
+                phase(base_phases.conditioning, sdxl_components.conditioning),
+                phase(base_phases.denoise, sdxl_components.transformer),
+                phase(base_phases.decode, sdxl_components.decoder),
+            ]
+            .into_iter()
+            .max()
+            .unwrap()
         };
 
         // 1. Larger imported SDXL checkpoint (+1 GiB over packaged SDXL weights) via
@@ -7453,8 +7457,8 @@ mod tests {
             .clone();
         assert_eq!(
             larger_min.minimum_bytes,
-            expected_minimum(larger_bytes, false),
-            "imported SDXL checkpoint minimum must price the import-record bytes in the selected phases"
+            expected_fused(larger_bytes),
+            "imported SDXL checkpoint minimum must price each staged component from import-record bytes"
         );
         assert!(larger_min.minimum_bytes >= base_sdxl.minimum_bytes);
         assert!(larger_min.minimum_bytes <= base_sdxl.minimum_bytes + delta);
@@ -7491,10 +7495,7 @@ mod tests {
             .resolved()
             .expect("imported smaller sdxl minimum")
             .clone();
-        assert_eq!(
-            smaller_min.minimum_bytes,
-            expected_minimum(smaller_bytes, false)
-        );
+        assert_eq!(smaller_min.minimum_bytes, expected_fused(smaller_bytes));
         assert!(smaller_min.minimum_bytes <= base_sdxl.minimum_bytes);
         assert!(smaller_min.minimum_bytes >= base_sdxl.minimum_bytes - shrink);
         assert_eq!(smaller_min.basis, EvidenceBasis::AnchorDerived);
@@ -7566,12 +7567,15 @@ mod tests {
             .clone();
         assert_eq!(
             transformer_min.minimum_bytes,
-            expected_minimum(imported_transformer_bytes, true),
+            base_phases
+                .conditioning
+                .max(base_phases.denoise + transformer_delta)
+                .max(base_phases.decode),
             "transformer_file import must adjust against components.transformer, not components.total()"
         );
         assert_ne!(
             transformer_min.minimum_bytes,
-            expected_minimum(imported_transformer_bytes, false),
+            expected_fused(imported_transformer_bytes),
             "transformer_file must not be treated as a fused full-model checkpoint"
         );
 

@@ -5351,6 +5351,11 @@ pub struct MemoryAnchor {
     /// row is byte-identical and keeps the resident-only MLX law.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub staged_residency_unconditional: bool,
+    /// The current registered route requires staging even when it is not a selectable measure.
+    /// This is derived from the current native capability export, independently of the historical
+    /// capture's measured regime and currency.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staged_residency_required: bool,
 }
 
 /// Store-key spelling of the LTX-2.5 transformer variant, matching the retained evidence.
@@ -8703,7 +8708,9 @@ impl MemoryAnchor {
             transformer_windowed: true,
         });
         RequestRegime {
-            staged: measures.staged || self.staged_residency_unconditional,
+            staged: measures.staged
+                || self.staged_residency_unconditional
+                || self.staged_residency_required,
             decode_tile: measures.decode_tiled.then_some(DecodeTile {
                 edge: 256,
                 overlap: 64,

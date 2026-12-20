@@ -742,6 +742,25 @@ const SGA_EQUIVALENT_FEATURE_TO_RUNG = Object.freeze({
   block_residency: "bounded_transformer_residency",
 });
 
+function routeCapabilitiesByLane(resolvedMatrix) {
+  const entries = new Map();
+  for (const model of resolvedMatrix?.models ?? []) {
+    for (const backend of model.backends ?? []) {
+      const route = model.resolvedRoutes?.[backend];
+      const cap = resolvedMatrix?.capabilities?.[backend];
+      const entry = route && cap
+        ? (cap.routes?.[route]
+          ?? cap.feature_routes?.[route]
+          ?? cap.transforms?.[route]
+          ?? cap.transforms?.image?.[route]
+          ?? null)
+        : null;
+      if (entry) entries.set(`${model.id}:${backend}`, entry);
+    }
+  }
+  return entries;
+}
+
 /**
  * Return the sorted list of non-resident memory-saving measures implemented for each
  * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Derives the complete implemented set from:
@@ -753,7 +772,11 @@ const SGA_EQUIVALENT_FEATURE_TO_RUNG = Object.freeze({
  *   `block_residency` -> `bounded_transformer_residency`); and
  * - any explicit `regime: "optimized"` captures retained in the packaged corpora.
  */
-export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new Map()) {
+export function implementedMeasuresByLane(
+  resolvedMatrix,
+  byRegimeIdentity = new Map(),
+  routeCapabilities = routeCapabilitiesByLane(resolvedMatrix),
+) {
   const byLane = new Map();
   const ensureLane = (key) => {
     let set = byLane.get(key);
@@ -770,30 +793,17 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
     }
   }
   const unconditionalStagedLanes = new Set();
-  for (const model of resolvedMatrix?.models ?? []) {
-    for (const backend of model.backends ?? []) {
-      const route = model.resolvedRoutes?.[backend];
-      const cap = resolvedMatrix?.capabilities?.[backend];
-      const entry = route && cap
-        ? (cap.routes?.[route]
-          ?? cap.feature_routes?.[route]
-          ?? cap.transforms?.[route]
-          ?? cap.transforms?.image?.[route]
-          ?? null)
-        : null;
-      if (!entry) continue;
-      const laneKey = `${model.id}:${backend}`;
-      const set = ensureLane(laneKey);
-      if (entry.memory?.staged_residency_availability === "unconditionally_engaged") {
-        unconditionalStagedLanes.add(laneKey);
-      } else if (entry.memory?.staged_residency_availability === "selectable") {
-        set.add("staged_residency");
-      }
-      for (const feature of entry.features ?? []) {
-        if (feature?.applicable === true && feature?.class === "equivalent") {
-          const rung = SGA_EQUIVALENT_FEATURE_TO_RUNG[feature.feature_id];
-          if (rung) set.add(rung);
-        }
+  for (const [laneKey, entry] of routeCapabilities) {
+    const set = ensureLane(laneKey);
+    if (entry.memory?.staged_residency_availability === "unconditionally_engaged") {
+      unconditionalStagedLanes.add(laneKey);
+    } else if (entry.memory?.staged_residency_availability === "selectable") {
+      set.add("staged_residency");
+    }
+    for (const feature of entry.features ?? []) {
+      if (feature?.applicable === true && feature?.class === "equivalent") {
+        const rung = SGA_EQUIVALENT_FEATURE_TO_RUNG[feature.feature_id];
+        if (rung) set.add(rung);
       }
     }
   }
@@ -915,6 +925,7 @@ function anchorRow(
     manifest = null,
     ltx25Inventory = null,
     implementedMeasures = [],
+    stagedResidencyRequired = false,
     allowUnstamped = false,
   } = {},
 ) {
@@ -954,7 +965,10 @@ function anchorRow(
   const implementedMeasuresObj = {
     decodeTiled: implementedMeasures.includes("bounded_decode"),
     transformerWindowed: implementedMeasures.includes("bounded_transformer_residency"),
-    staged: implementedMeasures.includes("staged_residency"),
+    // A canonical capture plan includes mandatory staging in its physical
+    // composition. The store describes the selectable measures separately
+    // from the route's required staging, keeping the measured role intact.
+    staged: !stagedResidencyRequired && implementedMeasures.includes("staged_residency"),
     attentionChunked: implementedMeasures.includes("bounded_attention"),
   };
   return {
@@ -1029,6 +1043,8 @@ function anchorRow(
     ...(stagedExempt ? { stagedResidencyStructurallyNotApplicable: true } : {}),
     // SW-F363: emitted only when true, like the exemption above, so every other row is unchanged.
     ...(stagedUnconditional ? { stagedResidencyUnconditional: true } : {}),
+    // The current route's required staging is independent of the historical capture's composition.
+    ...(stagedResidencyRequired ? { stagedResidencyRequired: true } : {}),
   };
 }
 
@@ -2275,7 +2291,8 @@ export async function buildAnchorStore({
       else byIdentity.set(key, [candidate]);
     }
   }
-  const implementedByLane = implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity);
+  const routeCapabilities = routeCapabilitiesByLane(resolvedMatrix);
+  const implementedByLane = implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity, routeCapabilities);
   const extracted = new Map();
   for (const [key, candidates] of byIdentity) {
     const chosen = selectRepresentative(candidates, stagedExemptLanes);
@@ -2299,6 +2316,7 @@ export async function buildAnchorStore({
           manifest,
           ltx25Inventory,
           implementedMeasures: implementedMeasuresForCandidate(chosen, plan, implementedByLane),
+          stagedResidencyRequired: routeCapabilities.get(`${chosen.modelId}:${chosen.backend}`)?.memory?.staged_residency_availability === "unconditionally_engaged",
           allowUnstamped,
         },
       ),
@@ -2386,6 +2404,7 @@ export async function buildAnchorStore({
           manifest,
           ltx25Inventory,
           implementedMeasures: implementedMeasuresForCandidate(chosen, plan, implementedByLane),
+          stagedResidencyRequired: routeCapabilities.get(`${chosen.modelId}:${chosen.backend}`)?.memory?.staged_residency_availability === "unconditionally_engaged",
           allowUnstamped,
         },
       );

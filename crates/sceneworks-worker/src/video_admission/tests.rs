@@ -4375,6 +4375,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             architecture_facts: None,
             staged_residency_structurally_not_applicable: false,
             staged_residency_unconditional: false,
+            staged_residency_required: false,
         }],
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),

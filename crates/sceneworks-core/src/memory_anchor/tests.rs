@@ -1855,6 +1855,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         // carries no structurally-exempt cell, so every replayed row keeps the staged-only law.
         staged_residency_structurally_not_applicable: false,
         staged_residency_unconditional: false,
+        staged_residency_required: false,
     }
 }
 
@@ -4226,6 +4227,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
         architecture_facts: None,
         staged_residency_structurally_not_applicable: false,
         staged_residency_unconditional: false,
+        staged_residency_required: false,
     }
 }
 
@@ -6208,7 +6210,9 @@ fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_saving
     let impl_measures = staged
         .implemented_measures
         .expect("krea_2_raw:candle:bf16 implementedMeasures");
-    assert!(impl_measures.staged);
+    assert!(!impl_measures.staged, "staging is not a selectable measure");
+    assert!(staged.staged_residency_required);
+    assert!(staged.optimized_request_regime().staged);
     assert!(impl_measures.decode_tiled);
     assert!(impl_measures.attention_chunked);
     assert!(impl_measures.transformer_windowed);

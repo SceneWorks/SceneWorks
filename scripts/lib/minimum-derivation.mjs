@@ -84,7 +84,7 @@ function optimizedRequestRegime(anchor) {
     transformerWindowed: true,
   };
   return {
-    staged: Boolean(m.staged || anchor.stagedResidencyUnconditional),
+    staged: Boolean(m.staged || anchor.stagedResidencyUnconditional || anchor.stagedResidencyRequired),
     decodeTile: m.decodeTiled ? { edge: 256, overlap: 64 } : null,
     attentionChunkScores: m.attentionChunked ? 64n * 1024n * 1024n : null,
     transformerWindow: m.transformerWindowed ? 1 : null,
