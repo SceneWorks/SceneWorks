@@ -2221,7 +2221,6 @@ pub(super) fn preflight_verdict(
     metadata: &Value,
     weights: &Value,
     backend: &str,
-    parent: &str,
     generation_forecasts: &Value,
     cross: bool,
 ) -> Result<u64> {
@@ -2401,7 +2400,7 @@ async fn body(
     let verdict=claimed.as_ref().map_err(Clone::clone).and_then(|claimed| {
         let actual=text(&metadata,"deviceIdentity")?;
         require(if case.backend=="mlx" {claimed=="mlx" && actual.starts_with("mlx-default-gpu/stream-")}else{actual.eq_ignore_ascii_case(claimed)},"native allocator-selected CUDA context/MLX device differs from actual production worker claim")?;
-        preflight_verdict(&metadata, &weights, case.backend, &case.parent,generation_forecasts.as_ref().map_err(Clone::clone)?,case.cross)
+        preflight_verdict(&metadata, &weights, case.backend, generation_forecasts.as_ref().map_err(Clone::clone)?,case.cross)
     });
     if let Some(ceiling) = metadata["resolvedCapBytes"]
         .as_u64()
