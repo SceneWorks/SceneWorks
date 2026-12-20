@@ -1,0 +1,338 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "inventorySha256": "baa3105232c9b599e4b20aaf29d3f182a3c29adef06959891d2b4cd284c004c5",
+        "repository": "SceneWorks/ltx-2.5-mlx",
+        "resolvedRevision": "081658ce6886cacba20817ce0359bbefef706ff2",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+      "capturedAt": "2026-12-20T18:46:25Z",
+      "derivation": {
+        "justification": "Exact physical MLX provider response, artifact inventory, and selected/reference outputs are preserved as immutable capture receipts.",
+        "lifecycle": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        },
+        "loadability": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        },
+        "memory": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        },
+        "negativeMutation": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        },
+        "overlay": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        },
+        "quality": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-4fe849e417989b067f5e"
+          ]
+        }
+      },
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 32500761889
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 22363338386
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 23565233126
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 35026480973
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "outputFps",
+            "unit": "fps",
+            "value": 24
+          },
+          {
+            "name": "audioSampleRate",
+            "unit": "hz",
+            "value": 48000
+          },
+          {
+            "name": "audioChannels",
+            "unit": "count",
+            "value": 2
+          },
+          {
+            "name": "audioSamples",
+            "unit": "count",
+            "value": 576960
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "ltx-2-5-mlx-q4-dev-conv-512x768-f145-fps24-seed18755-distilled-conv-resident",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-92389f8f0e93f55256ec",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/ltx-2.5-mlx@081658ce6886cacba20817ce0359bbefef706ff2:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b47035be9c1a1c4b4965",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 32500761889,
+          "allocatorBytes": 35026480973,
+          "reclaimableBytes": 2525719084
+        },
+        "decode": {
+          "activeBytes": 23565233126,
+          "allocatorBytes": 23565233126,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 22363338386,
+          "allocatorBytes": 22363338386,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 32500761889,
+          "allocatorBytes": 35026480973,
+          "reclaimableBytes": 2525719084
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 34158411776,
+        "decode": 24763170816,
+        "denoise": 23488102400,
+        "overall": 34158411776
+      },
+      "quality": {
+        "contract": "registered route audio/video single-render capture; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "aad1483faf8fdd76bce0b1affe26a0ca99489655527ecc9ec1af02b0bf662652",
+          "dirty": false,
+          "revision": "929f5f079d82f8806ff2eb6af2619e2c3ec2f00b"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:ec1e96e3dd8cfbd782a1b83a7fdbbf623fb15b00",
+          "revision": "2668d2b3960e35d3bc66bed4bb9dc96ee25807ee"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 34158411776,
+          "name": "exact_fit",
+          "predictedBytes": 34158411776,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route ltx_2_5 (text_to_video) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "decoder": "conv",
+        "geometry": {
+          "batch": 1,
+          "frames": 145,
+          "height": 768,
+          "width": 512
+        },
+        "mode": "text_to_video",
+        "modelId": "ltx_2_5",
+        "overlay": "none",
+        "provider": "ltx_2_5",
+        "tier": "q4",
+        "transformerVariant": "distilled"
+      }
+    }
+  ],
+  "schemaVersion": 6,
+  "sourceSessions": [
+    {
+      "capturedAt": "2026-12-20T18:46:25Z",
+      "claims": [
+        "memory",
+        "quality",
+        "negative_mutation",
+        "lifecycle",
+        "loadability",
+        "overlay"
+      ],
+      "command": "[\"/Users/MTrefry/actions-runner-nax/_work/SceneWorks/cargo-target/release/memory-mlx-adapter\"]",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "id": "ims-4fe849e417989b067f5e",
+      "inputs": [
+        {
+          "bytes": 41000527189,
+          "path": "/Volumes/Models/huggingface/hub/models--SceneWorks--ltx-2.5-mlx/snapshots/081658ce6886cacba20817ce0359bbefef706ff2/distilled/q4",
+          "repository": "SceneWorks/ltx-2.5-mlx",
+          "resolvedRevision": "081658ce6886cacba20817ce0359bbefef706ff2",
+          "role": "base",
+          "sha256": "baa3105232c9b599e4b20aaf29d3f182a3c29adef06959891d2b4cd284c004c5",
+          "variant": "q4"
+        },
+        {
+          "bytes": 23951748129,
+          "path": "/Volumes/Models/huggingface/hub/models--SceneWorks--ltx-2.5-mlx/snapshots/081658ce6886cacba20817ce0359bbefef706ff2/enhancer",
+          "repository": "SceneWorks/ltx-2.5-mlx",
+          "resolvedRevision": "081658ce6886cacba20817ce0359bbefef706ff2",
+          "role": "enhancer",
+          "sha256": "8c91bd63a7d481eeb0115e71a0ce5df375cc8dc009357bb3284df15c6e135119",
+          "variant": "enhancer"
+        }
+      ],
+      "kind": "physical_mlx",
+      "outputs": [
+        {
+          "bytes": 1972,
+          "path": "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ims-4fe849e417989b067f5e.request.json",
+          "role": "request",
+          "sha256": "805cd694c703a72da606f9d55d12a28393746a49d172bdd7d93f12e97f3c9152"
+        },
+        {
+          "bytes": 173359165,
+          "path": "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/implan-b47035be9c1a1c4b4965-selected_av-512x768-f145-f36d6e1d92f107e8ddabff57049e8a1940cbea8c7b26a427fbc1d9d42b1edd2c.avbin",
+          "role": "selected_av",
+          "sha256": "f36d6e1d92f107e8ddabff57049e8a1940cbea8c7b26a427fbc1d9d42b1edd2c"
+        }
+      ],
+      "repositories": {
+        "inference": {
+          "closureDigest": "aad1483faf8fdd76bce0b1affe26a0ca99489655527ecc9ec1af02b0bf662652",
+          "dirty": false,
+          "revision": "929f5f079d82f8806ff2eb6af2619e2c3ec2f00b"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:ec1e96e3dd8cfbd782a1b83a7fdbbf623fb15b00",
+          "revision": "2668d2b3960e35d3bc66bed4bb9dc96ee25807ee"
+        }
+      },
+      "result": "passed",
+      "sourcePath": "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ims-4fe849e417989b067f5e.log",
+      "stdoutSha256": "cc90b14cbc8c885b88e715016296d8c206933a3373daccd314c6bbaff4347398",
+      "target": {
+        "decoder": "conv",
+        "mode": "text_to_video",
+        "overlay": "none",
+        "rung": "resident",
+        "tier": "q4",
+        "transformerVariant": "distilled"
+      }
+    }
+  ]
+}
