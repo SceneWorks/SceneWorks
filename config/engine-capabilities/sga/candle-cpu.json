@@ -21605,6 +21605,17 @@
             "tokenizer_clip_bigg"
           ],
           "source": "fused_checkpoint"
+        },
+        {
+          "backend": "candle",
+          "inherit_adapters": true,
+          "operation": "edit",
+          "provider_id": "sdxl_edit",
+          "required_components": [
+            "tokenizer_clip_l",
+            "tokenizer_clip_bigg"
+          ],
+          "source": "fused_checkpoint"
         }
       ],
       "compatibility_family": "sdxl",
@@ -39267,6 +39278,17 @@
         "base_snapshot"
       ],
       "source": "comfyui_tree"
+    },
+    {
+      "family": "sdxl",
+      "inherit_adapters": true,
+      "operation": "edit",
+      "provider_id": "sdxl_edit",
+      "required_components": [
+        "tokenizer_clip_l",
+        "tokenizer_clip_bigg"
+      ],
+      "source": "fused_checkpoint"
     },
     {
       "family": "sdxl",
