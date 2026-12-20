@@ -1014,7 +1014,7 @@ impl ImageRoute {
                 Some(ImportedCheckpointRouteHint {
                     family: "sdxl".to_owned(),
                     source: gen_core::ImportedModelSource::FusedCheckpoint,
-                    operation: gen_core::ImportedModelOperation::Generate,
+                    operation: super::sdxl_imported::sdxl_imported_operation(request),
                     bound_provider: None,
                     legacy_route_name: Some("SdxlImported".to_owned()),
                 }),
@@ -1484,7 +1484,7 @@ impl CandleImageRoute {
                 Some(ImportedCheckpointRouteHint {
                     family: "sdxl".to_owned(),
                     source: gen_core::ImportedModelSource::FusedCheckpoint,
-                    operation: gen_core::ImportedModelOperation::Generate,
+                    operation: super::sdxl_imported::sdxl_imported_operation(request),
                     bound_provider: None,
                     legacy_route_name: Some("SdxlImported".to_owned()),
                 }),

@@ -41,14 +41,15 @@ pub use features::{
 };
 pub use minimum::{
     canonical_anchor_model_for_family, compute_image_cell_minimum,
-    compute_training_resident_peak_bytes, evaluate_pre_guard_minimum,
-    evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
-    evaluate_submit_capacity_with_minimum, extract_imported_checkpoint_family,
-    extract_imported_checkpoint_weight_bytes, extract_llm_vlm_scale_request,
-    extract_payload_overlay_bytes, find_llm_vlm_manifest_entry,
+    compute_image_cell_minimum_with_manifest, compute_training_resident_peak_bytes,
+    declared_activation_gb_per_megapixel, declared_image_activation_overlay_bytes,
+    declared_staged_area_floor_bytes, evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum,
+    evaluate_submit_capacity_minimum, evaluate_submit_capacity_with_minimum,
+    extract_imported_checkpoint_family, extract_imported_checkpoint_weight_bytes,
+    extract_llm_vlm_scale_request, extract_payload_overlay_bytes, find_llm_vlm_manifest_entry,
     is_imported_checkpoint_transformer_only, llm_vlm_catalog_floor_gb,
-    llm_vlm_catalog_floor_gb_from_entry, payload_has_exact_replay_memory_pin,
-    resolve_llm_vlm_target, resolve_video_minimum_from_store,
+    llm_vlm_catalog_floor_gb_from_entry, measured_sequential_peak_gb,
+    payload_has_exact_replay_memory_pin, resolve_llm_vlm_target, resolve_video_minimum_from_store,
     resolve_video_minimum_from_store_with_manifest, yue2_anchor_mode, AudioMinimumProvider,
     ComputedMinimum, HostCapacity, ImageCellMinimumRequest, ImageMinimumProvider,
     IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget,
@@ -56,6 +57,7 @@ pub use minimum::{
     MinimumResolution, OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility,
     RefusalRuleContext, RefusalRuleProvider, ResolvedVideoAnchorMinimum, SubmitCapacityDecision,
     TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery,
+    DECLARED_ACTIVATION_FLOOR_PIXELS,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

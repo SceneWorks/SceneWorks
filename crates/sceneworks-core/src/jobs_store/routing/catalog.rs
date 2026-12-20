@@ -2954,6 +2954,48 @@ mod tests {
     }
 
     #[test]
+    fn imported_sdxl_fused_edit_uses_exact_registered_provider_on_both_backends() {
+        let id = "user_sdxl_edit";
+        let edit = serde_json::json!({
+            "model": id,
+            "mode": "edit_image",
+            "sourceAssetId": "source",
+            "maskAssetId": "mask",
+            "modelManifestEntry": {
+                "id": id,
+                "family": "sdxl",
+                "importSourceShape": "fused_checkpoint",
+                "modelPath": "/app/models/imports/community-xl.safetensors"
+            }
+        });
+        for (backend, provider) in [("mlx", "sdxl"), ("candle", "sdxl_edit")] {
+            let route = imported_provider_routes(backend, "sdxl")
+                .find(|route| route.source == "fused_checkpoint" && route.operation == "edit")
+                .expect("each backend registers fused checkpoint Edit");
+            assert_eq!(route.provider_id, provider);
+            assert!(route.conditioning.iter().any(|kind| kind == "reference"));
+            assert!(route.conditioning.iter().any(|kind| kind == "mask"));
+            let eligible = |payload: &serde_json::Value| {
+                imported_image_request_provider_eligible(id, payload.as_object().unwrap(), backend)
+            };
+            assert!(eligible(&edit));
+            let mut unmasked = edit.clone();
+            unmasked.as_object_mut().unwrap().remove("maskAssetId");
+            assert!(eligible(&unmasked));
+            let mut no_source = unmasked.clone();
+            no_source.as_object_mut().unwrap().remove("sourceAssetId");
+            assert!(!eligible(&no_source));
+            let mut wrong_source = edit.clone();
+            wrong_source["modelManifestEntry"]["importSourceShape"] =
+                serde_json::json!("transformer_file");
+            assert!(!eligible(&wrong_source));
+            let mut unsupported_control = edit.clone();
+            unsupported_control["advanced"] = serde_json::json!({ "controlImage": "control" });
+            assert!(!eligible(&unsupported_control));
+        }
+    }
+
+    #[test]
     fn imported_sdxl_family_gate_claims_t2i_on_both_backends_without_dropping_conditioning() {
         let imported_id = "community_xl";
         let payload = |extra: serde_json::Value| {

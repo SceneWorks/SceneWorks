@@ -12,7 +12,7 @@ use gen_core::{
     MemoryStrategy, MemoryStrategyParameters,
 };
 use sceneworks_core::admission::{
-    compute_image_cell_minimum, extract_imported_checkpoint_family,
+    compute_image_cell_minimum_with_manifest, extract_imported_checkpoint_family,
     extract_imported_checkpoint_weight_bytes, is_imported_checkpoint_transformer_only,
     strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
     AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
@@ -355,7 +355,7 @@ pub fn image_cell_minimum_for_manifest(
     let imported_family = extract_imported_checkpoint_family(&wrapper);
     let imported_weight_bytes = extract_imported_checkpoint_weight_bytes(&wrapper);
     let imported_transformer_only = is_imported_checkpoint_transformer_only(&wrapper);
-    match compute_image_cell_minimum(
+    match compute_image_cell_minimum_with_manifest(
         &ImageCellMinimumRequest {
             model_id,
             imported_family: imported_family.as_deref(),
@@ -373,6 +373,7 @@ pub fn image_cell_minimum_for_manifest(
             unpriced_overlay: false,
         },
         store,
+        Some(manifest_entry),
     ) {
         MinimumResolution::Resolved(min) => Some(min),
         MinimumResolution::None { .. } => None,

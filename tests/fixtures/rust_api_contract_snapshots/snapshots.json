@@ -1743,6 +1743,57 @@
               ],
               "family": "sdxl",
               "feature_details": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "conditions": [
+                    "reopenable checkpoint directory",
+                    "deferred materialization"
+                  ],
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "allowed_values": [
+                        1,
+                        2,
+                        5,
+                        10
+                      ],
+                      "default": 1,
+                      "max": 10,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -2200,6 +2251,7 @@
                 }
               },
               "features": {
+                "block_residency": true,
                 "bounded_attention": true,
                 "bounded_decode": true,
                 "cfg_zero_star": true,
@@ -2804,6 +2856,10 @@
                 "z_image_turbo_control": {
                   "applicable": true,
                   "class": "equivalent",
+                  "conditions": [
+                    "reopenable checkpoint directory",
+                    "deferred materialization"
+                  ],
                   "feature_id": "block_residency",
                   "hook_points": [
                     "attention_block"
@@ -2818,8 +2874,11 @@
                   "parameter_schema": {
                     "version": 1,
                     "window_size": {
+                      "allowed_values": [
+                        1
+                      ],
                       "default": 1,
-                      "max": 36,
+                      "max": 1,
                       "min": 1,
                       "required": true,
                       "type": "integer_range"
@@ -2843,6 +2902,10 @@
                   "version": 1
                 }
               },
+              "conditions": [
+                "reopenable checkpoint directory",
+                "deferred materialization"
+              ],
               "feature_id": "block_residency",
               "hook_points": [
                 "attention_block"
@@ -2857,8 +2920,11 @@
               "parameter_schema": {
                 "version": 1,
                 "window_size": {
+                  "allowed_values": [
+                    1
+                  ],
                   "default": 1,
-                  "max": 36,
+                  "max": 1,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
@@ -4757,6 +4823,10 @@
             "z_image_turbo_control": {
               "applicable": true,
               "class": "equivalent",
+              "conditions": [
+                "reopenable checkpoint directory",
+                "deferred materialization"
+              ],
               "feature_id": "block_residency",
               "hook_points": [
                 "attention_block"
@@ -4771,8 +4841,11 @@
               "parameter_schema": {
                 "version": 1,
                 "window_size": {
+                  "allowed_values": [
+                    1
+                  ],
                   "default": 1,
-                  "max": 36,
+                  "max": 1,
                   "min": 1,
                   "required": true,
                   "type": "integer_range"
@@ -4796,6 +4869,10 @@
               "version": 1
             }
           },
+          "conditions": [
+            "reopenable checkpoint directory",
+            "deferred materialization"
+          ],
           "feature_id": "block_residency",
           "hook_points": [
             "attention_block"
@@ -4810,8 +4887,11 @@
           "parameter_schema": {
             "version": 1,
             "window_size": {
+              "allowed_values": [
+                1
+              ],
               "default": 1,
-              "max": 36,
+              "max": 1,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -6972,6 +7052,11 @@
           "block_residency": {
             "applicable": true,
             "class": "equivalent",
+            "conditions": [
+              "reopenable checkpoint directory",
+              "deferred materialization",
+              "no runtime adapters"
+            ],
             "feature_id": "block_residency",
             "hook_points": [
               "attention_block"
@@ -6986,8 +7071,14 @@
             "parameter_schema": {
               "version": 1,
               "window_size": {
+                "allowed_values": [
+                  1,
+                  2,
+                  4,
+                  8
+                ],
                 "default": 1,
-                "max": 30,
+                "max": 8,
                 "min": 1,
                 "required": true,
                 "type": "integer_range"

@@ -8617,10 +8617,10 @@
         // the mlx-gen SDXL loaders packed-detect the UNet + both CLIP tiers (sc-8746) so q4/q8 load
         // packed with no install-time convert. Unlike the `realvisxl` t2i model, the InstantID
         // DEFAULT stays bf16 (dense) because Q4/Q8 measurably drop ArcFace identity — quant is
-        // opt-in via advanced.mlxQuantize; the candle InstantID lane runs dense f16 and always loads
-        // bf16/. The InstantID IdentityNet ControlNet + ip-adapter (~4 GiB) + antelopev2 face pack
-        // stay DENSE (small, precision-sensitive) and are fetched on demand by the adapter, so they
-        // are not listed here. Sizes measured on-disk (shared with the `realvisxl` turnkey).
+        // opt-in via advanced.mlxQuantize on both backends. The IdentityNet ControlNet and optional
+        // OpenPose use their upstream dense artifacts and quantize projections for Q4/Q8 requests.
+        // The IP-Adapter and antelopev2 face networks retain their native precision and are fetched
+        // on demand. Sizes measured on disk (shared with the RealVisXL turnkey).
         {
           "provider": "huggingface",
           "repo": "SceneWorks/realvisxl-mlx",
@@ -8744,8 +8744,6 @@
 
       },
       "candle": {
-        // The candle InstantID stack runs dense f16 only (`resolved_numeric_tier()` is the dense
-        // Bf16 sentinel; the worker always resolves the `bf16/` turnkey tier off-Mac).
 
       },
       "ui": {
@@ -10027,63 +10025,17 @@
           "schedulers": ["default"]
         }
       },
-      // candle/CUDA VRAM gate — q4/q8/bf16 all MEASURED (sc-13174, completing the sc-12631 deferral after
-      // the epic sc-12732 rework landed the 24 GB path). Taken on an idle RTX PRO 6000 (Blackwell sm_120) via
-      // the candle-gen-wan VramProbe at the A14B's shipped 1280x720 / 81f / 4-step Lightning default, in the
-      // SEQUENTIAL-offload residency the model now renders with: the two 14B MoE experts are swapped
-      // one-resident-at-a-time (sc-12733), the bf16 UMT5 TE (sc-12778) is offloaded before denoise, and the
-      // z16 bf16 VAE decode is tiled against free VRAM (sc-12734/12758/12818) — so at most ONE expert +
-      // activations are live. The 24 GB lever was sc-12894 (8x-finer sdpa chunk; the denoise attention was
-      // the floor). q4/q8/bf16 are the driver's TRUE concurrent-live peak (`CU_MEMPOOL_ATTR_USED_MEM_HIGH`,
-      // sc-12818) in GiB — the honest figure; nvidia-smi reads the cudarc pool high-water (~27/37/49 GB, base-10
-      // q4/q8/bf16, inflated — the pool never frees) and under-samples the attention transient. Each measured in
-      // its own process. The peak is DENOISE-owned; the VAE decode adds only ~5 GiB.
-      //
-      // This model loads SEQUENTIAL, not resident: both bf16 experts co-resident is ~56 GiB + TE + VAE and
-      // OOMs even a 96 GB card (the pre-rework pathology sc-12730 fixed), so there is no meaningful
-      // resident peak — `video_load_spec` forces `OffloadPolicy::Sequential` for the A14B ids
-      // (`video_jobs::candle_wan_offload_policy`) and these are that SEQUENTIAL peak. The gate is only
-      // truthful because the load is coupled to it (pinned by the gpu_and_manifest tripwire). minMemoryGb
-      // 24 gates the DEFAULT/lightest (q4) tier (22.13 + the gate's 2 GB headroom), which admits a 32 GB
-      // RTX 5090 — the epic sc-12732 target. (The raw 22 GiB q4 peak physically fits a 24 GB card too, but
-      // the conservative headroom targets ~26 GB free, so a 24 GB card is refused — the safe direction.)
-      //
-      // q8 (27.95) is gated at its LIVE peak, which is what admits a 32 GB card (sc-13174). Its live peak is
-      // 27.95 GiB but its nvidia-smi POOL high-water is 36.9 GB (34.4 GiB) and cudarc never frees the pool, so
-      // whether a ≤32 GB card packs down to the live peak IS the question. sc-13174 argued yes from a 64 GiB
-      // balloon leaving ~31 GiB free: a valid clip, the SAME 27.95 GiB live peak, comparable wall time
-      // (~2388 s vs the unconstrained 2427 s), and balloon(64) + live(28) = 92 < 96 GiB.
-      //
-      // ⚠️ THAT ARGUMENT DOES NOT HOLD, and the tier has NOT been re-measured (sc-16091 → sc-16118). Both
-      // premises fail:
-      //   1. The arithmetic is CIRCULAR. `balloon(64) + live(28) = 92 < 96` uses the LIVE figure, which is the
-      //      correct figure only IF the pool trimmed — the very claim under test. Under the competing
-      //      hypothesis it reads balloon(64) + high-water(34.4) = 98.4 > 95.6, a ~2.8 GiB overcommit.
-      //   2. "A WDDM spill would inflate the wall time" is MEASURED FALSE on this host (sc-15791, 2026-07-30):
-      //      a 3.41 GiB pool-reserved footprint ran with only 1.93 GiB driver-visible free — a 1.48 GiB
-      //      overcommit — completing with a bit-identical peak at 1.07x, and FASTER in a sibling run. The
-      //      driver absorbs the overage silently. Note sc-13174's own ballooned run was faster than
-      //      unconstrained (2388 vs 2427 s), which under the old rule read as proof of no spill.
-      // Both hypotheses predict everything observed, because USED_MEM_HIGH reports LIVE bytes and so reads
-      // 27.95 either way. If the pool does NOT trim, q8's real footprint on a 32 GB card is ~34.4 GiB and this
-      // gate OVER-ADMITS — a user OOMs on a card this manifest says fits. It may well be fine (pool trimming is
-      // documented driver behaviour); it is simply not established. The value is LEFT UNCHANGED deliberately:
-      // correcting it needs the measurement, not a comment edit. sc-16118 settles it under an ENFORCED ceiling
-      // (`CUmemPoolProps.maxSize` + `cuDeviceSetMemPool`, proven in inference #335 to bind candle's allocator)
-      // instead of a balloon, which is not a ceiling on this hardware.
-      //   bf16 (38.56) is MEASURED (sc-13174): its dense fp32 `Wan-AI/*-Diffusers` snapshot was staged (the
-      // missing transformer_2 + other fp32 shards downloaded) and run — one dense bf16 expert (~26 GiB,
-      // 14B×2 B) + the shared ~12 GiB activation set. It replaces the old conservative DERIVED 56 bound: the
-      // real 38.56 GiB live peak admits a 48 GB card the 56 bound refused, while staying refused on a 32 GB
-      // card (40.56 > 32). Its pool high-water (48.8 GB ≈ 45.4 GiB) sits ABOVE the live peak like q8's does,
-      // and no separate ≤48 GB balloon was run — so ⚠️ bf16-on-48 INHERITS the unproven q8 pool-trim inference
-      // above in full, with no independent evidence of its own. Same treatment: value unchanged, sc-16118.
+      // SW-4964: the former 32 GiB Q8 claim derived from a live-pool peak and a balloon
+      // experiment does not hold for the tested 1280x720, 77-frame Lightning Sequential route.
+      // Both Q8 routes encountered CUDA allocation failures under a measured-overhead-adjusted
+      // pool cap. See docs/calibration/sw-4964-wan-capped-pool.md for BF16 results and scope.
+      // Memory estimation uses the separately maintained resident and optimized anchors.
       "candle": {
 
       },
       "ui": {
         "label": "Wan2.2 14B (T2V)",
-        "description": "Wan2.2 A14B text-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model; needs ample VRAM for both experts.",
+        "description": "Wan2.2 A14B text-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model. CUDA Q8 at 720p can run out of memory with a 32 GiB budget.",
         "recommendedFor": ["text_to_video"],
         "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",
         "promptGuide": {
@@ -10309,30 +10261,16 @@
           "schedulers": ["default"]
         }
       },
-      // candle/CUDA VRAM gate (sc-12631 + sc-13174, post epic sc-12732). The image→video twin of the
-      // T2V-A14B block above; see that comment for the harness, the SEQUENTIAL-offload residency the numbers
-      // are taken under (`OffloadPolicy::Sequential` forced for the A14B ids), the `USED_MEM_HIGH`
-      // methodology, and the q8 ≤32 GB balloon validation + bf16 dense-stage measurement (`measured: true`,
-      // sc-13174). Measured at the same 1280x720 / 81f / 4-step Lightning default. The I2V live peaks sit
-      // ~0.1 GiB above T2V's: the experts are the same shape (config `i2v_14b()` differs only in
-      // `in_channels` 36 vs 16 — the image concat — not the 40-layer/40-head attention that IS the peak), and
-      // the VAE ENCODER is additionally resident here (`WanVae16::new_with_encoder`) to latent-encode the
-      // first frame. minMemoryGb 24 gates the DEFAULT (q4) tier + 2 GB headroom → q4 admits a 32 GB card. q8
-      // (28.02 live; nvidia-smi pool high-water 38.2 GB / 35.6 GiB) admits a 32 GB card the same way as T2V —
-      // a 64 GiB balloon left ~31 GiB free and the render kept the 28.02 live peak in comparable wall time.
-      // ⚠️ It therefore inherits the T2V block's UNPROVEN pool-trim inference in full: that balloon argument is
-      // circular (it substitutes the live figure for the one under test) and its "a spill would inflate wall
-      // time" premise is measured false on this host (sc-15791). If the pool does not trim, q8's real footprint
-      // here is ~35.6 GiB and the 32 GB admission is wrong. bf16 (38.62, measured from the dense fp32 stage;
-      // pool high-water 48.9 GB / 45.5 GiB) replaces the old derived 56 — its 38.62 live peak admits a 48 GB
-      // card (refused on 32) on that same unproven basis. Values LEFT UNCHANGED pending sc-16118, which
-      // re-validates both under an ENFORCED pool cap rather than a balloon. See the T2V block for the detail.
+      // SW-4964: the tested 1280x720, 77-frame Lightning Sequential Q8 route encountered
+      // CUDA allocation failures under a measured-overhead-adjusted 32 GiB budget.
+      // See docs/calibration/sw-4964-wan-capped-pool.md for BF16 results and scope.
+      // Memory estimation uses the separately maintained resident and optimized anchors.
       "candle": {
 
       },
       "ui": {
         "label": "Wan2.2 14B (I2V)",
-        "description": "Wan2.2 A14B image-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model; needs ample VRAM for both experts.",
+        "description": "Wan2.2 A14B image-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model. CUDA Q8 at 720p can run out of memory with a 32 GiB budget.",
         // Tracks `capabilities` — `first_last_frame` withdrawn in sc-19504 (see the note there).
         "recommendedFor": ["image_to_video", "extend_clip", "video_bridge"],
         "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",

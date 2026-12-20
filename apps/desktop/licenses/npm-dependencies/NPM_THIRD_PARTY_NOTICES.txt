@@ -1,5 +1,5 @@
 Embedded web dependency notices
-apps/web/package-lock.json SHA256: a45dd9d3689272f2a35ca73aa4b7329047fefd9b6c1f85ad4d14c7990f8f2aa2
+apps/web/package-lock.json SHA256: 06f84ce9d6747a5dd44bbe4fe17eadd5e26b6697be9c8c2dfcdccb3661638175
 Locked production npm closure, including vendor notices distributed within those packages.
 51 packages; 33 distinct notice texts.
 
