@@ -4081,41 +4081,41 @@ mod minimum_admission_pre_guard_tests {
             // Resident-only SenseNova MLX (no measured optimized endpoint and no MLX floor)
             // abstains cleanly (`D3`), whereas a paired optimized SenseNova MLX anchor resolves
             // and Warns below minimum (`D8`).
+            let paired_sn_mlx_store = store.expect("packaged store");
+            let sn_mlx_opt_id = &paired_sn_mlx_store
+                .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                    "sensenova_u1_8b_infographic_v3",
+                    sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+                    "q4",
+                ))
+                .optimized
+                .expect("packaged sensenova_u1_8b_infographic_v3:mlx:q4 optimized anchor")
+                .id;
+            let mut resident_only_store = paired_sn_mlx_store.clone();
+            resident_only_store
+                .anchors
+                .retain(|anchor| &anchor.id != sn_mlx_opt_id);
+            resident_only_store
+                .regime_anchors
+                .retain(|anchor| &anchor.id != sn_mlx_opt_id);
             let sn_mlx_resident_only = crate::admission::MinimumRegistry::default_providers()
                 .compute(&crate::admission::MinimumLookupContext::new(
                     &job_type,
                     &sn_payload,
                     "mlx",
-                    store,
+                    Some(&resident_only_store),
                 ));
             assert!(
                 sn_mlx_resident_only.resolved().is_none(),
                 "resident-only SenseNova MLX {:?} without floor must abstain until optimized endpoint lands",
                 job_type
             );
-            let mut paired_sn_mlx_store = store.expect("packaged store").clone();
-            let mut sn_mlx_opt = paired_sn_mlx_store
-                .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
-                    "sensenova_u1_8b_infographic_v3",
-                    sceneworks_core::memory_anchor::AnchorBackend::Mlx,
-                    "q4",
-                ))
-                .resident
-                .expect("packaged sensenova_u1_8b_infographic_v3:mlx:q4 resident anchor")
-                .clone();
-            sn_mlx_opt.id =
-                "regime:sensenova_u1_8b_infographic_v3:mlx:q4:base:base:optimized:test".to_owned();
-            sn_mlx_opt.regime = Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized);
-            sn_mlx_opt.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
-            sn_mlx_opt.measured_regime.attention_chunked = true;
-            paired_sn_mlx_store.regime_anchors.push(sn_mlx_opt);
-
             let sn_mlx_min = crate::admission::MinimumRegistry::default_providers()
                 .compute(&crate::admission::MinimumLookupContext::new(
                     &job_type,
                     &sn_payload,
                     "mlx",
-                    Some(&paired_sn_mlx_store),
+                    Some(paired_sn_mlx_store),
                 ))
                 .resolved()
                 .expect("paired SenseNova MLX q4 min")
@@ -4136,7 +4136,7 @@ mod minimum_admission_pre_guard_tests {
                         &sn_payload,
                         "mlx",
                         1,
-                        Some(&paired_sn_mlx_store),
+                        Some(paired_sn_mlx_store),
                         &sn_mlx_below,
                     ),
                     PreGuardDecision::Warn { .. }

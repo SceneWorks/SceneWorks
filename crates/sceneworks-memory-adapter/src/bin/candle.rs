@@ -506,15 +506,21 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         spec: &LoadSpec,
         mut context: MemoryRunContext,
     ) -> Result<Box<dyn runtime_cuda::gen_core::Generator>, String> {
-        if route_id != "instantid" {
-            return registry
+        match route_id {
+            "instantid" => {
+                use runtime_cuda::calibration::instantid::load_instantid_with_memory_context;
+                let identity = project_instantid_context(spec, &mut context)?;
+                load_instantid_with_memory_context(spec, identity, context)
+                    .map_err(|error| error.to_string())
+            }
+            "pulid_flux" => {
+                runtime_cuda::calibration::pulid::load_pulid_flux_with_memory_context(spec, context)
+                    .map_err(|error| error.to_string())
+            }
+            _ => registry
                 .load(route_id, spec)
-                .map_err(|error| error.to_string());
+                .map_err(|error| error.to_string()),
         }
-        use runtime_cuda::calibration::instantid::load_instantid_with_memory_context;
-        let identity = project_instantid_context(spec, &mut context)?;
-        load_instantid_with_memory_context(spec, identity, context)
-            .map_err(|error| error.to_string())
     }
 
     fn prepare_load_spec(&self, route_id: &str, spec: &mut LoadSpec) -> Result<(), String> {

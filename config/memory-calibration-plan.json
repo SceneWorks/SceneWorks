@@ -3302,7 +3302,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-bf16-candle-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-bf16-candle-deferred-v1",
       "fixture": "scail2-14b-candle-bf16-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -3350,7 +3350,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-bf16-mlx-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-bf16-mlx-deferred-v1",
       "fixture": "scail2-14b-mlx-bf16-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -3398,7 +3398,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-q4-candle-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-q4-candle-deferred-v1",
       "fixture": "scail2-14b-candle-q4-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -3446,7 +3446,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-q4-mlx-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-q4-mlx-deferred-v1",
       "fixture": "scail2-14b-mlx-q4-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -3494,7 +3494,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-q8-candle-deferred-v1",
       "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -3542,7 +3542,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "scail2-14b-q8-mlx-resident-eager-v1",
+      "calibrationFingerprint": "scail2-14b-q8-mlx-deferred-v1",
       "fixture": "scail2-14b-mlx-q8-832x480-f77-fps16-seed22736-optimized",
       "strategy": {
         "rung": "bounded_transformer_residency",
@@ -12246,7 +12246,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "calibrationFingerprint": "iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized",
       "fixture": "iris-3b-mlx-q4-1024-seed22732-step2",
       "strategy": {
         "rung": "resident",
@@ -12266,22 +12266,19 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-q4-mlx-derived-2026-10-12-v1-dense-load-quantized",
       "fixture": "iris-3b-mlx-q4-1024-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_transformer_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_attention",
-          "bounded_transformer_residency"
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -12297,7 +12294,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
       "fixture": "iris-3b-mlx-q8-1024-seed22732-step2",
       "strategy": {
         "rung": "resident",
@@ -12317,22 +12314,19 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "iris-3b-q8-mlx-derived-2026-10-12-v1-dense-load-quantized",
       "fixture": "iris-3b-mlx-q8-1024-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_transformer_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_attention",
-          "bounded_transformer_residency"
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
-          "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
-          "transformerWindowComponent": "both"
+          "attentionChunkSize": 67108864
         }
       }
     },
