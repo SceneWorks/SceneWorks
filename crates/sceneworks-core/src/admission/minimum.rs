@@ -4904,16 +4904,14 @@ mod tests {
 
     #[test]
     fn anima_submission_uses_the_same_mlx_default_tier_as_the_worker() {
-        use crate::memory_anchor::AnchorRole;
         let mut store = packaged_memory_anchors().expect("packaged store").clone();
-        let template = store
-            .optimized_anchor_for(&ModelQuantKey::image(
-                "minimax_h3_image",
-                AnchorBackend::Mlx,
-                "q4",
-            ))
-            .expect("image fixture")
-            .clone();
+        let pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+            "anima_base",
+            AnchorBackend::Mlx,
+            "q4",
+        ));
+        let resident_template = pair.resident.expect("Anima resident fixture").clone();
+        let optimized_template = pair.optimized.expect("Anima optimized fixture").clone();
         // Isolate the synthetic tier receipts from successful real calibration captures.
         let keep = |anchor: &crate::memory_anchor::MemoryAnchor| {
             anchor.model_id != "anima_base" || anchor.backend != AnchorBackend::Mlx
@@ -4924,11 +4922,16 @@ mod tests {
             .exceeded_bounds
             .retain(|bound| bound.model_id != "anima_base" || bound.backend != AnchorBackend::Mlx);
         for (tier, peak) in [("bf16", 16 * BYTES_PER_GIB), ("q8", 8 * BYTES_PER_GIB)] {
-            let mut anchor = template.clone();
+            let mut resident = resident_template.clone();
+            resident.id = format!("anima_base:{tier}:mlx:resident-fixture");
+            resident.tier = tier.to_owned();
+            resident.phase_active_peak_bytes.denoise = peak * 2;
+            resident.overall_allocator_envelope_bytes = peak * 2;
+            store.regime_anchors.push(resident);
+
+            let mut anchor = optimized_template.clone();
             anchor.id = format!("anima_base:{tier}:mlx:fixture");
-            anchor.model_id = "anima_base".to_owned();
             anchor.tier = tier.to_owned();
-            anchor.anchor_role = Some(AnchorRole::Optimized);
             anchor.geometry.width = 1024;
             anchor.geometry.height = 1024;
             anchor.phase_active_peak_bytes.denoise = peak;
