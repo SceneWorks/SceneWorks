@@ -675,13 +675,23 @@ fn an_analytic_citation_of_a_compiled_source_binds_to_its_digest() {
     assert!(error.contains("source digest mismatch"), "{error}");
 }
 
-/// The pipeline cell is part of the lookup key, not a post-filter: the corpus contains no
-/// dev-vs-distilled pair at a common regime, so the variant effect is unmeasurable and one
-/// variant's anchor must never resolve for the other's request.
+/// The pipeline cell is part of the lookup key. Construct the missing foreign
+/// cells explicitly so a later successful capture cannot invalidate this witness.
 #[test]
 fn a_foreign_pipeline_cell_resolves_no_anchor() {
-    // Measured at q8: dev/diffvae and dev/conv. Never measured at q8: either distilled combo.
-    assert!(store()
+    let mut fixture = store().clone();
+    let keep = |anchor: &MemoryAnchor| {
+        anchor.model_id == "ltx_2_5"
+            && anchor.backend == AnchorBackend::Mlx
+            && anchor.transformer_variant == Some(Ltx25TransformerVariant::Dev)
+            && matches!(
+                (anchor.tier.as_str(), anchor.decoder),
+                ("q8", Some(Ltx25Decoder::DiffVae)) | ("q4", Some(Ltx25Decoder::Conv))
+            )
+    };
+    fixture.anchors.retain(&keep);
+    fixture.regime_anchors.retain(keep);
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -690,18 +700,25 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
             Ltx25Decoder::DiffVae
         )
         .is_some());
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
             "q8",
             Ltx25TransformerVariant::Distilled,
+            Ltx25Decoder::DiffVae
+        )
+        .is_none());
+    assert!(fixture
+        .anchor_for(
+            "ltx_2_5",
+            AnchorBackend::Mlx,
+            "q8",
+            Ltx25TransformerVariant::Dev,
             Ltx25Decoder::Conv
         )
         .is_none());
-    // Measured at q4: dev/diffvae (seed corpus) and, since the sc-22738 rerun, dev/conv.
-    // Never measured at q4: either distilled combo.
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -710,7 +727,7 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
             Ltx25Decoder::Conv
         )
         .is_some());
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -730,13 +747,16 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
 /// keeps full force whenever the cell IS measured.
 #[test]
 fn an_anchor_measured_in_a_bounded_regime_refuses_the_unbounded_request() {
-    let Some(bounded) = store().anchor_for(
+    let key = ModelQuantKey::video(
         "ltx_2_5",
         AnchorBackend::Mlx,
         "bf16",
-        Ltx25TransformerVariant::Distilled,
-        Ltx25Decoder::Conv,
-    ) else {
+        Some(Ltx25TransformerVariant::Distilled),
+        Some(Ltx25Decoder::Conv),
+    );
+    // Once the resident endpoint is measured, it takes the primary store slot
+    // and the optimized endpoint moves into regimeAnchors.
+    let Some(bounded) = store().optimized_anchor_for(&key) else {
         return;
     };
     assert_eq!(bounded.load_shape, AnchorLoadShape::DeferredMaterialization);
