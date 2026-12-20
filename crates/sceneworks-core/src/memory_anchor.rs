@@ -1333,6 +1333,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),
