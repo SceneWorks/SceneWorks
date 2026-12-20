@@ -151542,7 +151542,7 @@
       },
       "type": "video",
       "ui": {
-        "description": "Wan2.2 A14B image-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model; needs ample VRAM for both experts.",
+        "description": "Wan2.2 A14B image-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model. CUDA Q8 at 720p can run out of memory with a 32 GiB budget.",
         "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",
         "label": "Wan2.2 14B (I2V)",
         "promptGuide": {
@@ -153748,7 +153748,7 @@
       },
       "type": "video",
       "ui": {
-        "description": "Wan2.2 A14B text-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model; needs ample VRAM for both experts.",
+        "description": "Wan2.2 A14B text-to-video (high/low-noise mixture-of-experts). Higher fidelity than the 5B model. CUDA Q8 at 720p can run out of memory with a 32 GiB budget.",
         "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",
         "label": "Wan2.2 14B (T2V)",
         "promptGuide": {
