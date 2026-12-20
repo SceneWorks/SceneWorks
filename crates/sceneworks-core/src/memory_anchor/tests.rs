@@ -164,8 +164,8 @@ fn ltx25_anchor_index() -> usize {
 
 // -------------------------------------------------------------------------------------
 // AC 1 (store half): every LTX-2.5 (tier, transformer variant, decoder) cell the retained
-// corpus measures, ON EITHER LANE, carries exactly one anchor, and no cell it does not
-// measure carries any.
+// corpus measures, ON EITHER LANE, carries a base or regime anchor, with no duplicate
+// within a cell and regime and no anchors for unmeasured cells.
 // -------------------------------------------------------------------------------------
 
 /// Every `(tier, transformer variant, decoder)` cell that ANY packaged corpus measures for
@@ -346,7 +346,7 @@ fn sampled_accounting_rejects_identity_coverage_and_residency_mutants() {
 }
 
 #[test]
-fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
+fn ltx25_covers_measured_pipeline_cells_without_duplicate_regimes() {
     // Shape, not a frozen count, and MLX-scoped on purpose: the MLX corpus spans more than
     // one variant and more than one decoder, so the guard below cannot silently degenerate
     // into a single-cell assertion on that lane. It is NOT asserted cross-lane — the candle
@@ -372,10 +372,8 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
         "the retained MLX corpus must span more than one decoder"
     );
 
-    // sc-22738: BOTH lanes. The uniqueness half used to run on MLX alone while the citation
-    // loop below had already been widened, so the three `ltx_2_5:candle` anchors the candle
-    // campaign landed were checked for provenance but never for one-anchor-per-cell. A second
-    // candle anchor on a cell that already had one was admissible.
+    // A pipeline may have a base capture, explicit resident/optimized captures, or both.
+    // An optimized-only capture must cover its pipeline without fabricating a base anchor.
     for lane in [AnchorBackend::Mlx, AnchorBackend::Candle] {
         let measured = measured_ltx25_cells(lane.as_key());
         assert!(
@@ -384,35 +382,31 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
                  this lane — an empty population makes every assertion below vacuous",
             lane.as_key()
         );
-        for (tier, variant_key, decoder_key_str) in &measured {
-            let matching = store()
-                .anchors
-                .iter()
-                .filter(|anchor| {
-                    anchor.model_id == "ltx_2_5"
-                        && anchor.backend == lane
-                        && anchor.tier == *tier
-                        && variant_key_opt(anchor.transformer_variant) == variant_key.as_str()
-                        && decoder_key_opt(anchor.decoder) == decoder_key_str.as_str()
-                })
-                .count();
-            assert_eq!(
-                matching,
-                1,
-                "{}: cell ({tier}, {variant_key}, {decoder_key_str}) must carry exactly one \
-                     anchor",
-                lane.as_key()
+        let mut covered = std::collections::BTreeSet::new();
+        let mut rows = std::collections::BTreeSet::new();
+        for anchor in store()
+            .anchors
+            .iter()
+            .chain(&store().regime_anchors)
+            .filter(|anchor| anchor.model_id == "ltx_2_5" && anchor.backend == lane)
+        {
+            let cell = (
+                anchor.tier.clone(),
+                variant_key_opt(anchor.transformer_variant).to_owned(),
+                decoder_key_opt(anchor.decoder).to_owned(),
             );
+            assert!(
+                rows.insert((cell.clone(), anchor.regime.map(AnchorRegime::as_key))),
+                "{}: duplicate LTX-2.5 anchor for {cell:?} in {:?}",
+                lane.as_key(),
+                anchor.regime
+            );
+            covered.insert(cell);
         }
         assert_eq!(
-            store()
-                .anchors
-                .iter()
-                .filter(|anchor| anchor.model_id == "ltx_2_5" && anchor.backend == lane)
-                .count(),
-            measured.len(),
-            "{}: the store must not carry an anchor for a pipeline cell the corpus never \
-                 measured",
+            covered,
+            measured,
+            "{}: stored pipeline cells must match the measured corpus",
             lane.as_key()
         );
     }
@@ -430,6 +424,7 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
     for anchor in store()
         .anchors
         .iter()
+        .chain(&store().regime_anchors)
         .filter(|anchor| anchor.model_id == "ltx_2_5")
     {
         let lane = anchor.backend.as_key();
@@ -442,6 +437,7 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
                     records.iter().any(|record| {
                         record["target"]["modelId"].as_str() == Some("ltx_2_5")
                             && record["backend"].as_str() == Some(lane)
+                            && record["id"].as_str() == Some(anchor.source.record_id.as_str())
                     })
                 })
             })
