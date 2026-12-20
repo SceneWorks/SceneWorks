@@ -270,6 +270,18 @@ function rebuildReceipt(receipt, edit) {
   }
   return buildReceipt(raw);
 }
+test("receipt preserves the exact current and historical MLX repository identities", () => {
+  const historical = fixture("dense");
+  const canonical = rebuildReceipt(historical, (raw) => {
+    raw.provenance.mlxSource = raw.provenance.mlxSource.replace("michaeltrefry/mlx-rs", "SceneWorks/mlx-rs");
+  });
+  assert.match(historical.provenance.mlxSource, /michaeltrefry\/mlx-rs/);
+  assert.match(canonical.provenance.mlxSource, /SceneWorks\/mlx-rs/);
+  assert.notEqual(canonical.receiptSha256, historical.receiptSha256);
+  assert.throws(() => rebuildReceipt(canonical, (raw) => {
+    raw.provenance.mlxSource = raw.provenance.mlxSource.replace("SceneWorks/mlx-rs", "unrelated/mlx-rs");
+  }), /exact Git revision/);
+});
 function denseWithAllocatedCapacity(base, capacity, kvLength) {
   return rebuildReceipt(base, (raw) => {
     const physicalBytes = formula(raw.geometry.batch, capacity);
