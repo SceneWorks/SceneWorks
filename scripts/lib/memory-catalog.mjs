@@ -56,15 +56,14 @@ export function ltx25CalibrationSuffix(backend, variant, decoder) {
 const PREBUILT_DIT_TIERS = new Set(["int8-convrot", "w4a8"]);
 
 /**
- * Converter-packed and dense-only lane tier overrides (matching the worker's
- * converter / InstantID dense-tier routing contract without regex-parsing Rust).
+ * Converter-packed and dense-only lane tier overrides matching the worker's
+ * actual routing contracts without regex-parsing Rust.
  */
 export const BACKEND_TIER_OVERRIDES = new Map([
   ["anima_base:mlx", ["bf16", "q4", "q8"]],
   ["anima_aesthetic:mlx", ["bf16", "q4", "q8"]],
   ["anima_turbo:mlx", ["bf16", "q4", "q8"]],
   ["flux2_klein_9b_true_v2:mlx", ["bf16"]],
-  ["instantid_realvisxl:candle", ["bf16"]],
   ["supra2_img:mlx", ["bf16"]],
   ["supra2_img:candle", ["bf16"]],
   // Product load_quant defaults VACE-Fun to Q4 and accepts the Q8 override.

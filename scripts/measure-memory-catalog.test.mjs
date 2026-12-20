@@ -3516,14 +3516,10 @@ async function computeShippedTieredCells(models = null) {
           )
           .map((download) => download.variant),
       )];
-      // sc-22729: a shipped tier that this lane CAN fetch is still only a CELL if the lane's CODE
-      // can load that tier at all. `instantid_realvisxl` ships q4/q8/bf16 but its candle stack is
-      // dense-only and always loads `bf16/` (`image_jobs/instantid.rs`
-      // instantid_memory_backend_keys / instantid_tier_subdir on the non-macOS branch), so a q4
-      // candle anchor could only ever measure bf16 weights and file the peaks under a packed tier.
+      // A shipped tier this lane can fetch is a cell only if the lane can load that tier.
       //
-      // The narrowing source is `parseBackendTierOverrides` — the SAME worker-source derivation the
-      // matrix generator uses — and deliberately NOT the matrix's `axes.<backend>.tiers`. That list
+      // The narrowing source is the shared typed backend tier overrides, deliberately not the
+      // matrix's `axes.<backend>.tiers`. That list
       // falls back to `model.<backend>.vramGbByTier`, a MEASUREMENT declaration: a missing key there
       // means "no peak recorded yet", which is precisely the gap this set exists to count. Reading
       // it here let the manifest delete six real cells (flux_dev / flux_schnell / flux2_dev candle
@@ -3754,10 +3750,15 @@ test("the gap-set denominator is narrowed only by code-derived tier overrides", 
     assert.deepEqual(drop.override, overrides.get(key), drop.key);
     assert.ok(!drop.override.includes(drop.tier), `${drop.key} is inside its own override`);
   }
-  // The loop above is vacuous over an empty set; the worker source narrows at least one lane's
-  // shipped tier axis today (`instantid_realvisxl` on candle), so it must have had something to
-  // check. Which cells drop is the override parser's answer, not a list kept here.
-  assert.ok(dropped.length > 0, "no shipped cell was dropped, so the override rule was never exercised");
+  // Exercise the narrowing rule even when every currently shipped tier is loadable.
+  const denseOnly = (await readManifestModels()).find((model) => model.id === "flux2_klein_9b_true_v2");
+  const download = denseOnly.downloads.find((row) => !row.coRequisite);
+  const fixture = {
+    ...denseOnly,
+    downloads: [...denseOnly.downloads, { ...download, variant: "q4", platforms: ["macos"] }],
+  };
+  const fixtureUniverse = await computeShippedTieredCells([fixture]);
+  assert.ok(fixtureUniverse.dropped.some((drop) => drop.key === "flux2_klein_9b_true_v2:q4:mlx"));
 
   // …and the six cells a manifest-declaration intersection would have deleted are all present.
   const universe = new Set(cells.map((cell) => cell.key));
@@ -3960,17 +3961,10 @@ test("qwen_image and ltx_2_5 are measurable on every shipped tier of every route
 // sc-22729: the SDXL family — five catalog models the worker routes onto ONE engine id (`sdxl`)
 // plus the bespoke `instantid` route — on every shipped tier of every lane that routes them.
 //
-// Every cell is DECLARED — a plan anchor and both closure declarations on both lanes. Two facts
-// keep some of them from being capturable, both engine-side rather than adapter gaps, and both
-// asserted here so neither can silently widen:
-//   * `instantid_realvisxl` q4/q8 on candle are not CELLS at all — the candle InstantID stack is
-//     dense-only, which the worker's own `instantid.rs` says, so the universe never produces them.
-//   * any candle cell whose `SDXL_ROUTES` revision is not the one this repository ships cannot be
-//     SEALED by the engine. At inference c6d6a4db that was all three tiers of
-//     `illustrious_xl_v1`/`v2`; `ea4118b6a` (sc-22729, inference-side) repinned those routes, so at
-//     the pin this branch carries the set is EMPTY. Nothing about that set is written down here —
-//     it is derived from the pinned engine source against the manifest on every run, so it
-//     repopulates by itself the moment a pin reintroduces a divergence.
+// Every cell is declared by its plan and closure entries on both lanes, including the packed
+// InstantID tiers now supported by the Candle provider.
+// A Candle cell whose `SDXL_ROUTES` revision differs from the shipped revision cannot be sealed
+// by the engine. The exclusion is derived from the pinned engine and manifest on every run.
 const SDXL_FAMILY = [
   "sdxl", "realvisxl", "realvisxl_lightning", "illustrious_xl_v1", "illustrious_xl_v2",
   "instantid_realvisxl",
@@ -4000,12 +3994,12 @@ test("the sdxl family is measurable on every shipped tier of every routed lane",
   for (const modelId of SDXL_FAMILY) {
     assert.ok(perModel.get(modelId) > 0, `${modelId} ships no tiered cell at all`);
   }
-  // The candle InstantID lane is bf16-only, so its packed tiers are not cells.
+  // Candle InstantID now supports all three shipped tiers, independently calibrated.
   assert.deepEqual(
     cells.filter((cell) => cell.modelId === "instantid_realvisxl" && cell.backend === "candle")
-      .map((cell) => cell.tier),
-    ["bf16"],
-    "the candle InstantID stack is dense-only; a packed candle cell would measure bf16 weights",
+      .map((cell) => cell.tier).sort(),
+    ["bf16", "q4", "q8"],
+    "the candle InstantID stack must include its supported packed tiers",
   );
   // Every family cell is measurable except the candle routes the engine cannot seal — and with no
   // inference checkout to read, there are none of those either, because the refusal is DERIVED.
@@ -4025,7 +4019,7 @@ test("the sdxl family is measurable on every shipped tier of every routed lane",
   }
 });
 
-// sc-22729 review: all 33 cells the family ships are DECLARED — a plan anchor plus both closure
+// Every shipped cell is declared by a plan anchor and both closure
 // declarations on every routed lane. A cell an engine defect blocks today is still declared: the
 // defect blocks CAPTURE, never DECLARATION (epic 22723 E1), and a dropped declaration would erase
 // the only record that the cell is owed a measurement.
@@ -4033,9 +4027,7 @@ test("every sdxl-family cell carries a plan anchor and a loader-closure declarat
   const plan = await readPlan();
   const closures = JSON.parse(await readFile(path.join(ROOT, "config/anchor-loader-closures.json"), "utf8"));
   const cells = (await shippedTieredCells()).filter((cell) => SDXL_FAMILY.includes(cell.modelId));
-  // The SHAPE, not a total: the five `sdxl` members carry all three tiers on both lanes, and the
-  // bespoke InstantID route carries three on MLX and only its dense tier on candle. (34 cells; the
-  // story text's "33" predates the derivation and undercounts by one.)
+  // All five SDXL members and the bespoke InstantID route carry three tiers on both lanes.
   const shape = new Map();
   for (const cell of cells) {
     const key = `${cell.modelId}:${cell.backend}`;
@@ -4046,7 +4038,7 @@ test("every sdxl-family cell carries a plan anchor and a loader-closure declarat
     Object.fromEntries([
       ...["sdxl", "realvisxl", "realvisxl_lightning", "illustrious_xl_v1", "illustrious_xl_v2"]
         .flatMap((id) => ["candle", "mlx"].map((lane) => [`${id}:${lane}`, ["bf16", "q4", "q8"]])),
-      ["instantid_realvisxl:candle", ["bf16"]],
+      ["instantid_realvisxl:candle", ["bf16", "q4", "q8"]],
       ["instantid_realvisxl:mlx", ["bf16", "q4", "q8"]],
     ].sort()),
   );
@@ -4058,6 +4050,16 @@ test("every sdxl-family cell carries a plan anchor and a loader-closure declarat
       closures.models[`${source.split(":")[0]}:${cell.backend}`],
       `config/anchor-loader-closures.json declares no loader closure ${cell.modelId}:${cell.backend}`,
     );
+  }
+  for (const tier of ["bf16", "q4", "q8"]) {
+    const key = `instantid_realvisxl:${tier}:candle`;
+    const resident = plan.anchors[`${key}:resident`];
+    const optimized = plan.anchors[`${key}:optimized`];
+    assert.equal(resident.referenceCount, 1, `${key} resident reference`);
+    assert.equal(optimized.referenceCount, 1, `${key} optimized reference`);
+    assert.equal(resident.strategy.rung, "resident", key);
+    assert.equal(optimized.strategy.rung, "bounded_transformer_residency", key);
+    assert.equal(optimized.loadShape, "deferred_materialization", key);
   }
 });
 
