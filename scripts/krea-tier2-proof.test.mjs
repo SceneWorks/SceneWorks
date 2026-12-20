@@ -80,7 +80,7 @@ test("paired Krea Actions fetch only the four frozen repair paths on both hosts"
   assert.equal(repairs.length, 2);
   for (const repair of repairs) {
     const step = repair.slice(0, repair.indexOf("\n      - "));
-    assert.match(step, /if: \$\{\{ inputs\.suite == 'krea-scoped-acceptance' && !inputs\.krea_allocation \}\}/);
+    assert.match(step, /if: \$\{\{ inputs\.suite == 'krea-scoped-acceptance' && !inputs\.krea_allocation && !inputs\.krea_hires_copy \}\}/);
     assert.match(step, /uses: actions\/checkout@[a-f0-9]{40}/);
     assert.ok(step.includes(`ref: ${KREA_LINKED_SOURCE_REPAIR_REVISION}\n`));
     assert.match(step, /path: tier2-ab-krea-repair\n\s+fetch-depth: 1\n\s+persist-credentials: false\n\s+sparse-checkout-cone-mode: false/);
