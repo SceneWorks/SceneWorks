@@ -27840,6 +27840,73 @@
       "stagedResidencyRequired": true
     },
     {
+      "id": "regime:iris_3b:candle:bf16:base:base:optimized:iris-3b-candle-derived-2026-10-12-v1:imc-61195929a61dad1eaa54",
+      "modelQuantId": "iris_3b:candle:bf16",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-bf16-candle-optimized-evidence.json",
+        "sha256": "4dda367cf4544d9510c371ab49b99657ace619c83198eb37cb0a384c4b949494",
+        "recordId": "imc-61195929a61dad1eaa54",
+        "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
+        "loaderClosureDigest": "67dba637dd1f7cfe24a7a53035c1d103f88369d4c1457764f256c8fd8fdb4798"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8856272896,
+        "denoise": 8856272896,
+        "decode": 662700032
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8856272896,
+        "denoise": 8856272896,
+        "decode": 662700032
+      },
+      "overallAllocatorEnvelopeBytes": 8856272896,
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyRequired": true
+    },
+    {
       "id": "regime:iris_3b:candle:bf16:base:base:resident:iris-3b-candle-derived-2026-10-12-v1:imc-59feecb0d31e907b9ebd",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
