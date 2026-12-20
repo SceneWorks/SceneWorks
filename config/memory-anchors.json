@@ -28878,6 +28878,78 @@
       "stagedResidencyRequired": true
     },
     {
+      "id": "regime:krea_2_raw:candle:bf16:base:base:optimized:krea-2-raw-bf16-cuda-staged-residency-v1:imc-12dd900991aa8bd4c874",
+      "modelQuantId": "krea_2_raw:candle:bf16",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-bf16-candle-optimized-evidence.json",
+        "sha256": "9e4e554101932c3d0826a9ef327d9275155131e18f2abff74bb313a9658569d4",
+        "recordId": "imc-12dd900991aa8bd4c874",
+        "calibrationFingerprint": "krea-2-raw-bf16-cuda-staged-residency-v1",
+        "loaderClosureDigest": "2ea5e7c971278338aa3424e9e1b52195079f1b338a3a2f91b3690eb45007bfa8"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8680112128,
+        "denoise": 8581545984,
+        "decode": 4890558464
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8680112128,
+        "denoise": 8581545984,
+        "decode": 4890558464
+      },
+      "overallAllocatorEnvelopeBytes": 8680112128,
+      "componentBytes": {
+        "conditioning": 7457173394,
+        "transformer": 28053176103,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyRequired": true
+    },
+    {
       "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
