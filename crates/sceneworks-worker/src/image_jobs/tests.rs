@@ -21921,6 +21921,7 @@ fn resolve_image_route_sends_registered_imported_sdxl_operations_to_fused_lane()
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn imported_fused_sdxl_candle_edit_reaches_the_registered_edit_provider() {
+    use super::sdxl_imported::sdxl_imported_available;
     use crate::generation_lane::{route_resolver::DataDrivenImageRouteResolver, RouteResolver};
     use gen_core::{ConditioningKind, ImportedModelOperation, ImportedModelSource};
 

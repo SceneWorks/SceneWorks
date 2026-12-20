@@ -2279,8 +2279,9 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   );
 
   // Store checks:
-  // 1) `krea_2_raw:candle:bf16` keeps its staging-only capture as `interim` (not `optimized`),
-  //    with all four capability-declared measures recorded, and its resident capture as `resident`.
+  // 1) `krea_2_raw:candle:bf16` keeps its historical staging-only capture as `interim` and its
+  //    resident capture as `resident`. The current native route stages unconditionally, so staging
+  //    is part of its baseline rather than an independently selectable implemented measure.
   const kreaStaged = store.anchors.find(
     (row) => row.modelId === "krea_2_raw" && row.backend === "candle" && row.tier === "bf16",
   );
@@ -2297,13 +2298,15 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   assert.deepEqual(kreaStaged.implementedMeasures, {
     decodeTiled: true,
     transformerWindowed: true,
-    staged: true,
+    staged: false,
     attentionChunked: true,
   });
+  assert.equal(kreaStaged.stagedResidencyRequired, true);
   assert.equal(kreaResident.anchorRole, "resident");
 
   // 2) `wan_2_2_i2v_14b:candle:bf16` keeps its staging-only capture (~48.68 GB) as `interim` and
-  //    its resident capture (~91.93 GB) as `resident`, never `resident_and_optimized`.
+  //    its resident capture (~91.93 GB) as `resident`, never `resident_and_optimized`. The current
+  //    native route also stages unconditionally and declares three selectable measures.
   const wanStaged = store.anchors.find(
     (row) => row.modelId === "wan_2_2_i2v_14b" && row.backend === "candle" && row.tier === "bf16",
   );
@@ -2320,9 +2323,10 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   assert.deepEqual(wanStaged.implementedMeasures, {
     decodeTiled: true,
     transformerWindowed: true,
-    staged: true,
+    staged: false,
     attentionChunked: true,
   });
+  assert.equal(wanStaged.stagedResidencyRequired, true);
   assert.equal(wanResident.anchorRole, "resident");
   assert.ok(
     wanStaged.phaseActivePeakBytes.denoise < wanResident.phaseActivePeakBytes.denoise,
@@ -2330,7 +2334,7 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   );
 
   // 3) Explicitly tagged `regime: "optimized"` partial capture (`flux2_dev:mlx:q4`, staging-only
-  //    against a 4-rung capability set) must be revalidated and retained as `interim`.
+  //    with three further selectable measures) must be revalidated and retained as `interim`.
   const flux2PartialOpt = (store.regimeAnchors ?? []).find(
     (row) =>
       row.modelId === "flux2_dev"
@@ -2341,5 +2345,7 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   assert.ok(flux2PartialOpt, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
   assert.equal(flux2PartialOpt.measuredRegime.staged, true);
   assert.equal(flux2PartialOpt.measuredRegime.transformerWindowed, false);
+  assert.equal(flux2PartialOpt.implementedMeasures.staged, false);
+  assert.equal(flux2PartialOpt.stagedResidencyRequired, true);
   assert.equal(flux2PartialOpt.anchorRole, "interim");
 });
