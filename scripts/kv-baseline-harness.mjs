@@ -139,7 +139,9 @@ export const MEMORY_MATERIAL_MIN_DENSE_SHARE_BPS = 1_000;
 export const FIT_BOUNDARY_MIN_CONTEXT_BPS = 9_000;
 const SCENEWORKS_REPOSITORY = "github.com/SceneWorks/SceneWorks";
 const INFERENCE_REPOSITORY = "github.com/SceneWorks/inference";
-const PMETAL_MLX_REPOSITORY = "https://github.com/michaeltrefry/mlx-rs";
+const PMETAL_MLX_REPOSITORY = "https://github.com/SceneWorks/mlx-rs";
+// Retain the original repository identity in previously sealed receipts.
+const HISTORICAL_PMETAL_MLX_REPOSITORY = "https://github.com/michaeltrefry/mlx-rs";
 // Mirrored from inference commit c781c09d2789538d3cff459257274cbc22109b25 (8B families: inference
 // sc-20688, campaign.rs LLAMA8B_/QWEN8B_*).  These are
 // receipt identities, never caller-selectable model aliases or local paths.
@@ -1393,8 +1395,9 @@ export function validateReceipt(receipt, { verifyHash = true } = {}) {
   }
   digest(receipt.provenance.dependencyLockSha256, "provenance.dependencyLockSha256");
   gitRevision(receipt.provenance.mlxRevision, "provenance.mlxRevision");
-  if (receipt.provenance.mlxSource
-    !== `git+${PMETAL_MLX_REPOSITORY}?rev=${receipt.provenance.mlxRevision}#${receipt.provenance.mlxRevision}`) {
+  if (![PMETAL_MLX_REPOSITORY, HISTORICAL_PMETAL_MLX_REPOSITORY].some((repository) =>
+    receipt.provenance.mlxSource
+      === `git+${repository}?rev=${receipt.provenance.mlxRevision}#${receipt.provenance.mlxRevision}`)) {
     fail("MLX dependency source does not bind its exact Git revision");
   }
   digest(receipt.provenance.modelFileSha256, "provenance.modelFileSha256");

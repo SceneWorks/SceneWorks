@@ -18,18 +18,18 @@ sha2 = { workspace = true }
 # once in `sceneworks_core::memory_anchor` and read by both the worker's fit gate and this adapter,
 # never restated here. (Previously a dev-dependency for the sc-19115 corpus mutation test.)
 sceneworks-core = { path = "../sceneworks-core" }
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "d2b92ba6d86451e580fe065ebb2907bd47c82969" }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "16854b9b1d426a029fffe59cad6d5576bca4f25f" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Keep every first-party bundle dependency on the exact pinned inference revision (REG-5).
-mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe", optional = true }
-runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "d2b92ba6d86451e580fe065ebb2907bd47c82969", optional = true }
+mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/SceneWorks/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe", optional = true }
+runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "16854b9b1d426a029fffe59cad6d5576bca4f25f", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "d2b92ba6d86451e580fe065ebb2907bd47c82969", features = ["testkit"], optional = true }
+runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "16854b9b1d426a029fffe59cad6d5576bca4f25f", features = ["testkit"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "d2b92ba6d86451e580fe065ebb2907bd47c82969" }
+sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "16854b9b1d426a029fffe59cad6d5576bca4f25f" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

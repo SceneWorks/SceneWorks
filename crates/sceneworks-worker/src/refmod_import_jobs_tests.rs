@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 const REPO: &str = "someone/h3-refmods";
 /// The commit the fake Hub resolves `main` to.
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const NEW_COMMIT: &str = "123456789abcdef0123456789abcdef012345678";
 
 #[derive(Clone, Default)]
 struct Fake {
@@ -28,6 +29,9 @@ struct Fake {
     requests: Arc<Mutex<Vec<String>>>,
     posts: Arc<Mutex<Vec<Value>>>,
     cancel: Arc<AtomicBool>,
+    fail_partial: Arc<AtomicBool>,
+    revision: Arc<Mutex<Option<String>>>,
+    jobs: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 fn job_json(id: &str, cancel: bool) -> Value {
@@ -55,15 +59,27 @@ fn serve_bytes(method: &Method, bytes: &[u8]) -> Response {
 
 async fn hf_and_urls(State(fake): State<Fake>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok());
+    let range_description = range.map(|value| format!(" {value}")).unwrap_or_default();
     fake.requests
         .lock()
         .unwrap()
-        .push(format!("{} {path}", request.method()));
+        .push(format!("{} {path}{range_description}", request.method()));
+    let revision = fake
+        .revision
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| COMMIT.to_owned());
     if path == format!("/api/models/{REPO}/revision/main") {
-        return axum::Json(json!({"sha": COMMIT})).into_response();
+        return axum::Json(json!({"sha": revision})).into_response();
     }
     if path == format!("/api/models/{REPO}/tree/main")
         || path == format!("/api/models/{REPO}/tree/{COMMIT}")
+        || path == format!("/api/models/{REPO}/tree/{NEW_COMMIT}")
     {
         let entries = fake
             .repo
@@ -75,8 +91,37 @@ async fn hf_and_urls(State(fake): State<Fake>, request: Request) -> Response {
     if let Some(file) = path
         .strip_prefix(&format!("/{REPO}/resolve/main/"))
         .or_else(|| path.strip_prefix(&format!("/{REPO}/resolve/{COMMIT}/")))
+        .or_else(|| path.strip_prefix(&format!("/{REPO}/resolve/{NEW_COMMIT}/")))
     {
         return match fake.repo.get(file) {
+            Some((bytes, _)) if request.method() == Method::GET => {
+                if fake.fail_partial.load(Ordering::SeqCst) && file == "h3/legacy.safetensors" {
+                    if range.is_some() {
+                        StatusCode::SERVICE_UNAVAILABLE.into_response()
+                    } else {
+                        serve_bytes(request.method(), &bytes[..bytes.len() / 2])
+                    }
+                } else if let Some(start) = range
+                    .and_then(|value| value.strip_prefix("bytes="))
+                    .and_then(|value| value.strip_suffix('-'))
+                    .and_then(|value| value.parse::<usize>().ok())
+                {
+                    let mut response = serve_bytes(request.method(), &bytes[start..]);
+                    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+                    response.headers_mut().insert(
+                        header::CONTENT_RANGE,
+                        header::HeaderValue::from_str(&format!(
+                            "bytes {start}-{}/{}",
+                            bytes.len() - 1,
+                            bytes.len()
+                        ))
+                        .unwrap(),
+                    );
+                    response
+                } else {
+                    serve_bytes(request.method(), bytes)
+                }
+            }
             Some((bytes, _)) => serve_bytes(request.method(), bytes),
             None => StatusCode::NOT_FOUND.into_response(),
         };
@@ -89,7 +134,14 @@ async fn hf_and_urls(State(fake): State<Fake>, request: Request) -> Response {
 
 async fn spawn(fake: Fake) -> String {
     let app = crate::tests::test_api_stub::routes(
-        |fake: &Fake, id, _| job_json(id, fake.cancel.load(Ordering::SeqCst)),
+        |fake: &Fake, id, _| {
+            fake.jobs
+                .lock()
+                .unwrap()
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| job_json(id, fake.cancel.load(Ordering::SeqCst)))
+        },
         |fake, _, body| fake.posts.lock().unwrap().push(body),
         |_, id| {
             json!({"id": id, "gpuId": "cpu", "gpuName": null, "status": "busy",
@@ -171,6 +223,93 @@ fn repo_fake() -> Fake {
     Fake {
         repo: Arc::new(repo),
         ..Fake::default()
+    }
+}
+
+#[tokio::test]
+async fn failed_refmod_import_retry_reuses_same_commit_completed_files_and_partial() {
+    for (new_commit, changed_source) in [(false, false), (true, false), (false, true)] {
+        let h = harness(repo_fake()).await;
+        let payload = json!({"items": [
+            {"refModId": "refmod_retry1", "repo": REPO, "file": "h3/adele.safetensors"},
+            {"refModId": "refmod_retry2", "repo": REPO, "file": "h3/legacy.safetensors"},
+        ]});
+        let original = job("job_retry_original", payload);
+        h.fake.fail_partial.store(true, Ordering::SeqCst);
+        assert!(h.run(&original).await.is_err());
+        let partial_len = h.fake.repo["h3/legacy.safetensors"].0.len() / 2;
+        let first = h.fake.requests.lock().unwrap().clone();
+        assert!(
+            first.iter().any(|request| request.contains(&format!(
+                "/resolve/{COMMIT}/h3/legacy.safetensors bytes={partial_len}-"
+            ))),
+            "the first transfer must actually leave a resumable partial: {first:?}"
+        );
+        let mut failed = serde_json::to_value(&original).unwrap();
+        failed["status"] = json!("failed");
+        h.fake
+            .jobs
+            .lock()
+            .unwrap()
+            .insert(original.id.clone(), failed);
+        h.fake.fail_partial.store(false, Ordering::SeqCst);
+        if new_commit {
+            *h.fake.revision.lock().unwrap() = Some(NEW_COMMIT.to_owned());
+        }
+        h.fake.requests.lock().unwrap().clear();
+        let mut retry = original.clone();
+        retry.id = "job_retry_next".into();
+        retry.source_job_id = Some(original.id.clone());
+        retry.attempts += 1;
+        if changed_source {
+            retry.payload.get_mut("items").unwrap()[0]["file"] = json!("h3/legacy.safetensors");
+        }
+        h.run(&retry).await.unwrap();
+        assert_eq!(h.last_post()["status"], "completed");
+        let requests = h.fake.requests.lock().unwrap().clone();
+        if new_commit {
+            let adele = format!("GET /{REPO}/resolve/{NEW_COMMIT}/h3/adele.safetensors");
+            let legacy = format!("GET /{REPO}/resolve/{NEW_COMMIT}/h3/legacy.safetensors");
+            assert!(
+                requests.contains(&adele),
+                "new commit must download completed file again: {requests:?}"
+            );
+            assert!(
+                requests.contains(&legacy),
+                "new commit cannot resume old partial: {requests:?}"
+            );
+        } else if changed_source {
+            let legacy = format!("GET /{REPO}/resolve/{COMMIT}/h3/legacy.safetensors");
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| *request == &legacy)
+                    .count(),
+                2,
+                "changed items cannot inherit the prior attempt's partial: {requests:?}"
+            );
+            assert!(!requests.iter().any(|request| request.contains("bytes=")));
+        } else {
+            assert!(
+                !requests.iter().any(|request| request.starts_with("GET ")
+                    && request.contains("/resolve/")
+                    && request.contains("/h3/adele.safetensors")),
+                "completed immutable file must be reused: {requests:?}"
+            );
+            assert!(
+                requests.contains(&format!(
+                    "GET /{REPO}/resolve/{COMMIT}/h3/legacy.safetensors bytes={partial_len}-"
+                )),
+                "partial file must resume at its saved offset: {requests:?}"
+            );
+        }
+        let cache = h
+            .settings
+            .data_dir
+            .join(sceneworks_core::refmod::REFMOD_DOWNLOAD_CACHE_DIR);
+        assert!(!cache.join(&retry.id).exists());
+        // With altered input the previous attempt remains isolated for ordinary cache maintenance.
+        assert_eq!(cache.join(&original.id).exists(), changed_source);
     }
 }
 

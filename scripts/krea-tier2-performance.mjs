@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { KREA_WDDM_SOURCE, kreaWindowsDedicatedPeak } from "./lib/krea-windows-worker-memory.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 import { kreaAllocationOverlay, kreaWorkerLogEvents } from "./krea-tier2-allocation.mjs";
+import { HIRES_COPY_SAMPLER_SHA256 } from "./krea-hires-copy-proof.mjs";
 
 export const SAMPLER_SOURCE_FILE = "crates/sceneworks-worker/src/memory_strategy.rs";
 const BASE_SAMPLER_SOURCE_SHA = "c69878bde04838b8a2b51cbbefba32c22fa5279aea86cd0cec981bd37f63b2cf";
@@ -34,11 +35,11 @@ const OBSERVE_NATIVE = `    let krea_engine = generator.descriptor().id;
     let on_progress = &mut observe_native_progress;
 `;
 
-export async function bindKreaSamplerOverlay(original, side, { allocation = false, nativeProgress = false, perf = true } = {}) {
+export async function bindKreaSamplerOverlay(original, side, { allocation = false, nativeProgress = false, perf = true, hiresCopy = false } = {}) {
   const source = original.toString("utf8").replaceAll("\r\n", "\n");
   const sourceSha256 = sha256(source);
   assert.ok(["base", "head"].includes(side));
-  const known = sourceSha256 === (side === "base" ? BASE_SAMPLER_SOURCE_SHA : HEAD_SAMPLER_SOURCE_SHA);
+  const known = sourceSha256 === (hiresCopy ? HIRES_COPY_SAMPLER_SHA256 : side === "base" ? BASE_SAMPLER_SOURCE_SHA : HEAD_SAMPLER_SOURCE_SHA);
   assert.ok(known, `unreviewed ${side} file for the Krea sampler observer: ${sourceSha256}`);
   assert.equal(source.split(ANCHOR).length, 2, "Krea sampler observer requires exactly one native callback owner");
   if (allocation) {
@@ -65,6 +66,13 @@ export async function bindKreaSamplerOverlay(original, side, { allocation = fals
     }
 ${scoped}`);
     materialized += `\n${await readFile(NATIVE_PROGRESS_HOOK_FILE, "utf8")}`;
+    if (hiresCopy) {
+      // Both adjacent Hires revisions pin the same request contract, where
+      // phase settings are nested under features. Only the observer uses them.
+      assert.equal(materialized.split("request.phases").length, 3,
+        "expected both historical request phase references in the injected observer");
+      materialized = materialized.replaceAll("request.phases", "request.features.phases");
+    }
   }
   if (perf) materialized += `\n${await readFile(SAMPLER_HOOK_FILE, "utf8")}`;
   return { content: materialized, sourceSha256, overlaySha256: sha256(materialized) };
