@@ -2066,6 +2066,13 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          },
+          {
+            "role": "checkbox",
+            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. MOSS-Image captions the prompt with the text encoder its job already loaded (an optional 5.3 GB download adds the encoder's output head). The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.Learn more",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           }
         ],
         "Sampling": [
@@ -3189,7 +3196,7 @@
           },
           {
             "role": "checkbox",
-            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.Learn more",
+            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. MOSS-Image captions the prompt with the text encoder its job already loaded (an optional 5.3 GB download adds the encoder's output head). The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.Learn more",
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"

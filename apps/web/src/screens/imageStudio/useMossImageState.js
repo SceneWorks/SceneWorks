@@ -61,12 +61,14 @@ export function useMossImageState({
     setMossImage((current) => ({ ...current, [key]: value }));
   };
 
-  async function downloadMossAcceleration() {
+  // Each optional MOSS package downloads by its conditional purpose: the selected acceleration,
+  // or the prompt enhancer's output head.
+  async function downloadMossComponent(purpose) {
     const ownsRequest = captureMossDownloadOwner(token);
     if (!ownsRequest()) return;
     setMossDownload({ busy: true, error: "", jobs: [] });
     try {
-      const result = await downloadConditionalComponents(model, mossComponents.purpose);
+      const result = await downloadConditionalComponents(model, purpose);
       if (!ownsRequest()) return;
       setMossDownload({ busy: false, error: "", jobs: result?.jobs ?? [] });
     } catch (error) {
@@ -75,6 +77,9 @@ export function useMossImageState({
     }
   }
 
+  const downloadMossAcceleration = () => downloadMossComponent(mossComponents.purpose);
+  const downloadMossEnhancer = () => downloadMossComponent("moss_prompt_enhancer");
+
   const mossEditTransition = useRef({ active: mossEdit, ordinary: null, replay: false });
-  return { mossImage, setMossImage, mossImageEdit, setMossImageEdit, mossImageAdvanced, setMossImageAdvanced, mossPromptBatch, setMossPromptBatch, mossDmdSteps, setMossDmdSteps, mossOrdinarySampling, setMossOrdinarySampling, mossDownload, moss, mossEdit, mossDmd, mossComponents, mossDownloadProgress, setMossField, downloadMossAcceleration, mossEditTransition };
+  return { mossImage, setMossImage, mossImageEdit, setMossImageEdit, mossImageAdvanced, setMossImageAdvanced, mossPromptBatch, setMossPromptBatch, mossDmdSteps, setMossDmdSteps, mossOrdinarySampling, setMossOrdinarySampling, mossDownload, moss, mossEdit, mossDmd, mossComponents, mossDownloadProgress, setMossField, downloadMossAcceleration, downloadMossEnhancer, mossEditTransition };
 }
