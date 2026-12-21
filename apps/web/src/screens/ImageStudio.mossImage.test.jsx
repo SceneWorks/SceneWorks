@@ -160,26 +160,27 @@ describe("MOSS Image Studio", () => {
   expect((await f("Sampler")).value).toBe("euler");
   expect((await f("Scheduler")).value).toBe("simple");
  });
- it("submits ER-SDE/Simple and preserves choices across acceleration", async () => {
+ it("submits ER-SDE/Beta and preserves choices across acceleration", async () => {
   const ctx = await render();
   const sampler = await f("Sampler");
   expect(sampler.value).toBe("euler");
-  expect((await f("Scheduler")).value).toBe("moss_training_grid");
+  // Simple is the MOSS default schedule; the training grid stays in the menu.
+  expect((await f("Scheduler")).value).toBe("simple");
   await act(async () => setSelect(sampler, "er_sde"));
   const scheduler = await f("Scheduler");
   expect([...scheduler.options].map(option => option.value)).not.toContain("karras");
   expect([...scheduler.options].map(option => option.value)).not.toContain("exponential");
-  await act(async () => setSelect(scheduler, "simple"));
+  await act(async () => setSelect(scheduler, "beta"));
   await toggleAcceleration();
   expect((await f("Sampler")).value).toBe("euler");
-  expect((await f("Scheduler")).value).toBe("moss_training_grid");
-  await click(generateButton());
-  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"euler",scheduler:"moss_training_grid",mossImage:{acceleration:"turbo8_bf16"}});
-  await toggleAcceleration();
-  expect((await f("Sampler")).value).toBe("er_sde");
   expect((await f("Scheduler")).value).toBe("simple");
   await click(generateButton());
-  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({sampler:"er_sde",scheduler:"simple",mossImage:{acceleration:"off"}});
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});
+  await toggleAcceleration();
+  expect((await f("Sampler")).value).toBe("er_sde");
+  expect((await f("Scheduler")).value).toBe("beta");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({sampler:"er_sde",scheduler:"beta",mossImage:{acceleration:"off"}});
  });
  it("starts new 8-step selections from Euler at both precisions and downloads only their LoRA package", async () => {
   const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_turbo8_bf16:{installState:"missing"}}};
@@ -188,15 +189,37 @@ describe("MOSS Image Studio", () => {
   await click(buttonWithText("Download acceleration components"));
   expect(ctx.downloadConditionalComponents).toHaveBeenLastCalledWith("moss_image_sft", "moss_turbo8_bf16");
   expect((await f("Steps")).value).toBe("8");
-  expect((await f("Guidance")).value).toBe("1");
+  expect((await f("Guidance")).value).toBe("");
+  expect((await f("Guidance")).placeholder).toBe("1");
   expect((await f("Sampler")).value).toBe("euler");
   const precision = await f("Acceleration precision");
   expect([...precision.options].map((option) => option.value)).toEqual(["turbo8_bf16", "turbo8_fp32"]);
   await act(async () => setSelect(precision, "turbo8_fp32"));
   await click(generateButton());
   const sent = ctx.createImageJob.mock.calls.at(-1)[0].advanced;
-  expect(sent).toMatchObject({steps:8,sampler:"euler",scheduler:"moss_training_grid",mossImage:{acceleration:"turbo8_fp32"}});
+  expect(sent).toMatchObject({steps:8,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_fp32"}});
   expect(sent).not.toHaveProperty("guidanceScale");
+ });
+ // The 8-step, 4-step and DMD2 LoRAs run the flow sampler: their CFG 1 and shift are defaults the user
+ // can change, never a lock. CFG brings the negative prompt with it, and SLG and skipped layers ride along.
+ it.each(["turbo8_bf16", "turbo4_bf16", "dmd2_bf16"])("keeps every sampling control adjustable in %s", async (acceleration) => {
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"}}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model]}));
+  await pick("Acceleration", acceleration);
+  for (const label of ["Steps", "Guidance", "Schedule shift"]) expect((await f(label)).disabled).toBe(false);
+  expect((await f("Schedule shift")).placeholder).toBe(acceleration === "dmd2_bf16" ? "4.481689" : "5");
+  await act(async () => setInput(field(container, "Steps"), "12"));
+  await act(async () => setInput(field(container, "Guidance"), "4"));
+  await act(async () => setInput(field(container, "Schedule shift"), "3"));
+  await act(async () => setInput(field(container, "Unconditional skip layers"), "[22]"));
+  const slg = [...container.querySelectorAll("label.checkline")].find((label) => label.textContent === "Skip-layer guidance").querySelector("input");
+  expect(slg.disabled).toBe(false);
+  await click(slg);
+  await act(async () => setInput(field(container, "Negative prompt"), "blurry"));
+  await click(generateButton());
+  const body = ctx.createImageJob.mock.calls.at(-1)[0];
+  expect(body.negativePrompt).toBe("blurry");
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
  });
  it("starts 8-step from Euler when switching from a 4-step ER-SDE setup", async () => {
   await render();
@@ -252,7 +275,7 @@ describe("MOSS Image Studio", () => {
   expect([...acceleration.options].map((option) => option.textContent)).toEqual(["Off", "8-step", "4-step"]);
   await act(async () => setSelect(acceleration, "turbo4_bf16"));
   expect((await f("Steps")).value).toBe("4");
-  expect((await f("Guidance")).value).toBe("1");
+  expect((await f("Guidance")).placeholder).toBe("1");
   expect((await f("Sampler")).disabled).toBe(false);
   expect((await f("Scheduler")).disabled).toBe(false);
   await act(async () => setSelect(await f("Sampler"), "er_sde"));
@@ -295,7 +318,7 @@ describe("MOSS Image Studio", () => {
   await act(async () => setSelect(await f("Sampler"), "er_sde"));
   await act(async () => setSelect(await f("Scheduler"), "beta"));
   expect((await f("Acceleration")).value).toBe("turbo8_bf16");
-  expect((await f("Guidance")).value).toBe("1");
+  expect((await f("Guidance")).placeholder).toBe("1");
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"er_sde",scheduler:"beta",mossImage:{acceleration:"turbo8_bf16"}});
   await act(async () => setInput(await f("Steps"), "6"));
@@ -323,7 +346,7 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:7,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});
  });
- it.each([["unmerged_bf16", "turbo8_bf16"], ["full_fp32", "turbo8_fp32"]])("suppresses inactive PAG validation in %s flow and preserves its settings", async (precision, acceleration) => {
+ it.each([["unmerged_bf16", "turbo8_bf16"], ["full_fp32", "turbo8_fp32"]])("keeps PAG live and validated in %s and its flow sampler", async (precision, acceleration) => {
   const available = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd_full_fp32:{installState:"installed"}}};
   const ctx = await render(baseContext({imageModels:[available],models:[available]}));
   await selectOriginalEightStep();
@@ -334,16 +357,13 @@ describe("MOSS Image Studio", () => {
   expect(ctx.createImageJob).not.toHaveBeenCalled();
   await act(async () => setSelect(await f("Sampler"), "er_sde"));
   await act(async () => setSelect(await f("Scheduler"), "beta"));
-  expect(field(container, "PAG scale")).toBeUndefined();
-  await click(generateButton());
-  expect(ctx.createImageJob).toHaveBeenCalledTimes(1);
-  expect(ctx.createImageJob.mock.calls[0][0].advanced).toMatchObject({sampler:"er_sde",scheduler:"beta",mossImage:{acceleration}});
-  expect(ctx.createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("pag");
-  await act(async () => setSelect(await f("Sampler"), "default"));
   expect(field(container, "PAG scale").value).toBe("-1");
   await click(generateButton());
-  expect(ctx.createImageJob).toHaveBeenCalledTimes(1);
+  expect(ctx.createImageJob).not.toHaveBeenCalled();
   await act(async () => setInput(field(container, "PAG scale"), "1.5"));
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({sampler:"er_sde",scheduler:"beta",pag:{scale:1.5},mossImage:{acceleration}});
+  await act(async () => setSelect(await f("Sampler"), "default"));
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({pag:{scale:1.5},mossImage:{acceleration:precision}});
  });
@@ -351,8 +371,8 @@ describe("MOSS Image Studio", () => {
   const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};
   const ctx = await render(baseContext({imageModels:[editable],models:[editable]}));
   await act(async () => setSelect(await f("Acceleration"), "turbo4_bf16"));
-  expect((await f("Guidance")).value).toBe("1");
-  expect(field(container, "PAG scale")).toBeUndefined();
+  expect((await f("Guidance")).placeholder).toBe("1");
+  expect(field(container, "PAG scale")).toBeTruthy();
   await openSettingsTab("Model");
   await click([...container.querySelectorAll(".mode-tabs button")].find(button => button.textContent === "Edit"));
   expect((await f("Guidance")).disabled).toBe(false);
@@ -370,9 +390,12 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({guidanceScale:4.5,pag:{scale:1.5}});
  });
- it("disables incompatible controls and restores ordinary settings on OFF",async()=>{
+ it("keeps 8-step CFG apart from ordinary CFG, disables only DMD's absent controls, and restores ordinary settings on OFF",async()=>{
   await render(); await advanced(); await openSettingsTab(TAB["Guidance"]);await act(async()=>setInput(field(container,"Guidance"),"4.5"));
-  await toggleAcceleration(); expect((await f("Guidance")).disabled).toBe(true); expect((await f("Schedule shift")).disabled).toBe(true); expect((await f("Steps")).value).toBe("8");
+  await toggleAcceleration(); expect((await f("Guidance")).disabled).toBe(false); expect((await f("Guidance")).value).toBe(""); expect((await f("Schedule shift")).disabled).toBe(false); expect((await f("Steps")).value).toBe("8");
+  await act(async()=>setInput(field(container,"Guidance"),"2.5"));
+  await pick("Sampler", "default"); expect((await f("Guidance")).disabled).toBe(true); expect((await f("Schedule shift")).disabled).toBe(true);
+  await pick("Sampler", "euler"); expect((await f("Guidance")).value).toBe("2.5");
   await toggleAcceleration(); expect((await f("Guidance")).disabled).toBe(false); expect((await f("Guidance")).value).toBe("4.5");
  });
  it("reopens a saved ON recipe, preserves ordinary choices, and treats old recipes as OFF",async()=>{
@@ -456,7 +479,7 @@ describe("MOSS Image Studio", () => {
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id));
   await render({...ctx,presets:[preset],studioLaunch:{id:"cross-model-preset",view:"Image",presetId:preset.id,presetModel:TURBO.id,presetMode:"text_to_image"}});
   expect((await f("Model")).value).toBe(TURBO.id);expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Context limit")).value).toBe("1536");
-  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"euler",scheduler:"moss_training_grid",mossImage:{acceleration:"turbo8_bf16",max_sequence_length:1536}});
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16",max_sequence_length:1536}});
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id));await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),TURBO.id));expect((await f("Acceleration")).value).toBe("off");
   await render({...ctx,presets:[preset],studioLaunch:{id:"recipe-after-preset",view:"Image",recipe:previous}});expect((await f("Acceleration")).value).toBe("off");expect((await f("Context limit")).value).toBe("512");expect((await f("Steps")).value).toBe("60");
  });

@@ -213,12 +213,12 @@ describe("ImageStudio — Perturbed-Attention Guidance (PAG, SW-7181)", () => {
     const createImageJob = vi.fn(async () => ({ id: "job-moss-pag" }));
     await render(baseContext({ createImageJob, imageModels: [MOSS_SFT], models: [MOSS_SFT] }));
 
-    // Original 8-step sampling in MOSS T2I keeps PAG visible; the Euler default has no PAG.
+    // PAG stays available with 8-step acceleration, on Euler and the original sampler alike.
     await openSettingsTab("Model");
     await act(async () => setSelect(field(container, "Acceleration"), "turbo8_bf16"));
     await act(async () => {});
     await openSettingsTab("Sampling");
-    expect(field(container, "PAG scale")).toBeUndefined();
+    expect(field(container, "PAG scale")).toBeTruthy();
     await act(async () => setSelect(field(container, "Sampler"), "default"));
     expect(field(container, "PAG scale")).toBeTruthy();
 

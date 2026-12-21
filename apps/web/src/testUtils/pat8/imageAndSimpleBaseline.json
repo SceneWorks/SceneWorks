@@ -1945,7 +1945,7 @@
           },
           "resolution": "1024x1024",
           "sampler": "euler",
-          "scheduler": "moss_training_grid",
+          "scheduler": "simple",
           "schedulerShift": 5
         }
       },
@@ -2125,7 +2125,7 @@
           {
             "role": "combobox",
             "label": "SchedulerNormalSimple (uniform)SGM uniformBetaMOSS training grid",
-            "value": "moss_training_grid",
+            "value": "simple",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": [

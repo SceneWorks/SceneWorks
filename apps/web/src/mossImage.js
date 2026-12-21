@@ -22,7 +22,9 @@ export function mossWireOptions(options) {
   const value = { ...mossDefaults(), ...options };
   // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
   delete value.pag;
-  if (mossAccelerated(value)) {
+  // DMD's fixed step codes have no flow schedule, unconditional branch or SLG. The 4-step, 8-step and
+  // DMD2 LoRAs sample the ordinary flow schedule, so the user's controls ride along with them.
+  if (mossLegacyDmd(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
     delete value.slg;

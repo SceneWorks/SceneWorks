@@ -38,6 +38,7 @@ export function imageSettingsTabSummaries({
   appearanceActive,
   mossDmd,
   mossDmdSteps,
+  mossAccelGuidance = "",
   stepsOverride,
   guidanceOverride,
   seed,
@@ -74,7 +75,7 @@ export function imageSettingsTabSummaries({
   const steps = mossDmd ? (filled(mossDmdSteps) ? mossDmdSteps : 8) : stepsOverride;
   const samplingParts = [
     filled(steps) ? `${steps} steps` : null,
-    filled(guidanceOverride) && !mossDmd ? `cfg ${guidanceOverride}` : null,
+    mossDmd ? (filled(mossAccelGuidance) ? `cfg ${mossAccelGuidance}` : null) : filled(guidanceOverride) ? `cfg ${guidanceOverride}` : null,
     filled(seed) ? `seed ${seed}` : null,
   ].filter(Boolean);
   const sampling = samplingParts.length ? samplingParts.join(" · ") : "Model defaults";

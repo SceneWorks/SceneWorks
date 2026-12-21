@@ -1210,18 +1210,22 @@ impl MossStreamRuntime for NativeMossStreamRuntime {
             } else {
                 total_count
             };
-            let branches =
-                if resolved.acceleration == gen_core::moss_image::MossImageAcceleration::Off {
-                    1 + u32::from(resolved.guidance != 1.0)
-                        + u32::from(
-                            resolved
-                                .slg
-                                .as_ref()
-                                .is_some_and(|s| s.scale > 0.0 && !s.layers.is_empty()),
-                        )
-                } else {
-                    1
-                };
+            // DMD's fixed step codes run one branch. Every flow mode (the turbo and DMD2 LoRAs
+            // too) adds the CFG and SLG branches it is asked for.
+            let branches = if !matches!(
+                resolved.acceleration,
+                gen_core::moss_image::MossImageAcceleration::Dmd(_)
+            ) {
+                1 + u32::from(resolved.guidance != 1.0)
+                    + u32::from(
+                        resolved
+                            .slg
+                            .as_ref()
+                            .is_some_and(|s| s.scale > 0.0 && !s.layers.is_empty()),
+                    )
+            } else {
+                1
+            };
             let workspace = moss_memory::request_workspace_bytes_for_mode(
                 native.width,
                 native.height,

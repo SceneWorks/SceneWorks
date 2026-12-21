@@ -151,11 +151,17 @@ export function buildImageJobAdvanced(state) {
   const editAdvanced = mossEdit ? buildMossEditJobAdvanced(state) : null;
   const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
   const flowTurbo = dmd && mossFlowSampling(state.mossImage);
+  // DMD's fixed step codes take no CFG, shift or schedule. The 4-step, 8-step and DMD2 LoRAs sample
+  // the ordinary flow schedule, so their own CFG and shift ride the request whenever the user set
+  // one; blank leaves the mode's published default (CFG 1, its own shift).
+  const fixedCodes = dmd && !flowTurbo;
   const effectiveSteps = dmd ? state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8) : stepsOverride;
+  const effectiveGuidance = flowTurbo ? state.mossAccelGuidance : dmd ? "" : guidanceOverride;
+  const effectiveShift = flowTurbo ? state.mossAccelShift : dmd ? null : schedulerShift;
   const strictControl = imageStrictControlAdvanced(state);
   return {
     ...(appearance ? { appearance, appearancePrompt: appearanceUserPrompt ?? "", appearanceNegativePrompt: appearanceUserNegative ?? "", ...(appearanceUserPromptBatch?.length ? { appearancePromptBatch: appearanceUserPromptBatch } : {}) } : {}),
-    ...(!flowTurbo && pag ? { pag } : {}),
+    ...(pag ? { pag } : {}),
     ...(nag ? { nag } : {}),
     ...(lowResStart ? { lowResStart } : {}),
     ...(chainedDenoisePasses ? { chainedDenoisePasses } : {}),
@@ -204,16 +210,16 @@ export function buildImageJobAdvanced(state) {
     // omitted — keeping existing recipes byte-identical; only a non-default
     // method (CFG++) rides the payload. The worker N3-falls an unadvertised
     // method back to the default, so an invalid value is harmless.
-    ...(!dmd && guidanceMethod && guidanceMethod !== "cfg" ? { guidanceMethod } : {}),
+    ...(!fixedCodes && guidanceMethod && guidanceMethod !== "cfg" ? { guidanceMethod } : {}),
     // An explicit Shift overrides the native grid independently of scheduler selection.
-    ...(!dmd && schedulerShift !== "" && schedulerShift != null &&
-    Number.isFinite(Number(schedulerShift))
-      ? { schedulerShift: Number(schedulerShift) }
+    ...(effectiveShift !== "" && effectiveShift != null &&
+    Number.isFinite(Number(effectiveShift))
+      ? { schedulerShift: Number(effectiveShift) }
       : {}),
     // CFG interval (sc-25681): emitted only for a non-default interval on a model that offers
     // one, with CFG on — the studio resolves all three into `cfgInterval` (null otherwise), so a
     // default recipe stays byte-identical and an interval the engine would refuse never rides.
-    ...(!dmd && Array.isArray(cfgInterval) && cfgInterval.length === 2
+    ...(!fixedCodes && Array.isArray(cfgInterval) && cfgInterval.length === 2
       ? { cfgInterval: [Number(cfgInterval[0]), Number(cfgInterval[1])] }
       : {}),
     // Caption-overflow policy (sc-25681): "default" (the checkpoint's own) is omitted.
@@ -225,8 +231,8 @@ export function buildImageJobAdvanced(state) {
     ...(effectiveSteps !== "" && Number.isFinite(Number(effectiveSteps))
       ? { steps: Number(effectiveSteps) }
       : {}),
-    ...(!dmd && guidanceOverride !== "" && Number.isFinite(Number(guidanceOverride))
-      ? { guidanceScale: Number(guidanceOverride) }
+    ...(effectiveGuidance !== "" && effectiveGuidance != null && Number.isFinite(Number(effectiveGuidance))
+      ? { guidanceScale: Number(effectiveGuidance) }
       : {}),
     // The bundled/paired encoder is the byte-identical default. Only an explicit non-default
     // opaque catalog id rides the request; stale authored ids intentionally remain present so the

@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 
-export function MossOrdinaryControls({ options, disabled, onChange }) {
+export function MossOrdinaryControls({ options, disabled, onChange, uncondPlaceholder = "[22] (author default); [] disables" }) {
   return <>
     <label>Training shift<MossNumberInput disabled={disabled} value={options.training_shift ?? 1} onChange={(value) => onChange("training_shift", value)} /></label>
-    <label>Unconditional skip layers<MossLayerInput disabled={disabled} value={options.uncond_skip_layers} placeholder="[22] (author default); [] disables" onChange={(value) => onChange("uncond_skip_layers", value)} /></label>
+    <label>Unconditional skip layers<MossLayerInput disabled={disabled} value={options.uncond_skip_layers} placeholder={uncondPlaceholder} onChange={(value) => onChange("uncond_skip_layers", value)} /></label>
     <label className="checkline"><input disabled={disabled} type="checkbox" checked={Boolean(options.slg)} onChange={(event) => onChange("slg", event.target.checked ? { layers: [22], scale: 1, start: 0, stop: 1 } : null)} />Skip-layer guidance</label>
     {options.slg ? <>
       <label>SLG layers<MossLayerInput disabled={disabled} value={options.slg.layers} emptyValue={[]} onChange={(value) => onChange("slg", { ...options.slg, layers: value })} /></label>

@@ -57,7 +57,8 @@ export async function chooseMenuItem(root, menu, item) {
 // value-tracking) and fire the `input` event React listens for. Synchronous —
 // callers wrap in `act` when they need the update flushed before asserting.
 export function setInput(element, value) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  const proto = element instanceof window.HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
   setter.call(element, value);
   element.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
