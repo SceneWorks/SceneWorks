@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 import { buildSimpleImageRequest } from "./simple/simpleJobs.js";
 import { buildEditJobBody } from "./imageJobs.js";
-import { mossEditDefaults, mossComponentState, mossEditReferenceIds, mossEditWireOptions } from "./mossImage.js";
+import { mossEditDefaults, mossEditReferenceIds, mossEditWireOptions } from "./mossImage.js";
+import { mossComponentState } from "./mossImageComponents.js";
 import { imageModelServesMode } from "./modelEligibility.js";
 
 const state = (more = {}) => ({ model: "moss_image_sft", mode: "edit_image", lossyAttention: { int8: {} }, promptToSend: "日本語: make image 2 blue", negativePrompt: "blur", count: 2, seed: "0", width: 512, height: 768, posePayload: [], referenceAssetIds: ["wide", "tall", "wide", "square"], loras: [{ id: "stale" }], mossImage: { acceleration: "full_fp32", slg: { layers: [22] }, uncond_skip_layers: [22] }, mossOrdinarySettings: { steps: 5 }, mossDmdSteps: 8, showPidToggle: true, usePid: true, supportsImg2img: true, img2imgReferenceAssetId: "stale", img2imgStrength: 0.8, hiresFixEnabled: true, sampler: "dpmpp_2m", scheduler: "custom", stepsOverride: "", guidanceOverride: "", schedulerShift: "", ...more });

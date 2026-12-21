@@ -24,7 +24,8 @@ import { AUDIO_MODES, VIDEO_MODES, angleModelUsable, audioModelServesMode, candl
 import { promptEnhancementAvailable } from "../promptEnhancement.js";
 import { fixedStepsForModel, guidanceMethodOptionsFromModel } from "../samplerOptions.js";
 import { lossyAttentionAvailable } from "../lossyAttention.js";
-import { mossAccelerationAvailable, isMossEdit, isMossImage } from "../mossImage.js";
+import { isMossEdit, isMossImage } from "../mossImage.js";
+import { mossAccelerationAvailable } from "../mossImageComponents.js";
 import { pidToggleEligible } from "../pidEligibility.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";
 import { sourcePrecisionLabel } from "../quantTier.js";

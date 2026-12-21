@@ -92,8 +92,21 @@ pub fn run(facts: &Value) {
             advanced["mossImageEdit"],
             json!({"reference_max_edge":512,"use_kv_cache":true})
         );
+        // Edit samples a flow schedule, so the 8-step LoRA runs; DMD's fixed step codes do not.
+        let mut accelerated = edit.clone();
+        accelerated["advanced"] = json!({"mossImage":{"acceleration":"turbo8_bf16"}});
+        let effective = resolved("image", &accelerated, facts);
+        assert_eq!(
+            effective["advanced"]["mossImage"]["acceleration"],
+            "turbo8_bf16"
+        );
         edit["advanced"] = json!({"mossImage":{"acceleration":"unmerged_bf16"}});
-        refused(&edit, facts, "edit requires ordinary Base/SFT", None);
+        refused(
+            &edit,
+            facts,
+            "DMD's fixed step codes have no edit sampler",
+            None,
+        );
     }
     for precision in ["unmerged_bf16", "full_fp32"] {
         let mut payload = image("moss_image_sft");

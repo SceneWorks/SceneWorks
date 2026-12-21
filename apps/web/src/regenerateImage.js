@@ -3,7 +3,8 @@ import { jobsApi } from "./api/jobsResources.js";
 import { imageApi } from "./api/imageResources.js";
 
 import { recipeResolution } from "./recipeFields.js";
-import { isMossImage, isMossEdit, mossComponentState, mossLegacyDmd, mossEditReferenceIds, mossEditControlsError, mossEditWireOptions } from "./mossImage.js";
+import { isMossImage, isMossEdit, mossLegacyDmd, mossEditReferenceIds, mossEditControlsError, mossEditWireOptions } from "./mossImage.js";
+import { mossComponentState } from "./mossImageComponents.js";
 
 // Older assets can outlive their job row. Replay their recorded inputs without opening a form.
 // The prompt is already composed; reapplying its preset/style would wrap it a second time.

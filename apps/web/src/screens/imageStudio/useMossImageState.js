@@ -1,6 +1,7 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd } from "../../mossImage.js";
+import { mossComponentState } from "../../mossImageComponents.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.

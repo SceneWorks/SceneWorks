@@ -64,42 +64,12 @@ export function mossPresetWithOrdinarySettings(preset) {
     mossImage: flow ? { ...active } : { ...options, acceleration: active.acceleration ?? "off" },
   } };
 }
-// Every optional package a request runs on, acceleration first. An edit loads the edit adapter beside
-// the 4-step, 8-step or DMD2 LoRA it selects.
-export function mossComponentPurposes(options, mode) {
-  const edit = mode === "edit_image";
-  // An edit never runs DMD's fixed step codes (it has no edit sampler), so it needs none of their files.
-  const acceleration = mossFlowSampling(options) ? `moss_${options.acceleration}`
-    : mossAccelerated(options) && !edit ? `moss_dmd_${options.acceleration}` : null;
-  return [acceleration, edit ? "moss_image_edit" : null].filter(Boolean);
-}
-export function mossComponentPurpose(options, mode) {
-  if (mode === "edit_image") return "moss_image_edit";
-  return mossComponentPurposes(options)[0] ?? null;
-}
 // What the studio's 8-step and 4-step options select. 8-step starts with flow sampling: the original
 // data-space sampler (`unmerged_bf16` / `full_fp32`) duplicates subjects above about 2 megapixels, so
 // it runs only when a saved recipe names it or the user picks it in the Sampler menu.
 export const mossAccelerationMode = "turbo8_bf16";
 export const mossFourStepMode = "turbo4_bf16";
 export const mossDmd2Mode = "dmd2_bf16";
-// Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
-// catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
-// carries that purpose. Base, SFT and their imported fine-tunes declare it.
-export function mossAccelerationAvailable(model, mode) {
-  const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
-  return Boolean(purpose && model?.conditionalPurposes?.[purpose]);
-}
-// The first package that is not installed, or ready when every one the request needs is.
-export function mossComponentState(model, options, mode) {
-  const purposes = mossComponentPurposes(options, mode);
-  for (const purpose of purposes) {
-    const component = model?.conditionalPurposes?.[purpose];
-    const state = component?.blocked ? "blocked" : component?.installState ?? "missing";
-    if (state !== "installed") return { ready: false, purpose, state };
-  }
-  return { ready: true, purpose: purposes[0] ?? null, state: "installed" };
-}
 export function mossEditControlsError({ steps, guidanceScale, schedulerShift, max_sequence_length = 4096, training_shift = 1 }) {
   if (steps != null && steps !== "" && (!Number.isInteger(Number(steps)) || Number(steps) < 1)) return "MOSS edit steps must be a positive integer.";
   if (guidanceScale != null && guidanceScale !== "" && (!Number.isFinite(Number(guidanceScale)) || Number(guidanceScale) < 0)) return "MOSS edit guidance must be a finite nonnegative number.";

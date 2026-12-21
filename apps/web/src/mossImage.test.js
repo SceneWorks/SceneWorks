@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
-import { mossAccelerationAvailable, mossBaseDefaults, mossDefaults, mossWireOptions, mossComponentState, mossPresetWithOrdinarySettings } from "./mossImage.js";
+import { mossBaseDefaults, mossDefaults, mossWireOptions, mossPresetWithOrdinarySettings } from "./mossImage.js";
+import { mossAccelerationAvailable, mossComponentState } from "./mossImageComponents.js";
 import { mossAccelerationChoices, mossAccelerationDeclared, mossSamplingModel } from "./mossImageStudio.js";
 import { schedulerOptionsFromModel } from "./samplerOptions.js";
 import { mossSeededRecipeReplay } from "./mossImageReplay.js";

@@ -5,7 +5,7 @@ import { SourcePrecisionField, TierPickerField } from "../../components/generati
 import { GpuSelect } from "../../components/StudioFields.jsx";
 import { flashAttentionAvailable } from "../../components/FlashAttentionToggle.jsx";
 import { tierLabel } from "../../quantTier.js";
-import { mossAccelerationAvailable } from "../../mossImage.js";
+import { mossAccelerationAvailable } from "../../mossImageComponents.js";
 import { mossAccelerationChoice, mossAccelerationChoices } from "../../mossImageStudio.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
