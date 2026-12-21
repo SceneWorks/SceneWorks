@@ -22,6 +22,8 @@ export function mossWireOptions(options) {
   const value = { ...mossDefaults(), ...options };
   // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
   delete value.pag;
+  // The enhancer's knobs ride only an enhanced request (buildImageJobAdvanced adds them back).
+  delete value.prompt_enhancer;
   if (mossAccelerated(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;

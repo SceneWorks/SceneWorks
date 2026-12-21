@@ -120,6 +120,11 @@ pub fn request_purpose(payload: &JsonObject, options: &MossImageOptions) -> Opti
     }
 }
 pub const REPORT_KEY: &str = "mossImageExecutionReport";
+/// `advanced.mossImage.prompt_enhancer`: the in-job enhancer's knobs and recorded captions.
+pub const PROMPT_ENHANCER_KEY: &str = "prompt_enhancer";
+/// The optional download that gives MOSS's text encoder its language-model head.
+pub const PROMPT_ENHANCER_COMPONENT: &str = "moss-prompt-enhancer-head";
+pub const PROMPT_ENHANCER_PURPOSE: &str = "moss_prompt_enhancer";
 pub fn is_moss(model: &str) -> bool {
     variant_for_model(model).is_some()
 }
@@ -167,6 +172,18 @@ pub fn options_schema() -> Value {
         "uncond_skip_layers":{"anyOf":[{"type":"null"},layers.clone()]},
         "training_shift":{"anyOf":[{"type":"null"},{"type":"number","exclusiveMinimum":0}]},
         "slg":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["layers","scale","start","stop"],"properties":{"layers":layers.clone(),"scale":{"type":"number","minimum":0},"start":{"type":"number","minimum":0,"maximum":1},"stop":{"type":"number","minimum":0,"maximum":1}}}]},
+        "prompt_enhancer":{"type":"object","additionalProperties":false,"properties":{
+            "captions":{"type":"array","items":{"type":"string","minLength":1}},
+            "system_prompt":{"type":"string","default":gen_core_moss_image_policy::MOSS_PROMPT_ENHANCER_SYSTEM_PROMPT},
+            "sampling":{"type":"boolean","default":true},
+            "top_k":{"type":"integer","minimum":0,"default":gen_core_moss_image_policy::MOSS_PROMPT_ENHANCER_TOP_K},
+            "top_p":{"type":"number","minimum":0,"maximum":1,"default":0.95},
+            "min_p":{"type":"number","minimum":0,"maximum":1,"default":0.05},
+            "repetition_penalty":{"type":"number","exclusiveMinimum":0,"default":1.0},
+            "presence_penalty":{"type":"number","default":0.0},
+            "seed":{"type":"integer","minimum":0},
+            "thinking":{"type":"boolean","default":false}
+        }},
         "pag":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["scale"],"properties":{"scale":{"type":"number","minimum":0,"maximum":15},"layers":{"anyOf":[{"type":"null"},layers]},"start":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},"stop":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},"adaptive_scale":{"anyOf":[{"type":"null"},{"type":"number","minimum":0}]}}}]}
     }})
 }
@@ -272,6 +289,21 @@ pub fn native_request(
         edit_options(&advanced)?;
     } else if advanced.contains_key(EDIT_OPTIONS_KEY) {
         return Err("advanced.mossImageEdit requires edit_image".into());
+    }
+    // The in-job enhancer rewrites text-to-image prompts; its knobs mean nothing without it.
+    let enhance = advanced.get("enhancePrompt") == Some(&Value::Bool(true));
+    if enhance && edit {
+        return Err("MOSS-Image prompt enhancement runs on text_to_image, not edit_image".into());
+    }
+    if !enhance
+        && advanced
+            .get(OPTIONS_KEY)
+            .and_then(Value::as_object)
+            .is_some_and(|options| options.contains_key(PROMPT_ENHANCER_KEY))
+    {
+        return Err(format!(
+            "advanced.mossImage.{PROMPT_ENHANCER_KEY} requires advanced.enhancePrompt=true"
+        ));
     }
     for key in [
         "sourceAssetId",
@@ -507,6 +539,84 @@ pub fn materialize(
 #[cfg(test)]
 mod imported_policy_tests {
     use super::*;
+    /// Image Studio shows the engine's default enhancer system prompt for editing, so its copy
+    /// must be the engine constant byte for byte.
+    #[test]
+    fn studio_enhancer_system_prompt_is_the_engine_default() {
+        let text = include_str!("../../../apps/web/src/mossPromptEnhancerText.js");
+        let web = include_str!("../../../apps/web/src/mossPromptEnhancer.js");
+        let literal =
+            serde_json::to_string(gen_core_moss_image_policy::MOSS_PROMPT_ENHANCER_SYSTEM_PROMPT)
+                .unwrap();
+        assert!(
+            text.contains(&format!("MOSS_ENHANCER_SYSTEM_PROMPT = {literal};")),
+            "apps/web/src/mossPromptEnhancerText.js must carry the engine's enhancer system prompt"
+        );
+        use gen_core_moss_image_policy as policy;
+        let schema = options_schema();
+        let knobs = &schema["properties"]["prompt_enhancer"]["properties"];
+        for (key, value) in [
+            (
+                "temperature",
+                policy::MOSS_PROMPT_ENHANCER_TEMPERATURE.to_string(),
+            ),
+            (
+                "max_tokens",
+                policy::MOSS_PROMPT_ENHANCER_MAX_TOKENS.to_string(),
+            ),
+            ("top_k", policy::MOSS_PROMPT_ENHANCER_TOP_K.to_string()),
+            ("top_p", policy::MOSS_PROMPT_ENHANCER_TOP_P.to_string()),
+            ("min_p", policy::MOSS_PROMPT_ENHANCER_MIN_P.to_string()),
+        ] {
+            if let Some(default) = knobs[key].get("default") {
+                assert_eq!(default.to_string(), value, "schema default for {key}");
+            }
+            assert!(
+                web.contains(&format!("  {key}: {value},")),
+                "the Studio's {key} default must be the engine's {value}"
+            );
+        }
+    }
+    #[test]
+    fn prompt_enhancer_knobs_need_enhance_prompt_and_text_to_image() {
+        let specs: Value = serde_json::from_str(include_str!(
+            "../../../config/manifests/registry/specs.json"
+        ))
+        .unwrap();
+        let mut entry = specs["moss_image_sft"]["product"]
+            .as_object()
+            .unwrap()
+            .clone();
+        entry.insert("id".into(), json!("moss_image_sft"));
+        let payload = |advanced: Value, mode: &str| {
+            json!({"model":"moss_image_sft","mode":mode,"prompt":"a cat","advanced":advanced})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let knobs = json!({"mossImage":{"prompt_enhancer":{"top_k":10}}});
+        let error = native_request(&payload(knobs, "text_to_image"), &entry).unwrap_err();
+        assert!(
+            error.contains("requires advanced.enhancePrompt=true"),
+            "{error}"
+        );
+        let on = json!({"enhancePrompt":true,"mossImage":{"prompt_enhancer":{"top_k":10,"captions":["a cat on a mat"]}}});
+        let request = native_request(&payload(on, "text_to_image"), &entry)
+            .expect("enhanced text request")
+            .expect("a MOSS request");
+        let enhancer = request
+            .moss_image
+            .clone()
+            .and_then(|options| options.prompt_enhancer)
+            .expect("enhancer knobs");
+        assert_eq!(enhancer.top_k, 10);
+        assert_eq!(enhancer.captions, vec!["a cat on a mat".to_owned()]);
+        assert_eq!(
+            options_schema()["properties"]["prompt_enhancer"]["properties"]["system_prompt"]
+                ["default"],
+            json!(gen_core_moss_image_policy::MOSS_PROMPT_ENHANCER_SYSTEM_PROMPT)
+        );
+    }
     #[test]
     fn sft_catalog_sampling_turbo4_and_four_mp_use_native_validation() {
         let specs: Value = serde_json::from_str(include_str!(

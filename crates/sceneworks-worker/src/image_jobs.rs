@@ -474,12 +474,31 @@ fn validate_prompt_enhancement_request(
     }
     if !matches!(
         request.model.as_str(),
-        "flux2_dev" | "flux3_klein" | "flux3_klein_base" | "ideogram_4_6_dev"
+        "flux2_dev"
+            | "flux3_klein"
+            | "flux3_klein_base"
+            | "ideogram_4_6_dev"
+            | "moss_image_base"
+            | "moss_image_sft"
     ) {
         return Err(WorkerError::InvalidPayload(
-            "prompt enhancement is supported only by FLUX.2-dev, FLUX 3 Image Klein and Ideogram 4.6 Dev; FLUX.2-Klein and other models reject it"
+            "prompt enhancement is supported only by FLUX.2-dev, FLUX 3 Image Klein, Ideogram 4.6 Dev and MOSS-Image; FLUX.2-Klein and other models reject it"
                 .to_owned(),
         ));
+    }
+    if sceneworks_core::moss_image::is_moss(&request.model) {
+        // The in-job enhancer ships on Candle; the MLX MOSS route refuses enhance_prompt.
+        if cfg!(target_os = "macos") {
+            return Err(WorkerError::InvalidPayload(
+                "MOSS-Image prompt enhancement runs on the Candle backend; it is not available on MLX yet"
+                    .to_owned(),
+            ));
+        }
+        if request.mode != "text_to_image" {
+            return Err(WorkerError::InvalidPayload(
+                "MOSS-Image prompt enhancement runs on text_to_image only".to_owned(),
+            ));
+        }
     }
     let strict_control = if let Some(options) = request.resolved_advanced.as_ref() {
         options

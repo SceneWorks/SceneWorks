@@ -34,6 +34,7 @@ export function ImageModelSettings({
   mossDownload,
   mossDownloadProgress,
   downloadMossAcceleration,
+  downloadMossEnhancer,
   handleResolutionChange,
   resolution,
   sizeEnvelope,
@@ -74,6 +75,7 @@ export function ImageModelSettings({
   promptEnhance,
   enhancePrompt,
   setEnhancePrompt,
+  setMossField,
   validationSummary,
 }) {
   const optionContext = buildOptionContext({
@@ -81,6 +83,8 @@ export function ImageModelSettings({
     model: selectedModel ?? { type: "image" },
   });
 
+  const mossEnhancerPurpose = selectedModel?.conditionalPurposes?.moss_prompt_enhancer;
+  const mossEnhancerState = mossEnhancerPurpose?.blocked ? "blocked" : mossEnhancerPurpose?.installState ?? "missing";
   const modelUnavailable = Boolean(model && pickerModels.length > 0 && !pickerModels.some((item) => item.id === model));
   const textEncoderMissing = !selectedTextEncoderAvailable && selectedTextEncoderModel !== defaultTextEncoderId;
 
@@ -291,9 +295,27 @@ export function ImageModelSettings({
         onChange: setEnhancePrompt,
         labelSuffix: (
           <InfoTip help="image-model-settings#enhance-prompt" label="About Enhance prompt">
-            Have the model&apos;s native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.
+            Have the model&apos;s native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. MOSS-Image captions the prompt with the text encoder its job already loaded (an optional 5.3 GB download adds the encoder&apos;s output head). The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.
           </InfoTip>
         ),
+      },
+    },
+    {
+      key: "moss-enhancer-download",
+      visible: Boolean(moss && !mossEdit && promptEnhance && enhancePrompt && mossEnhancerState !== "installed"),
+      render: () => (
+        <div className="span-full moss-acceleration-download" role="status">
+          <p>Prompt enhancer: {mossDownload.busy ? "queueing" : mossEnhancerState}. {mossDownloadProgress || "MOSS writes its caption with the text encoder it already loads; it needs that model's output head (5.3 GB, Qwen3.5-9B, Apache-2.0) before generating."}</p>
+          <button type="button" disabled={mossDownload.busy || mossEnhancerState === "blocked" || !downloadMossEnhancer} onClick={downloadMossEnhancer}>Download prompt enhancer</button>
+        </div>
+      ),
+    },
+    {
+      id: "advanced.mossImage.prompt_enhancer",
+      visible: Boolean(moss && !mossEdit && promptEnhance && enhancePrompt && setMossField),
+      binding: {
+        value: mossImage.prompt_enhancer ?? {},
+        onChange: (next) => setMossField("prompt_enhancer", next),
       },
     },
   ];

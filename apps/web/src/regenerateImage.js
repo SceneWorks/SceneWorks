@@ -4,6 +4,7 @@ import { imageApi } from "./api/imageResources.js";
 
 import { recipeResolution } from "./recipeFields.js";
 import { isMossImage, isMossEdit, mossComponentState, mossEditReferenceIds, mossEditControlsError, mossEditWireOptions } from "./mossImage.js";
+import { mossReplayAdvanced } from "./mossPromptEnhancer.js";
 
 // Older assets can outlive their job row. Replay their recorded inputs without opening a form.
 // The prompt is already composed; reapplying its preset/style would wrap it a second time.
@@ -48,6 +49,10 @@ export function imageRecipeRequest(asset, models = []) {
   delete advanced.realModelInference;
   delete advanced.promptEnhancement;
   const prompts = Array.isArray(raw.promptBatch) ? raw.promptBatch : [];
+  // MOSS's enhancer replays this image's recorded caption rather than writing a new one.
+  const replayAdvanced = isMossImage(selectedModel) && !isMossEdit(selectedModel, recipe.mode)
+    ? mossReplayAdvanced(advanced, raw.promptEnhancement, { prompts })
+    : advanced;
   return {
     mode: recipe.mode ?? "text_to_image",
     model: recipe.model,
@@ -72,7 +77,7 @@ export function imageRecipeRequest(asset, models = []) {
     hiresFix: raw.hiresFix ?? settings.hiresFix,
     presetPromptResolvedClientSide: true,
     presetLorasResolvedClientSide: true,
-    advanced,
+    advanced: replayAdvanced,
   };
 }
 
@@ -146,9 +151,14 @@ export async function regenerateImage({ asset, projectId, projectName, token, re
   // the old seeds array (or the worker's deterministic fallback), so supply fresh randomness.
   const originalModel = models?.find((model) => model.id === original.payload?.model) ?? original.payload?.model;
   const seed = isMossEdit(originalModel, original.payload?.mode) && original.payload?.advanced?.mossImageAdvanced?.noise ? null : crypto.getRandomValues(new Uint32Array(1))[0];
+  // An enhanced MOSS image keeps its recorded caption; only the image seed is new.
+  const originalAdvanced = original.payload?.advanced ?? {};
+  const replayAdvanced = isMossImage(originalModel) && !isMossEdit(originalModel, original.payload?.mode)
+    ? mossReplayAdvanced(originalAdvanced, asset.recipe?.rawAdapterSettings?.promptEnhancement, { prompts: original.payload?.prompts ?? [] })
+    : originalAdvanced;
   const job = await jobsApi.duplicate(jobId, token, {
     method: "POST",
-    body: JSON.stringify({ requestedGpu, payloadChanges: { seed, seeds: [] } }),
+    body: JSON.stringify({ requestedGpu, payloadChanges: { seed, seeds: [], ...(replayAdvanced !== originalAdvanced ? { advanced: replayAdvanced } : {}) } }),
   });
   onCreated(job);
   return job;

@@ -17,6 +17,12 @@ use gen_core_flux3::pup::{
 };
 use serde_json::{json, Value};
 const PROMPT_ENHANCE_MAX_REASON_CHARS: usize = 512;
+/// Four characters per token of the MOSS enhancer's 32768-token ceiling.
+const MOSS_MAX_EFFECTIVE_CHARS: usize = 131_072;
+/// The report modes of MOSS's in-job enhancer: a caption it generated, or one a replay recorded.
+fn is_moss_mode(mode: &str) -> bool {
+    matches!(mode, "moss_caption" | "moss_recorded_caption")
+}
 
 /// Optional prompt-enhancement settings resolved from a job request's `advanced` block and threaded
 /// into a [`gen_core::GenerationRequest`] (sc-6135). Mirrors the LTX-2.3 video path (`advanced.enhancePrompt` /
@@ -155,11 +161,19 @@ pub(crate) fn prompt_enhancement_fact_for_model(
                 .to_owned(),
         ));
     }
+    let moss = sceneworks_core::moss_image::is_moss(model);
+    // MOSS captions are bounded by the enhancer's own token budget (up to 32768 tokens), not by
+    // FLUX 3's upsampler caption limit.
+    let max_chars = if moss {
+        MOSS_MAX_EFFECTIVE_CHARS
+    } else {
+        PROMPT_ENHANCE_MAX_EFFECTIVE_CHARS
+    };
     if report.effective_prompt.trim().is_empty()
-        || report.effective_prompt.chars().count() > PROMPT_ENHANCE_MAX_EFFECTIVE_CHARS
+        || report.effective_prompt.chars().count() > max_chars
     {
         return Err(WorkerError::Engine(format!(
-            "prompt-enhancement report effective_prompt must contain 1..={PROMPT_ENHANCE_MAX_EFFECTIVE_CHARS} characters"
+            "prompt-enhancement report effective_prompt must contain 1..={max_chars} characters"
         )));
     }
     let (outcome, fallback_reason) = match report.outcome {
@@ -173,6 +187,7 @@ pub(crate) fn prompt_enhancement_fact_for_model(
             // already-rich prompt can validly be returned unchanged. Keep the legacy single-mode
             // FLUX.2 guard, and never trust arbitrary user-provided mode/report metadata.
             if report.effective_prompt == report.original_prompt
+                && !(moss && report.mode.as_deref().is_some_and(is_moss_mode))
                 && report
                     .mode
                     .as_deref()
@@ -252,6 +267,8 @@ pub(crate) fn prompt_enhancement_fact_for_model(
     if let Some(mode) = report.mode {
         let allowed = if model == sceneworks_core::image_request::ideogram46::ID {
             matches!(mode.as_str(), "text_to_image" | "image_to_image")
+        } else if moss {
+            is_moss_mode(&mode)
         } else {
             matches!(mode.as_str(), "t2i" | "i2i" | "t2i_bbox" | "i2i_bbox")
         };

@@ -179,6 +179,21 @@
           "requiredFor": [
             "moss_dmd2_bf16"
           ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "Qwen/Qwen3.5-9B",
+          "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+          "files": [
+            "model.safetensors-00001-of-00004.safetensors"
+          ],
+          "estimatedSizeBytes": 5276436216,
+          "license": "Apache-2.0",
+          "licenseBasis": "Apache-2.0 LICENSE published in the frozen Qwen3.5-9B repository. MOSS-Image's text encoder is this model without its output head; the enhancer reads only lm_head.weight from this shard.",
+          "componentId": "moss-prompt-enhancer-head",
+          "requiredFor": [
+            "moss_prompt_enhancer"
+          ]
         }
       ],
       "paths": {
@@ -227,6 +242,7 @@
       "mlx": {},
       "candle": {},
       "ui": {
+        "promptEnhance": true,
         "label": "MOSS-Image Base",
         "multiReference": true,
         "description": "Native text-to-image with multilingual prose, tags and JSON/layout prompts; BF16 transformer/text encoder and FP32 sampler/VAE. 50-step author Euler by default, with sampler and scheduler menus. Two optional 8-step LoRAs speed up Base and imported Base fine-tunes; each downloads separately.",
@@ -360,6 +376,7 @@
       "mlx": {},
       "candle": {},
       "ui": {
+        "promptEnhance": true,
         "label": "MOSS-Image SFT",
         "multiReference": true,
         "description": "Native text-to-image up to 4MP with multilingual prose, tags and layout prompts. Euler/MOSS training grid remains the default; optional ER-SDE, LCM and Simple, Beta, Normal or SGM Uniform. Choose Off, 8-step DMD, 8-step DMD2, or 4-step Euler acceleration with separate downloads.",
@@ -510,6 +527,21 @@
           "componentId": "moss-dmd2-lora",
           "requiredFor": [
             "moss_dmd2_bf16"
+          ]
+        },
+        {
+          "provider": "huggingface",
+          "repo": "Qwen/Qwen3.5-9B",
+          "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+          "files": [
+            "model.safetensors-00001-of-00004.safetensors"
+          ],
+          "estimatedSizeBytes": 5276436216,
+          "license": "Apache-2.0",
+          "licenseBasis": "Apache-2.0 LICENSE published in the frozen Qwen3.5-9B repository. MOSS-Image's text encoder is this model without its output head; the enhancer reads only lm_head.weight from this shard.",
+          "componentId": "moss-prompt-enhancer-head",
+          "requiredFor": [
+            "moss_prompt_enhancer"
           ]
         }
       ]

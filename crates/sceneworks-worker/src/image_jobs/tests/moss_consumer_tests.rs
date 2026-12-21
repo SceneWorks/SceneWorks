@@ -59,6 +59,59 @@ pub(super) fn validate_native_moss_request(
 }
 
 #[test]
+fn moss_captions_reach_every_image_of_their_prompt_before_the_images() {
+    let reports = super::MossEnhancementReports::default();
+    let sink = reports.sink();
+    sink.emit(
+        gen_core::PromptEnhancementReport::enhanced("a fox", "caption fox")
+            .with_mode("moss_caption"),
+    );
+    sink.emit(
+        gen_core::PromptEnhancementReport::enhanced("a cat", "caption cat")
+            .with_mode("moss_caption"),
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let prompts = ["a fox".to_owned(), "a cat".to_owned()];
+    reports.forward(&tx, 4, &prompts, 2).unwrap();
+    drop(tx);
+    let mut seen = Vec::new();
+    while let Some(event) = rx.blocking_recv() {
+        let GenEvent::PromptEnhancement {
+            index,
+            expected_prompt,
+            report,
+        } = event
+        else {
+            panic!("only enhancement events");
+        };
+        seen.push((index, expected_prompt, report.effective_prompt));
+    }
+    assert_eq!(
+        seen,
+        [
+            (4, "a fox".into(), "caption fox".into()),
+            (5, "a fox".into(), "caption fox".into()),
+            (6, "a cat".into(), "caption cat".into()),
+            (7, "a cat".into(), "caption cat".into()),
+        ]
+    );
+    // A render that reported a different number of prompts than it was given fails closed.
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    reports
+        .sink()
+        .emit(gen_core::PromptEnhancementReport::enhanced(
+            "a fox", "caption",
+        ));
+    let error = reports.forward(&tx, 0, &prompts, 1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("1 prompt enhancements for 2 prompts"),
+        "{error}"
+    );
+}
+
+#[test]
 fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
     let request = GenerationRequest {
         prompt_batch: vec!["first".into(), "second".into(), "third".into()],
@@ -788,6 +841,7 @@ fn completed_receipt_for(
         component_dtypes,
         adapter_reports,
         pag: None,
+        prompt_enhancement: None,
     })
     .unwrap()
 }

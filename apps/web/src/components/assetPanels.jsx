@@ -799,6 +799,23 @@ export function VqaPanel({ asset, entries, pending, onAsk, project, requestedGpu
   );
 }
 
+// The prompt the model actually encoded when its prompt enhancer rewrote the request (the
+// worker-owned `promptEnhancement` fact). A fallback encoded the original, so it shows why instead.
+export function EnhancedPromptDetail({ asset }) {
+  const fact = asset?.recipe?.rawAdapterSettings?.promptEnhancement;
+  if (!fact || typeof fact !== "object") return null;
+  if (fact.outcome === "fallback") {
+    return <p className="field-hint">Prompt enhancement fell back to the original prompt{fact.fallbackReason ? ` (${fact.fallbackReason})` : ""}.</p>;
+  }
+  if (typeof fact.effectivePrompt !== "string" || !fact.effectivePrompt) return null;
+  return (
+    <details className="asset-enhanced-prompt">
+      <summary>Enhanced prompt{fact.mode === "moss_recorded_caption" ? " (replayed)" : ""}</summary>
+      <p>{fact.effectivePrompt}</p>
+    </details>
+  );
+}
+
 export function AssetDetail({
   asset,
   deleteAsset,
@@ -846,6 +863,7 @@ export function AssetDetail({
       )}
       <h3>{asset.displayName}</h3>
       <p>{asset.recipe?.prompt ?? "No prompt"}</p>
+      <EnhancedPromptDetail asset={asset} />
       <AssetTags asset={asset} availableTags={availableTags} updateAssetTags={updateAssetTags} disabled={tagEditingDisabled} />
       <RatingControl asset={asset} updateAssetStatus={updateAssetStatus} />
       <CharacterAssetLinker asset={asset} characters={characters} onMoveToCharacter={onMoveToCharacter} />

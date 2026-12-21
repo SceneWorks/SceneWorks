@@ -10,6 +10,7 @@
     "mossImageEdit",
     "mossImageAdvanced",
     "mossOrdinary",
+    "mossPromptEnhancer",
     "mossTensor",
     "promptBatch",
     "sampleIndex",
