@@ -129,8 +129,10 @@ describe("MOSS Image Studio", () => {
  });
  it("gives an imported Base fine-tune every control Base has, with Euler / Simple and both 8-step LoRAs", async () => {
   const purposes={moss_turbo8_bf16:{installState:"installed"},moss_dmd2_bf16:{installState:"installed"}};
-  // Imports keep the `moss-image` family spelling that engine routing matches.
-  const model={...BASE,id:"moss_serenity",name:"MOSS Serenity",family:"moss-image",policyModel:BASE.id,conditionalPurposes:purposes};
+  // Projected as the API projects an import: the `moss-image` family spelling engine routing matches,
+  // and each backend lane carrying the provider's sampler menus, which the studio reads first.
+  const lane=(backend)=>({...BASE[backend],limits:{...BASE[backend]?.limits,samplers:BASE.limits.samplers,schedulers:BASE.limits.schedulers}});
+  const model={...BASE,id:"moss_serenity",name:"MOSS Serenity",family:"moss-image",policyModel:BASE.id,conditionalPurposes:purposes,mlx:lane("mlx"),candle:lane("candle")};
   const ctx=await render(baseContext({imageModels:[model],models:[model]}));
   await pick("Scheduler","simple");
   expect(await f("Unconditional skip layers")).toBeTruthy();
@@ -140,13 +142,17 @@ describe("MOSS Image Studio", () => {
   await pick("Acceleration","dmd2_bf16");
   expect((await f("Sampler")).value).toBe("lcm");
   expect((await f("Scheduler")).value).toBe("default");
+  expect([...(await f("Scheduler")).options].map((option)=>option.value)).toContain("default");
   expect((await f("Steps")).value).toBe("8");
+  // Imported weights have no full-precision package, so there is no precision to choose.
+  expect(await f("Acceleration precision")).toBeUndefined();
   await click(generateButton());
   const own=ctx.createImageJob.mock.calls.at(-1)[0].advanced;
   expect(own).toMatchObject({steps:8,sampler:"lcm",mossImage:{acceleration:"dmd2_bf16"}});
   expect(own).not.toHaveProperty("scheduler");
   await pick("Acceleration","turbo8_bf16");
   expect((await f("Sampler")).value).toBe("euler");
+  expect(await f("Acceleration precision")).toBeUndefined();
   await pick("Scheduler","simple");
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});

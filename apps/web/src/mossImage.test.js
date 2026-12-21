@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
-import { mossAccelerationAvailable, mossAccelerationChoices, mossSamplingModel, mossDefaults, mossWireOptions, mossComponentState } from "./mossImage.js";
+import { mossAccelerationAvailable, mossAccelerationChoices, mossAccelerationDeclared, mossSamplingModel, mossDefaults, mossWireOptions, mossComponentState } from "./mossImage.js";
+import { schedulerOptionsFromModel } from "./samplerOptions.js";
 import { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
 import candidate from "./testUtils/catalogBaseline/candidate-catalog.json";
@@ -28,6 +29,21 @@ describe("MOSS 8-step acceleration availability", () => {
     const model = { id: "serenity", family: "moss_image", limits: { schedulers: ["moss_training_grid", "simple"] } };
     expect(mossSamplingModel(model, { acceleration: "dmd2_bf16" }).limits.schedulers).toEqual(["default", "moss_training_grid", "simple"]);
     expect(mossSamplingModel(model, { acceleration: "turbo8_bf16" })).toBe(model);
+  });
+  it("adds DMD2's schedule to the backend menus an imported checkpoint carries", () => {
+    const menu = { samplers: ["euler", "lcm"], schedulers: ["moss_training_grid", "simple"] };
+    const model = { id: "serenity", family: "moss-image", policyModel: "moss_image_base", limits: menu, mlx: { limits: menu }, candle: { limits: menu } };
+    const dmd2 = mossSamplingModel(model, { acceleration: "dmd2_bf16" });
+    for (const backend of ["mlx", "candle"]) {
+      expect(schedulerOptionsFromModel(dmd2, backend)).toContain("default");
+      expect(schedulerOptionsFromModel(model, backend)).not.toContain("default");
+    }
+  });
+  it("offers only the precisions the checkpoint declares a package for", () => {
+    const imported = { conditionalPurposes: { moss_turbo8_bf16: {}, moss_dmd2_bf16: {} } };
+    expect(["turbo8_bf16", "turbo8_fp32", "full_fp32"].filter((value) => mossAccelerationDeclared(imported, value))).toEqual(["turbo8_bf16"]);
+    const sft = { conditionalPurposes: purposes("moss_image_sft") };
+    expect(["turbo4_bf16", "turbo4_fp32", "turbo8_fp32", "full_fp32"].every((value) => mossAccelerationDeclared(sft, value))).toBe(true);
   });
 });
 describe("MOSS product transport", () => {
