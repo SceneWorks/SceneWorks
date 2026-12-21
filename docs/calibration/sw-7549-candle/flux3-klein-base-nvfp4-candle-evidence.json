@@ -1,0 +1,220 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "black-forest-labs/flux-3-image-klein-base",
+        "resolvedRevision": "1469d27cfb9bb1bd81d3a93f5a023b39dbf136e4",
+        "variant": "nvfp4"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-nvfp4",
+      "capturedAt": "2026-12-19T07:10:07Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 15144,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101484331008,
+        "gpu": "0",
+        "observedAt": "2026-12-19T07:05:55.272Z",
+        "requirementBytes": 32000000000,
+        "requirementSource": "manifest candle.minMemoryGb",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 687865856,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 14349762560
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 20458766336
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 20460863488
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 20460863488
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "flux3-klein-base-candle-nvfp4-1024-seed26243-step50",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-720e0239a2adc100f1b6",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "black-forest-labs/flux-3-image-klein-base@1469d27cfb9bb1bd81d3a93f5a023b39dbf136e4:nvfp4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-5ba6bd70a6bc286167cf",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 14349762560,
+          "allocatorBytes": 14349762560,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 20460863488,
+          "allocatorBytes": 20460863488,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 20458766336,
+          "allocatorBytes": 20458766336,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 20460863488,
+          "allocatorBytes": 20460863488,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 15099494400,
+        "decode": 21541945344,
+        "denoise": 21541945344,
+        "overall": 21541945344
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "71cce590f1940c38f56c98e48af663925973c51d68653867d4b882c2e0b35071",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:cbc9d121f8de7644ac52725f32f143aa6fdf14f8",
+          "revision": "d7e87d9357758a2d106c8f4fb83bc684649f3dad"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 21541945344,
+          "name": "exact_fit",
+          "predictedBytes": 21541945344,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route flux3_klein_base (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "flux3_klein_base",
+        "overlay": "none",
+        "provider": "flux3_klein_base",
+        "tier": "nvfp4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

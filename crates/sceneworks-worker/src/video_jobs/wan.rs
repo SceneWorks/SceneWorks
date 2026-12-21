@@ -1949,19 +1949,10 @@ pub(super) fn video_admission_overlay_for_carrier(
         input.engine_id,
         "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
     ) {
-        let mut references = conditioning.iter().filter_map(|conditioning| {
-            let Conditioning::Reference { image, strength } = conditioning else {
-                return None;
-            };
-            Some((image, strength.unwrap_or(1.0)))
-        });
-        if let (Some((image, strength)), None) = (references.next(), references.next()) {
-            overlays.push(format!(
-                "reference:image:{}x{}:strength:{:08x}",
-                image.width,
-                image.height,
-                strength.to_bits()
-            ));
+        if let Some(receipt) =
+            sceneworks_core::memory_contracts::ltx_reference_conditioning_receipt(conditioning)
+        {
+            overlays.push(receipt);
         }
         // SC-20776: native LTX replacement has a different physical carrier than I2V. Its exact
         // `ControlClip + MultiReference` request becomes a deterministic ordered contact sheet at

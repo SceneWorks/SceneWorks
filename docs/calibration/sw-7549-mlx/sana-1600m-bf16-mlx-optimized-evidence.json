@@ -1,0 +1,230 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/Sana_1600M_1024px_mlx",
+        "resolvedRevision": "bdd56dbfe97c2d77dde7d6696e8eaf7ebe91f5b2",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-sequential",
+      "capturedAt": "2026-12-19T20:46:54Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 5361522078
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 4645064016
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 3405292944
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 5361522078
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sana-1600m-mlx-bf16-1024-seed22731-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-6b7cc3f466d6f3ac8d2e",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/Sana_1600M_1024px_mlx@bdd56dbfe97c2d77dde7d6696e8eaf7ebe91f5b2:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-5efadb223a5c57dc22c4",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 5361522078,
+          "allocatorBytes": 5361522078,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 3405292944,
+          "allocatorBytes": 3405292944,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 4645064016,
+          "allocatorBytes": 4645064016,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 5361522078,
+          "allocatorBytes": 5361522078,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 5637144576,
+        "decode": 3623878656,
+        "denoise": 4898947072,
+        "overall": 5637144576
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "7fbf2de4658d9f1980fdb67a5f09da64c52221d146a3ff08dc6ffbf2e7f2e5b8",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:b98cb107047e0059fd297534fa47dec76802c19f",
+          "revision": "41a3f4d21d786ca4ff31b4dc23df70fad88fd816"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 5637144576,
+          "name": "exact_fit",
+          "predictedBytes": 5637144576,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route sana_1600m (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "attentionChunkSize": 1048576,
+          "decodeOverlap": 48,
+          "decodeTileEdge": 192,
+          "stageResidency": true
+        },
+        "rung": "bounded_attention"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              1048576
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              48
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              192
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 1048576,
+              "decodeOverlap": 48,
+              "decodeTileEdge": 192,
+              "stageResidency": true
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "sana_1600m",
+        "overlay": "none",
+        "provider": "sana_1600m",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

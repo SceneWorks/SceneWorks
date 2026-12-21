@@ -566,6 +566,62 @@ pub struct Target {
     pub geometry: Geometry,
 }
 
+/// The identity network is part of these catalog models' native workload, rather than an
+/// optional overlay on a plain backbone. Only the two dedicated reference routes qualify.
+pub fn is_native_identity_target(
+    model_id: &str,
+    provider: &str,
+    mode: &str,
+    overlay: &str,
+) -> bool {
+    mode == "character_image"
+        && overlay == "identity"
+        && matches!(
+            (model_id, provider),
+            ("instantid_realvisxl", "instantid") | ("pulid_flux_dev", "pulid_flux")
+        )
+}
+
+/// The adapter emits these facts only after the admitted generator executes its actual
+/// reference-conditioned request with the corresponding loaded identity bundle.
+pub(crate) fn identity_runtime_resident_bytes(record: &EvidenceRecord) -> Option<u64> {
+    let target = &record.target;
+    if record.status != RecordStatus::RuntimeComplete
+        || !is_native_identity_target(
+            &target.model_id,
+            &target.provider,
+            &target.mode,
+            &target.overlay,
+        )
+        || target.reference_count != Some(1)
+        || record.quality.result != Some(QualityResult::Passed)
+        || record.loadability.result != LoadabilityResult::Passed
+        || !record.scenarios.iter().any(|scenario| {
+            scenario.name == ScenarioName::Overlay && scenario.result == ScenarioResult::Passed
+        })
+    {
+        return None;
+    }
+    let diagnostics = record.diagnostics.as_ref()?;
+    if diagnostics.execution != DiagnosticsExecution::Executed {
+        return None;
+    }
+    let measurement = |name: &str, unit: &str| {
+        let mut rows = diagnostics
+            .measurements
+            .iter()
+            .filter(|row| row.name == name);
+        let row = rows.next()?;
+        (rows.next().is_none() && row.unit == unit).then_some(row.value)
+    };
+    if measurement("nativeIdentityExecuted", "count") != Some(1)
+        || measurement("referenceImages", "count") != Some(1)
+    {
+        return None;
+    }
+    measurement("identityResidentBytes", "bytes").filter(|bytes| *bytes > 0)
+}
+
 /// The three regime anchors a cell may carry beside its derivation anchor (SW-F363): the
 /// two-anchor memory-evidence rule's lowest- and highest-memory fits, plus one overlay witness.
 /// `packages/schemas/memory-anchor-plan.schema.json` closes the plan-key suffix to exactly these.
@@ -2202,9 +2258,10 @@ fn validate_runtime_complete(
     record: &EvidenceRecord,
     accounting_observation: bool,
 ) -> Result<(), String> {
-    if record.target.overlay != "none" {
+    let identity = identity_runtime_resident_bytes(record).is_some();
+    if record.target.overlay != "none" && !identity {
         return Err(format!(
-            "{} runtime-complete evidence must target the base-only none overlay",
+            "{} runtime-complete evidence requires a plain route or proven native identity execution",
             record.id
         ));
     }
@@ -2342,11 +2399,14 @@ fn validate_runtime_complete(
         ));
     }
     let overlay = scenarios[&ScenarioName::Overlay];
-    if overlay.result != ScenarioResult::NotApplicable
-        || overlay.reason.as_deref().is_none_or(str::is_empty)
-    {
+    let expected_overlay = if identity {
+        ScenarioResult::Passed
+    } else {
+        ScenarioResult::NotApplicable
+    };
+    if overlay.result != expected_overlay || overlay.reason.as_deref().is_none_or(str::is_empty) {
         return Err(format!(
-            "{} runtime-complete evidence must be base-only",
+            "{} runtime-complete evidence requires the matching overlay scenario",
             record.id
         ));
     }
@@ -4096,6 +4156,52 @@ mod tests {
             load_bundle(&extended.to_string()),
             Err(BundleLoadError::Json(_))
         ));
+    }
+
+    #[test]
+    fn runtime_complete_requires_executed_native_identity_receipt() {
+        let raw: Value = serde_json::from_str(PACKAGED_MEMORY_CALIBRATION_EVIDENCE).unwrap();
+        let mut identity = raw["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["status"] == "runtime_complete")
+            .unwrap()
+            .clone();
+        identity["target"]["modelId"] = json!("instantid_realvisxl");
+        identity["target"]["provider"] = json!("instantid");
+        identity["target"]["mode"] = json!("character_image");
+        identity["target"]["overlay"] = json!("identity");
+        identity["target"]["referenceCount"] = json!(1);
+        identity["scenarios"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|scenario| scenario["name"] == "overlay")
+            .unwrap()["result"] = json!("passed");
+        identity["diagnostics"] = json!({
+            "adapter": "memory-candle-adapter", "execution": "executed", "blockers": [],
+            "measurements": [
+                { "name": "nativeIdentityExecuted", "unit": "count", "value": 1 },
+                { "name": "referenceImages", "unit": "count", "value": 1 },
+                { "name": "identityResidentBytes", "unit": "bytes", "value": 100 },
+            ]
+        });
+        let validate = |value: Value| {
+            let record: EvidenceRecord = serde_json::from_value(value).unwrap();
+            super::validate_runtime_complete(&record, false)
+        };
+        assert!(validate(identity.clone()).is_ok());
+        for (pointer, invalid) in [
+            ("/target/provider", json!("sdxl")),
+            ("/target/referenceCount", json!(0)),
+            ("/diagnostics/measurements/0/value", json!(0)),
+            ("/diagnostics/measurements/2/value", json!(0)),
+        ] {
+            let mut bad = identity.clone();
+            *bad.pointer_mut(pointer).unwrap() = invalid;
+            assert!(validate(bad).is_err(), "{pointer}");
+        }
     }
 
     #[test]

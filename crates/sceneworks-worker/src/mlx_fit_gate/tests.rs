@@ -3811,7 +3811,176 @@ fn unmeasured_provider_under_a_small_budget_selects_a_deep_estimate_rung() {
 }
 
 #[test]
+fn pulid_character_request_matches_native_identity_calibration() {
+    let mut generator = full_ladder_generator();
+    generator.descriptor.id = "pulid_flux";
+    let contract = generator.contract.as_mut().expect("fixture contract");
+    contract.provider_id = "pulid_flux".to_owned();
+    contract.load_shape = gen_core::LoadShape::DeferredMaterialization;
+    contract
+        .strategies
+        .iter_mut()
+        .find(|capability| capability.strategy == MemoryStrategy::BoundedTransformerResidency)
+        .expect("bounded transformer capability")
+        .parameters
+        .transformer_window_sizes = vec![1];
+    let plan = MlxRequestPlan {
+        engine_id: "pulid_flux",
+        model_id: "pulid_flux_dev".to_owned(),
+        calibration: MlxCalibrationConfig::Absent,
+        load_shape_declaration_result: LoadShapeDeclarationResult::Applied,
+        ..fixture_plan()
+    };
+    let mut inputs = fixture_inputs(1024, 1024);
+    inputs.mode = "character_image".to_owned();
+    inputs.overlay = Some("identity".to_owned());
+    inputs.has_reference = true;
+    inputs.reference_count = 1;
+    let (mode, mode_key) = provider_request_mode(plan.engine_id, &inputs);
+    assert_eq!(mode, MemoryMode::ImageToImage);
+    assert_eq!(mode_key, "image_to_image");
+    let geometry = MemoryGeometry {
+        width: inputs.width,
+        height: inputs.height,
+        batch: 1,
+        frames: 1,
+        reference_count: inputs.reference_count,
+    };
+    let anchor = mlx_image_anchor_match(
+        contract,
+        &plan,
+        mode_key,
+        inputs.overlay.as_deref(),
+        geometry,
+    )
+    .expect("qualified PuLID character-image evidence matches its native mode");
+    assert_eq!(anchor.model_id, plan.model_id);
+    assert_eq!(anchor.mode, "character_image");
+    assert!(anchor
+        .identity_resident_bytes
+        .is_some_and(|bytes| bytes > 0));
+    let resident = MemorySelection {
+        strategy: MemoryStrategy::Resident,
+        parameters: Default::default(),
+        tier: plan.tier,
+    };
+    assert_eq!(
+        mlx_image_anchor_derived_peak(
+            contract,
+            &plan,
+            mode_key,
+            inputs.overlay.as_deref(),
+            geometry,
+            &resident,
+        ),
+        Some((anchor.measured_peak_bytes(), anchor.id.clone())),
+        "the single-reference resident estimate reproduces the measured peak"
+    );
+    let optimized = mlx_image_anchor_store()
+        .unwrap()
+        .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+            &plan.model_id,
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            plan_tier_key(plan.tier),
+        ))
+        .optimized
+        .expect("qualified optimized PuLID evidence");
+    let optimized_selection = MemorySelection {
+        strategy: MemoryStrategy::BoundedTransformerResidency,
+        parameters: gen_core::MemoryStrategyParameters {
+            stage_residency: Some(true),
+            decode_tile_edge: Some(512),
+            decode_overlap: Some(128),
+            attention_chunk_size: Some(256),
+            transformer_window_size: Some(1),
+            ..Default::default()
+        },
+        tier: plan.tier,
+    };
+    assert_eq!(
+        mlx_image_anchor_derived_peak(
+            contract,
+            &plan,
+            mode_key,
+            inputs.overlay.as_deref(),
+            geometry,
+            &optimized_selection,
+        )
+        .map(|(peak, _)| peak),
+        Some(optimized.measured_peak_bytes()),
+        "fully optimized selection prices its own measured endpoint"
+    );
+    let ladder = synthesize_estimate_ladder(
+        contract,
+        &plan,
+        mode_key,
+        inputs.overlay.as_deref(),
+        geometry,
+        false,
+        None,
+        &[],
+    );
+    assert!(!ladder.estimates.is_empty());
+    for estimate in &ladder.estimates {
+        assert_eq!(
+            estimate.basis,
+            crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                lane: crate::memory_strategy::AnchorDerivationLane::Image,
+            },
+            "{:?}",
+            estimate.selection
+        );
+        assert!(estimate.evidence.predicted_peak_bytes <= anchor.measured_peak_bytes());
+        assert!(estimate.evidence.predicted_peak_bytes > 0);
+    }
+    assert!(mlx_image_anchor_match(contract, &plan, mode_key, Some("lora"), geometry).is_none());
+    assert!(mlx_image_anchor_match(
+        contract,
+        &plan,
+        mode_key,
+        inputs.overlay.as_deref(),
+        MemoryGeometry {
+            reference_count: 2,
+            ..geometry
+        },
+    )
+    .is_none());
+    let evaluation = evaluate_request_with_budget(
+        &generator,
+        &plan,
+        &inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        fixture_budget(128.0),
+        gib_to_bytes(100.0),
+        0,
+        &[],
+    )
+    .expect("the measured resident PuLID request is admitted");
+    assert_eq!(
+        evaluation.context.selection.strategy,
+        MemoryStrategy::Resident
+    );
+    assert_eq!(
+        evaluation.context.predicted_peak_bytes,
+        anchor.measured_peak_bytes()
+    );
+}
+
+#[test]
 fn pulid_identity_route_is_estimated_only_and_refusal_is_terminal() {
+    // Keep the no-evidence fallback test independent of the catalog's now-measured route.
+    let mut store = flux2_live_anchor_store();
+    store
+        .anchors
+        .retain(|anchor| anchor.model_id != "pulid_flux_dev");
+    store
+        .regime_anchors
+        .retain(|anchor| anchor.model_id != "pulid_flux_dev");
+    with_injected_image_anchor_store(store, assert_unmeasured_pulid_refusal_is_terminal);
+}
+
+fn assert_unmeasured_pulid_refusal_is_terminal() {
     // sc-22667: the fixture's block count through the production facts seam.
     let _facts = crate::video_admission::inject_architecture_facts(FULL_LADDER_FIXTURE_FACTS);
     let mut generator = full_ladder_generator();
@@ -15305,8 +15474,13 @@ fn the_packaged_minimax_h3_image_anchor_prices_the_mlx_ladder() {
     );
 
     let contract = generator.contract.as_ref().expect("contract");
+    let resident = MemorySelection {
+        strategy: MemoryStrategy::Resident,
+        parameters: Default::default(),
+        tier: plan.tier,
+    };
     let (peak, anchor_id) =
-        mlx_image_anchor_derived_peak(contract, &plan, "text_to_image", None, geometry)
+        mlx_image_anchor_derived_peak(contract, &plan, "text_to_image", None, geometry, &resident)
             .expect("the gate selects the packaged anchor");
     assert_eq!(anchor_id, anchor.id);
     assert_eq!(peak, expected.peak_bytes());
@@ -15339,8 +15513,15 @@ fn the_packaged_minimax_h3_image_anchor_prices_the_mlx_ladder() {
         );
     }
     assert!(
-        mlx_image_anchor_derived_peak(contract, &plan, "text_to_image", Some("lora"), geometry)
-            .is_none(),
+        mlx_image_anchor_derived_peak(
+            contract,
+            &plan,
+            "text_to_image",
+            Some("lora"),
+            geometry,
+            &resident
+        )
+        .is_none(),
         "an overlay-free anchor never prices a LoRA request"
     );
 }

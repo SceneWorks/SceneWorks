@@ -902,43 +902,57 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         Some("diffvae") => Some(sceneworks_core::memory_calibration::Ltx25Decoder::DiffVae),
         _ => None,
     };
-    let current = sceneworks_core::memory_anchor::MemoryAnchorStore {
-        schema_version: store.schema_version,
-        anchors: Vec::new(),
-        analytic_only: Vec::new(),
-        component_deltas: Vec::new(),
-        regime_anchors: Vec::new(),
-        observed_operating_envelopes: Vec::new(),
-        training_anchors: Vec::new(),
-        llm_vlm_anchors: Vec::new(),
-        audio_anchors: Vec::new(),
-        exceeded_bounds: store
-            .exceeded_bounds
-            .iter()
-            .filter(|bound| exceeded_bound_is_current(bound, closures))
-            .cloned()
-            .collect(),
+    let query = sceneworks_core::memory_anchor::ExceededBoundQuery {
+        model_id,
+        model_family: None,
+        route: None,
+        provider,
+        backend: sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        tier,
+        transformer_variant: variant,
+        decoder,
+        mode,
+        overlay: text("overlay").filter(|overlay| *overlay != "none"),
+        reference_count: u32::try_from(
+            target
+                .get("referenceCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )
+        .map_err(|_| "planned referenceCount overflows".to_owned())?,
+        width: u32::try_from(width).map_err(|_| "planned geometry width overflows".to_owned())?,
+        height: u32::try_from(height)
+            .map_err(|_| "planned geometry height overflows".to_owned())?,
+        frames: u32::try_from(frames)
+            .map_err(|_| "planned geometry frames overflows".to_owned())?,
     };
-    let Some(bound) =
-        current.binding_exceeded_bound(sceneworks_core::memory_anchor::ExceededBoundQuery {
-            model_id,
-            model_family: None,
-            route: None,
-            provider,
-            backend: sceneworks_core::memory_anchor::AnchorBackend::Mlx,
-            tier,
-            transformer_variant: variant,
-            decoder,
-            mode,
-            overlay: text("overlay").filter(|overlay| *overlay != "none"),
-            reference_count: 0,
-            width: u32::try_from(width)
-                .map_err(|_| "planned geometry width overflows".to_owned())?,
-            height: u32::try_from(height)
-                .map_err(|_| "planned geometry height overflows".to_owned())?,
-            frames: u32::try_from(frames)
-                .map_err(|_| "planned geometry frames overflows".to_owned())?,
+    let regime = text("anchorRegime");
+    let load_shape = protocol::plan_optional_str(planned, "/loadShape");
+    let fingerprint = protocol::plan_optional_str(planned, "/calibrationFingerprint");
+    let logical_case_id = protocol::plan_optional_str(planned, "/logicalCaseId");
+    let Some(bound) = store
+        .exceeded_bounds
+        .iter()
+        .filter(|bound| {
+            let measured_load_shape = match bound.load_shape {
+                sceneworks_core::memory_anchor::AnchorLoadShape::EagerMaterialization => {
+                    "eager_materialization"
+                }
+                sceneworks_core::memory_anchor::AnchorLoadShape::DeferredMaterialization => {
+                    "deferred_materialization"
+                }
+            };
+            exceeded_bound_is_current(bound, closures)
+                && bound.matches_request(query)
+                && bound.regime.map(|regime| regime.as_key()) == regime
+                && load_shape.is_none_or(|shape| shape == measured_load_shape)
+                && fingerprint
+                    .is_none_or(|fingerprint| fingerprint == bound.source.calibration_fingerprint)
+                && logical_case_id.is_none_or(|id| {
+                    sceneworks_core::memory_anchor::packaged_exceeded_bound_matches_case(bound, id)
+                })
         })
+        .max_by_key(|bound| bound.observed_footprint_bytes)
     else {
         return Ok(None);
     };
@@ -964,7 +978,7 @@ pub(super) fn exceeded_bound_capture_refusal_in(
          cell exceeded_current and never schedules it, and re-running it would spend the session \
          re-measuring a stop already on file. Once the loader closure moves, the bound stales, the \
          cell is runnable again and this seam refuses nothing — the capture then supersedes the \
-         bound. Production keeps refusing this request whether or not the bound is current \
+         bound. Production's bound policy is independent of calibration currency \
          (video_admission::exceeded_bound_refusal): the runtime never demotes a measurement.",
         bound.observed_footprint_bytes,
         bound.geometry.width,

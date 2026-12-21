@@ -622,7 +622,44 @@ pub fn compute_image_cell_minimum_with_manifest(
     store: &MemoryAnchorStore,
     manifest: Option<&JsonObject>,
 ) -> MinimumResolution {
-    let mut result = compute_image_cell_minimum_inner(request, store);
+    let mut result = compute_image_cell_minimum_inner(request, store, true);
+    if crate::registry::calibration_parent(request.model_id).is_some() {
+        if let (MinimumResolution::Resolved(derived), MinimumResolution::Resolved(historical)) = (
+            &mut result,
+            compute_image_cell_minimum_inner(request, store, false),
+        ) {
+            if derived.source_anchor_id != historical.source_anchor_id {
+                // Retained mode/adapter measurements bound the positive residual of
+                // the base-derived law at the request's geometry. Preserve that
+                // evidence when the base does not model its complete workspace yet.
+                derived.minimum_bytes = derived.minimum_bytes.max(historical.minimum_bytes);
+                if let Some(backend) = normalize_backend(request.backend) {
+                    let backend = if backend == "mlx" {
+                        AnchorBackend::Mlx
+                    } else {
+                        AnchorBackend::Candle
+                    };
+                    if let Some(resident) = store.resident_anchor_for(&ModelQuantKey::image(
+                        request.model_id,
+                        backend,
+                        request.tier,
+                    )) {
+                        if resident.geometry.width == request.width
+                            && resident.geometry.height == request.height
+                            && resident.mode == request.mode
+                            && resident.reference_count == request.reference_count
+                            && request.batch == 1
+                            && request.overlay_bytes == 0
+                        {
+                            derived.minimum_bytes =
+                                derived.minimum_bytes.min(resident.measured_peak_bytes());
+                        }
+                    }
+                }
+                derived.basis = EvidenceBasis::AnchorDerived;
+            }
+        }
+    }
     if normalize_backend(request.backend) == Some("candle") {
         if let (Some(manifest), MinimumResolution::Resolved(minimum)) = (manifest, &mut result) {
             if let Some(floor) = declared_staged_area_floor_bytes(
@@ -649,6 +686,7 @@ pub fn compute_image_cell_minimum_with_manifest(
 fn compute_image_cell_minimum_inner(
     request: &ImageCellMinimumRequest<'_>,
     store: &MemoryAnchorStore,
+    use_calibration_parent: bool,
 ) -> MinimumResolution {
     let Some(backend_key) = normalize_backend(request.backend) else {
         return MinimumResolution::None {
@@ -672,7 +710,14 @@ fn compute_image_cell_minimum_inner(
     };
 
     let direct_key = ModelQuantKey::image(request.model_id, anchor_backend, request.tier);
-    let direct_anchors = store.anchors_for_model_quant(&direct_key);
+    let calibration_estimates = use_calibration_parent
+        .then(|| store.calibration_estimates(&direct_key))
+        .flatten();
+    let from_calibration_parent = calibration_estimates.is_some();
+    let direct_anchors = calibration_estimates.as_ref().map_or_else(
+        || store.anchors_for_model_quant(&direct_key),
+        |estimates| estimates.anchors(),
+    );
     let has_direct = direct_anchors.optimized.is_some()
         || direct_anchors.resident.is_some()
         || direct_anchors.interim_source.is_some();
@@ -718,8 +763,11 @@ fn compute_image_cell_minimum_inner(
     scale_req.overlay_bytes = request.overlay_bytes;
     scale_req.mode = Some(request.mode.to_owned());
 
-    let resident_ceiling =
-        measured_resident_ceiling(request, &anchors, imported_from_family, store);
+    let resident_ceiling = if from_calibration_parent {
+        None // The parent's resident growth cannot cap a derived checkpoint's mode costs.
+    } else {
+        measured_resident_ceiling(request, &anchors, imported_from_family, store)
+    };
     // A measured minimum stands as measured; only a derived one is bounded.
     let bounded_minimum =
         |derived: u64, anchor_id: &str, basis: EvidenceBasis| match &resident_ceiling {
@@ -748,6 +796,7 @@ fn compute_image_cell_minimum_inner(
             let anc_canvas =
                 inference_canvas(&opt.provider, opt.geometry.width, opt.geometry.height);
             let exact_anchor_match = !imported_from_family
+                && !from_calibration_parent
                 && req_canvas == anc_canvas
                 && batch == 1
                 && request.reference_count == opt.reference_count
@@ -909,6 +958,25 @@ impl MinimumProvider for ImageMinimumProvider {
         let imported_transformer_only = is_imported_checkpoint_transformer_only(ctx.payload);
         let Some(tier) =
             extract_image_tier_for_job_type(ctx.job_type, ctx.payload, imported_family.is_some())
+                .or_else(|| match model_id.as_str() {
+                    "moss_image_base" | "moss_image_sft" => Some("default".to_owned()),
+                    "anima_base" | "anima_aesthetic" | "anima_turbo" => Some(
+                        if normalize_backend(ctx.backend) == Some("mlx") {
+                            let floor = ctx
+                                .payload
+                                .get("modelManifestEntry")
+                                .and_then(|entry| entry.get("mlx"))
+                                .and_then(|mlx| mlx.get("minQualityTier"))
+                                .and_then(Value::as_str)
+                                .map(str::trim);
+                            crate::image_request::default_mlx_image_tier(floor)
+                        } else {
+                            "default"
+                        }
+                        .to_owned(),
+                    ),
+                    _ => None,
+                })
         else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Image),
@@ -1090,7 +1158,11 @@ pub fn resolve_video_minimum_from_store(
         transformer_variant,
         decoder,
     );
-    let anchors = store.anchors_for_model_quant(&key);
+    let calibration_estimates = store.calibration_estimates(&key);
+    let anchors = calibration_estimates.as_ref().map_or_else(
+        || store.anchors_for_model_quant(&key),
+        |estimates| estimates.anchors(),
+    );
 
     if let Some(opt) = anchors.optimized {
         let facts = opt.resolved_architecture_facts().unwrap_or_default();
@@ -1099,7 +1171,8 @@ pub fn resolve_video_minimum_from_store(
         scale_req.overlay_bytes = query.overlay_bytes;
         scale_req.mode = Some(canonical_mode.to_owned());
         let derived = opt.scale_optimized_video_peak(&scale_req, facts)?;
-        let exact_anchor_match = query.width == opt.geometry.width
+        let exact_anchor_match = calibration_estimates.is_none()
+            && query.width == opt.geometry.width
             && query.height == opt.geometry.height
             && query.frames == opt.geometry.frames
             && query.overlay_bytes == 0
@@ -1291,7 +1364,7 @@ impl MinimumProvider for VideoMinimumProvider {
                 reason: "video payload names no catalog model id".to_owned(),
             });
         };
-        let tier = extract_video_tier(ctx.payload, &model_id);
+        let tier = extract_video_tier(ctx.payload, &model_id, anchor_backend);
         let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
         let windows = match sceneworks_options::video_windows::video_windows_options(
             ctx.payload,
@@ -1488,7 +1561,7 @@ fn valid_nonempty_str(field: &RouteField<String>) -> Option<&str> {
     }
 }
 
-fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
+fn extract_video_tier(payload: &JsonObject, model_id: &str, backend: AnchorBackend) -> String {
     let facts = RouteOptionFacts::from_payload_syntax(payload);
     let named_tier = valid_nonempty_str(&facts.quant_tier)
         .or_else(|| valid_nonempty_str(&facts.quant))
@@ -1526,7 +1599,8 @@ fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
     }
     match model_id {
         "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
-        "wan_2_2_vace_fun_14b" | "wan_vace" => "bf16".to_owned(),
+        "wan_2_2_vace_fun_14b" if backend == AnchorBackend::Candle => "bf16".to_owned(),
+        "wan_vace" => "bf16".to_owned(),
         _ => "q4".to_owned(),
     }
 }
@@ -4829,6 +4903,125 @@ mod tests {
     }
 
     #[test]
+    fn anima_submission_uses_the_same_mlx_default_tier_as_the_worker() {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        let pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+            "anima_base",
+            AnchorBackend::Mlx,
+            "q4",
+        ));
+        let resident_template = pair.resident.expect("Anima resident fixture").clone();
+        let optimized_template = pair.optimized.expect("Anima optimized fixture").clone();
+        // Isolate the synthetic tier receipts from successful real calibration captures.
+        let keep = |anchor: &crate::memory_anchor::MemoryAnchor| {
+            anchor.model_id != "anima_base" || anchor.backend != AnchorBackend::Mlx
+        };
+        store.anchors.retain(&keep);
+        store.regime_anchors.retain(keep);
+        store
+            .exceeded_bounds
+            .retain(|bound| bound.model_id != "anima_base" || bound.backend != AnchorBackend::Mlx);
+        for (tier, peak) in [("bf16", 16 * BYTES_PER_GIB), ("q8", 8 * BYTES_PER_GIB)] {
+            let mut resident = resident_template.clone();
+            resident.id = format!("anima_base:{tier}:mlx:resident-fixture");
+            resident.tier = tier.to_owned();
+            resident.phase_active_peak_bytes.denoise = peak * 2;
+            resident.overall_allocator_envelope_bytes = peak * 2;
+            store.regime_anchors.push(resident);
+
+            let mut anchor = optimized_template.clone();
+            anchor.id = format!("anima_base:{tier}:mlx:fixture");
+            anchor.tier = tier.to_owned();
+            anchor.geometry.width = 1024;
+            anchor.geometry.height = 1024;
+            anchor.phase_active_peak_bytes.denoise = peak;
+            anchor.overall_allocator_envelope_bytes = peak;
+            store.regime_anchors.push(anchor);
+        }
+        let registry = MinimumRegistry::default_providers();
+        for (model_id, floor, expected) in [
+            ("anima_base", "q8", "q8"),
+            ("anima_aesthetic", "q8", "q8"),
+            ("anima_turbo", "q4", "q8"),
+            ("anima_base", "bf16", "bf16"),
+        ] {
+            let payload = json_obj(json!({
+                "model": model_id, "mode": "text_to_image", "width": 1024, "height": 1024,
+                "modelManifestEntry": { "downloads": [{"repo": "anima-source"}], "mlx": {"minQualityTier": floor} }
+            }));
+            let decision = registry.compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &payload,
+                "mlx",
+                Some(&store),
+            ));
+            let minimum = decision
+                .resolved()
+                .expect("Anima default resolves a planned anchor");
+            assert_eq!(minimum.tier, expected, "{model_id}/{floor}");
+            assert_eq!(
+                minimum.source_anchor_id.as_deref(),
+                Some(format!("anima_base:{expected}:mlx:fixture").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn moss_base_worker_bf16_resolves_the_default_calibration_pair() {
+        use crate::memory_anchor::AnchorRole;
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        // Recreate the planned default-tier coordinate using an existing measured image pair.
+        // The fixture tests lookup, not MOSS's numerical memory law.
+        let key = ModelQuantKey::image("minimax_h3_image", AnchorBackend::Mlx, "q4");
+        let pair = store.anchors_for_model_quant(&key);
+        let resident_fixture = pair.resident.expect("resident fixture").clone();
+        let optimized_fixture = pair.optimized.expect("optimized fixture").clone();
+        for (backend, backend_id) in [
+            (AnchorBackend::Mlx, "mlx"),
+            (AnchorBackend::Candle, "candle"),
+        ] {
+            let mut resident = resident_fixture.clone();
+            let mut optimized = optimized_fixture.clone();
+            for (anchor, role) in [
+                (&mut resident, AnchorRole::Resident),
+                (&mut optimized, AnchorRole::Optimized),
+            ] {
+                anchor.model_id = "moss_image_base".to_owned();
+                anchor.backend = backend;
+                anchor.tier = "default".to_owned();
+                anchor.anchor_role = Some(role);
+            }
+            let (width, height) = (optimized.geometry.width, optimized.geometry.height);
+            store.regime_anchors.extend([resident, optimized]);
+            let request = |tier| ImageCellMinimumRequest {
+                model_id: "moss_image_base",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: backend_id,
+                tier,
+                width,
+                height,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "text_to_image",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            };
+            let explicit = compute_image_cell_minimum(&request("default"), &store);
+            let worker = compute_image_cell_minimum(&request("bf16"), &store);
+            let expected = explicit.resolved().expect("default-tier minimum");
+            let actual = worker.resolved().expect("worker BF16 minimum");
+            assert_eq!(actual.minimum_bytes, expected.minimum_bytes);
+            assert_eq!(actual.source_anchor_id, expected.source_anchor_id);
+            assert!(compute_image_cell_minimum(&request("q8"), &store)
+                .resolved()
+                .is_none());
+        }
+    }
+
+    #[test]
     fn e2_optimized_image_anchor_scales_geometries_and_returns_exact_peak_at_anchor() {
         let store = packaged_memory_anchors().expect("packaged store loads");
         let registry = MinimumRegistry::default_providers();
@@ -6247,21 +6440,30 @@ mod tests {
             "variant": "q4",
             "question": "What is in the image?",
         }));
-        let sn_pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+        let sn_key = ModelQuantKey::image(
             "sensenova_u1_8b_infographic_v3",
             AnchorBackend::Candle,
             "q4",
-        ));
+        );
+        let mut resident_sn_store = store.clone();
+        let sn_id = sn_key.canonical_id();
+        let keep_resident = |anchor: &crate::memory_anchor::MemoryAnchor| {
+            anchor.canonical_model_quant_id() != sn_id
+                || anchor.anchor_role != Some(crate::memory_anchor::AnchorRole::Optimized)
+        };
+        resident_sn_store.anchors.retain(&keep_resident);
+        resident_sn_store.regime_anchors.retain(keep_resident);
+        let sn_pair = resident_sn_store.anchors_for_model_quant(&sn_key);
         assert!(
             sn_pair.resident.is_some() && sn_pair.optimized.is_none(),
-            "packaged sensenova_u1_8b_infographic_v3:candle:q4 must be resident-only for this regression"
+            "SenseNova regression fixture has only its resident anchor"
         );
         let vqa_floor = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::ImageVqa,
                 &vqa_payload,
                 "candle",
-                Some(store),
+                Some(&resident_sn_store),
             ))
             .resolved()
             .expect("SenseNova VQA Candle q4 floor fallback")
@@ -6271,7 +6473,7 @@ mod tests {
         assert_eq!(vqa_floor.basis, EvidenceBasis::Floor);
         assert!(vqa_floor.source_anchor_id.is_none());
 
-        let mut paired_sn_store = store.clone();
+        let mut paired_sn_store = resident_sn_store.clone();
         let mut sn_opt = sn_pair
             .resident
             .expect("packaged sensenova_u1_8b_infographic_v3:candle:q4 resident")
@@ -6471,6 +6673,58 @@ mod tests {
             activation_dtype_width: Some(2),
         });
         anchor
+    }
+
+    #[test]
+    fn vace_fun_submission_uses_the_calibrated_backend_default_tier() {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        let template = store
+            .anchors
+            .iter()
+            .find(|anchor| anchor.geometry.frames > 1)
+            .expect("video fixture")
+            .clone();
+        let registry = MinimumRegistry::default_providers();
+        let payload = json_obj(json!({
+            "model": "wan_2_2_vace_fun_14b",
+            "mode": "replace_person",
+            "width": 832,
+            "height": 480,
+            "frames": 45
+        }));
+        for (backend, tier, peak) in [
+            (AnchorBackend::Mlx, "q4", 20 * BYTES_PER_GIB),
+            (AnchorBackend::Candle, "bf16", 40 * BYTES_PER_GIB),
+        ] {
+            let anchor = synthetic_video_optimized_anchor(
+                &template,
+                "wan_2_2_vace_fun_14b",
+                "wan-video",
+                backend,
+                tier,
+                "replace_person",
+                832,
+                480,
+                45,
+                peak,
+            );
+            let source_id = anchor.id.clone();
+            store.regime_anchors.push(anchor);
+            let decision = registry.compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &payload,
+                backend.as_key(),
+                Some(&store),
+            ));
+            let minimum = decision
+                .resolved()
+                .expect("planned VACE-Fun endpoint resolves for an ordinary submission");
+            assert_eq!(minimum.tier, tier);
+            assert_eq!(
+                minimum.source_anchor_id.as_deref(),
+                Some(source_id.as_str())
+            );
+        }
     }
 
     #[test]
@@ -7130,25 +7384,26 @@ mod tests {
         ]
         .into_iter()
         .flatten()
-        .find(|anchor| base_sdxl.source_anchor_id.as_deref() == Some(anchor.id.as_str()))
-        .expect("sdxl candle bf16 pricing anchor");
+        .find(|anchor| Some(anchor.id.as_str()) == base_sdxl.source_anchor_id.as_deref())
+        .expect("selected SDXL candle BF16 anchor");
         let sdxl_components = anchor
             .component_bytes
             .expect("sdxl anchor must carry component bytes");
         let sdxl_total = sdxl_components.total();
         assert!(sdxl_total > 0, "sdxl anchor must have component bytes");
-
-        let facts = anchor.resolved_architecture_facts().unwrap();
+        let facts = anchor
+            .resolved_architecture_facts()
+            .expect("SDXL architecture");
         assert!(anchor.optimized_request_regime().staged);
         assert!(facts.transformer_blocks.is_none(), "SDXL uses a UNet");
         let mut scale = OptimizedImageScaleRequest::new(1024, 1024);
-        scale.mode = Some("image_generation".to_owned());
-        let base_phases = if sdxl_anchors.optimized.is_some() {
+        scale.mode = Some("image_generation".into());
+        let base_phases = if anchor.anchor_role.is_some_and(|role| role.is_optimized()) {
             anchor.scale_optimized_image_peak(&scale, facts)
         } else {
             anchor.derive_d5_interim_image_minimum(&scale, sdxl_components, facts)
         }
-        .expect("SDXL staged base phases");
+        .expect("selected SDXL phase estimates");
         assert_eq!(base_phases.peak_bytes(), base_sdxl.minimum_bytes);
         let expected_fused = |import_bytes: u64| {
             // A larger or smaller fused file changes the component share of each staged phase.
@@ -7205,6 +7460,8 @@ mod tests {
             expected_fused(larger_bytes),
             "imported SDXL checkpoint minimum must price each staged component from import-record bytes"
         );
+        assert!(larger_min.minimum_bytes >= base_sdxl.minimum_bytes);
+        assert!(larger_min.minimum_bytes <= base_sdxl.minimum_bytes + delta);
         assert_eq!(larger_min.basis, EvidenceBasis::AnchorDerived);
         assert_eq!(larger_min.optimized_strategy, base_sdxl.optimized_strategy);
         assert_eq!(
@@ -7239,6 +7496,8 @@ mod tests {
             .expect("imported smaller sdxl minimum")
             .clone();
         assert_eq!(smaller_min.minimum_bytes, expected_fused(smaller_bytes));
+        assert!(smaller_min.minimum_bytes <= base_sdxl.minimum_bytes);
+        assert!(smaller_min.minimum_bytes >= base_sdxl.minimum_bytes - shrink);
         assert_eq!(smaller_min.basis, EvidenceBasis::AnchorDerived);
 
         // 3. Exact matching bytes equals the sdxl cell minimum.
@@ -7688,9 +7947,9 @@ mod tests {
         );
     }
 
-    /// Krea 2 fine-tunes price off the Raw cell, which has no optimized anchor. Its interim
-    /// derivation put a 1664x2496 render at 71 GiB (185 GiB when the worker multiplied by the image
-    /// count), so every job warned on a 96 GB card that renders it at ~40 GiB.
+    /// Krea 2 fine-tunes price off the Raw cell. Before its optimized anchor was measured, the
+    /// interim derivation put a 1664x2496 render at 71 GiB (185 GiB when the worker multiplied by
+    /// the image count), so every job warned on a 96 GB card that renders it at ~40 GiB.
     #[test]
     fn a_derived_image_minimum_never_exceeds_the_measured_resident_price() {
         let store = packaged_memory_anchors().expect("packaged anchors");
@@ -7757,6 +8016,20 @@ mod tests {
         unoptimized_store.anchors.retain(|a| {
             !(a.model_id == "krea_2_raw" && a.backend == AnchorBackend::Candle && a.tier == "bf16")
         });
+        unoptimized_store.regime_anchors.retain(|a| {
+            !(a.model_id == "krea_2_raw"
+                && a.backend == AnchorBackend::Candle
+                && a.tier == "bf16"
+                && a.anchor_role.is_some_and(|role| role.is_optimized()))
+        });
+        assert!(unoptimized_store
+            .anchors_for_model_quant(&ModelQuantKey::image(
+                "krea_2_raw",
+                AnchorBackend::Candle,
+                "bf16",
+            ))
+            .optimized
+            .is_none());
         for anchor in &mut unoptimized_store.regime_anchors {
             if anchor.model_id == "krea_2_raw"
                 && anchor.backend == AnchorBackend::Candle

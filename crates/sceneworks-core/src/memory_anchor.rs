@@ -1039,6 +1039,942 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-candle/anima-base-default-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/anima-base-default-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/anima-base-default-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/anima-base-default-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-bf16-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-fp8r-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-fp8r-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-fp8r-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-fp8r-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-nvfp4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-q4-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-q4-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-base-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-fp8r-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-fp8r-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-fp8r-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-fp8r-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-nvfp4-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-nvfp4-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-nvfp4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-nvfp4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-q4-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-q4-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-q8-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-q8-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/flux3-klein-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/flux3-klein-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/instantid-realvisxl-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/instantid-realvisxl-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/instantid-realvisxl-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/instantid-realvisxl-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-candle/iris-3b-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/iris-3b-depth-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-candle/iris-3b-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-candle/iris-3b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-restore-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/iris-3b-restore-bf16-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/iris-3b-restore-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/iris-3b-restore-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/kolors-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/kolors-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/kolors-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/kolors-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/kolors-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/kolors-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/ltx-2-3-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/ltx-2-3-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/ltx-2-3-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/ltx-2-3-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/minimax-h3-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/minimax-h3-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/moss-image-base-default-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/moss-image-base-default-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sana-1600m-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sana-1600m-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sana-sprint-1600m-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sana-sprint-1600m-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-large-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-large-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-large-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-large-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-large-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-large-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-medium-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-medium-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-medium-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-medium-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sd3-5-medium-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sd3-5-medium-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/sensenova-u1-8b-infographic-v3-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-candle/supra2-img-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-candle/supra2-img-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-candle/iris-3b-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-iris-3b-mlx/iris-3b-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-q8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-krea-2-raw-candle/krea-2-raw-q8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-3-mlx/ltx-2-3-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ltx-2-5-bf16-candle-dev-conv-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-dev-diffvae-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-dev-diffvae-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-distilled-diffvae-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-distilled-diffvae-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-distilled-diffvae-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ltx-2-5-bf16-candle-distilled-diffvae-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/ltx-2-5-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/ltx-2-5-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-conv-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-conv-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-conv-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-conv-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ltx-2-5-q4-mlx-distilled-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/ltx-2-5-q4-mlx-distilled-diffvae-optimized-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/ltx-2-5-q4-mlx-distilled-diffvae-optimized-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-dev-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-dev-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-distilled-conv-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-distilled-conv-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-distilled-conv-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ltx-2-5-q8-mlx-distilled-conv-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ltx-2-5-q8-mlx-distilled-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ltx-2-5-q8-mlx-distilled-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ltx-2-5-q8-mlx-distilled-diffvae-optimized-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ltx-2-5-q8-mlx-distilled-diffvae-optimized-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/anima-base-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/anima-base-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-dev-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-dev-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-dev-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-dev-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-dev-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-dev-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-schnell-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-schnell-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-schnell-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-schnell-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux-schnell-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux-schnell-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-dev-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-dev-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-kv-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux2-klein-9b-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux2-klein-9b-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-base-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-base-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-base-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-base-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/flux3-klein-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/flux3-klein-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/flux3-klein-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-turbo-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-turbo-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-turbo-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ideogram-4-turbo-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ideogram-4-turbo-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/instantid-realvisxl-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/iris-3b-depth-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/iris-3b-depth-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/iris-3b-depth-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/iris-3b-depth-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/iris-3b-restore-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/iris-3b-restore-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/iris-3b-restore-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/iris-3b-restore-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-raw-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-raw-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-raw-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-raw-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-raw-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-raw-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-turbo-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-turbo-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-turbo-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/krea-2-turbo-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/krea-2-turbo-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-dev-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-dev-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-conv-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-conv-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ltx-2-5-bf16-mlx-distilled-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/ltx-2-5-q4-mlx-dev-diffvae-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/ltx-2-5-q4-mlx-dev-diffvae-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/moss-image-base-default-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/pulid-flux-dev-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/pulid-flux-dev-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-2-1-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-2-1-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-2-1-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-2-1-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-2-1-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-2-1-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-edit-2511-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-edit-2511-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/qwen-image-edit-2511-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/qwen-image-edit-2511-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-1600m-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-1600m-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-1600m-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-1600m-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-1600m-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-1600m-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-sprint-1600m-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-sprint-1600m-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-sprint-1600m-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-sprint-1600m-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sana-sprint-1600m-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sana-sprint-1600m-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/sensenova-u1-8b-infographic-v3-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-mlx/supra2-img-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-mlx/supra2-img-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json"),
     ),
@@ -3900,20 +4836,59 @@ impl OwnedProcessAccountingEvidence {
         if self.schema_version != 1
             || self.kind != "flux3_owned_process_memory_accounting_v1"
             || self.source != "Windows GPU Process Memory performance counters"
-            || self.semantics != "sampled per-process dedicated/shared/total-committed accounting; not physical residency or CUDA active/reserved allocator bytes"
-            || self.attribution != "own PID/start-time/executable and CUDA adapter LUID; includes any cross-process-shared allocations charged to this process"
-            || self.physical_residency_claim || self.allocator_activity_claim
-            || self.device_total_delta_attribution_claim || self.exclusive_throughput_claim
-            || self.sampling.interval_ms != 200 || self.sampling.max_allowed_gap_ms != 1500
-            || self.sampling.max_allowed_read_skew_ms != 250 || self.sampling.max_observed_read_skew_ms > 250 || self.sampling.lossless_peak_claim
-            || identity.pid == 0 || identity.logical_cuda_ordinal != 0 || !luid_valid
+            || self.semantics
+                != "sampled per-process dedicated/shared/total-committed accounting; not physical residency or CUDA active/reserved allocator bytes"
+            || self.attribution
+                != "own PID/start-time/executable and CUDA adapter LUID; includes any cross-process-shared allocations charged to this process"
+            || self.physical_residency_claim
+            || self.allocator_activity_claim
+            || self.device_total_delta_attribution_claim
+            || self.exclusive_throughput_claim
+            || self.sampling.interval_ms != 200
+            || self.sampling.max_allowed_gap_ms != 1500
+            || self.sampling.max_allowed_read_skew_ms != 250
+            || self.sampling.max_observed_read_skew_ms > 250
+            || self.sampling.lossless_peak_claim
+            || identity.pid == 0
+            || identity.logical_cuda_ordinal != 0
+            || !luid_valid
             || !matches!(identity.physical_gpu_id.as_str(), "0" | "1")
-            || !identity.gpu_uuid.strip_prefix("GPU-").is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
-            || identity.pci_bus_id.len() != 16 || !identity.pci_bus_id.bytes().enumerate().all(|(index, byte)| match index { 8 | 11 => byte == b':', 14 => byte == b'.', 15 => (b'0'..=b'7').contains(&byte), _ => byte.is_ascii_hexdigit() })
+            || !identity
+                .gpu_uuid
+                .strip_prefix("GPU-")
+                .is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+                })
+            || identity.pci_bus_id.len() != 16
+            || !identity
+                .pci_bus_id
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| match index {
+                    8 | 11 => byte == b':',
+                    14 => byte == b'.',
+                    15 => (b'0'..=b'7').contains(&byte),
+                    _ => byte.is_ascii_hexdigit(),
+                })
             || !accounting_timestamp_valid(&identity.started_at)
-            || [&identity.executable, &identity.physical_gpu_id, &identity.gpu_uuid, &identity.pci_bus_id].iter().any(|value| value.trim().is_empty())
+            || [
+                &identity.executable,
+                &identity.physical_gpu_id,
+                &identity.gpu_uuid,
+                &identity.pci_bus_id,
+            ]
+            .iter()
+            .any(|value| value.trim().is_empty())
             || self.physical_nodes.is_empty()
-            || self.physical_nodes.iter().collect::<std::collections::BTreeSet<_>>().len() != self.physical_nodes.len()
+            || self
+                .physical_nodes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.physical_nodes.len()
         {
             return Err("invalid owned-process accounting semantics, sampling or identity".into());
         }
@@ -4034,6 +5009,25 @@ pub struct ExceededBound {
 }
 
 impl ExceededBound {
+    /// Match the same model, pipeline, route and covered geometry. The caller decides which
+    /// measured composition is applicable to its request.
+    pub fn matches_request(&self, query: ExceededBoundQuery<'_>) -> bool {
+        self.model_id == query.model_id
+            && query
+                .model_family
+                .is_none_or(|family| self.model_family == family)
+            && query.route.is_none_or(|route| self.route == route)
+            && self.provider == query.provider
+            && self.backend == query.backend
+            && self.tier == query.tier
+            && self.transformer_variant == query.transformer_variant
+            && self.decoder == query.decoder
+            && self.mode == query.mode
+            && self.overlay.as_deref() == query.overlay
+            && self.reference_count == query.reference_count
+            && self.covers_geometry(query.width, query.height, query.frames)
+    }
+
     /// Whether a request at `(width, height, frames)` is at or above the geometry this bound was
     /// measured at, on every axis. Monotonicity is the whole claim: a render that already needed
     /// at least X bytes at this geometry cannot need less at a strictly larger one. A request
@@ -4411,9 +5405,13 @@ pub struct MemoryAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implemented_measures: Option<AnchorMeasuredRegime>,
     pub mode: String,
-    /// The anchor was measured overlay-free; a future overlay anchor is a new row, never a reuse.
+    /// The measured overlay. Dedicated identity routes include their identity network in the
+    /// canonical model quant; optional adapters remain separate overlay evidence.
     pub overlay: Option<String>,
     pub reference_count: u32,
+    /// Fixed identity network residency included in a qualified InstantID/PuLID capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_resident_bytes: Option<u64>,
     /// Materialization shape the anchor render ran under. This is LOAD-BEARING, not informational:
     /// a deferred-measured conditioning intercept does not price an eager request (the transformer
     /// residency is missing from it entirely), so the derivation refuses that combination.
@@ -5398,13 +6396,26 @@ fn validate_anchor_with_sources(
     // Overlay and reference shape are identity conjuncts of both anchor lookups (`krea_store_anchor`
     // and `candle_image_anchor` refuse an overlaid or reference-bearing anchor), so they are bound
     // to the record rather than stored and trusted. The corpora spell "no overlay" as the string
-    // `"none"`, and a record with no `referenceCount` measured a reference-free render.
+    // `"none"`. Older adapter records carry the actual reference count in their diagnostic
+    // measurements rather than in target.referenceCount.
     let record_overlay = str_at(target, "overlay")
         .filter(|overlay| overlay != "none")
         .filter(|overlay| !overlay.is_empty());
     let record_reference_count = target
         .get("referenceCount")
         .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            let measurements = record.pointer("/diagnostics/measurements")?.as_array()?;
+            ["referenceImages", "referenceCount"]
+                .iter()
+                .find_map(|name| {
+                    measurements.iter().find_map(|measurement| {
+                        (measurement.get("name")?.as_str()? == *name)
+                            .then(|| measurement.get("value")?.as_u64())
+                            .flatten()
+                    })
+                })
+        })
         .unwrap_or(0);
     if record_overlay != anchor.overlay
         || record_reference_count != u64::from(anchor.reference_count)
@@ -5413,6 +6424,17 @@ fn validate_anchor_with_sources(
             "memory anchor {} overlay/reference shape disagrees with its source record {}",
             anchor.id, anchor.source.record_id
         ));
+    }
+    if anchor.overlay.as_deref() == Some("identity") || anchor.identity_resident_bytes.is_some() {
+        let receipt: crate::memory_calibration::EvidenceRecord =
+            serde_json::from_value(record.clone()).map_err(|error| error.to_string())?;
+        let fixed = crate::memory_calibration::identity_runtime_resident_bytes(&receipt);
+        if fixed.is_none() || fixed != anchor.identity_resident_bytes {
+            return Err(format!(
+                "memory anchor {} lacks matching qualified identity residency evidence",
+                anchor.id
+            ));
+        }
     }
     let mut measured = BTreeMap::new();
     if let Some(measurements) = record
@@ -5772,6 +6794,32 @@ pub fn packaged_memory_anchors() -> Option<&'static MemoryAnchorStore> {
         .as_ref()
 }
 
+/// Whether a retained stop belongs to the precise calibration case (including its strategy,
+/// geometry and fixture). The compiled evidence sources supply the case ID.
+pub fn packaged_exceeded_bound_matches_case(bound: &ExceededBound, logical_case_id: &str) -> bool {
+    PACKAGED_MEMORY_ANCHOR_SOURCES
+        .iter()
+        .find(|(path, _)| *path == bound.source.path)
+        .and_then(|(_, raw)| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|source| {
+            source
+                .get("exceededBounds")?
+                .as_array()?
+                .iter()
+                .find(|entry| {
+                    entry.get("id").and_then(serde_json::Value::as_str)
+                        == Some(bound.source.record_id.as_str())
+                })
+                .map(|entry| {
+                    entry
+                        .get("logicalCaseId")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(logical_case_id)
+                })
+        })
+        .unwrap_or(false)
+}
+
 impl MemoryAnchorStore {
     /// The BINDING measured lower bound for one request, or `None` (sc-22738).
     ///
@@ -5788,21 +6836,7 @@ impl MemoryAnchorStore {
             .iter()
             .filter(|bound| {
                 // A regime row's stop bounds that regime's composition, not the cell's.
-                bound.regime.is_none()
-                    && bound.model_id == query.model_id
-                    && query
-                        .model_family
-                        .is_none_or(|family| bound.model_family == family)
-                    && query.route.is_none_or(|route| bound.route == route)
-                    && bound.provider == query.provider
-                    && bound.backend == query.backend
-                    && bound.tier == query.tier
-                    && bound.transformer_variant == query.transformer_variant
-                    && bound.decoder == query.decoder
-                    && bound.mode == query.mode
-                    && bound.overlay.as_deref() == query.overlay
-                    && bound.reference_count == query.reference_count
-                    && bound.covers_geometry(query.width, query.height, query.frames)
+                bound.regime.is_none() && bound.matches_request(query)
             })
             .max_by_key(|bound| bound.observed_footprint_bytes)
     }
@@ -5885,13 +6919,34 @@ impl MemoryAnchorStore {
     /// (`E7`). Respects explicit [`AnchorRole`] annotations so no row can stand in for the other
     /// anchor.
     pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
+        let anchors = self.exact_anchors_for_model_quant(key);
+        // An untagged dense catalog artifact is captured under `default`, while the worker
+        // reports its concrete BF16 precision. Prefer explicit BF16 evidence, if any.
+        if key.tier == "bf16"
+            && anchors.resident.is_none()
+            && anchors.optimized.is_none()
+            && anchors.interim_source.is_none()
+        {
+            self.exact_anchors_for_model_quant(&ModelQuantKey {
+                tier: "default",
+                ..*key
+            })
+        } else {
+            anchors
+        }
+    }
+
+    fn exact_anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
         let matches_quant = |anchor: &MemoryAnchor| {
             anchor.model_id == key.model_id
                 && anchor.backend == key.backend
                 && anchor.tier == key.tier
                 && anchor.transformer_variant == key.transformer_variant
                 && anchor.decoder == key.decoder
-                && anchor.overlay.is_none()
+                && (anchor.overlay.is_none() || (anchor.identity_resident_bytes.is_some()
+                    && crate::memory_calibration::is_native_identity_target(
+                        &anchor.model_id, &anchor.provider, &anchor.mode,
+                        anchor.overlay.as_deref().unwrap_or("none"))))
                 && anchor.regime != Some(AnchorRegime::Lora)
                 // A second resident SIZE is never the cell's resident or optimized anchor: it
                 // was rendered at a different geometry and only scales the resident anchor.
@@ -6010,6 +7065,23 @@ impl MemoryAnchorStore {
     /// Compute the canonical anchor-geometry minimum summary for one model quant (`SW-7418`,
     /// `E1`, `D5`, `AC2`, `AC3`).
     pub fn cell_minimum(&self, key: &ModelQuantKey<'_>) -> CellMinimumSummary {
+        if let Some(estimates) = self.calibration_estimates(key) {
+            let mut summary = estimates.anchors().minimum_at_anchor_geometry();
+            if summary.basis == CellMinimumBasis::Measured {
+                summary.basis = CellMinimumBasis::AnchorDerived;
+            }
+            let historical = self.anchors_for_model_quant(key);
+            if let (Some(minimum), Some(resident)) = (summary.minimum_bytes, historical.resident) {
+                if estimates
+                    .anchors()
+                    .resident
+                    .is_some_and(|derived| derived.geometry == resident.geometry)
+                {
+                    summary.minimum_bytes = Some(minimum.min(resident.measured_peak_bytes()));
+                }
+            }
+            return summary;
+        }
         self.anchors_for_model_quant(key)
             .minimum_at_anchor_geometry()
     }
@@ -6150,6 +7222,309 @@ pub struct ModelQuantAnchors<'a> {
     /// The resident composition measured again at a strictly larger geometry (`regime:
     /// resident_large`). Never a minimum anchor; see [`MemoryAnchorStore::resident_growth`].
     pub resident_large: Option<&'a MemoryAnchor>,
+}
+
+/// Qwen Lightning's Candle overlay witnesses were retained as executed gated
+/// records rather than as independent overlay-free anchors. Read them directly
+/// from the packaged corpus and use only matching-composition phase floors.
+/// They cannot supply a calibration fingerprint or load authorization.
+#[derive(Debug)]
+struct CheckpointPhaseObservation {
+    tier: String,
+    geometry: AnchorGeometry,
+    shape: AnchorLoadShape,
+    regime: AnchorMeasuredRegime,
+    active: AnchorPhaseBytes,
+    allocator: AnchorPhaseBytes,
+    overall: u64,
+}
+
+fn qwen_lightning_candle_observations() -> &'static [CheckpointPhaseObservation] {
+    static OBSERVATIONS: std::sync::OnceLock<Vec<CheckpointPhaseObservation>> =
+        std::sync::OnceLock::new();
+    OBSERVATIONS.get_or_init(|| {
+        PACKAGED_MEMORY_ANCHOR_SOURCES
+            .iter()
+            .filter(|(path, _)| {
+                path.starts_with("docs/calibration/sw-f398/qwen-image-edit-2511-lightning-")
+                    && path.contains("-candle")
+            })
+            .flat_map(|(_, raw)| {
+                let bundle: serde_json::Value =
+                    serde_json::from_str(raw).expect("packaged calibration corpus");
+                bundle["records"].as_array().cloned().unwrap_or_default()
+            })
+            .filter_map(|record| {
+                let target = &record["target"];
+                if record["backend"] != "candle"
+                    || target["modelId"] != "qwen_image_edit_2511_lightning"
+                    || target["provider"] != "qwen_image_edit"
+                    || target["overlay"] != "lora"
+                    || target["mode"] != "edit_image"
+                    || !matches!(
+                        record["evidenceScope"].as_str(),
+                        Some("authoritative" | "candidate")
+                    )
+                    || record["loadability"]["result"] != "passed"
+                    || record["diagnostics"]["execution"] != "executed"
+                {
+                    return None;
+                }
+                let engaged = record["strategy"]["engagedRungs"].as_array()?;
+                let has = |rung: &str| engaged.iter().any(|entry| entry.as_str() == Some(rung));
+                let bytes = |phase: &str, field: &str| {
+                    record["observedMemory"][phase][field]
+                        .as_u64()
+                        .filter(|b| *b > 0)
+                };
+                let phases = |field| {
+                    Some(AnchorPhaseBytes {
+                        conditioning: bytes("conditioning", field)?,
+                        denoise: bytes("denoise", field)?,
+                        decode: bytes("decode", field)?,
+                    })
+                };
+                Some(CheckpointPhaseObservation {
+                    tier: target["tier"].as_str()?.to_owned(),
+                    geometry: AnchorGeometry {
+                        width: u32::try_from(target["geometry"]["width"].as_u64()?).ok()?,
+                        height: u32::try_from(target["geometry"]["height"].as_u64()?).ok()?,
+                        frames: u32::try_from(target["geometry"]["frames"].as_u64()?).ok()?,
+                        fps: None,
+                    },
+                    shape: serde_json::from_value(record["loadShape"].clone()).ok()?,
+                    regime: AnchorMeasuredRegime {
+                        staged: has("staged_residency"),
+                        decode_tiled: has("bounded_decode"),
+                        attention_chunked: has("bounded_attention"),
+                        transformer_windowed: has("bounded_transformer_residency"),
+                    },
+                    active: phases("activeBytes")?,
+                    allocator: phases("allocatorBytes")?,
+                    overall: bytes("overall", "allocatorBytes")?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Runtime-only, base-derived estimates. The source IDs remain those of the
+/// canonical model's measured anchors. These values must not be serialized as
+/// independently measured anchors or used as artifact authorization receipts.
+#[derive(Debug)]
+pub struct CalibrationEstimates {
+    resident: Option<MemoryAnchor>,
+    optimized: Option<MemoryAnchor>,
+    interim_source: Option<MemoryAnchor>,
+}
+
+impl CalibrationEstimates {
+    pub fn anchors(&self) -> ModelQuantAnchors<'_> {
+        ModelQuantAnchors {
+            resident: self.resident.as_ref(),
+            optimized: self.optimized.as_ref(),
+            interim_source: self.interim_source.as_ref(),
+            resident_large: None,
+        }
+    }
+}
+
+impl MemoryAnchorStore {
+    /// Derive a built-in checkpoint's endpoints from its canonical model. Keep
+    /// component accounting and measured mode/adapter overhead from retained
+    /// compatible evidence, without using its measurements as another base pair.
+    pub fn calibration_estimates(&self, key: &ModelQuantKey<'_>) -> Option<CalibrationEstimates> {
+        let parent = crate::registry::calibration_parent(key.model_id)?;
+        let parent_key = ModelQuantKey {
+            model_id: &parent.model_id,
+            backend: key.backend,
+            tier: parent.tier(key.tier),
+            transformer_variant: key.transformer_variant,
+            decoder: key.decoder,
+        };
+        let anchors = self.anchors_for_model_quant(&parent_key);
+        if anchors.resident.is_none() || anchors.optimized.is_none() {
+            return None;
+        }
+        let child = self
+            .anchors
+            .iter()
+            .chain(&self.regime_anchors)
+            .filter(|anchor| {
+                anchor.model_id == key.model_id
+                    && anchor.backend == key.backend
+                    && anchor.tier == key.tier
+                    && anchor.transformer_variant == key.transformer_variant
+                    && anchor.decoder == key.decoder
+                    && anchor.regime != Some(AnchorRegime::ResidentLarge)
+                    && (anchor.overlay.is_none()
+                        || (key.model_id == "qwen_image_edit_2511_lightning"
+                            && anchor.overlay.as_deref() == Some("lora")))
+            })
+            .collect::<Vec<_>>();
+        let required_adapter_bytes =
+            crate::registry::calibration_parent_adapter_bytes(key.model_id);
+        let estimate = |anchor: &MemoryAnchor| {
+            let mut derived = anchor.clone();
+            if required_adapter_bytes > 0 {
+                let add_adapter = |peaks: &mut AnchorPhaseBytes| {
+                    peaks.denoise = peaks.denoise.saturating_add(required_adapter_bytes);
+                    if !anchor.measured_regime.staged {
+                        peaks.conditioning =
+                            peaks.conditioning.saturating_add(required_adapter_bytes);
+                        peaks.decode = peaks.decode.saturating_add(required_adapter_bytes);
+                    }
+                };
+                add_adapter(&mut derived.phase_active_peak_bytes);
+                if let Some(peaks) = derived.phase_allocator_envelope_bytes.as_mut() {
+                    add_adapter(peaks);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .saturating_add(required_adapter_bytes);
+            }
+            let compatible = child.iter().copied().filter(|historical| {
+                historical.geometry == anchor.geometry
+                    && historical.measured_regime == anchor.measured_regime
+                    && historical.load_shape == anchor.load_shape
+            });
+            if let (Some(base), Some(target)) = (
+                anchor.resolved_component_bytes(),
+                child
+                    .iter()
+                    .find_map(|history| history.resolved_component_bytes()),
+            ) {
+                let delta = ComponentBytes {
+                    conditioning: target.conditioning.saturating_sub(base.conditioning),
+                    transformer: target.transformer.saturating_sub(base.transformer),
+                    decoder: target.decoder.saturating_sub(base.decoder),
+                };
+                let bytes = if anchor.measured_regime.staged {
+                    AnchorPhaseBytes {
+                        conditioning: delta.conditioning,
+                        denoise: delta.transformer,
+                        decode: delta.decoder,
+                    }
+                } else {
+                    AnchorPhaseBytes {
+                        conditioning: delta.total(),
+                        denoise: delta.total(),
+                        decode: delta.total(),
+                    }
+                };
+                let add = |phase: &mut AnchorPhaseBytes| {
+                    phase.conditioning = phase.conditioning.saturating_add(bytes.conditioning);
+                    phase.denoise = phase.denoise.saturating_add(bytes.denoise);
+                    phase.decode = phase.decode.saturating_add(bytes.decode);
+                };
+                add(&mut derived.phase_active_peak_bytes);
+                if let Some(phase) = &mut derived.phase_allocator_envelope_bytes {
+                    add(phase);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .saturating_add(bytes.conditioning.max(bytes.denoise).max(bytes.decode));
+                derived.component_bytes = Some(ComponentBytes {
+                    conditioning: base.conditioning.saturating_add(delta.conditioning),
+                    transformer: base.transformer.saturating_add(delta.transformer),
+                    decoder: base.decoder.saturating_add(delta.decoder),
+                });
+            }
+            // Qwen 2.1 Turbo loads the same MLX tower and DiT, and half-width
+            // decoder weights. Only subtract that proven resident difference
+            // during phases whose decoder is definitely co-resident. Retained
+            // measurements below can still establish a larger phase floor.
+            if key.model_id == "qwen_image_2_1_turbo" && key.backend == AnchorBackend::Mlx {
+                if let Some(components) = derived.component_bytes.as_mut() {
+                    const BASE_DECODER_BYTES: u64 = 1_350_961_616;
+                    const TURBO_DECODER_BYTES: u64 = 675_480_808;
+                    if components.decoder == BASE_DECODER_BYTES {
+                        components.decoder = TURBO_DECODER_BYTES;
+                        let reduction = BASE_DECODER_BYTES - TURBO_DECODER_BYTES;
+                        let reduce = |peaks: &mut AnchorPhaseBytes| {
+                            peaks.decode = peaks.decode.saturating_sub(reduction);
+                            if !anchor.measured_regime.staged {
+                                peaks.conditioning = peaks.conditioning.saturating_sub(reduction);
+                                peaks.denoise = peaks.denoise.saturating_sub(reduction);
+                            }
+                        };
+                        reduce(&mut derived.phase_active_peak_bytes);
+                        if let Some(peaks) = &mut derived.phase_allocator_envelope_bytes {
+                            reduce(peaks);
+                        }
+                        if !anchor.measured_regime.staged {
+                            derived.overall_allocator_envelope_bytes = derived
+                                .overall_allocator_envelope_bytes
+                                .saturating_sub(reduction);
+                        }
+                    }
+                }
+            }
+            for history in compatible {
+                // A mode/adapter can have additional non-weight working storage.
+                // Retain its measured positive phase delta at a matched composition;
+                // the ordinary geometry law then scales from this reference point.
+                let envelope = |base: &mut AnchorPhaseBytes, observed: AnchorPhaseBytes| {
+                    base.conditioning = base.conditioning.max(observed.conditioning);
+                    base.denoise = base.denoise.max(observed.denoise);
+                    base.decode = base.decode.max(observed.decode);
+                };
+                envelope(
+                    &mut derived.phase_active_peak_bytes,
+                    history.phase_active_peak_bytes,
+                );
+                if let (Some(base), Some(observed)) = (
+                    &mut derived.phase_allocator_envelope_bytes,
+                    history.phase_allocator_envelope_bytes,
+                ) {
+                    envelope(base, observed);
+                }
+                derived.overall_allocator_envelope_bytes = derived
+                    .overall_allocator_envelope_bytes
+                    .max(history.overall_allocator_envelope_bytes);
+                derived.mode = history.mode.clone();
+                derived.reference_count = history.reference_count;
+                if let Some(mode_components) = &history.mode_component_bytes {
+                    derived
+                        .mode_component_bytes
+                        .get_or_insert_with(BTreeMap::new)
+                        .extend(mode_components.clone());
+                }
+            }
+            if key.model_id == "qwen_image_edit_2511_lightning"
+                && key.backend == AnchorBackend::Candle
+            {
+                for history in qwen_lightning_candle_observations()
+                    .iter()
+                    .filter(|history| {
+                        history.tier == key.tier
+                            && history.geometry == anchor.geometry
+                            && history.shape == anchor.load_shape
+                            && history.regime == anchor.measured_regime
+                    })
+                {
+                    let envelope = |base: &mut AnchorPhaseBytes, observed: AnchorPhaseBytes| {
+                        base.conditioning = base.conditioning.max(observed.conditioning);
+                        base.denoise = base.denoise.max(observed.denoise);
+                        base.decode = base.decode.max(observed.decode);
+                    };
+                    envelope(&mut derived.phase_active_peak_bytes, history.active);
+                    if let Some(allocator) = derived.phase_allocator_envelope_bytes.as_mut() {
+                        envelope(allocator, history.allocator);
+                    }
+                    derived.overall_allocator_envelope_bytes = derived
+                        .overall_allocator_envelope_bytes
+                        .max(history.overall);
+                }
+            }
+            derived
+        };
+        Some(CalibrationEstimates {
+            resident: anchors.resident.map(estimate),
+            optimized: anchors.optimized.map(estimate),
+            interim_source: anchors.interim_source.map(estimate),
+        })
+    }
 }
 
 /// Resident activation growth measured between two resident renders of one model at two sizes
@@ -6309,6 +7684,11 @@ impl<'a> ModelQuantAnchors<'a> {
     ) -> Option<AnchorDerivedPhases> {
         let res = self.resident?;
         let opt = self.optimized?;
+        if res.identity_resident_bytes != opt.identity_resident_bytes
+            || res.reference_count != opt.reference_count
+        {
+            return None;
+        }
         if res.geometry.frames != 1
             || opt.geometry.frames != 1
             || request.width == 0
@@ -6320,6 +7700,7 @@ impl<'a> ModelQuantAnchors<'a> {
         let mut scale_req = OptimizedImageScaleRequest::new(request.width, request.height);
         scale_req.batch = request.batch;
         scale_req.conditioning_tokens = request.conditioning_tokens;
+        scale_req.reference_count = res.reference_count;
 
         let res_phases = res.scale_optimized_image_peak(&scale_req, facts)?;
         let opt_phases = opt.scale_optimized_image_peak(&scale_req, facts)?;
@@ -7046,7 +8427,8 @@ impl MemoryAnchor {
         let conditioning = i128::from(components.conditioning);
         let transformer = i128::from(components.transformer);
         let decoder = i128::from(components.decoder);
-        let everything = conditioning + transformer + decoder;
+        let identity = i128::from(self.identity_resident_bytes.unwrap_or(0));
+        let everything = conditioning + transformer + decoder + identity;
 
         // Residue per phase: the measured peak minus the components resident in that phase under
         // the ANCHOR's regime. Staged drops the text encoder before denoise and the transformer
@@ -7055,7 +8437,11 @@ impl MemoryAnchor {
         // see the weights the regime claims resident, so the subtraction says nothing about the
         // activation working set) and refuses the request rather than clamping to zero.
         let (anchor_cond, anchor_den, anchor_dec) = if measured.staged {
-            (conditioning, transformer, decoder)
+            (
+                conditioning + identity,
+                transformer + identity,
+                decoder + identity,
+            )
         } else {
             (everything, everything, everything)
         };
@@ -7114,9 +8500,13 @@ impl MemoryAnchor {
             facts.transformer_blocks,
         ));
         let (request_cond, request_den, request_dec) = if regime.staged {
-            (conditioning, windowed_transformer, decoder)
+            (
+                conditioning + identity,
+                windowed_transformer + identity,
+                decoder + identity,
+            )
         } else {
-            let all = conditioning + windowed_transformer + decoder;
+            let all = conditioning + windowed_transformer + decoder + identity;
             (all, all, all)
         };
 
@@ -7287,15 +8677,17 @@ impl MemoryAnchor {
         // The components the anchor's own composition held in each phase: all three throughout a
         // resident render; on an always-staging engine only the phase's own component (the
         // candle staged split, `derive_image_phase_split`).
+        let identity = self.identity_resident_bytes.unwrap_or(0);
         let everything = components
             .conditioning
             .saturating_add(components.transformer)
-            .saturating_add(components.decoder);
+            .saturating_add(components.decoder)
+            .saturating_add(identity);
         let resident = if staged {
             [
-                components.conditioning,
-                components.transformer,
-                components.decoder,
+                components.conditioning.saturating_add(identity),
+                components.transformer.saturating_add(identity),
+                components.decoder.saturating_add(identity),
             ]
         } else {
             [everything; 3]
@@ -7581,6 +8973,16 @@ impl MemoryAnchor {
         };
         let req_refs = ref_pixels_iter(request.reference_count, &request.reference_sizes);
         let anc_refs = vec![anc_pixels; self.reference_count as usize];
+        // Z-Image Edit's reference encoder and reference workspace use FP32
+        // even when the denoiser uses BF16. Keep this multiplier confined to
+        // reference tensors; an exact observed edit coordinate still has zero delta.
+        let ref_width_ratio = if matches!(self.provider.as_str(), "z_image" | "z_image_turbo") {
+            4u128.div_ceil(dtype_bytes)
+        } else {
+            1
+        };
+        let reference_denoise_bytes =
+            |pixels| ref_width_ratio * (latent_bytes(pixels) + token_state_bytes(pixels));
 
         let prompt_tokens = u128::from(
             request
@@ -7604,9 +9006,9 @@ impl MemoryAnchor {
 
         // Conditioning phase: prompt embeddings + vision-encoded reference tokens.
         let req_cond_geo = batch * prompt_tokens * hidden_dim * dtype_bytes
-            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>() * ref_width_ratio;
         let anc_cond_geo = anc_prompt_tokens * hidden_dim * dtype_bytes
-            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>() * ref_width_ratio;
 
         // Denoise phase: latent trajectory copies (noisy, velocity, residual) + packed hidden
         // state stream across the windowed transformer block, plus reference latents/tokens.
@@ -7615,13 +9017,13 @@ impl MemoryAnchor {
             + req_refs
                 .iter()
                 .copied()
-                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .map(reference_denoise_bytes)
                 .sum::<u128>();
         let anc_denoise_geo = (3 * latent_bytes(anc_pixels) + 2 * token_state_bytes(anc_pixels))
             + anc_refs
                 .iter()
                 .copied()
-                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .map(reference_denoise_bytes)
                 .sum::<u128>();
 
         // Decode phase: when `decode_tiled` is engaged, decode tile activations stay bounded and
@@ -7677,12 +9079,12 @@ impl MemoryAnchor {
                 let req_ref_den = req_refs
                     .iter()
                     .copied()
-                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .map(reference_denoise_bytes)
                     .sum::<u128>();
                 let anc_ref_den = anc_refs
                     .iter()
                     .copied()
-                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .map(reference_denoise_bytes)
                     .sum::<u128>();
                 apply_delta(derived.denoise, req_ref_den, anc_ref_den)
             } else {
@@ -7707,7 +9109,7 @@ impl MemoryAnchor {
                 i128::from(components.decoder)
             } else {
                 i128::from(components.total())
-            };
+            } + i128::from(self.identity_resident_bytes.unwrap_or(0));
             Self::scale_untiled_decode_phase(
                 self.phase_active_peak_bytes.decode,
                 resident_dec,

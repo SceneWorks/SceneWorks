@@ -84,6 +84,54 @@ fn build_registry() {
         ],
     )
     .expect("invalid static model registry");
+    for (child, parent) in &memory_route_policy.calibration_parents {
+        let child_spec = specs
+            .get(child)
+            .unwrap_or_else(|| panic!("unknown calibration child {child}"));
+        let parent_spec = specs
+            .get(&parent.model_id)
+            .unwrap_or_else(|| panic!("unknown calibration parent {}", parent.model_id));
+        assert_eq!(
+            child_spec.product.family, parent_spec.product.family,
+            "incompatible calibration parent family for {child}"
+        );
+        assert_eq!(
+            child_spec.product.model_type, parent_spec.product.model_type,
+            "incompatible calibration parent modality for {child}"
+        );
+        if let Some(repository) = &parent.required_adapter_repository {
+            let entry = product_rows["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str() == Some(child))
+                .unwrap();
+            assert!(
+                entry["downloads"]
+                    .as_array()
+                    .is_some_and(|downloads| downloads.iter().any(|download| {
+                        download["repo"].as_str() == Some(repository)
+                            && download["coRequisite"].as_bool() == Some(true)
+                            && download["estimatedSizeBytes"]
+                                .as_u64()
+                                .is_some_and(|bytes| bytes > 0)
+                    })),
+                "{child}: required adapter must name a priced co-requisite download"
+            );
+        }
+        assert!(
+            !parent
+                .required_adapter_bytes
+                .is_some_and(|bytes| bytes == 0),
+            "{child}: required adapter bytes must be positive"
+        );
+    }
+    for model in memory_route_policy.distinct_calibration_routes.keys() {
+        assert!(
+            specs.contains_key(model),
+            "unknown distinct calibration route {model}"
+        );
+    }
     for rule in &memory_route_policy.declared_routes {
         let known_provider = specs.values().any(|spec| {
             spec.routes

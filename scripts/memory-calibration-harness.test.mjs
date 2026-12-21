@@ -797,12 +797,39 @@ test("runtime-complete requires lifecycle scenarios to be wholly deferred or ful
     }), /schema validation failed|non-empty/);
   }
 
-  // Runtime-complete evidence is base-only: an overlay coordinate may never be attested this way.
+  // An arbitrary overlay coordinate may never be attested as an executed identity route.
   const overlay = runtimeComplete();
   overlay.target.overlay = "identity";
   overlay.logicalCaseId = logicalCaseId(overlay);
   overlay.id = recordId(overlay);
-  assert.throws(() => validateRecord(overlay), /base-only none overlay/);
+  assert.throws(() => validateRecord(overlay), /proven native identity execution/);
+
+  const identity = runtimeComplete();
+  identity.target = { ...identity.target, modelId: "instantid_realvisxl", provider: "instantid",
+    mode: "character_image", overlay: "identity", referenceCount: 1 };
+  identity.scenarios.find(scenario => scenario.name === "overlay").result = "passed";
+  identity.diagnostics = { adapter: "memory-candle-adapter", execution: "executed", blockers: [], measurements: [
+    { name: "nativeIdentityExecuted", unit: "count", value: 1 },
+    { name: "referenceImages", unit: "count", value: 1 },
+    { name: "identityResidentBytes", unit: "bytes", value: 100 },
+  ] };
+  identity.logicalCaseId = logicalCaseId(identity);
+  identity.id = recordId(identity);
+  assert.equal(validateRecord(identity), identity);
+  validateBundle({ schemaVersion: SCHEMA_VERSION, harnessVersion: HARNESS_VERSION, sourceSessions: [], records: [identity] });
+  for (const mutate of [
+    record => { record.target.provider = "sdxl"; },
+    record => { delete record.target.referenceCount; },
+    record => { record.diagnostics.measurements.pop(); },
+    record => { record.diagnostics.measurements[1].value = 0; },
+    record => { record.scenarios.find(scenario => scenario.name === "overlay").result = "not_applicable"; },
+  ]) {
+    const invalid = structuredClone(identity);
+    mutate(invalid);
+    invalid.logicalCaseId = logicalCaseId(invalid);
+    invalid.id = recordId(invalid);
+    assert.throws(() => validateRecord(invalid), /proven native identity execution|matching overlay scenario/);
+  }
 
   // Exactly one passed case, and it must be the strategy's own parameters — a second case would
   // silently widen the attested domain, a mismatched one would attest a different configuration.
@@ -1427,7 +1454,7 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // that rode the pinned engine's own `Missing` declaration; SW-7541 removed them.)
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   for (const key of [
-    ...["minimax_h3", "minimax_h3_ref", "scail2_14b", "ltx_2_5"].flatMap((model) =>
+    ...["scail2_14b", "ltx_2_5"].flatMap((model) =>
       ["bf16", "q4", "q8"].map((tier) => `${model}:${tier}:candle`),
     ),
     // LTX-2.3 ships only the two quantized tiers on candle; Supra2-IMG ships bf16.
@@ -1450,10 +1477,14 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   for (const key of ["iris_3b_depth:bf16:candle", "iris_3b_restore:bf16:candle"]) {
     assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
   }
-  assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
-    ...["bf16", "fp8", "int8-convrot", "nf4", "q4", "q8"]
-      .map(tier => `ideogram_4_6_dev:${tier}:candle`),
-  ]);
+  for (const key of residentCandle.filter(key => !ridesManifestExemption(key))) {
+    assert.ok(plan.anchors[`${key}:optimized`], `${key}: resident base requires optimized endpoint`);
+  }
+  for (const tier of ["bf16", "q4", "q8"]) {
+    assert.ok(plan.anchors[`minimax_h3:${tier}:candle:resident`]);
+    assert.ok(plan.anchors[`minimax_h3:${tier}:candle:optimized`]);
+    assert.equal(plan.anchors[`minimax_h3_ref:${tier}:candle`], undefined);
+  }
 });
 
 // sc-22514 / epic acceptance test 1, second half: ONE command captures ONE anchor and writes ONE
@@ -2788,6 +2819,28 @@ test("the LTX-2.5 anchor capture injects the selected root only after the hardwa
 // are identical. These cases prove the candle plan rows reach the adapter's `run` action with the
 // LTX-2.5 environment bound, and that the widened refusal is still a refusal.
 // -----------------------------------------------------------------------------------------------
+test("every LTX-2.5 transformer and decoder pipeline gets its own pair and exact load binding", async () => {
+  const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
+  const keys = Object.keys(plan.anchors).filter(key => key.startsWith("ltx_2_5:") && key.endsWith(":optimized"));
+  assert.equal(keys.length, 24);
+  const snapshot = await ltx25FixtureSnapshot();
+  const pipelines = new Set();
+  for (const key of keys) {
+    const planned = planAnchor(plan, key);
+    const { transformerVariant, decoder, tier } = planned.target;
+    pipelines.add(`${planned.backend}:${tier}:${transformerVariant}:${decoder}`);
+    const prepared = await prepareLtx25CaptureArtifacts(snapshot, [planned]);
+    const env = ltx25ProviderEnvironment(prepared, planned, {});
+    assert.equal(env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, path.join(snapshot, transformerVariant, tier));
+    assert.equal(env.SCENEWORKS_ADAPTER_COMPONENT_DIFFUSION_VIDEO_VAE, decoder === "diffvae" ? path.join(snapshot, transformerVariant, tier, "vae_diffusion_decoder.safetensors") : undefined);
+    assert.equal(Boolean(env.SCENEWORKS_ADAPTER_ADAPTERS_JSON), transformerVariant === "dev");
+    const resident = plan.anchors[`${baseAnchorKey(key)}:resident`] ?? plan.anchors[baseAnchorKey(key)];
+    assert.equal(resident.transformerVariant, transformerVariant);
+    assert.equal(resident.decoder, decoder);
+  }
+  assert.equal(pipelines.size, 24);
+});
+
 test("the LTX-2.5 candle anchors bind the same prepared snapshot and reach the adapter's run action", async () => {
   const plan = JSON.parse(
     await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)),

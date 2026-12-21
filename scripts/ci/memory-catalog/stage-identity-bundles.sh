@@ -2,9 +2,9 @@
 # Bind the operator-staged identity stacks for this campaign run (sc-22738).
 #
 # WHY THIS EXISTS. `instantid_realvisxl` and `pulid_flux` load an identity stack that is NOT a
-# manifest download on either lane: the worker fetches it on first use, so `--download-missing` has
-# no repository to pass the hub CLI and the walk plans those four cells `weights_missing` naming the
-# variable. Run 34356681566 did exactly that on the CUDA box, which exports none of the three.
+# manifest download on either lane. The campaign now provisions the pinned identity snapshots
+# before measurement when these variables are unset, using `--download-missing` for absent files.
+# The variables still allow an operator to supply complete staged bundles.
 #
 # WHY IT IS COPY-IF-SET RATHER THAN A JOB-LEVEL `env:`. A job-level `env:` with an empty
 # `${{ inputs.x }}` would EXPORT AN EMPTY STRING and thereby blank a runner that already exports

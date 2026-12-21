@@ -1,0 +1,197 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "black-forest-labs/flux-3-image-klein",
+        "resolvedRevision": "8454017f9ebaada30c998fccd9f67a80c7580f68",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1",
+      "capturedAt": "2026-12-19T00:42:36Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 19496035788
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 20668468084
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 38094025388
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 40623565008
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "flux3-klein-mlx-bf16-1024-seed26243-step16",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-06dd8edcdc60a5dddb2e",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "black-forest-labs/flux-3-image-klein@8454017f9ebaada30c998fccd9f67a80c7580f68:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-c0c5b1bfdf0bd1bd7a89",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 19496035788,
+          "allocatorBytes": 19513743948,
+          "reclaimableBytes": 17708160
+        },
+        "decode": {
+          "activeBytes": 38094025388,
+          "allocatorBytes": 38094025388,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 20668468084,
+          "allocatorBytes": 23198007704,
+          "reclaimableBytes": 2529539620
+        },
+        "overall": {
+          "activeBytes": 38094025388,
+          "allocatorBytes": 40623565008,
+          "reclaimableBytes": 2529539620
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 20535312384,
+        "decode": 40063991808,
+        "denoise": 24360517632,
+        "overall": 42681237504
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "e38216f3e14062c4f82481f9b00fb94c335fd4f79b2477d5f011d6a782344603",
+          "dirty": false,
+          "revision": "8ac4afbce364d2c06a6175f5511a18b96e00685e"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:3a8551eea39579dc961927398a39629ea5fdc2b8",
+          "revision": "6c1aaaaf87b3ee8a36c3b3a4728fb365d0c7ccaa"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 42681237504,
+          "name": "exact_fit",
+          "predictedBytes": 42681237504,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route flux3_klein (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "flux3_klein",
+        "overlay": "none",
+        "provider": "flux3_klein",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

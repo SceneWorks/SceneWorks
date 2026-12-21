@@ -127699,8 +127699,8 @@
               "none"
             ],
             "parameters": {
-              "decodeOverlap": 128,
-              "decodeTileEdge": 512
+              "decodeOverlap": 48,
+              "decodeTileEdge": 192
             }
           },
           "bounded_transformer_residency": {
@@ -127869,8 +127869,8 @@
                 ]
               },
               "parameters": {
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192
               },
               "providerOverlay": "none",
               "requestContexts": [
@@ -127951,8 +127951,8 @@
               },
               "parameters": {
                 "attentionChunkSize": 1048576,
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192
               },
               "providerOverlay": "none",
               "requestContexts": [
@@ -128044,8 +128044,8 @@
               },
               "parameters": {
                 "attentionChunkSize": 1048576,
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512,
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192,
                 "transformerWindowComponent": "Dit",
                 "transformerWindowSize": 1
               },
@@ -130065,8 +130065,8 @@
               "none"
             ],
             "parameters": {
-              "decodeOverlap": 128,
-              "decodeTileEdge": 512
+              "decodeOverlap": 48,
+              "decodeTileEdge": 192
             }
           },
           "bounded_transformer_residency": {
@@ -130235,8 +130235,8 @@
                 ]
               },
               "parameters": {
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192
               },
               "providerOverlay": "none",
               "requestContexts": [
@@ -130317,8 +130317,8 @@
               },
               "parameters": {
                 "attentionChunkSize": 1048576,
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192
               },
               "providerOverlay": "none",
               "requestContexts": [
@@ -130410,8 +130410,8 @@
               },
               "parameters": {
                 "attentionChunkSize": 1048576,
-                "decodeOverlap": 128,
-                "decodeTileEdge": 512,
+                "decodeOverlap": 48,
+                "decodeTileEdge": 192,
                 "transformerWindowComponent": "Dit",
                 "transformerWindowSize": 1
               },

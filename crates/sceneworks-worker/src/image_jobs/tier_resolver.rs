@@ -40,12 +40,7 @@ pub(super) fn uses_standard_tier_layout(request: &ImageRequest) -> bool {
 /// carve-out declares the flag and carries a measured exception row in `config/tier-integrity.jsonc`.
 #[cfg(native_lane)]
 pub(super) fn is_dense_te_tier(request: &ImageRequest) -> bool {
-    request
-        .model_manifest_entry
-        .get("mlx")
-        .and_then(|mlx| mlx.get("denseTextEncoderTier"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    sceneworks_core::registry::dense_text_encoder_tier(request.model_manifest_entry.get("mlx"))
 }
 
 /// Quality rank of a generation quant tier: higher = more faithful (`bf16` = 3, `q8` = 2, `q4` = 1,
@@ -252,10 +247,7 @@ pub(super) fn preferred_tier(bits: Option<i64>, floor: Option<&str>, nvfp4: bool
     }
     crate::payload::tier_for_bits(
         bits,
-        match floor {
-            Some(f) if tier_quality_rank(f) > tier_quality_rank("q8") => tier_static_name(f),
-            _ => "q8",
-        },
+        sceneworks_core::image_request::default_mlx_image_tier(floor),
     )
 }
 

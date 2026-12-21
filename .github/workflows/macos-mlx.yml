@@ -53,6 +53,7 @@ on:
       - "crates/sceneworks-mcp/**"
       - "crates/sceneworks-options/**"
       - "crates/sceneworks-memory-adapter/**"
+      - "tests/fixtures/describer-compare/pulid-flux-portrait.png"
       - "crates/sceneworks-worker/**"
       - "apps/rust-worker/**"
       # This lane lints the whole default-member set (see the clippy step), and
@@ -176,10 +177,10 @@ on:
         type: boolean
         default: false
       z_image_repository:
-        description: "Published Z-Image MLX artifact repository identity"
+        description: "Published Z-Image Base MLX artifact repository identity"
         required: false
         type: string
-        default: "SceneWorks/z-image-turbo-mlx"
+        default: "SceneWorks/z-image-mlx"
       z_image_revision:
         description: "Exact 40-hex Z-Image artifact revision"
         required: false
@@ -1114,8 +1115,8 @@ jobs:
             echo "z_image_revision must be an exact lowercase 40-hex artifact revision" >&2
             exit 1
           fi
-          if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-turbo-mlx" ]]; then
-            echo "z_image_repository must be the fixed SceneWorks/z-image-turbo-mlx reference artifact" >&2
+          if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-mlx" ]]; then
+            echo "z_image_repository must be the fixed SceneWorks/z-image-mlx reference artifact" >&2
             exit 1
           fi
           PIN="$(node scripts/lib/inference-provenance.mjs)"
@@ -1190,7 +1191,7 @@ jobs:
           from huggingface_hub import snapshot_download
 
           snapshot_download(
-              repo_id="SceneWorks/z-image-turbo-mlx",
+              repo_id="SceneWorks/z-image-mlx",
               repo_type="model",
               revision=os.environ["Z_IMAGE_REVISION"],
               allow_patterns=["q4/**"],
@@ -1239,14 +1240,14 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_five_rung_reference }}
         env:
           Z_IMAGE_REVISION: ${{ inputs.z_image_revision }}
-          Z_IMAGE_ROOT_OVERRIDE: ${{ secrets.SCENEWORKS_Z_IMAGE_ROOT }}
+          Z_IMAGE_ROOT_OVERRIDE: ${{ secrets.SCENEWORKS_Z_IMAGE_BASE_ROOT }}
         run: |
           if [[ -n "$Z_IMAGE_ROOT_OVERRIDE" ]]; then
             Z_IMAGE_ROOT="$Z_IMAGE_ROOT_OVERRIDE"
           else
             HF_HUB_ROOT="${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}"
             HF_HUB_ROOT="${HF_HUB_ROOT:-/Volumes/Models/huggingface/hub}" # dev-host: allow-path models mount, E2
-            Z_IMAGE_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
+            Z_IMAGE_HF_ROOT="$HF_HUB_ROOT/models--SceneWorks--z-image-mlx/snapshots/$Z_IMAGE_REVISION/q4"
             if [[ -d "$Z_IMAGE_HF_ROOT" ]]; then
               Z_IMAGE_ROOT="$Z_IMAGE_HF_ROOT"
             else
@@ -1255,12 +1256,12 @@ jobs:
             fi
           fi
           Z_IMAGE_ROOT="$(cd "$Z_IMAGE_ROOT" && pwd -P)"
-          EXPECTED_SUFFIX="/models--SceneWorks--z-image-turbo-mlx/snapshots/$Z_IMAGE_REVISION/q4"
+          EXPECTED_SUFFIX="/models--SceneWorks--z-image-mlx/snapshots/$Z_IMAGE_REVISION/q4"
           if [[ "$Z_IMAGE_ROOT" != *"$EXPECTED_SUFFIX" ]]; then
             echo "the Z-Image reference root does not match the fixed repository and exact revision" >&2
             exit 1
           fi
-          printf 'SCENEWORKS_Z_IMAGE_ROOT=%s\n' "$Z_IMAGE_ROOT" >> "$GITHUB_ENV"
+          printf 'SCENEWORKS_Z_IMAGE_REFERENCE_ROOT=%s\n' "$Z_IMAGE_ROOT" >> "$GITHUB_ENV"
       - name: Fingerprint the exact Qwen artifact inventory
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_memory_calibration }}
         run: |
@@ -1340,9 +1341,10 @@ jobs:
       - name: Build and capture the authoritative Z-Image MLX anchor
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_five_rung_reference }}
         env:
-          SCENEWORKS_Z_IMAGE_REPOSITORY: ${{ inputs.z_image_repository }}
-          SCENEWORKS_Z_IMAGE_REVISION: ${{ inputs.z_image_revision }}
+          SCENEWORKS_ADAPTER_REPOSITORY: ${{ inputs.z_image_repository }}
+          SCENEWORKS_ADAPTER_REVISION: ${{ inputs.z_image_revision }}
         run: |
+          export SCENEWORKS_ADAPTER_WEIGHTS_ROOT="$SCENEWORKS_Z_IMAGE_REFERENCE_ROOT"
           printf '.calibration/\n' >> .git/info/exclude
           set -o pipefail
           cargo build --release --locked -p sceneworks-memory-adapter \
@@ -1354,7 +1356,7 @@ jobs:
           export PMETAL_METALLIB_PATH
           node scripts/memory-calibration-harness.mjs capture \
             --plan config/memory-calibration-plan.json \
-            --anchor z_image_turbo:q4:mlx \
+            --anchor z_image:q4:mlx \
             --provider-command "[\"$CARGO_TARGET_DIR/release/memory-mlx-adapter\"]" \
             --sceneworks-repo "$GITHUB_WORKSPACE" \
             --inference-repo "$GITHUB_WORKSPACE/.calibration/inference" \

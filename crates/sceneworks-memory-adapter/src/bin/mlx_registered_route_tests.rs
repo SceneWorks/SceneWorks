@@ -6,6 +6,7 @@ use super::*;
 use runtime_macos::gen_core::{LoadShape, Modality, OffloadPolicy, Quant};
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
+    validate_registered_plan_with_env,
 };
 use sceneworks_memory_adapter::registered_route::{
     resolve_planned_route_with_env, RouteDispatchKind, SynthesizedRequest,
@@ -60,6 +61,300 @@ fn synthetic_plan_request(
 
 fn empty_env(_: &str) -> Option<String> {
     None
+}
+
+#[test]
+fn packed_h3_calibration_binds_shared_upstream_and_exact_tier_components() {
+    let catalog = build_catalog().unwrap();
+    crate::adapter_test_support::assert_packed_h3_sources(&catalog_ref(&catalog));
+}
+
+#[test]
+fn klein_preflight_does_not_mistake_registry_behavior_for_artifact_calibration() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for model in ["flux2_klein_9b", "flux2_klein_9b_kv"] {
+        for tier in ["bf16", "q4", "q8"] {
+            let key = format!("{model}:{tier}:mlx:optimized");
+            let row = &plan["anchors"][&key];
+            let request = json!({
+                "action": "validate_plan",
+                "planned": {
+                    "backend": "mlx", "loadShape": row["loadShape"],
+                    "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                    "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                        "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                    "strategy": row["strategy"],
+                },
+            });
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            assert_eq!(
+                resolved.load_spec.precision,
+                gen_core::Precision::Bf16,
+                "{key}"
+            );
+            assert_eq!(resolved.load_spec.quantize, None, "{key}");
+            assert_eq!(
+                resolved.selection.tier.quant,
+                match tier {
+                    "q4" => Some(Quant::Q4),
+                    "q8" => Some(Quant::Q8),
+                    _ => None,
+                },
+                "{key}"
+            );
+            assert!(
+                resolved
+                    .memory_contract
+                    .as_ref()
+                    .unwrap()
+                    .calibration
+                    .is_none(),
+                "{key}"
+            );
+            let validated = validate_registered_plan_with_env(&view, &request, &empty_env, None)
+                .unwrap_or_else(|error| panic!("{key}: {error}"));
+            assert_eq!(validated["valid"], true, "{key}");
+        }
+    }
+}
+
+#[test]
+fn sana_calibration_fingerprints_follow_the_native_offload_policy() {
+    use runtime_macos::memory_helpers::sana::memory_strategy::production_calibration_fingerprint;
+
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for model in ["sana_1600m", "sana_sprint_1600m"] {
+        for tier in ["bf16", "q4", "q8"] {
+            for (suffix, policy) in [
+                ("", OffloadPolicy::Resident),
+                (":optimized", OffloadPolicy::Sequential),
+            ] {
+                let key = format!("{model}:{tier}:mlx{suffix}");
+                let row = &plan["anchors"][&key];
+                let strategy = if row["strategy"].is_null() {
+                    json!({ "rung": "resident", "engagedRungs": ["resident"], "parameters": {} })
+                } else {
+                    row["strategy"].clone()
+                };
+                let request = json!({
+                    "action":"validate_plan",
+                    "planned":{
+                        "backend":"mlx", "loadShape":row["loadShape"], "fixture":row["fixture"],
+                        "calibrationFingerprint":row["calibrationFingerprint"],
+                        "target":{"modelId":model,"tier":tier,"provider":row["provider"],
+                            "mode":row["mode"],"overlay":row["overlay"],"geometry":row["geometry"]},
+                        "strategy":strategy,
+                    },
+                });
+                let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+                assert_eq!(resolved.load_spec.offload_policy, policy, "{key}");
+                // Resolve the actual selected tier explicitly for this weights-free witness; the
+                // installed native contract additionally proves the packed artifact's bit width.
+                let mut spec = resolved.load_spec.clone();
+                spec.quantize = resolved.selection.tier.quant;
+                assert_eq!(
+                    production_calibration_fingerprint(resolved.dispatch.route_id(), &spec)
+                        .as_deref(),
+                    row["calibrationFingerprint"].as_str(),
+                    "{key}"
+                );
+                assert_eq!(
+                    validate_registered_plan_with_env(&view, &request, &empty_env, None).unwrap()
+                        ["valid"],
+                    true,
+                    "{key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ltx23_calibration_requests_pass_native_prepared_request_validation() {
+    let plan: Value = serde_json::from_str(include_str!(
+        "../../../../config/memory-calibration-plan.json"
+    ))
+    .unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for tier in ["bf16", "q4", "q8"] {
+        let key = format!("ltx_2_3:{tier}:mlx:optimized");
+        let row = &plan["anchors"][&key];
+        let mut request = json!({
+            "action": "validate_plan",
+            "planned": {
+                "backend": "mlx", "loadShape": row["loadShape"],
+                "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                "target": { "modelId": "ltx_2_3", "tier": tier, "provider": row["provider"],
+                    "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                "strategy": row["strategy"],
+            },
+        });
+        for (overlay, expected_mode) in [
+            ("none", None),
+            ("provider_video_mode:no_audio", Some("no_audio")),
+        ] {
+            request["planned"]["target"]["overlay"] = json!(overlay);
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            let Some(SynthesizedRequest::Generation(generation)) = &resolved.request else {
+                panic!("{key}: expected a generation request");
+            };
+            let mut generation = (**generation).clone();
+            assert_eq!(generation.video_mode.as_deref(), expected_mode, "{key}");
+            assert!(generation.conditioning.is_empty(), "{key}");
+            assert_eq!(generation.fps, Some(30), "{key}");
+            assert_eq!(generation.frames, Some(121), "{key}");
+            // The registered weights-free execution scope runs the native request
+            // validator without opening an actual model or allocating device memory.
+            let mut spec = resolved.load_spec.clone();
+            spec.quantize = resolved.selection.tier.quant;
+            let contract = resolved
+                .route_record
+                .unwrap()
+                .weights_free_memory_contract(&spec)
+                .unwrap();
+            let mut context = resolved.build_memory_run_context(
+                128_u64 * 1024 * 1024 * 1024,
+                gen_core::MemoryCacheState::Cold,
+                Some(&contract),
+            );
+            context.calibration_fingerprint =
+                contract.calibration.as_ref().unwrap().fingerprint.clone();
+            let registration = view.media.memory_execution_registration("ltx_2_3").unwrap();
+            let mut handle = (registration.prepare_execution)(&spec, &contract, &context)
+                .unwrap_or_else(|error| panic!("{key}: prepare: {error}"))
+                .expect("optimized LTX request has an execution scope");
+            let mut invalid = generation.clone();
+            invalid.video_mode = Some("text_to_video".into());
+            assert!(handle.apply_to_request(&mut invalid).is_err(), "{key}");
+            handle
+                .apply_to_request(&mut generation)
+                .unwrap_or_else(|error| panic!("{key}: apply: {error}"));
+        }
+        request["planned"]["target"]["overlay"] = json!("provider_video_mode:text_to_video");
+        assert!(resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_err()
+            .contains("unsupported LTX provider video mode"));
+        request["planned"]["target"]["overlay"] = json!("none");
+        request["planned"]["target"]["mode"] = json!("image_to_video");
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let Some(SynthesizedRequest::Generation(generation)) = resolved.request else {
+            panic!("{key}: expected a generation request");
+        };
+        assert!(generation.video_mode.is_none(), "{key}");
+        assert!(matches!(
+            generation.conditioning.as_slice(),
+            [gen_core::Conditioning::Reference { .. }]
+        ));
+    }
+
+    let row = &plan["anchors"]["wan_2_2:bf16:mlx:optimized"];
+    let request = json!({
+        "action": "validate_plan",
+        "planned": {
+            "backend": "mlx", "loadShape": row["loadShape"],
+            "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+            "target": { "modelId": "wan_2_2", "tier": "bf16", "provider": row["provider"],
+                "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+            "strategy": row["strategy"],
+        },
+    });
+    let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let Some(SynthesizedRequest::Generation(generation)) = resolved.request else {
+        panic!("Wan must synthesize a native generation request");
+    };
+    assert_eq!(generation.video_mode.as_deref(), Some("text_to_video"));
+}
+
+#[test]
+fn production_default_and_downstream_contracts_validate_actual_plans() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    for key in [
+        "ltx_2_5:bf16:mlx:dev:diffvae:optimized",
+        "iris_3b_depth:bf16:mlx:optimized",
+        "iris_3b_restore:bf16:mlx:optimized",
+    ] {
+        let row = &plan["anchors"][key];
+        let model = key.split(':').next().unwrap();
+        let mut request = json!({
+            "action": "validate_plan",
+            "planned": {
+                "backend": "mlx", "loadShape": row["loadShape"], "fixture": row["fixture"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "target": { "modelId": model, "tier": "bf16", "provider": row["provider"],
+                    "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                "strategy": row["strategy"],
+            },
+        });
+        if model == "ltx_2_5" {
+            request["weightsRoot"] = json!("/nonexistent/dev/bf16");
+            request["planned"]["target"]["transformerVariant"] = row["transformerVariant"].clone();
+            request["planned"]["target"]["decoder"] = row["decoder"].clone();
+        }
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let contract = resolved.memory_contract.as_ref().unwrap();
+        assert_eq!(
+            validate_registered_plan_with_env(&view, &request, &empty_env, None).unwrap()["valid"],
+            true,
+            "{key}"
+        );
+        if model == "ltx_2_5" {
+            let Some(SynthesizedRequest::Generation(generation)) = &resolved.request else {
+                panic!("{key}: expected a generation request");
+            };
+            assert!(generation.video_mode.is_none());
+            assert_eq!(
+                contract.calibration.as_ref().unwrap().fingerprint,
+                row["calibrationFingerprint"].as_str().unwrap()
+            );
+            request["planned"]["calibrationFingerprint"] = json!("stale-fingerprint");
+            assert!(validate_registered_plan_with_env(&view, &request, &empty_env, None).is_err());
+        } else {
+            let memory = contract.generation_memory(&resolved.selection).unwrap();
+            assert!(memory.chunk_attention && memory.stream_transformer_blocks);
+            assert!(!memory.stage_residency && !memory.tile_vae_decode);
+            // The composed utility publishes the native admission surface used by the generic
+            // capture runner, without needing a model-specific adapter hook.
+            let registration = view
+                .media
+                .memory_strategy_registrations()
+                .find(|registration| registration.provider_id == model)
+                .expect("registered downstream admission");
+            let context = resolved.build_memory_run_context(
+                64_u64 * 1024 * 1024 * 1024,
+                runtime_macos::gen_core::MemoryCacheState::Cold,
+                Some(contract),
+            );
+            assert!(
+                matches!(
+                    (registration.safety_check)(&resolved.load_spec, contract, &context),
+                    runtime_macos::gen_core::MemorySafetyDecision::Accept
+                ),
+                "{key}"
+            );
+            let mut unknown = context;
+            unknown.budget.total_bytes = 0;
+            assert!(
+                matches!(
+                    (registration.safety_check)(&resolved.load_spec, contract, &unknown),
+                    runtime_macos::gen_core::MemorySafetyDecision::Reject { .. }
+                ),
+                "{key}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -126,6 +421,11 @@ fn every_registered_mlx_catalog_route_resolves_generically_without_family_arms()
         ) {
             saw_transform = true;
         }
+        let mode = if summary.dispatch_kind == RouteDispatchKind::DepthEstimator {
+            "depth"
+        } else {
+            mode
+        };
         let req = synthetic_plan_request(
             &summary.route_id,
             &summary.route_id,
@@ -167,6 +467,12 @@ fn every_registered_mlx_catalog_route_resolves_generically_without_family_arms()
                 assert!(matches!(
                     resolved.request,
                     Some(SynthesizedRequest::AudioTransform(_))
+                ));
+            }
+            RouteDispatchKind::DepthEstimator => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Depth(_))
                 ));
             }
             RouteDispatchKind::UtilityUnsupported => {
@@ -1002,6 +1308,7 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
                 "tier": "q4",
                 "mode": row["mode"],
                 "overlay": row["overlay"],
+                "referenceCount": row["referenceCount"],
                 "geometry": row["geometry"],
             },
             "strategy": {
@@ -1024,13 +1331,30 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
         )),
         "pulid_flux_dev character_image must attach Reference conditioning"
     );
+    let contract = resolved.memory_contract.as_ref().unwrap();
     let ctx = resolved.build_memory_run_context(
         128_u64 * 1024 * 1024 * 1024,
         runtime_macos::gen_core::MemoryCacheState::Cold,
-        None,
+        Some(contract),
     );
     assert!(ctx.has_reference);
-    assert!(ctx.geometry.reference_count >= 1);
+    assert_eq!(ctx.geometry.reference_count, 1);
+    assert_eq!(ctx.mode, runtime_macos::gen_core::MemoryMode::ImageToImage);
+    let registration = view
+        .media
+        .memory_strategy_registrations()
+        .find(|registration| registration.provider_id == "pulid_flux")
+        .unwrap();
+    assert!(matches!(
+        (registration.safety_check)(&resolved.load_spec, contract, &ctx),
+        runtime_macos::gen_core::MemorySafetyDecision::Accept
+    ));
+    let mut wrong_mode = ctx;
+    wrong_mode.mode = runtime_macos::gen_core::MemoryMode::Other("character_image".into());
+    assert!(matches!(
+        (registration.safety_check)(&resolved.load_spec, contract, &wrong_mode),
+        runtime_macos::gen_core::MemorySafetyDecision::Reject { .. }
+    ));
 }
 
 #[test]

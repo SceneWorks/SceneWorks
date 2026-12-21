@@ -86,6 +86,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
 
 COPY crates ./crates
+COPY tests/fixtures/describer-compare/pulid-flux-portrait.png ./tests/fixtures/describer-compare/pulid-flux-portrait.png
 COPY apps/rust-api ./apps/rust-api
 COPY apps/rust-worker ./apps/rust-worker
 COPY apps/web/content-security-policy.txt ./apps/web/content-security-policy.txt
@@ -137,6 +138,19 @@ COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
 COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
 COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
 COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
+COPY docs/calibration/sw-7549-candle/ ./docs/calibration/sw-7549-candle/
+COPY docs/calibration/sw-7549-mlx/ ./docs/calibration/sw-7549-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-mlx/ ./docs/calibration/sw-7549-final-iris-3b-mlx/
+COPY docs/calibration/sw-7549-final-krea-2-raw-candle/ ./docs/calibration/sw-7549-final-krea-2-raw-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-3-mlx/ ./docs/calibration/sw-7549-final-ltx-2-3-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-candle/ ./docs/calibration/sw-7549-final-iris-3b-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
@@ -279,6 +293,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
 
 COPY crates ./crates
+COPY tests/fixtures/describer-compare/pulid-flux-portrait.png ./tests/fixtures/describer-compare/pulid-flux-portrait.png
 COPY scripts/fetch-flash-prebuilt.py ./scripts/fetch-flash-prebuilt.py
 COPY apps/rust-api ./apps/rust-api
 COPY apps/rust-worker ./apps/rust-worker
@@ -308,6 +323,19 @@ COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
 COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
 COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
 COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
+COPY docs/calibration/sw-7549-candle/ ./docs/calibration/sw-7549-candle/
+COPY docs/calibration/sw-7549-mlx/ ./docs/calibration/sw-7549-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-mlx/ ./docs/calibration/sw-7549-final-iris-3b-mlx/
+COPY docs/calibration/sw-7549-final-krea-2-raw-candle/ ./docs/calibration/sw-7549-final-krea-2-raw-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-3-mlx/ ./docs/calibration/sw-7549-final-ltx-2-3-mlx/
+COPY docs/calibration/sw-7549-final-iris-3b-candle/ ./docs/calibration/sw-7549-final-iris-3b-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-3-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-2-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q4-1-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q4-2-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ ./docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/
+COPY docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 

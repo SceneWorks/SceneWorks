@@ -559,7 +559,8 @@ pub(super) fn mlx_image_anchor_store(
 
 /// The anchor-derived admission peak for one image-MLX request (epic 22505 feature-end fix round,
 /// E2/E7): the packaged measured anchor for this `(model, tier, mlx lane)` priced through
-/// `MemoryAnchor::derive_mlx_image_phase_peaks`. The returned peak contains active allocations;
+/// `MemoryAnchor::derive_mlx_image_phase_peaks` or the two-anchor law for deferred identity
+/// compositions. The returned peak contains active allocations;
 /// the selector adds recapture uncertainty separately.
 ///
 /// Carries the FULL guard set the other anchor consumers carry, every conjunct fail-open to the
@@ -569,10 +570,11 @@ pub(super) fn mlx_image_anchor_store(
 ///   (the loaded contract's id), route (the plan's engine), mode, and the pipeline axes (the law
 ///   refuses an anchor carrying any).
 /// * REGIME — the contract's materialization shape must equal the anchor's, and the law itself
-///   requires the anchor to be the eager unbounded resident composition (which upper-bounds every
-///   optimized composition, so no per-rung regime conjunct is needed on the request side).
-/// * OVERLAY / REFERENCES — the anchors were measured overlay-free with zero references on a
-///   single frame at batch 1; a differently-conditioned surface keeps its floor.
+///   prices the eager resident envelope for ordinary routes, or the selected regime between
+///   the matched resident and optimized endpoints for native identity routes.
+/// * OVERLAY / REFERENCES — ordinary anchors are measured overlay-free with zero references;
+///   native identity anchors price their own identity stack and single reference. Both are
+///   single-frame, batch-one measurements; a differently-conditioned surface keeps its floor.
 /// * NOT currency (sc-22738) — the anchor's loader-closure digest is a re-capture signal for the
 ///   probe tooling; the anchor prices this request whether or not its loader has moved.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -582,18 +584,44 @@ pub(super) fn mlx_image_anchor_derived_peak(
     mode_key: &str,
     overlay: Option<&str>,
     geometry: MemoryGeometry,
+    selection: &MemorySelection,
 ) -> Option<(u64, String)> {
-    use sceneworks_core::memory_anchor::AnchorMlxImageDeriveRequest;
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorMlxImageDeriveRequest, ImageDeriveRequest, ModelQuantKey,
+    };
 
     let anchor = mlx_image_anchor_match(contract, plan, mode_key, overlay, geometry)?;
-    let derived = anchor.derive_mlx_image_phase_peaks(
-        AnchorMlxImageDeriveRequest {
-            width: geometry.width,
-            height: geometry.height,
-        },
-        crate::video_admission::anchor_component_bytes(contract.asset_facts),
-    )?;
-    Some((derived.peak_bytes(), anchor.id.clone()))
+    let derived = if anchor.identity_resident_bytes.is_some() {
+        // Deferred identity providers have measured both runnable endpoint compositions.
+        // Use the selected schedule and the shared two-anchor law, preserving the measured
+        // identity stack and reference count even though the eager image law refuses these rows.
+        let pair = mlx_image_anchor_store()?.anchors_for_model_quant(&ModelQuantKey::image(
+            &plan.model_id,
+            AnchorBackend::Mlx,
+            plan_tier_key(plan.tier),
+        ));
+        let engaged = contract.engaged_composition_for_selection(selection);
+        pair.derive_between_anchors_from_store(&ImageDeriveRequest::new(
+            geometry.width,
+            geometry.height,
+            request_regime(&engaged, selection.parameters),
+        ))?
+    } else {
+        anchor.derive_mlx_image_phase_peaks(
+            AnchorMlxImageDeriveRequest {
+                width: geometry.width,
+                height: geometry.height,
+            },
+            crate::video_admission::anchor_component_bytes(contract.asset_facts),
+        )?
+    };
+    let extra_overlay = anchor.identity_resident_bytes.map_or(0, |measured| {
+        contract.asset_facts.overlay_bytes.saturating_sub(measured)
+    });
+    Some((
+        derived.peak_bytes().saturating_add(extra_overlay),
+        anchor.id.clone(),
+    ))
 }
 
 /// The measured image anchor this request may borrow from, or `None` — the identity, overlay,
@@ -617,26 +645,67 @@ pub(super) fn mlx_image_anchor_match(
 ) -> Option<&'static sceneworks_core::memory_anchor::MemoryAnchor> {
     use sceneworks_core::memory_anchor::{AnchorBackend, AnchorLoadShape};
 
-    if overlay.is_some()
-        || geometry.reference_count != 0
+    let identity = matches!(mode_key, "character_image" | "image_to_image")
+        && sceneworks_core::memory_calibration::is_native_identity_target(
+            &plan.model_id,
+            plan.engine_id,
+            "character_image",
+            overlay.unwrap_or("none"),
+        )
+        && geometry.reference_count == 1;
+    // The native reference provider receives ImageToImage, while the catalog measures its
+    // dedicated character-image workload. Keep the provider request unchanged.
+    let evidence_mode_key = if identity {
+        "character_image"
+    } else {
+        mode_key
+    };
+    if (!identity && (overlay.is_some() || geometry.reference_count != 0))
         || geometry.frames != 1
         || geometry.batch > 1
     {
         return None;
     }
     let store = mlx_image_anchor_store()?;
-    let anchor =
-        store.image_anchor_for(&plan.model_id, AnchorBackend::Mlx, plan_tier_key(plan.tier))?;
+    let anchor = if identity {
+        let pair =
+            store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                &plan.model_id,
+                AnchorBackend::Mlx,
+                plan_tier_key(plan.tier),
+            ));
+        let resident = pair.resident?;
+        let optimized = pair.optimized?;
+        if optimized.provider != resident.provider
+            || optimized.route != resident.route
+            || optimized.mode != resident.mode
+            || optimized.overlay != resident.overlay
+            || optimized.load_shape != resident.load_shape
+            || optimized.reference_count != resident.reference_count
+            || optimized.identity_resident_bytes != resident.identity_resident_bytes
+        {
+            return None;
+        }
+        resident
+    } else {
+        store.image_anchor_for(&plan.model_id, AnchorBackend::Mlx, plan_tier_key(plan.tier))?
+    };
     let anchor_load_shape = match anchor.load_shape {
         AnchorLoadShape::EagerMaterialization => gen_core::LoadShape::EagerMaterialization,
         AnchorLoadShape::DeferredMaterialization => gen_core::LoadShape::DeferredMaterialization,
     };
+    let matching_overlay = if identity {
+        anchor.overlay.as_deref() == Some("identity")
+            && anchor.reference_count == 1
+            && anchor.identity_resident_bytes.is_some()
+    } else {
+        anchor.overlay.is_none() && anchor.reference_count == 0
+    };
     if anchor.route != plan.engine_id
         || anchor.provider != contract.provider_id
-        || anchor.mode != mode_key
-        || anchor.overlay.is_some()
-        || anchor.reference_count != 0
-        || anchor.underived_reason.is_some()
+        || anchor.mode != evidence_mode_key
+        || !matching_overlay
+        || (!identity && anchor.underived_reason.is_some())
         || anchor_load_shape != contract.load_shape
     {
         return None;
@@ -1544,49 +1613,51 @@ pub(super) fn synthesize_estimate_ladder_with_conditioning(
             //    is the one uncertainty left over its peak — sc-22663). At this pin the packaged
             //    flux2 rows are outside the law's domain and this arm yields to the floor; see
             //    `MemoryAnchor::derive_mlx_image_phase_peaks`.
-            let anchored =
-                mlx_image_anchor_derived_peak(contract, plan, mode_key, overlay, geometry)
-                    .and_then(|(predicted_peak_bytes, anchor_id)| {
-                        let selection = MemorySelection {
-                            strategy,
-                            parameters: parameter_candidate.parameters,
-                            tier: plan.tier,
-                        };
-                        if contract.validate_selection(&selection).is_err() {
-                            return None;
-                        }
-                        tracing::info!(
-                        route = contract.provider_id,
-                        backend = "mlx",
-                        ?strategy,
-                        anchor = anchor_id.as_str(),
-                        raw_peak_bytes = predicted_peak_bytes,
-                        "synthesized anchor-derived estimate candidate from the measured image \
+            let anchored = mlx_image_anchor_derived_peak(
+                contract,
+                plan,
+                mode_key,
+                overlay,
+                geometry,
+                &floor_selection,
+            )
+            .and_then(|(predicted_peak_bytes, anchor_id)| {
+                let selection = floor_selection;
+                if contract.validate_selection(&selection).is_err() {
+                    return None;
+                }
+                tracing::info!(
+                    route = contract.provider_id,
+                    backend = "mlx",
+                    ?strategy,
+                    anchor = anchor_id.as_str(),
+                    raw_peak_bytes = predicted_peak_bytes,
+                    "synthesized anchor-derived estimate candidate from the measured image \
                          anchor"
-                    );
-                        Some(SynthesizedEstimate {
-                            selection,
-                            evidence: estimate_evidence(
-                                contract,
-                                gen_core::MemoryBackend::Mlx,
-                                plan.tier,
-                                mode_key,
-                                overlay,
-                                geometry,
-                                selection,
-                                predicted_peak_bytes,
-                                calibration_fingerprint,
-                            ),
-                            basis: CandidateBasis::EstimateAnchorDerived {
-                                lane: crate::memory_strategy::AnchorDerivationLane::Image,
-                            },
-                            // The anchor derivation decomposes its peak by PHASE, not into counted
-                            // weights plus an activation remainder — same reason as the fitted arm.
-                            unmodeled_activation_bytes: None,
-                            activation_term: None,
-                            decode_quality: parameter_candidate.decode_quality.clone(),
-                        })
-                    });
+                );
+                Some(SynthesizedEstimate {
+                    selection,
+                    evidence: estimate_evidence(
+                        contract,
+                        gen_core::MemoryBackend::Mlx,
+                        plan.tier,
+                        mode_key,
+                        overlay,
+                        geometry,
+                        selection,
+                        predicted_peak_bytes,
+                        calibration_fingerprint,
+                    ),
+                    basis: CandidateBasis::EstimateAnchorDerived {
+                        lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                    },
+                    // The anchor derivation decomposes its peak by PHASE, not into counted
+                    // weights plus an activation remainder — same reason as the fitted arm.
+                    unmodeled_activation_bytes: None,
+                    activation_term: None,
+                    decode_quality: parameter_candidate.decode_quality.clone(),
+                })
+            });
             if let Some(candidate) = anchored {
                 ladder
                     .decode_quality_decisions

@@ -536,7 +536,9 @@ const FAMILY_COMPONENT_PROFILES = Object.freeze({
   "sensenova-u1": { decoderBytes: 0, conditioningShare: 0.0, modeEncoderBytes: 0 },
   supra2: { decoderBytes: 335_544_320, conditioningShare: 0.56, modeEncoderBytes: 0 },
   "wan-video": { decoderBytes: 508_000_000, conditioningShare: 0.35, modeEncoderBytes: 254_000_000 },
-  "z-image": { decoderBytes: 160_000_000, conditioningShare: 0.39, modeEncoderBytes: 160_000_000 },
+  // The reference VAE encoder has 34,274,208 logical values in the pinned
+  // Turbo BF16 header. Both native reference encoders materialize FP32.
+  "z-image": { decoderBytes: 160_000_000, conditioningShare: 0.39, modeEncoderBytes: 137_096_832 },
 });
 
 const IMAGE_CONDITIONED_MODES = new Set([
@@ -625,6 +627,33 @@ function ltx25ComponentFacts(ltx25Inventory, tier, transformerVariant, decoder) 
  */
 function separatedDownloadComponentBytes(model, backend, tier) {
   const downloads = (model?.downloads ?? []).filter((d) => downloadMatchesBackend(d, backend));
+  // Native mlx-gen-qwen-image-2-1::memory_strategy::derived::resident_weights_for
+  // uses identical language/DiT parameter counts for Base and Turbo, with a
+  // resident F32 decoder on Base and a BF16 decoder on Turbo. The packed
+  // matrices use group-64 BF16 scales and biases.
+  if (backend === "mlx" && ["qwen_image_2_1", "qwen_image_2_1_turbo"].includes(model.id)) {
+    const packed = (params) => tier === "q4" || tier === "q8"
+      ? params * (tier === "q4" ? 4 : 8) / 8 + params / 64 * 4
+      : params * 2;
+    return { conditioning: packed(6_945_767_424) + 622_329_856 * 2 + 616_448,
+      transformer: packed(7_115_112_448) + 24_576,
+      decoder: model.id === "qwen_image_2_1_turbo" ? 675_480_808 : 1_350_961_616 };
+  }
+  // Exact safetensors payload inventory at Anima f7382c4b. All three checkpoints
+  // have 685 identical tensor keys, shapes and dtypes after removing their root
+  // prefix. The native group-64 converter leaves the conditioner dense and packs
+  // 453 group-aligned DiT weights with two BF16 affine parameters per group.
+  if (["anima_base", "anima_aesthetic", "anima_turbo"].includes(model.id)) {
+    return { conditioning: 1_461_427_200,
+      transformer: tier === "q4" ? 1_100_701_696 : tier === "q8" ? 2_078_826_496 : 3_912_810_496,
+      decoder: 253_785_062 };
+  }
+  // Base 1ceede80 and SFT fc5de0d5 have identical 463-tensor transformer
+  // layouts and the same pinned SFT text encoder (759 tensors) and VAE (251).
+  // The optional DMD and FP32 acceleration packages are separate components.
+  if (["moss_image_base", "moss_image_sft"].includes(model.id)) {
+    return { conditioning: 16_785_390_048, transformer: 10_164_617_280, decoder: 249_493_396 };
+  }
   if (model.id === "minimax_h3_image") {
     const transformer = downloads
       .filter((d) => !d.coRequisite && downloadMatchesTier(d, tier))
@@ -751,7 +780,7 @@ export function resolveModelQuantFacts({
         const unvariantedDownloads = downloads.filter((d) => !d.coRequisite && !d.variant);
         if (unvariantedDownloads.length > 0) {
           const denseTotal = unvariantedDownloads.reduce((acc, d) => acc + downloadSizeBytes(d), 0);
-          if (tier === "bf16" || tier === "fp16" || tier === "fp32") {
+          if (tier === "default" || tier === "bf16" || tier === "fp16" || tier === "fp32") {
             primaryTotal = denseTotal;
           } else if (tier === "q8") {
             primaryTotal = denseTotal;

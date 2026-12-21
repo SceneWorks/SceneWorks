@@ -1252,6 +1252,17 @@ test("macos-mlx fetches the Release prebuilt before its release-built calibratio
   }
 });
 
+test("manual Z-Image calibration keeps its generic weight override scoped to its capture", async () => {
+  const workflow = await source(".github/workflows/macos-mlx.yml");
+  const resolve = stepBody(workflow, "Resolve exact Z-Image reference snapshot");
+  const qwen = stepBody(workflow, "Build and capture the authoritative Qwen MLX anchor");
+  const zImage = stepBody(workflow, "Build and capture the authoritative Z-Image MLX anchor");
+  assert.match(resolve, /SCENEWORKS_Z_IMAGE_REFERENCE_ROOT=/);
+  assert.doesNotMatch(resolve, /SCENEWORKS_ADAPTER_WEIGHTS_ROOT=/);
+  assert.doesNotMatch(qwen, /SCENEWORKS_ADAPTER_WEIGHTS_ROOT=/);
+  assert.match(zImage, /export SCENEWORKS_ADAPTER_WEIGHTS_ROOT="\$SCENEWORKS_Z_IMAGE_REFERENCE_ROOT"/);
+});
+
 test("the mlx memory campaign fetches the Release prebuilt for its release-built adapter", async () => {
   // sc-24163: the same trap as above on the campaign lane -- run 34616773217 died in "Build the MLX
   // memory adapter" on nax-macos-2 because the fetch took the script's Debug default while the
@@ -3319,6 +3330,7 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       // sibling lane" is never the reason (rule 2; sc-17592 is the scar).
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
+        "tests/fixtures/describer-compare/pulid-flux-portrait.png", // embedded calibration reference in the adapter
         "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
         "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/moss-native-api-validation*.mjs", // normal pre-compiler Node probe executes this test/reader family
@@ -3336,6 +3348,7 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       path: ".github/workflows/macos-mlx.yml",
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
+        "tests/fixtures/describer-compare/pulid-flux-portrait.png", // embedded calibration reference in the adapter
         "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
         "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/fetch-prebuilt-mlx.sh", // both jobs run it to fetch the prebuilt libmlx (sc-21382)
@@ -4529,9 +4542,9 @@ const MLX_FATAL_GUARDS = [
   {
     step: "Validate five-rung reference identities",
     detects: "a five-rung capture pointed at some repository other than the fixed Z-Image artifact",
-    branch: ['if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-turbo-mlx" ]]; then'],
+    branch: ['if [[ "$Z_IMAGE_REPOSITORY" != "SceneWorks/z-image-mlx" ]]; then'],
     diagnostic:
-      /^echo "z_image_repository must be the fixed SceneWorks\/z-image-turbo-mlx reference artifact" >&2$/,
+      /^echo "z_image_repository must be the fixed SceneWorks\/z-image-mlx reference artifact" >&2$/,
   },
   {
     step: "Validate five-rung reference identities",

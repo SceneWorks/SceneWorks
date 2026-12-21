@@ -6,6 +6,7 @@ use super::*;
 use runtime_cuda::gen_core::{LoadShape, Modality, Quant};
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
+    validate_registered_plan_with_env,
 };
 use sceneworks_memory_adapter::registered_route::{
     resolve_planned_route_with_env, RouteDispatchKind, SynthesizedRequest,
@@ -60,6 +61,352 @@ fn synthetic_plan_request(
 
 fn empty_env(_: &str) -> Option<String> {
     None
+}
+
+/// Mirror the capture planner's expansion of compact resident strategy rows.
+fn planned_strategy(row: &Value) -> Value {
+    let mut strategy = row["strategy"].clone();
+    strategy
+        .as_object_mut()
+        .expect("planned strategy object")
+        .entry("parameters")
+        .or_insert_with(|| json!({}));
+    strategy
+}
+
+#[test]
+fn packed_h3_calibration_binds_shared_upstream_and_exact_tier_components() {
+    let catalog = build_catalog().unwrap();
+    crate::adapter_test_support::assert_packed_h3_sources(&catalog_ref(&catalog));
+}
+
+#[test]
+fn sana_and_sd3_calibration_contexts_bind_native_request_evidence() {
+    use runtime_cuda::gen_core::{MemoryCacheState, MemorySafetyDecision};
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    for (model, tiers, revision) in [
+        (
+            "sana_1600m",
+            &["bf16"][..],
+            runtime_cuda::memory_helpers::sana::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sana_sprint_1600m",
+            &["bf16"][..],
+            runtime_cuda::memory_helpers::sana::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sd3_5_large",
+            &["bf16", "q4", "q8"][..],
+            runtime_cuda::memory_helpers::sd3::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+        (
+            "sd3_5_medium",
+            &["bf16", "q4", "q8"][..],
+            runtime_cuda::memory_helpers::sd3::memory_strategy::REQUEST_EVIDENCE_REVISION,
+        ),
+    ] {
+        for tier in tiers {
+            let key = format!("{model}:{tier}:candle:optimized");
+            let row = &plan["anchors"][&key];
+            let request = json!({
+                "action": "validate_plan",
+                "planned": {
+                    "backend": "candle", "loadShape": row["loadShape"],
+                    "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                    "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                        "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                    "strategy": planned_strategy(row),
+                },
+            });
+            let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+            let registry = catalog.media();
+            let route = registry.route_record(model).unwrap();
+            let registration = registry
+                .memory_strategy_registrations()
+                .find(|entry| entry.provider_id == model)
+                .unwrap();
+            let contract = route
+                .weights_free_memory_contract(&resolved.load_spec)
+                .unwrap();
+            let mut context = resolved.build_memory_run_context(
+                96 * GIB,
+                MemoryCacheState::Cold,
+                Some(&contract),
+            );
+            // Exercise the request-evidence revision against the weights-free provider's own
+            // handshake. SANA uses a distinct conformance fingerprint and SD3.5 has no calibrated
+            // identity until the actual snapshot is sealed. The planned production fingerprint
+            // must remain intact on the real installed-artifact admission path.
+            assert_eq!(
+                context.calibration_fingerprint,
+                row["calibrationFingerprint"].as_str().unwrap(),
+                "{key}"
+            );
+            context.calibration_abi = contract
+                .calibration
+                .as_ref()
+                .map_or(0, |identity| identity.abi);
+            context.calibration_fingerprint = contract
+                .calibration
+                .as_ref()
+                .map_or_else(String::new, |identity| identity.fingerprint.clone());
+            context.load_shape = contract.load_shape;
+            let Some(SynthesizedRequest::Generation(mut generation)) = resolved.request.clone()
+            else {
+                panic!("{key} must synthesize a native generation request");
+            };
+            assert!(matches!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Reject { .. }
+            ));
+            hooks
+                .project_loaded_memory_context(
+                    model,
+                    &resolved.load_spec,
+                    Some(&contract),
+                    None,
+                    &mut generation,
+                    &mut context,
+                )
+                .unwrap();
+            assert_eq!(context.evidence_revision, revision, "{key}");
+            assert_eq!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Accept,
+                "{key}",
+            );
+            context.evidence_revision.push_str("-mutated");
+            assert!(matches!(
+                (registration.safety_check)(&resolved.load_spec, &contract, &context),
+                MemorySafetyDecision::Reject { .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    for model in ["iris_3b", "kolors"] {
+        let resident = if model == "kolors" { ":resident" } else { "" };
+        for tier in ["bf16", "q4", "q8"] {
+            for role in [resident, ":optimized"] {
+                let key = format!("{model}:{tier}:candle{role}");
+                let row = &plan["anchors"][&key];
+                let request = json!({
+                    "action": "validate_plan",
+                    "planned": {
+                        "backend": "candle", "loadShape": row["loadShape"],
+                        "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
+                        "target": { "modelId": model, "tier": tier, "provider": row["provider"],
+                            "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+                        "strategy": planned_strategy(row),
+                    },
+                });
+                let receipt = validate_registered_plan_with_env(&view, &request, &empty_env, None)
+                    .unwrap_or_else(|error| panic!("{key}: {error}"));
+                assert_eq!(receipt["valid"], true, "{key}");
+                if model == "kolors" {
+                    let resolved =
+                        resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+                    let mut context = resolved.build_memory_run_context(
+                        24 * GIB,
+                        runtime_cuda::gen_core::MemoryCacheState::Cold,
+                        resolved.memory_contract.as_ref(),
+                    );
+                    let Some(SynthesizedRequest::Generation(mut generation)) =
+                        resolved.request.clone()
+                    else {
+                        panic!("Kolors must synthesize a native generation request");
+                    };
+                    hooks
+                        .project_loaded_memory_context(
+                            "kolors",
+                            &resolved.load_spec,
+                            resolved.memory_contract.as_ref(),
+                            None,
+                            &mut generation,
+                            &mut context,
+                        )
+                        .unwrap();
+                    assert_eq!(context.evidence_revision,
+                        runtime_cuda::memory_helpers::kolors::memory_strategy::REQUEST_EVIDENCE_REVISION);
+                    assert_eq!(context.overlay, runtime_cuda::memory_helpers::kolors::memory_strategy::provider_overlay_identity(resolved.memory_contract.as_ref().unwrap()));
+                    // The physical receipt exists even for a base snapshot with no user adapters.
+                    let mut installed = resolved.memory_contract.clone().unwrap();
+                    let physical_receipt = format!("{}{}", runtime_cuda::memory_helpers::kolors::memory_strategy::PHYSICAL_RECEIPT_PREFIX, "1".repeat(64));
+                    installed.formula = runtime_cuda::gen_core::MemoryFormulaKind::ComponentPhaseEnvelope {
+                        phases: vec![], variables: vec![], resident_components: vec![runtime_cuda::gen_core::MemoryResidentComponent {
+                            id: physical_receipt.clone(),
+                            kind: runtime_cuda::gen_core::MemoryComponentKind::TransformerSubStack(runtime_cuda::gen_core::TransformerComponent::Dit),
+                            resident_bytes: 1, bounded_by: None,
+                            residency: runtime_cuda::gen_core::MemoryComponentResidency::WholeRender,
+                        }],
+                    };
+                    hooks
+                        .project_loaded_memory_context(
+                            "kolors",
+                            &resolved.load_spec,
+                            Some(&installed),
+                            None,
+                            &mut generation,
+                            &mut context,
+                        )
+                        .unwrap();
+                    assert_eq!(context.overlay.as_deref(), Some(physical_receipt.as_str()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ltx25_dev_admission_carries_the_exact_loaded_refinement_adapter_stack() {
+    use runtime_cuda::gen_core::{AdapterKind, AdapterSpec, MemoryCacheState, WeightsSource};
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let mut request = synthetic_plan_request(
+        "ltx_2_5",
+        "ltx_2_5_distilled",
+        "bf16",
+        "text_to_video",
+        "none",
+        768,
+        512,
+        9,
+        "resident",
+        "eager_materialization",
+        "unit",
+    );
+    let weights = tempfile::tempdir().unwrap();
+    request["planned"]["target"]["transformerVariant"] = json!("dev");
+    request["planned"]["target"]["decoder"] = json!("conv");
+    request["weightsRoot"] = json!(weights.path().join("dev/bf16"));
+    let plan = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let mut context = plan.build_memory_run_context(
+        24 * GIB,
+        MemoryCacheState::Cold,
+        plan.memory_contract.as_ref(),
+    );
+    let mut spec = LoadSpec::new(WeightsSource::Dir(weights.path().join("dev/bf16")));
+    let mut generation = GenerationRequest::default();
+    spec.adapters.push(AdapterSpec::new(
+        weights
+            .path()
+            .join("ltx-2.5-22b-distilled-lora-450-bf16.safetensors"),
+        1.0,
+        AdapterKind::Lora,
+    ));
+    hooks
+        .project_loaded_memory_context(
+            "ltx_2_5_distilled",
+            &spec,
+            plan.memory_contract.as_ref(),
+            None,
+            &mut generation,
+            &mut context,
+        )
+        .unwrap();
+    assert_eq!(
+        context.overlay,
+        runtime_cuda::gen_core::adapter_stack_identity(&spec.adapters)
+    );
+    assert!(context.overlay.is_some());
+    spec.adapters.clear();
+    hooks
+        .project_loaded_memory_context(
+            "ltx_2_5_distilled",
+            &spec,
+            plan.memory_contract.as_ref(),
+            None,
+            &mut generation,
+            &mut context,
+        )
+        .unwrap();
+    assert!(context.overlay.is_none());
+}
+
+#[test]
+fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(plan_path).unwrap()).unwrap();
+    for key in ["ltx_2_3:q4:candle:resident", "ltx_2_3:q4:candle:optimized"] {
+        let row = &plan["anchors"][key];
+        let request = json!({ "action": "validate_plan", "planned": {
+            "backend": "candle", "loadShape": row["loadShape"], "fixture": row["fixture"],
+            "calibrationFingerprint": row["calibrationFingerprint"],
+            "target": { "modelId": "ltx_2_3", "provider": row["provider"], "tier": "q4",
+                "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
+            "strategy": planned_strategy(row),
+        }});
+        let plan = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+        let mut context = plan.build_memory_run_context(
+            96 * GIB,
+            runtime_cuda::gen_core::MemoryCacheState::Cold,
+            plan.memory_contract.as_ref(),
+        );
+        let Some(SynthesizedRequest::Generation(mut generation)) = plan.request.clone() else {
+            panic!("LTX must synthesize a native generation request");
+        };
+        assert!(generation.video_mode.is_none());
+        hooks
+            .project_loaded_memory_context(
+                "ltx_2_3_distilled",
+                &plan.load_spec,
+                plan.memory_contract.as_ref(),
+                None,
+                &mut generation,
+                &mut context,
+            )
+            .unwrap();
+        assert_eq!(
+            context.overlay.as_deref(),
+            Some("reference:image:768x512:strength:3f800000")
+        );
+        generation.conditioning.clear();
+        assert!(hooks
+            .project_loaded_memory_context(
+                "ltx_2_3_distilled",
+                &plan.load_spec,
+                plan.memory_contract.as_ref(),
+                None,
+                &mut generation,
+                &mut context
+            )
+            .is_err());
+    }
 }
 
 #[test]
@@ -126,6 +473,11 @@ fn every_registered_candle_catalog_route_resolves_generically_without_family_arm
         ) {
             saw_transform = true;
         }
+        let mode = if summary.dispatch_kind == RouteDispatchKind::DepthEstimator {
+            "depth"
+        } else {
+            mode
+        };
         let req = synthetic_plan_request(
             &summary.route_id,
             &summary.route_id,
@@ -167,6 +519,12 @@ fn every_registered_candle_catalog_route_resolves_generically_without_family_arm
                 assert!(matches!(
                     resolved.request,
                     Some(SynthesizedRequest::AudioTransform(_))
+                ));
+            }
+            RouteDispatchKind::DepthEstimator => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Depth(_))
                 ));
             }
             RouteDispatchKind::UtilityUnsupported => {
@@ -599,55 +957,60 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
         .join("../../config/memory-calibration-plan.json");
     let plan_json: Value =
         serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
-    let row = &plan_json["anchors"]["pulid_flux_dev:bf16:candle"];
     let catalog = build_catalog().expect("build live runtime_cuda catalog");
     let view = catalog_ref(&catalog);
-    let request = json!({
-        "action": "run",
-        "hardware": {
-            "probe": "synthetic CUDA unit test",
-            "memoryBytes": 32_u64 * 1024 * 1024 * 1024,
-        },
-        "planned": {
-            "backend": "candle",
-            "loadShape": row["loadShape"],
-            "calibrationFingerprint": row["calibrationFingerprint"],
-            "fixture": row["fixture"],
-            "target": {
-                "modelId": "pulid_flux_dev",
-                "provider": row["provider"],
-                "tier": "bf16",
-                "mode": row["mode"],
-                "overlay": row["overlay"],
-                "geometry": row["geometry"],
+    for role in ["resident", "optimized"] {
+        let key = format!("pulid_flux_dev:bf16:candle:{role}");
+        let row = &plan_json["anchors"][&key];
+        assert_eq!(row["provider"], "pulid_flux", "{key}");
+        let request = json!({
+            "action": "run",
+            "hardware": {
+                "probe": "synthetic CUDA unit test",
+                "memoryBytes": 32_u64 * 1024 * 1024 * 1024,
             },
-            "strategy": {
-                "rung": "resident",
-                "engagedRungs": ["resident"],
-                "parameters": {},
+            "planned": {
+                "backend": "candle",
+                "loadShape": row["loadShape"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "fixture": row["fixture"],
+                "target": {
+                    "modelId": "pulid_flux_dev",
+                    "provider": row["provider"],
+                    "tier": "bf16",
+                    "mode": row["mode"],
+                    "overlay": row["overlay"],
+                    "geometry": row["geometry"],
+                },
+                "strategy": {
+                    "rung": row["strategy"]["rung"],
+                    "engagedRungs": row["strategy"]["engagedRungs"],
+                    "parameters": row["strategy"].get("parameters").cloned().unwrap_or_else(|| json!({})),
+                },
             },
-        },
-    });
-    let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
-    let gen_req = match &resolved.request {
-        Some(SynthesizedRequest::Generation(req)) => req,
-        other => panic!("expected GenerationRequest for pulid_flux_dev, got {other:?}"),
-    };
-    assert!(
-        gen_req.conditioning.iter().any(|c| matches!(
-            c,
-            runtime_cuda::gen_core::Conditioning::Reference { image, .. }
-                if image.width == 1024 && image.height == 1024
-        )),
-        "pulid_flux_dev character_image must attach Reference conditioning"
-    );
-    let ctx = resolved.build_memory_run_context(
-        32_u64 * 1024 * 1024 * 1024,
-        runtime_cuda::gen_core::MemoryCacheState::Cold,
-        None,
-    );
-    assert!(ctx.has_reference);
-    assert!(ctx.geometry.reference_count >= 1);
+        });
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_or_else(|error| panic!("failed to resolve {key}: {error}"));
+        let gen_req = match &resolved.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected GenerationRequest for pulid_flux_dev, got {other:?}"),
+        };
+        assert!(
+            gen_req.conditioning.iter().any(|c| matches!(
+                c,
+                runtime_cuda::gen_core::Conditioning::Reference { image, .. }
+                    if image.width == 1024 && image.height == 1024
+            )),
+            "pulid_flux_dev character_image must attach Reference conditioning"
+        );
+        let ctx = resolved.build_memory_run_context(
+            32_u64 * 1024 * 1024 * 1024,
+            runtime_cuda::gen_core::MemoryCacheState::Cold,
+            None,
+        );
+        assert!(ctx.has_reference);
+        assert!(ctx.geometry.reference_count >= 1);
+    }
 }
 
 #[test]

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { declaredSyntheticOwnedAccounting } from "./lib/flux3-owned-accounting-fixture.mjs";
-import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+import { isCanonicalAnchorOverlay, loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import {
   ANALYTIC_BASES,
   CONTRACT_LADDER_BACKENDS,
@@ -32,6 +32,7 @@ import {
   envelopeEvidence,
   identityKey,
   implementedMeasuresByLane,
+  implementedMeasuresForCandidate,
   classifyAnchorRole,
   inferencePin,
   isDerivable,
@@ -460,10 +461,16 @@ test("the compiled-in evidence list is parsed from its declaration, not guessed"
   );
 });
 
-test("an overlay render does not anchor the base cell", () => {
+test("an overlay render does not anchor an ordinary base cell", () => {
   // krea's q4 MLX evidence is control-branch-only, under its own `*_control` provider: it measures
   // a different resident set, so it may bound the cell but never anchor it.
   for (const anchor of store.anchors) {
+    // The dedicated identity routes' baseline workload is the actual reference-conditioned
+    // render. It has its own model quant and must carry positive measured identity residency.
+    if (anchor.overlay === "identity") {
+      assert.ok(isCanonicalAnchorOverlay(anchor), `${anchor.id}: invalid dedicated identity evidence`);
+      continue;
+    }
     assert.equal(
       anchor.overlay,
       null,
@@ -706,6 +713,35 @@ test("a record missing any phase peak cannot anchor", () => {
     null,
     "an envelope-free record cannot anchor",
   );
+});
+
+test("dedicated identity anchors require actual reference and identity residency evidence", () => {
+  const identity = record();
+  identity.status = "runtime_complete";
+  Object.assign(identity.target, { modelId: "pulid_flux_dev", provider: "pulid_flux",
+    mode: "character_image", overlay: "identity", referenceCount: 1 });
+  identity.quality = { result: "passed" };
+  identity.loadability = { result: "passed" };
+  identity.scenarios = [{ name: "overlay", result: "passed" }];
+  identity.diagnostics.execution = "executed";
+  identity.diagnostics.measurements.push(
+    { name: "nativeIdentityExecuted", unit: "count", value: 1 },
+    { name: "referenceImages", unit: "count", value: 1 },
+    { name: "identityResidentBytes", unit: "bytes", value: 12345 },
+  );
+  const candidate = anchorCandidate(identity, corpus);
+  assert.equal(candidate.overlay, "identity");
+  assert.equal(candidate.referenceCount, 1);
+  assert.equal(candidate.identityResidentBytes, 12345);
+  const gated = structuredClone(identity);
+  gated.status = "gated";
+  assert.equal(anchorCandidate(gated, corpus), null);
+  const unobserved = structuredClone(identity);
+  unobserved.diagnostics.measurements.pop();
+  assert.equal(anchorCandidate(unobserved, corpus), null);
+  const wrongModel = structuredClone(identity);
+  wrongModel.target.modelId = "flux_dev";
+  assert.equal(anchorCandidate(wrongModel, corpus), null);
 });
 
 test("the representative is the largest envelope, tie-broken by path then record id", () => {
@@ -2160,7 +2196,29 @@ test("every packaged image and video anchor carries model-quant identity, role, 
   }
 });
 
-test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", () => {
+test("LTX-2.5 optimized evidence is classified against its exact transformer and decoder", async () => {
+  const plan = JSON.parse(await readFile(path.join(ROOT, "config/memory-calibration-plan.json"), "utf8"));
+  const candidate = { modelId: "ltx_2_5", backend: "candle", tier: "bf16", transformerVariant: "dev", decoder: "diffvae", provider: "ltx_2_5_distilled", mode: "text_to_video" };
+  const measuredRegime = { staged: true, attentionChunked: true, decodeTiled: false, transformerWindowed: false };
+  const byLane = implementedMeasuresByLane(matrix);
+  const role = axes => classifyAnchorRole({
+    measuredRegime,
+    regime: "optimized",
+    implementedMeasures: implementedMeasuresForCandidate({ ...candidate, ...axes }, plan, byLane),
+  });
+  assert.equal(role({}), "optimized");
+  assert.equal(role({ decoder: "conv" }), "interim");
+  assert.equal(role({ transformerVariant: "distilled" }), "interim");
+  assert.equal(role({ transformerVariant: null, decoder: null }), "interim");
+  assert.equal(role({ backend: "mlx", provider: "ltx_2_5" }), "optimized");
+  assert.equal(classifyAnchorRole({
+    measuredRegime: { ...measuredRegime, transformerWindowed: true },
+    regime: "optimized",
+    implementedMeasures: implementedMeasuresForCandidate(candidate, plan, byLane),
+  }), "interim");
+});
+
+test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", async () => {
   // Unit check: when `resolvedMatrix.coverage` is absent (typed loadMemoryCatalog), the complete
   // implemented measure set comes from `resolvedMatrix.capabilities` (selectable staged residency
   // + applicable `class: "equivalent"` features), never from whichever subset a partial base
@@ -2333,19 +2391,27 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
     "staged denoise peak must be strictly smaller than resident denoise peak",
   );
 
-  // 3) Explicitly tagged `regime: "optimized"` partial capture (`flux2_dev:mlx:q4`, staging-only
-  //    with three further selectable measures) must be revalidated and retained as `interim`.
-  const flux2PartialOpt = (store.regimeAnchors ?? []).find(
+  // 3) Keep validating the original staging-only capture after the complete capture replaces it
+  //    in the packaged anchor store.
+  const [historicCorpus] = await loadCorpora(ROOT, ["docs/calibration/sw-f398/flux2-dev-q4-mlx-optimized-evidence.json"]);
+  const historic = anchorCandidate(historicCorpus.records[0], historicCorpus);
+  assert.ok(historic);
+  assert.equal(historic.regime, "optimized");
+  assert.equal(historic.measuredRegime.staged, true);
+  assert.equal(historic.measuredRegime.transformerWindowed, false);
+  assert.equal(classifyAnchorRole({ ...historic, implementedMeasures: implementedMeasuresByLane(matrix).get("flux2_dev:mlx") }), "interim");
+
+  const flux2Optimized = (store.regimeAnchors ?? []).find(
     (row) =>
       row.modelId === "flux2_dev"
       && row.backend === "mlx"
       && row.tier === "q4"
       && row.regime === "optimized",
   );
-  assert.ok(flux2PartialOpt, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
-  assert.equal(flux2PartialOpt.measuredRegime.staged, true);
-  assert.equal(flux2PartialOpt.measuredRegime.transformerWindowed, false);
-  assert.equal(flux2PartialOpt.implementedMeasures.staged, false);
-  assert.equal(flux2PartialOpt.stagedResidencyRequired, true);
-  assert.equal(flux2PartialOpt.anchorRole, "interim");
+  assert.ok(flux2Optimized, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
+  assert.equal(flux2Optimized.anchorRole, "optimized");
+  assert.equal(flux2Optimized.stagedResidencyRequired, true);
+  assert.deepEqual(flux2Optimized.measuredRegime, {
+    decodeTiled: true, transformerWindowed: true, staged: true, attentionChunked: true,
+  });
 });

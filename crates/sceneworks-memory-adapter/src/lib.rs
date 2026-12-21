@@ -125,6 +125,170 @@ pub fn provision_ideogram46_affine(request: &Value) -> Result<Value, String> {
     Ok(json!({ "tier": tier.label(), "verified": true }))
 }
 
+/// Prepare Supra2's pinned native bundle with the same converter and digest
+/// checks used at install, without constructing a provider or touching a GPU.
+pub fn provision_supra2_native(request: &Value) -> Result<Value, String> {
+    use gen_core_checkpoint::supra2::{
+        convert_pinned_checkpoint, read_pinned_bundle, BundleCheck, FLAN_T5_BASE, SD_VAE,
+        SUPRA2_SOURCE,
+    };
+    use std::path::Path;
+
+    if request.get("tier").and_then(Value::as_str) != Some("bf16") {
+        return Err("Supra2 provisioning requires bf16".to_owned());
+    }
+    let directory = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("Supra2 provisioning requires an absolute {field} path"))
+    };
+    let source = directory("source")?;
+    let text_encoder = directory("textEncoder")?;
+    let vae = directory("vae")?;
+    let destination = directory("destination")?;
+    if destination.exists() {
+        return Err("Supra2 provisioning requires a new destination".to_owned());
+    }
+    FLAN_T5_BASE
+        .verify(text_encoder)
+        .map_err(|error| error.to_string())?;
+    SD_VAE.verify(vae).map_err(|error| error.to_string())?;
+    convert_pinned_checkpoint(&source.join(SUPRA2_SOURCE.files[0].path), destination)
+        .map_err(|error| error.to_string())?;
+    read_pinned_bundle(destination, BundleCheck::Digests).map_err(|error| error.to_string())?;
+    Ok(json!({ "tier": "bf16", "verified": true }))
+}
+
+/// Assemble the dense Candle VACE-Fun artifact using the exact source
+/// components named by its native source receipt. Keep directory entries real
+/// because the sealed inventory rejects directory symlinks.
+pub fn provision_candle_vace_fun(request: &Value) -> Result<Value, String> {
+    use std::path::{Path, PathBuf};
+
+    let directory = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("missing absolute {field}"))
+    };
+    let source = directory("source")?;
+    let base = directory("base")?;
+    let tokenizer = directory("tokenizer")?;
+    let destination = directory("destination")?;
+    if !source.ends_with("models--linoyts--Wan2.2-VACE-Fun-14B-diffusers/snapshots/1abfb95801b7bd8f952083ebf80b93448ddb0ce4")
+        || !base.ends_with("models--Wan-AI--Wan2.1-T2V-14B-Diffusers/snapshots/38ec498cb3208fb688890f8cc7e94ede2cbd7f68")
+        || !tokenizer.ends_with("models--google--umt5-xxl/snapshots/66cb9e7e85526fe440a945569e42c72fb6cbc0ad")
+        || destination.exists() {
+        return Err("VACE-Fun Candle assembly requires exact pinned components and a new destination".into());
+    }
+    fn link_file(input: &Path, output: &Path) -> std::io::Result<()> {
+        let input = std::fs::canonicalize(input)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(input, output)?;
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&input, output).is_err() {
+            std::fs::copy(input, output)?;
+        }
+        Ok(())
+    }
+    fn link_directory(input: &Path, output: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(output)?;
+        for entry in std::fs::read_dir(input)? {
+            let entry = entry?;
+            let source = entry.path();
+            let target = output.join(entry.file_name());
+            if source.is_dir() {
+                link_directory(&source, &target)?;
+            } else {
+                link_file(&source, &target)?;
+            }
+        }
+        Ok(())
+    }
+    for (root, component) in [
+        (&source, "transformer"),
+        (&source, "transformer_2"),
+        (&base, "text_encoder"),
+        (&base, "vae"),
+    ] {
+        link_directory(&root.join(component), &destination.join(component))
+            .map_err(|error| error.to_string())?;
+    }
+    std::fs::create_dir_all(destination.join("tokenizer")).map_err(|error| error.to_string())?;
+    link_file(
+        &tokenizer.join("tokenizer.json"),
+        &destination.join("tokenizer/tokenizer.json"),
+    )
+    .map_err(|error| error.to_string())?;
+    gen_core_memory_wan::ensure_wan_vace_fun_source_receipt(
+        &destination,
+        gen_core_memory_wan::WanI2vBackend::Candle,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(serde_json::json!({ "tier": "assembled", "verified": true }))
+}
+
+pub use sceneworks_core::image_request::instantid::instantid_load_spec_fingerprint as instantid_artifact_fingerprint;
+
+/// Provision one native FLUX 3 package through the production converter. The
+/// manifest's pinned output bytes and SHA are checked against the conversion receipt.
+pub fn provision_flux3_native(
+    request: &Value,
+    convert: impl FnOnce(
+        &gen_core_flux3::native_convert::ConversionSource,
+        u32,
+        &std::path::Path,
+    ) -> Result<gen_core_flux3::conversion::ConversionReceipt, String>,
+) -> Result<Value, String> {
+    let string = |field: &str| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing {field}"))
+    };
+    let source = std::path::PathBuf::from(string("source")?);
+    let destination = std::path::PathBuf::from(string("destination")?);
+    if !source.is_absolute() || !destination.is_absolute() || destination.exists() {
+        return Err(
+            "native FLUX 3 conversion requires a new absolute destination and absolute source"
+                .into(),
+        );
+    }
+    let tier = string("tier")?;
+    let bits = match tier {
+        "q4" => 4,
+        "q8" => 8,
+        _ => return Err("FLUX 3 native conversion requires q4 or q8".into()),
+    };
+    let source = gen_core_flux3::native_convert::ConversionSource {
+        root: source,
+        repository: string("repository")?.to_owned(),
+        revision: string("revision")?.to_owned(),
+    };
+    let receipt = convert(&source, bits, &destination)?;
+    receipt.validate().map_err(|error| error.to_string())?;
+    let output = receipt
+        .components
+        .iter()
+        .find(|component| {
+            component.role == gen_core_flux3::conversion::ComponentRole::Dit
+                && component.placement == gen_core_flux3::conversion::ComponentPlacement::Owned
+        })
+        .and_then(|component| component.files.get("model.safetensors"))
+        .ok_or_else(|| "FLUX 3 conversion has no owned transformer output receipt".to_owned())?;
+    if request.get("weightsBytes").and_then(Value::as_u64) != Some(output.bytes)
+        || request.get("weightsSha256").and_then(Value::as_str) != Some(output.sha256.as_str())
+    {
+        return Err("native FLUX 3 output differs from its pinned manifest identity".into());
+    }
+    Ok(json!({ "tier": tier, "verified": true }))
+}
+
 /// Every scalar quality metric a record can carry, in the order the harness names them.
 const QUALITY_METRICS: [&str; 6] = [
     "maximumError",
@@ -985,6 +1149,110 @@ pub fn open_resident_phase_window<C: ResidencyCounters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supra2_provision_refuses_wrong_tier_existing_output_and_missing_component() {
+        let temp = tempfile::tempdir().unwrap();
+        let destination = temp.path().join("bundle");
+        let mut request = json!({
+            "tier": "q4",
+            "source": temp.path(),
+            "textEncoder": temp.path(),
+            "vae": temp.path(),
+            "destination": destination,
+        });
+        assert!(provision_supra2_native(&request)
+            .unwrap_err()
+            .contains("bf16"));
+        request["tier"] = json!("bf16");
+        std::fs::create_dir(&destination).unwrap();
+        assert!(provision_supra2_native(&request)
+            .unwrap_err()
+            .contains("new destination"));
+        std::fs::remove_dir(&destination).unwrap();
+        assert!(provision_supra2_native(&request).is_err());
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn native_flux3_provision_verifies_the_owned_dit_component_identity() {
+        use gen_core_flux3::conversion::{
+            ComponentInventory, ComponentPlacement, ComponentRole, ConversionReceipt, OutputFile,
+        };
+        use std::collections::BTreeMap;
+
+        let repository = gen_core_flux3::DISTILLED_WEIGHTS_REPO;
+        let revision = gen_core_flux3::DISTILLED_WEIGHTS_REVISION;
+        let hash = "a".repeat(64);
+        let file = OutputFile {
+            bytes: 42,
+            sha256: hash.clone(),
+        };
+        let source_artifacts = BTreeMap::from([("model.safetensors".to_owned(), hash.clone())]);
+        let files = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), file.clone()))
+                .collect()
+        };
+        let component = |role, placement, names: &[&str]| ComponentInventory {
+            role,
+            placement,
+            source_repository: repository.to_owned(),
+            source_revision: revision.to_owned(),
+            source_artifacts: source_artifacts.clone(),
+            representation: "fixture".to_owned(),
+            files: files(names),
+            quantized_targets: Vec::new(),
+            dense_targets: Vec::new(),
+        };
+        let receipt = ConversionReceipt {
+            source_repository: repository.to_owned(),
+            source_revision: revision.to_owned(),
+            source_artifacts: source_artifacts.clone(),
+            algorithm: "ggml-q4_1".to_owned(),
+            algorithm_version: 1,
+            bits: Some(4),
+            group_size: Some(32),
+            components: vec![
+                component(
+                    ComponentRole::Dit,
+                    ComponentPlacement::Owned,
+                    &["model.safetensors"],
+                ),
+                component(
+                    ComponentRole::TextEncoder,
+                    ComponentPlacement::External,
+                    &[
+                        "text_encoder/config.json",
+                        "text_encoder/tokenizer.json",
+                        "text_encoder/tokenizer_config.json",
+                        "text_encoder/model.safetensors",
+                    ],
+                ),
+                component(
+                    ComponentRole::Autoencoder,
+                    ComponentPlacement::External,
+                    &["ae.safetensors"],
+                ),
+            ],
+            package_files: files(&["config.json", "LICENSE.md", "NOTICE.md"]),
+        };
+        let scratch = tempfile::tempdir().expect("private fixture directory");
+        let mut request = json!({
+            "source": scratch.path(), "destination": scratch.path().join("derived"),
+            "tier": "q4", "repository": repository, "revision": revision,
+            "weightsBytes": file.bytes, "weightsSha256": hash,
+        });
+        assert_eq!(
+            provision_flux3_native(&request, |_, _, _| Ok(receipt.clone())).unwrap(),
+            json!({"tier": "q4", "verified": true})
+        );
+        request["weightsSha256"] = json!("b".repeat(64));
+        assert!(provision_flux3_native(&request, |_, _, _| Ok(receipt))
+            .unwrap_err()
+            .contains("differs from its pinned manifest identity"));
+    }
 
     #[derive(Default)]
     struct FakeState {
