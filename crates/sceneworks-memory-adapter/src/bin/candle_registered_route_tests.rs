@@ -63,6 +63,17 @@ fn empty_env(_: &str) -> Option<String> {
     None
 }
 
+/// Mirror the capture planner's expansion of compact resident strategy rows.
+fn planned_strategy(row: &Value) -> Value {
+    let mut strategy = row["strategy"].clone();
+    strategy
+        .as_object_mut()
+        .expect("planned strategy object")
+        .entry("parameters")
+        .or_insert_with(|| json!({}));
+    strategy
+}
+
 #[test]
 fn packed_h3_calibration_binds_shared_upstream_and_exact_tier_components() {
     let catalog = build_catalog().unwrap();
@@ -114,7 +125,7 @@ fn sana_and_sd3_calibration_contexts_bind_native_request_evidence() {
                     "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
                     "target": { "modelId": model, "tier": tier, "provider": row["provider"],
                         "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
-                    "strategy": row["strategy"],
+                    "strategy": planned_strategy(row),
                 },
             });
             let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
@@ -132,6 +143,24 @@ fn sana_and_sd3_calibration_contexts_bind_native_request_evidence() {
                 MemoryCacheState::Cold,
                 Some(&contract),
             );
+            // Exercise the request-evidence revision against the weights-free provider's own
+            // handshake. SANA uses a distinct conformance fingerprint and SD3.5 has no calibrated
+            // identity until the actual snapshot is sealed. The planned production fingerprint
+            // must remain intact on the real installed-artifact admission path.
+            assert_eq!(
+                context.calibration_fingerprint,
+                row["calibrationFingerprint"].as_str().unwrap(),
+                "{key}"
+            );
+            context.calibration_abi = contract
+                .calibration
+                .as_ref()
+                .map_or(0, |identity| identity.abi);
+            context.calibration_fingerprint = contract
+                .calibration
+                .as_ref()
+                .map_or_else(String::new, |identity| identity.fingerprint.clone());
+            context.load_shape = contract.load_shape;
             let Some(SynthesizedRequest::Generation(mut generation)) = resolved.request.clone()
             else {
                 panic!("{key} must synthesize a native generation request");
@@ -190,7 +219,7 @@ fn iris_and_kolors_calibration_endpoints_validate_on_live_candle_catalog() {
                         "fixture": row["fixture"], "calibrationFingerprint": row["calibrationFingerprint"],
                         "target": { "modelId": model, "tier": tier, "provider": row["provider"],
                             "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
-                        "strategy": row["strategy"],
+                        "strategy": planned_strategy(row),
                     },
                 });
                 let receipt = validate_registered_plan_with_env(&view, &request, &empty_env, None)
@@ -340,7 +369,7 @@ fn ltx23_i2v_calibration_projects_the_native_fitted_reference_receipt() {
             "calibrationFingerprint": row["calibrationFingerprint"],
             "target": { "modelId": "ltx_2_3", "provider": row["provider"], "tier": "q4",
                 "mode": row["mode"], "overlay": row["overlay"], "geometry": row["geometry"] },
-            "strategy": row["strategy"],
+            "strategy": planned_strategy(row),
         }});
         let plan = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
         let mut context = plan.build_memory_run_context(
