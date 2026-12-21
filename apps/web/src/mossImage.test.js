@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
-import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState } from "./mossImage.js";
+import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState, mossPresetWithOrdinarySettings } from "./mossImage.js";
 import { mossAccelerationChoices, mossAccelerationDeclared, mossSamplingModel } from "./mossImageStudio.js";
 import { schedulerOptionsFromModel } from "./samplerOptions.js";
 import { mossSeededRecipeReplay } from "./mossImageReplay.js";
@@ -62,6 +62,34 @@ describe("MOSS product transport", () => {
   expect(sent("default")).not.toHaveProperty("scheduler");
   expect(sent("simple")).toMatchObject({sampler:"lcm",scheduler:"simple"});
   for(const key of ["guidanceScale","schedulerShift","guidanceMethod"]) expect(sent("simple")).not.toHaveProperty(key);
+ });
+ // ComfyUI's MOSS template and the Serenity recipe skip layer 22 from the unconditional pass for 0-0.5.
+ it("defaults the unconditional skip to the first half and keeps a chosen window", () => {
+  expect(mossWireOptions({})).toMatchObject({uncond_skip_start:0,uncond_skip_stop:0.5});
+  expect(mossWireOptions({acceleration:"turbo8_bf16",uncond_skip_start:0.1,uncond_skip_stop:0.9})).toMatchObject({uncond_skip_start:0.1,uncond_skip_stop:0.9});
+  for (const acceleration of ["unmerged_bf16","full_fp32"]) {
+   const wire = mossWireOptions({acceleration,uncond_skip_start:0.1,uncond_skip_stop:0.9});
+   expect(wire).not.toHaveProperty("uncond_skip_start");
+   expect(wire).not.toHaveProperty("uncond_skip_stop");
+  }
+ });
+ // A preset's top-level steps, Guidance and Schedule shift are what Preset Manager edits and what an
+ // accelerated render used; a flow preset also keeps its active options and negative prompt.
+ it("applies an accelerated preset from its edited top-level values and active options", () => {
+  const ordinary = { options: { acceleration: "off", training_shift: 2, slg: { layers: [22], scale: 2, start: 0, stop: 0.5 } }, steps: 40, guidanceScale: 3, negativePrompt: "ordinary negative", schedulerShift: 6 };
+  const preset = (acceleration, extra = {}) => mossPresetWithOrdinarySettings({ id: "p", defaults: { mossImage: { acceleration, max_sequence_length: 2048 }, steps: 12, guidanceScale: 6, schedulerShift: 7, negativePrompt: "bad ugly blurry", mossOrdinarySettings: ordinary, ...extra } }).defaults;
+  for (const acceleration of ["turbo8_bf16", "turbo4_bf16", "dmd2_bf16"]) {
+   expect(preset(acceleration)).toMatchObject({ mossDmdSteps: 12, mossAccelGuidance: 6, mossAccelShift: 7, negativePrompt: "bad ugly blurry", mossImage: { acceleration, max_sequence_length: 2048 }, steps: 40, guidanceScale: 3, schedulerShift: 6 });
+   expect(preset(acceleration).mossImage).not.toHaveProperty("slg");
+   expect(preset(acceleration).mossImage).not.toHaveProperty("training_shift");
+  }
+  // A stale copy saved beside the edited top-level values never wins.
+  expect(preset("turbo8_bf16", { mossAccelGuidance: 4, mossAccelShift: 3, mossDmdSteps: 8 })).toMatchObject({ mossDmdSteps: 12, mossAccelGuidance: 6, mossAccelShift: 7 });
+  const dmd = preset("unmerged_bf16", { guidanceScale: undefined, schedulerShift: undefined, steps: 6 });
+  expect(dmd).toMatchObject({ mossDmdSteps: 6, negativePrompt: "ordinary negative", mossImage: { acceleration: "unmerged_bf16", training_shift: 2 } });
+  expect(dmd).not.toHaveProperty("mossAccelGuidance");
+  // An API-authored flow preset without ordinary settings still fills the accelerated controls.
+  expect(mossPresetWithOrdinarySettings({ defaults: { mossImage: { acceleration: "turbo8_bf16" }, steps: 10, guidanceScale: 4 } }).defaults).toMatchObject({ mossDmdSteps: 10, mossAccelGuidance: 4, mossAccelShift: null });
  });
  it("preserves [] versus null and never derives acceleration from installed assets", () => { expect(mossWireOptions({uncond_skip_layers:[]}).uncond_skip_layers).toEqual([]); expect(mossWireOptions({uncond_skip_layers:null}).uncond_skip_layers).toBeNull(); expect(mossComponentState({}, {acceleration:"off"}).ready).toBe(true); expect(mossComponentState({}, {acceleration:"full_fp32"}).ready).toBe(false); });
  it("keeps CFG0 negative and exact empty/null layer selections in normal and batch payloads", () => {

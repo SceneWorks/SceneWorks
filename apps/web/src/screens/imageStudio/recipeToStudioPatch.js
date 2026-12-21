@@ -210,7 +210,9 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (rawSettings.mossOrdinarySettings) {
     const ordinary = rawSettings.mossOrdinarySettings;
     const { pag: _ignoredOrdinaryPag, ...ordinaryOptions } = ordinary.options ?? {};
-    values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
+    // A flow render ran the recorded MOSS options (SLG, skipped layers, training shift); only DMD's
+    // fixed step codes ignored them, so only they bring back the inactive ordinary ones.
+    if (!replayFlowAccel) values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
     values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? "";
     // The flow modes condition on the negative prompt the render really sent (recorded above, with
     // any Appearance stack). Only DMD's fixed step codes leave it inactive, so only they restore the

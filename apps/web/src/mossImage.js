@@ -1,7 +1,10 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
-export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// Layer 22 leaves the unconditional pass for the first half of the schedule, as ComfyUI's MOSS
+// template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
+export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096, ...MOSS_UNCOND_SKIP_WINDOW });
 export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
@@ -27,6 +30,8 @@ export function mossWireOptions(options) {
   if (mossLegacyDmd(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
+    delete value.uncond_skip_start;
+    delete value.uncond_skip_stop;
     delete value.slg;
   }
   return value;
@@ -34,12 +39,26 @@ export function mossWireOptions(options) {
 // Hydrate inactive ordinary controls through the same state setters/snapshots as
 // active controls, so selecting None restores the author's previous settings.
 export function mossPresetWithOrdinarySettings(preset) {
-  const ordinary = preset?.defaults?.mossOrdinarySettings;
-  if (!ordinary) return preset;
+  const defaults = preset?.defaults;
+  if (!defaults) return preset;
+  const active = defaults.mossImage ?? {};
+  const flow = mossFlowSampling(active);
+  // An accelerated preset's top-level steps, Guidance and Schedule shift are the values its render
+  // used and the ones Preset Manager edits, so they are the one source for the accelerated controls.
+  const accelerated = mossAccelerated(active) ? {
+    ...(defaults.steps != null ? { mossDmdSteps: defaults.steps } : {}),
+    ...(flow ? { mossAccelGuidance: defaults.guidanceScale ?? "", mossAccelShift: defaults.schedulerShift ?? null } : {}),
+  } : {};
+  const ordinary = defaults.mossOrdinarySettings;
+  if (!ordinary) return Object.keys(accelerated).length ? { ...preset, defaults: { ...defaults, ...accelerated } } : preset;
   // `sampling` is restored on switching Off; the preset's own sampler stays the active one.
   const { options, sampling, ...controls } = ordinary;
-  return { ...preset, defaults: { ...preset.defaults, ...controls, mossOrdinarySampling: sampling ?? null,
-    mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
+  return { ...preset, defaults: { ...defaults, ...controls, ...accelerated, mossOrdinarySampling: sampling ?? null,
+    // The flow modes condition on the active negative prompt and run the active MOSS options (SLG,
+    // skipped layers, training shift), so those stay as saved. Only DMD's fixed step codes, which
+    // use none of them, bring back the inactive ordinary ones.
+    ...(flow ? { negativePrompt: defaults.negativePrompt ?? controls.negativePrompt } : {}),
+    mossImage: flow ? { ...active } : { ...options, acceleration: active.acceleration ?? "off" },
   } };
 }
 // Every optional package a request runs on, acceleration first. An edit loads the edit adapter beside
@@ -122,6 +141,12 @@ export function buildMossEditJobAdvanced(state) {
       max_sequence_length: state.mossImage?.max_sequence_length ?? 4096,
       training_shift: state.mossImage?.training_shift ?? 1,
       uncond_skip_layers: state.mossImage?.uncond_skip_layers ?? [],
+      // Skipped layers carry the window the controls show (0-0.5 unless changed); with none, the
+      // edit's default request stays as it was.
+      ...(state.mossImage?.uncond_skip_layers?.length ? {
+        uncond_skip_start: state.mossImage.uncond_skip_start ?? MOSS_UNCOND_SKIP_WINDOW.uncond_skip_start,
+        uncond_skip_stop: state.mossImage.uncond_skip_stop ?? MOSS_UNCOND_SKIP_WINDOW.uncond_skip_stop,
+      } : {}),
       ...(state.mossImage?.slg ? { slg: state.mossImage.slg } : {}),
     },
     ...(sampler ? { sampler } : {}),

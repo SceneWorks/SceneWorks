@@ -24,7 +24,7 @@ describe("MOSS edit shared product boundary", () => {
   // layers and SLG the edit shows. DMD's fixed step codes have no edit sampler, so they fall back to off.
   it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots, the edit's own flow controls and no DMD step codes for %s", (model) => {
     const body = buildImageJobRequest(state({ model }));
-    expect(body.advanced).toEqual({ resolution: undefined, mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [22], slg: { layers: [22] } }, mossImageEdit: mossEditDefaults(), sampler: "dpmpp_2m", scheduler: "custom", steps: 30, guidanceScale: 4, schedulerShift: 5 });
+    expect(body.advanced).toEqual({ resolution: undefined, mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5, slg: { layers: [22] } }, mossImageEdit: mossEditDefaults(), sampler: "dpmpp_2m", scheduler: "custom", steps: 30, guidanceScale: 4, schedulerShift: 5 });
   });
   it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots and the edit author's defaults for %s", (model) => {
     const body = buildImageJobRequest(state({ model, mossImage: { acceleration: "off", uncond_skip_layers: [] }, sampler: "euler", scheduler: "moss_training_grid" }));

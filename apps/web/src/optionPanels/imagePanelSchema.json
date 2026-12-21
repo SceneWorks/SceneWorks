@@ -1682,6 +1682,34 @@
       }
     },
     {
+      "id": "advanced.mossImage.uncond_skip_start",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "uncond_skip_start",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.uncond_skip_stop",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "uncond_skip_stop",
+        "renderer": "number"
+      }
+    },
+    {
       "id": "advanced.mossImage.training_shift",
       "shape": "number",
       "default": {

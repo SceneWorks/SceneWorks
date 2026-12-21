@@ -106,7 +106,7 @@ describe("MOSS Image Studio", () => {
  async function advanced() { await openSettingsTab("Sampling"); }
  // One settings tab is open at a time: open the tab that holds a control before reading it.
  const TAB={"Acceleration":"Model","Model":"Model","Variations":"Model","Upscale":"Upscale & finish"};
- for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","SLG scale","SLG start","SLG stop","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
+ for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","Unconditional skip start","Unconditional skip stop","SLG scale","SLG start","SLG stop","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
  async function f(label) { await openSettingsTab(TAB[label]); return field(container,label); }
  async function toggleAcceleration() {
   const select = await f("Acceleration");
@@ -212,6 +212,8 @@ describe("MOSS Image Studio", () => {
   await act(async () => setInput(field(container, "Guidance"), "4"));
   await act(async () => setInput(field(container, "Schedule shift"), "3"));
   await act(async () => setInput(field(container, "Unconditional skip layers"), "[22]"));
+  expect(field(container, "Unconditional skip stop").value).toBe("0.5");
+  await act(async () => setInput(field(container, "Unconditional skip stop"), "0.3"));
   const slg = [...container.querySelectorAll("label.checkline")].find((label) => label.textContent === "Skip-layer guidance").querySelector("input");
   expect(slg.disabled).toBe(false);
   await click(slg);
@@ -219,7 +221,7 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   const body = ctx.createImageJob.mock.calls.at(-1)[0];
   expect(body.negativePrompt).toBe("blurry");
-  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],uncond_skip_start:0,uncond_skip_stop:0.3,slg:{layers:[22],scale:1,start:0,stop:1}}});
  });
  // The original DMD sampler only has its trained 1-8 step codes; a longer flow count comes back to 8.
  it("brings a turbo8 count above eight back to eight for the original DMD sampler", async () => {
@@ -478,6 +480,20 @@ describe("MOSS Image Studio", () => {
   await render();await pick("Sampler", "er_sde");await toggleAcceleration();await unmountRoot(root,container);({root,container}=mountRoot());await render();expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");
   await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");
  });
+ // Preset Manager edits a saved preset's top-level Guidance, Schedule shift and steps; applying the
+ // edited preset must run those, not values copied when it was saved.
+ it("applies a flow preset's Preset Manager edits to its accelerated controls",async()=>{
+  const ctx=await render();await pick("Acceleration","turbo8_bf16");await advanced();
+  await act(async()=>setInput(await f("Guidance"),"4"));await act(async()=>setInput(await f("Schedule shift"),"3"));
+  await openSettingsTab("Style");await act(async()=>setInput(container.querySelector('input[aria-label="Preset name"]'),"Turbo cfg"));await click((await styleEl(()=>buttonWithText("Save as preset"))));await click([...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find(b=>b.textContent.includes("This project")));
+  const saved=ctx.createPreset.mock.calls[0][0];
+  expect(saved.defaults).toMatchObject({guidanceScale:4,schedulerShift:3,steps:8});
+  expect(saved.defaults).not.toHaveProperty("mossAccelGuidance");
+  const edited={...saved,defaults:{...saved.defaults,guidanceScale:6,schedulerShift:7,steps:12}};
+  await render({...ctx,presets:[edited]});await click((await styleEl(()=>buttonWithText("Turbo cfg"))));
+  expect((await f("Guidance")).value).toBe("6");expect((await f("Schedule shift")).value).toBe("7");expect((await f("Steps")).value).toBe("12");
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:12,guidanceScale:6,schedulerShift:7,mossImage:{acceleration:"turbo8_bf16"}});
+ });
  it("saves, selects and deselects a DMD preset without losing authored ordinary controls",async()=>{
   const options={acceleration:"off",max_sequence_length:1536,training_shift:2,uncond_skip_layers:[],slg:{layers:[],scale:0.375,start:0.123,stop:0.777}};
   const recipe={mode:"text_to_image",model:TURBO.id,prompt:"a cup",negativePrompt:"saved negative",loras:[],normalizedSettings:{count:2},rawAdapterSettings:{mossImage:options,steps:70,guidanceScale:4.5,schedulerShift:6,sampler:"er_sde",scheduler:"beta"}};
@@ -490,7 +506,7 @@ describe("MOSS Image Studio", () => {
   await click((await styleEl(()=>buttonWithText("Moss authored"))));expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");expect((await f("Context limit")).value).toBe("1536");expect((await f("Training shift")).value).toBe("2");expect((await f("Unconditional skip layers")).value).toBe("[]");expect((await f("SLG layers")).value).toBe("[]");
   await click((await styleEl(()=>container.querySelector(".preset-chips button"))));expect((await f("Acceleration")).value).toBe("off");expect((await f("Context limit")).value).toBe("512");expect((await f("Steps")).value).toBe("60");expect((await f("Guidance")).value).toBe("2");expect((await f("Schedule shift")).value).toBe("4");expect((await f("Negative prompt")).value).toBe("previous negative");expect((await f("Unconditional skip layers")).value).toBe("[3]");
   await click((await styleEl(()=>buttonWithText("Moss authored"))));await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");expect((await f("Scheduler")).value).toBe("beta");expect((await f("Steps")).value).toBe("70");expect((await f("Guidance")).value).toBe("4.5");expect((await f("Schedule shift")).value).toBe("6");expect((await f("Negative prompt")).value).toBe("saved negative");
-  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual(options);
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual({...options,uncond_skip_start:0,uncond_skip_stop:0.5});
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id));
   await render({...ctx,presets:[preset],studioLaunch:{id:"cross-model-preset",view:"Image",presetId:preset.id,presetModel:TURBO.id,presetMode:"text_to_image"}});
   expect((await f("Model")).value).toBe(TURBO.id);expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Context limit")).value).toBe("1536");
@@ -578,7 +594,7 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   const body = ctx.createImageJob.mock.calls.at(-1)[0];
   expect(body.mode).toBe("edit_image");
-  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,sampler:"er_sde",scheduler:"simple",mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,sampler:"er_sde",scheduler:"simple",mossImage:{acceleration,uncond_skip_layers:[22],uncond_skip_start:0,uncond_skip_stop:0.5,slg:{layers:[22],scale:1,start:0,stop:1}}});
   // Turning an 8-step or DMD2 LoRA off returns to the edit author's sampling, as in text to image;
   // the 4-step LoRA samples like ordinary MOSS, so its sampler choice stays.
   await pick("Acceleration", "off");

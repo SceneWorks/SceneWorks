@@ -2542,7 +2542,9 @@ export function ImageStudio() {
     },
     extraSaveGuard: () => nagError,
     buildDefaults: () => ({
-      ...(moss ? { mossImage: mossEdit ? buildMossEditJobAdvanced({ mossImage }).mossImage : mossWireOptions(mossImage), mossDmdSteps, mossAccelGuidance, mossAccelShift,
+      ...(moss ? { mossImage: mossEdit ? buildMossEditJobAdvanced({ mossImage }).mossImage : mossWireOptions(mossImage),
+        // An accelerated preset's steps, CFG and shift live once, in the top-level fields Preset
+        // Manager edits; applying the preset reads them back into the accelerated controls.
         mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
       ...(mossEdit ? { mossImageEdit, mossImageAdvanced, mossPromptBatch } : {}),
       prompt,
