@@ -4340,6 +4340,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             mode: "image_to_video".to_owned(),
             overlay: None,
             reference_count: 1,
+            identity_resident_bytes: None,
             load_shape: AnchorLoadShape::EagerMaterialization,
             measured_regime: AnchorMeasuredRegime {
                 decode_tiled: false,

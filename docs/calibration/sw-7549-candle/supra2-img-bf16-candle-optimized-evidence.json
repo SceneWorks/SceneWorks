@@ -1,0 +1,254 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SupraLabs/Supra2-IMG",
+        "resolvedRevision": "10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "supra2-candle-v1",
+      "capturedAt": "2026-12-19T21:00:35Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102171148288,
+        "gpu": "0",
+        "observedAt": "2026-12-19T20:59:44.150Z",
+        "requirementBytes": 4000000000,
+        "requirementSource": "manifest candle.minMemoryGb",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 0,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 1130364928
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 828375040
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 1365245952
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 1365245952
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50-optimized",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-83fc7af82612e86ae216",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SupraLabs/Supra2-IMG@10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-388cbee54fa3c6fd2145",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 1130364928,
+          "allocatorBytes": 1130364928,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 1365245952,
+          "allocatorBytes": 1365245952,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 828375040,
+          "allocatorBytes": 828375040,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 1365245952,
+          "allocatorBytes": 1365245952,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 1207959552,
+        "decode": 1476395008,
+        "denoise": 872415232,
+        "overall": 1476395008
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "1bc66da5390fe7201b1463f6d90bc2117732dec3c55fcb000624a20dd9e05ee5",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:b98cb107047e0059fd297534fa47dec76802c19f",
+          "revision": "41a3f4d21d786ca4ff31b4dc23df70fad88fd816"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 1476395008,
+          "name": "exact_fit",
+          "predictedBytes": 1476395008,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route supra2_img (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 128,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              128
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 128,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 256,
+          "width": 256
+        },
+        "mode": "text_to_image",
+        "modelId": "supra2_img",
+        "overlay": "none",
+        "provider": "supra2_img",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

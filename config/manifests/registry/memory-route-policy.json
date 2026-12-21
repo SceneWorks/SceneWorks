@@ -1,5 +1,28 @@
 {
   "schemaVersion": 1,
+  "calibrationParents": {
+    "anima_aesthetic": { "modelId": "anima_base" },
+    "anima_turbo": { "modelId": "anima_base" },
+    "flux2_klein_9b_true_v2": { "modelId": "flux2_klein_9b", "tierMap": { "default": "bf16" } },
+    "illustrious_xl_v1": { "modelId": "sdxl" },
+    "illustrious_xl_v2": { "modelId": "sdxl" },
+    "ltx_2_3_eros": { "modelId": "ltx_2_3", "tierMap": { "default": "q4" }, "requiredAdapterRepository": "TenStrip/LTX2.3_Distilled_Lora_1.1_Experiments" },
+    "minimax_h3_ref": { "modelId": "minimax_h3" },
+    "moss_image_sft": { "modelId": "moss_image_base" },
+    "qwen_image_2_1_turbo": { "modelId": "qwen_image_2_1" },
+    "qwen_image_edit_2511_lightning": { "modelId": "qwen_image_edit_2511", "requiredAdapterBytes": 849608296 },
+    "realvisxl": { "modelId": "sdxl" },
+    "realvisxl_lightning": { "modelId": "sdxl" },
+    "sd3_5_large_turbo": { "modelId": "sd3_5_large" },
+    "sensenova_u1_8b_infographic_v3_fast": { "modelId": "sensenova_u1_8b_infographic_v3" },
+    "z_image_edit": { "modelId": "z_image" },
+    "z_image_turbo": { "modelId": "z_image" }
+  },
+  "distinctCalibrationRoutes": {
+    "flux2_klein_9b_kv": "Cache-distilled transformer uses a different reference K/V residency and execution path.",
+    "krea_2_raw": "The native Raw phased generation route and fully optimized composition differ from Turbo.",
+    "krea_2_turbo": "The native Turbo CFG-free route supports a different fully optimized composition from Raw."
+  },
   "declaredRoutes": [
     {
       "backend": "mlx",

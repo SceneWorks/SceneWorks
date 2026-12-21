@@ -12,6 +12,7 @@
 //! The engine remains authoritative for geometry beyond the declared product envelope.
 
 pub mod flux3;
+pub mod instantid;
 pub use gen_core_family::ideogram_4_6 as ideogram46_native;
 pub use gen_core_family::ideogram_4_6::artifacts as ideogram46_artifacts;
 pub use gen_core_family::ideogram_4_6::caption::is_authored_json as ideogram46_authored_caption;
@@ -315,6 +316,16 @@ pub struct ImageAdvanced {
     pub chained_denoise_passes:
         Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
     pub memory_strategy: Option<Bound<crate::resolved_options::RouteMemoryStrategy>>,
+}
+
+/// Default for a locally quantizable image model. A model's quality floor may raise the app-wide
+/// Q8 default to BF16; explicit requested tiers are handled separately by the caller.
+pub fn default_mlx_image_tier(min_quality_tier: Option<&str>) -> &'static str {
+    if min_quality_tier == Some("bf16") {
+        "bf16"
+    } else {
+        "q8"
+    }
 }
 
 /// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).

@@ -1,0 +1,197 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "OpenMOSS-Team/MOSS-Image-Base",
+        "resolvedRevision": "1ceede80badddd6a7812069619edaa5633587192",
+        "variant": "default"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "moss-image-base-mlx-v1",
+      "capturedAt": "2026-12-19T14:12:29Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 26150732756
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 27376196554
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 39544325024
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 49086899620
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7549-moss_image_base-mlx-default-1024-seed7549-step20",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-03928c09f1431afa0c99",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "OpenMOSS-Team/MOSS-Image-Base@1ceede80badddd6a7812069619edaa5633587192:default",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-04e96820b7975c72ccd2",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 26150732756,
+          "allocatorBytes": 26150749720,
+          "reclaimableBytes": 16964
+        },
+        "decode": {
+          "activeBytes": 39544325024,
+          "allocatorBytes": 39544325024,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 27376196554,
+          "allocatorBytes": 30247403490,
+          "reclaimableBytes": 2871206936
+        },
+        "overall": {
+          "activeBytes": 39544325024,
+          "allocatorBytes": 49086899620,
+          "reclaimableBytes": 9542574596
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 27514634240,
+        "decode": 41540386816,
+        "denoise": 31809601536,
+        "overall": 51606716416
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "a8cc074ce6e45043d137976eee790030a18af0b4f496c137c9b1da8999d43f71",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:349b9325d6f54c764a6e962cebea59944924ac09",
+          "revision": "c775b1caa3d76ff9c78a46d21dd3c8fc026d1290"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 51606716416,
+          "name": "exact_fit",
+          "predictedBytes": 51606716416,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route moss_image_base (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "moss_image_base",
+        "overlay": "none",
+        "provider": "moss_image_base",
+        "tier": "default"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

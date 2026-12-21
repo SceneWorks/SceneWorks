@@ -1,0 +1,221 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "OpenMOSS-Team/MOSS-Image-Base",
+        "resolvedRevision": "1ceede80badddd6a7812069619edaa5633587192",
+        "variant": "default"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "moss-image-base-candle-v1",
+      "capturedAt": "2026-12-19T14:08:28Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 15144,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101484331008,
+        "gpu": "0",
+        "observedAt": "2026-12-19T14:07:05.133Z",
+        "requirementBytes": null,
+        "requirementSource": "no packaged anchor or manifest memory figure",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 687865856,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 27402436608
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 27974959104
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 38074843136
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 38074843136
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7549-moss_image_base-candle-default-1024-seed7549-step20",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-484879b770f838f95026",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "OpenMOSS-Team/MOSS-Image-Base@1ceede80badddd6a7812069619edaa5633587192:default",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-5615b02274834b4b7c85",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 27402436608,
+          "allocatorBytes": 27402436608,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 38074843136,
+          "allocatorBytes": 38074843136,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 27974959104,
+          "allocatorBytes": 27974959104,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 38074843136,
+          "allocatorBytes": 38074843136,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 28789702656,
+        "decode": 39996882944,
+        "denoise": 29393682432,
+        "overall": 39996882944
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "5c04997d6287316e5de105b1c14b58112e10169f1a1f173c21d707051b01efc6",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:325b9a21c8ec7aa727c0c539f4daf8b55179ff8a",
+          "revision": "7e8a6b56c9fccad7619a8b036733df06237c72f5"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 39996882944,
+          "name": "exact_fit",
+          "predictedBytes": 39996882944,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route moss_image_base (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "moss_image_base",
+        "overlay": "none",
+        "provider": "moss_image_base",
+        "tier": "default"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

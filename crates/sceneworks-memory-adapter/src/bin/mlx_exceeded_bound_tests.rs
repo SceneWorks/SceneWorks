@@ -296,6 +296,82 @@ fn a_stale_wider_bound_does_not_shadow_a_current_narrower_one() {
     assert!(!refusal.contains("exc-stale-wide"), "{refusal}");
 }
 
+#[test]
+fn a_resident_bound_never_refuses_the_optimized_calibration_composition() {
+    use sceneworks_core::{memory_anchor as anchor, memory_calibration::AnchorRegime};
+
+    let mut optimized_request = synthetic_capture_request("bf16", 49, 137_438_953_472);
+    optimized_request["planned"]["target"]["anchorRegime"] = json!("optimized");
+    optimized_request["planned"]["loadShape"] = json!("deferred_materialization");
+    assert_eq!(
+        exceeded_bound_capture_refusal_in(
+            &synthetic_bound_store(),
+            &current_closures(),
+            &optimized_request,
+        )
+        .unwrap(),
+        None,
+        "a resident stop does not price the optimized composition",
+    );
+
+    let resident = synthetic_bound("resident", 49, 97_147_294_328, DECLARED);
+    let mut optimized = synthetic_bound("optimized", 49, 95_000_000_000, DECLARED);
+    optimized.regime = Some(AnchorRegime::Optimized);
+    optimized.load_shape = anchor::AnchorLoadShape::DeferredMaterialization;
+    let store = store_of(vec![resident, optimized]);
+    let refusal =
+        exceeded_bound_capture_refusal_in(&store, &current_closures(), &optimized_request)
+            .unwrap()
+            .expect("a current stop on the optimized composition does bind that composition");
+    assert!(
+        refusal.contains("optimized recorded 95000000000"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn retained_stop_must_match_the_exact_planned_case() {
+    let mut bound = synthetic_bound("flux2-resident", 1, 95_362_071_776, DECLARED);
+    bound.model_id = "flux2_dev".to_owned();
+    bound.provider = "flux2_dev".to_owned();
+    bound.route = "flux2_dev".to_owned();
+    bound.mode = "text_to_image".to_owned();
+    bound.geometry.width = 512;
+    bound.geometry.height = 512;
+    bound.source.path =
+        "docs/calibration/sw-7549-mlx/flux2-dev-bf16-mlx-exceeded-evidence.json".to_owned();
+    bound.source.record_id = "exc-74c798d2728a7d84de65".to_owned();
+    bound.source.calibration_fingerprint = "sc-18218-flux2-dev-t2i-resident-evidence-v1".to_owned();
+    let closures = closures_declaring(&[("flux2_dev:mlx", DECLARED)]);
+    let store = store_of(vec![bound]);
+    let mut request = json!({
+        "action": "run",
+        "hardware": { "memoryBytes": 137_438_953_472_u64 },
+        "planned": {
+            "backend": "mlx",
+            "loadShape": "eager_materialization",
+            "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
+            "logicalCaseId": "implan-b030398ebde9a6e24dd2",
+            "target": {
+                "provider": "flux2_dev", "modelId": "flux2_dev", "tier": "bf16",
+                "mode": "text_to_image", "overlay": "none",
+                "geometry": { "width": 512, "height": 512, "batch": 1, "frames": 1 },
+            },
+        },
+    });
+    assert!(
+        exceeded_bound_capture_refusal_in(&store, &closures, &request)
+            .unwrap()
+            .is_some()
+    );
+    request["planned"]["logicalCaseId"] = json!("implan-4113b2d6dc8db60c736a");
+    assert_eq!(
+        exceeded_bound_capture_refusal_in(&store, &closures, &request).unwrap(),
+        None,
+        "a changed plan identity must be allowed to capture",
+    );
+}
+
 /// Everything the bound does NOT claim still captures: a bigger host, a shorter clip, another
 /// tier. A measurement gate would have refused these too, and that is precisely what epic
 /// 22723's E5 forbids.

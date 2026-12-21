@@ -1,0 +1,63 @@
+{
+  "exceededBounds": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/ltx-2.5-mlx",
+        "resolvedRevision": "081658ce6886cacba20817ce0359bbefef706ff2",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+      "capturedAt": "2026-12-20T20:11:30.379Z",
+      "ceilingBytes": 94822600832,
+      "eventFileSha256": "bb97cce3916027537f176ee368374c69ea1a4003033e1ba3f53690a49c1500b0",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "exc-d3e71d835c99751b9313",
+      "loadShape": "eager_materialization",
+      "logicalCaseId": "implan-5658376512ab38f0b361",
+      "observedFootprintBytes": 110508459192,
+      "reason": "physical_footprint_at_or_above_94822600832:observed_110508459192",
+      "referenceCount": 0,
+      "repositories": {
+        "inference": {
+          "closureDigest": "aad1483faf8fdd76bce0b1affe26a0ca99489655527ecc9ec1af02b0bf662652",
+          "dirty": false,
+          "revision": "929f5f079d82f8806ff2eb6af2619e2c3ec2f00b"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:5c039eda73de7f7e3aa3cf98ec61f53c0657a0c4",
+          "revision": "9fa03516b64bb2415d39ec2cd6ebe7800e3dff7d"
+        }
+      },
+      "target": {
+        "decoder": "diffvae",
+        "geometry": {
+          "batch": 1,
+          "frames": 145,
+          "height": 768,
+          "width": 512
+        },
+        "mode": "text_to_video",
+        "modelId": "ltx_2_5",
+        "overlay": "none",
+        "provider": "ltx_2_5",
+        "tier": "q8",
+        "transformerVariant": "dev"
+      }
+    }
+  ],
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [],
+  "schemaVersion": 6
+}

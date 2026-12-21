@@ -1,0 +1,246 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/flux1-dev-mlx",
+        "resolvedRevision": "323fd12d79f78ad444e882e8d8e871914584f2b9",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "pulid-flux-dev-bf16-mlx-shared-ladder-v1",
+      "capturedAt": "2026-12-19T14:44:30Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 15286525528
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 30026124810
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 33672624390
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 39099482478
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "nativeIdentityExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "identityResidentBytes",
+            "unit": "bytes",
+            "value": 3831877700
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "pulid-flux-mlx-bf16-1024-seed22726-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-d934fc3a1878299425e1",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/flux1-dev-mlx@323fd12d79f78ad444e882e8d8e871914584f2b9:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-990cf694e867a4cbbf60",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 15286525528,
+          "allocatorBytes": 15286525528,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 33672624390,
+          "allocatorBytes": 33672624390,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 30026124810,
+          "allocatorBytes": 35452982898,
+          "reclaimableBytes": 5426858088
+        },
+        "overall": {
+          "activeBytes": 33672624390,
+          "allocatorBytes": 39099482478,
+          "reclaimableBytes": 5426858088
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 16106127360,
+        "decode": 35366371328,
+        "denoise": 37245419520,
+        "overall": 41070624768
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "2ed7d858ed4b0cfb187fbd7989eab63a606b56151caaf6fde0f66f92d269232b",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:907336fd92adb19ea7945495ae31c8941d1665f2",
+          "revision": "88520d3b77d2e45e5becdae5059c9f3b8062cb81"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 41070624768,
+          "name": "exact_fit",
+          "predictedBytes": 41070624768,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "registered route \"pulid_flux\" executed with declared overlay \"identity\"",
+          "result": "passed"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 512,
+          "stageResidency": true
+        },
+        "rung": "bounded_attention"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              512
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 512,
+              "stageResidency": true
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "character_image",
+        "modelId": "pulid_flux_dev",
+        "overlay": "identity",
+        "provider": "pulid_flux",
+        "referenceCount": 1,
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

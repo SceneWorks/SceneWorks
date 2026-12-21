@@ -587,6 +587,23 @@ pub(super) async fn generate_candle_pulid_stream(
                 request, width, height, 1,
             ));
     let exact_replay_pin = request.exact_replay_memory_pin();
+    // Native identity residency is included in the dedicated PuLID anchor. The runtime
+    // contract also includes it in overlay_bytes, so only charge the uncovered part here.
+    let measured_identity_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .and_then(|store| {
+            use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
+            let anchors = store.anchors_for_model_quant(&ModelQuantKey::image(
+                &request.model,
+                AnchorBackend::Candle,
+                tier,
+            ));
+            anchors
+                .optimized
+                .or(anchors.interim_source)
+                .or(anchors.resident)
+                .and_then(|anchor| anchor.identity_resident_bytes)
+        })
+        .unwrap_or(0);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,
@@ -596,7 +613,9 @@ pub(super) async fn generate_candle_pulid_stream(
         height,
         1,
         1,
-        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
+        runtime_overlay_bytes
+            .saturating_sub(measured_identity_bytes)
+            .saturating_add(pag_workspace_bytes),
         "character_image",
         exact_replay_pin.is_some(),
     );

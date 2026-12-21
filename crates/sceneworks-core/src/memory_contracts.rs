@@ -3,9 +3,76 @@ use std::sync::{Mutex, OnceLock};
 
 use gen_core::{
     ComponentPrecisionFloor, MemoryConformanceState, MemoryEvidence, MemoryEvidenceDimensions,
-    MemoryEvidenceKey, MemoryEvidenceVerdict, MemoryParityContract, MemoryParityResult,
-    MemoryProviderContract, MemoryStrategy, MemoryStrategyParameters, Quant, TransformerComponent,
+    MemoryEvidenceKey, MemoryEvidenceVerdict, MemoryMode, MemoryParityContract, MemoryParityResult,
+    MemoryProviderContract, MemoryStrategy, MemoryStrategyParameters, Quant, RouteRecord,
+    RouteStagedResidencyMode, TransformerComponent,
 };
+
+/// Standard MLX image admission modes and their packaged evidence keys. Dedicated providers
+/// with a separate native request mode (e.g. a control-conditioned identity route) use their
+/// own route contract instead. The concrete `Other` value is retained while old evidence keys
+/// remain in the existing `other` bucket.
+pub fn mlx_image_request_mode(mode: &str) -> (MemoryMode, &'static str) {
+    match mode {
+        "image_generation" | "text_to_image" => (MemoryMode::TextToImage, "text_to_image"),
+        "character_image" | "image_to_image" => (MemoryMode::ImageToImage, "image_to_image"),
+        "edit_image" => (MemoryMode::Edit, "edit"),
+        _ => (MemoryMode::Other(mode.to_owned()), "other"),
+    }
+}
+
+/// Bind the actual fitted LTX I2V reference and strength to the native admission receipt.
+pub fn ltx_reference_conditioning_receipt(
+    conditioning: &[gen_core::Conditioning],
+) -> Option<String> {
+    let mut references = conditioning.iter().filter_map(|conditioning| {
+        let gen_core::Conditioning::Reference { image, strength } = conditioning else {
+            return None;
+        };
+        Some((image, strength.unwrap_or(1.0)))
+    });
+    let (Some((image, strength)), None) = (references.next(), references.next()) else {
+        return None;
+    };
+    Some(format!(
+        "reference:image:{}x{}:strength:{:08x}",
+        image.width,
+        image.height,
+        strength.to_bits()
+    ))
+}
+
+/// Resolve the sequential load policy from the native memory declaration.
+pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
+    let Some(route) = route else {
+        return true;
+    };
+    if let Some(mem) = &route.structure.memory_contract {
+        if mem.resident_only {
+            return false;
+        }
+        return match mem.staged_residency {
+            RouteStagedResidencyMode::Unsupported
+            | RouteStagedResidencyMode::StructurallyNotApplicable(_) => false,
+            RouteStagedResidencyMode::FromResidencySurface
+            | RouteStagedResidencyMode::FromResidencySurfaceUnlessAdapters(_) => {
+                route.structure.residency.supports_sequential_offload
+                    || route
+                        .structure
+                        .residency
+                        .unconditionally_engages_staged_residency
+            }
+            RouteStagedResidencyMode::Unconditional
+            | RouteStagedResidencyMode::UnconditionalUnlessAdapters(_)
+            | RouteStagedResidencyMode::WhenSpecLoadShape(_)
+            | RouteStagedResidencyMode::WhenSequentialAndEagerWithControl => true,
+        };
+    }
+    if !route.structure.residency.lifetime_graph.is_empty() {
+        return route.structure.residency.supports_sequential_offload;
+    }
+    true
+}
 
 /// Retain exactly the declarations applying to the requested tier, in provider order.
 ///
@@ -200,6 +267,32 @@ mod tests {
         MemoryStrategyCapability, MemoryStrategySupport, MemoryWindowMaterialization, Precision,
         PrecisionFloorComponent,
     };
+
+    #[test]
+    fn ltx_reference_receipt_binds_fitted_size_strength_and_cardinality() {
+        let reference = |width, height, strength| gen_core::Conditioning::Reference {
+            image: gen_core::Image {
+                width,
+                height,
+                pixels: vec![],
+            },
+            strength,
+        };
+        assert_eq!(
+            ltx_reference_conditioning_receipt(&[reference(768, 512, None)]).as_deref(),
+            Some("reference:image:768x512:strength:3f800000")
+        );
+        assert_eq!(
+            ltx_reference_conditioning_receipt(&[reference(512, 768, Some(0.5))]).as_deref(),
+            Some("reference:image:512x768:strength:3f000000")
+        );
+        assert!(ltx_reference_conditioning_receipt(&[]).is_none());
+        assert!(ltx_reference_conditioning_receipt(&[
+            reference(768, 512, None),
+            reference(768, 512, None)
+        ])
+        .is_none());
+    }
 
     const MIXED: &[ComponentPrecisionFloor] = &[
         ComponentPrecisionFloor {

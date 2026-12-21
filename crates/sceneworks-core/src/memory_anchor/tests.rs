@@ -140,6 +140,18 @@ fn store() -> &'static MemoryAnchorStore {
     packaged_memory_anchors().expect("the packaged anchor store loads")
 }
 
+/// Keep the interim-calibration regression independent of later successful campaign captures.
+fn store_without_optimized(key: &ModelQuantKey<'_>) -> MemoryAnchorStore {
+    let mut fixture = store().clone();
+    let id = key.canonical_id();
+    let keep = |anchor: &MemoryAnchor| {
+        anchor.canonical_model_quant_id() != id || anchor.anchor_role != Some(AnchorRole::Optimized)
+    };
+    fixture.anchors.retain(&keep);
+    fixture.regime_anchors.retain(keep);
+    fixture
+}
+
 /// Index of an LTX-2.5 anchor in the packaged store. Since sc-22510 the store spans the whole
 /// catalog, so the doctoring tests below cannot assume `anchors[0]` is a video row.
 fn ltx25_anchor_index() -> usize {
@@ -152,8 +164,8 @@ fn ltx25_anchor_index() -> usize {
 
 // -------------------------------------------------------------------------------------
 // AC 1 (store half): every LTX-2.5 (tier, transformer variant, decoder) cell the retained
-// corpus measures, ON EITHER LANE, carries exactly one anchor, and no cell it does not
-// measure carries any.
+// corpus measures, ON EITHER LANE, carries a base or regime anchor, with no duplicate
+// within a cell and regime and no anchors for unmeasured cells.
 // -------------------------------------------------------------------------------------
 
 /// Every `(tier, transformer variant, decoder)` cell that ANY packaged corpus measures for
@@ -334,7 +346,7 @@ fn sampled_accounting_rejects_identity_coverage_and_residency_mutants() {
 }
 
 #[test]
-fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
+fn ltx25_covers_measured_pipeline_cells_without_duplicate_regimes() {
     // Shape, not a frozen count, and MLX-scoped on purpose: the MLX corpus spans more than
     // one variant and more than one decoder, so the guard below cannot silently degenerate
     // into a single-cell assertion on that lane. It is NOT asserted cross-lane — the candle
@@ -360,10 +372,8 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
         "the retained MLX corpus must span more than one decoder"
     );
 
-    // sc-22738: BOTH lanes. The uniqueness half used to run on MLX alone while the citation
-    // loop below had already been widened, so the three `ltx_2_5:candle` anchors the candle
-    // campaign landed were checked for provenance but never for one-anchor-per-cell. A second
-    // candle anchor on a cell that already had one was admissible.
+    // A pipeline may have a base capture, explicit resident/optimized captures, or both.
+    // An optimized-only capture must cover its pipeline without fabricating a base anchor.
     for lane in [AnchorBackend::Mlx, AnchorBackend::Candle] {
         let measured = measured_ltx25_cells(lane.as_key());
         assert!(
@@ -372,35 +382,31 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
                  this lane — an empty population makes every assertion below vacuous",
             lane.as_key()
         );
-        for (tier, variant_key, decoder_key_str) in &measured {
-            let matching = store()
-                .anchors
-                .iter()
-                .filter(|anchor| {
-                    anchor.model_id == "ltx_2_5"
-                        && anchor.backend == lane
-                        && anchor.tier == *tier
-                        && variant_key_opt(anchor.transformer_variant) == variant_key.as_str()
-                        && decoder_key_opt(anchor.decoder) == decoder_key_str.as_str()
-                })
-                .count();
-            assert_eq!(
-                matching,
-                1,
-                "{}: cell ({tier}, {variant_key}, {decoder_key_str}) must carry exactly one \
-                     anchor",
-                lane.as_key()
+        let mut covered = std::collections::BTreeSet::new();
+        let mut rows = std::collections::BTreeSet::new();
+        for anchor in store()
+            .anchors
+            .iter()
+            .chain(&store().regime_anchors)
+            .filter(|anchor| anchor.model_id == "ltx_2_5" && anchor.backend == lane)
+        {
+            let cell = (
+                anchor.tier.clone(),
+                variant_key_opt(anchor.transformer_variant).to_owned(),
+                decoder_key_opt(anchor.decoder).to_owned(),
             );
+            assert!(
+                rows.insert((cell.clone(), anchor.regime.map(AnchorRegime::as_key))),
+                "{}: duplicate LTX-2.5 anchor for {cell:?} in {:?}",
+                lane.as_key(),
+                anchor.regime
+            );
+            covered.insert(cell);
         }
         assert_eq!(
-            store()
-                .anchors
-                .iter()
-                .filter(|anchor| anchor.model_id == "ltx_2_5" && anchor.backend == lane)
-                .count(),
-            measured.len(),
-            "{}: the store must not carry an anchor for a pipeline cell the corpus never \
-                 measured",
+            covered,
+            measured,
+            "{}: stored pipeline cells must match the measured corpus",
             lane.as_key()
         );
     }
@@ -418,6 +424,7 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
     for anchor in store()
         .anchors
         .iter()
+        .chain(&store().regime_anchors)
         .filter(|anchor| anchor.model_id == "ltx_2_5")
     {
         let lane = anchor.backend.as_key();
@@ -430,6 +437,7 @@ fn ltx25_carries_exactly_one_anchor_per_measured_pipeline_cell() {
                     records.iter().any(|record| {
                         record["target"]["modelId"].as_str() == Some("ltx_2_5")
                             && record["backend"].as_str() == Some(lane)
+                            && record["id"].as_str() == Some(anchor.source.record_id.as_str())
                     })
                 })
             })
@@ -663,13 +671,23 @@ fn an_analytic_citation_of_a_compiled_source_binds_to_its_digest() {
     assert!(error.contains("source digest mismatch"), "{error}");
 }
 
-/// The pipeline cell is part of the lookup key, not a post-filter: the corpus contains no
-/// dev-vs-distilled pair at a common regime, so the variant effect is unmeasurable and one
-/// variant's anchor must never resolve for the other's request.
+/// The pipeline cell is part of the lookup key. Construct the missing foreign
+/// cells explicitly so a later successful capture cannot invalidate this witness.
 #[test]
 fn a_foreign_pipeline_cell_resolves_no_anchor() {
-    // Measured at q8: dev/diffvae and dev/conv. Never measured at q8: either distilled combo.
-    assert!(store()
+    let mut fixture = store().clone();
+    let keep = |anchor: &MemoryAnchor| {
+        anchor.model_id == "ltx_2_5"
+            && anchor.backend == AnchorBackend::Mlx
+            && anchor.transformer_variant == Some(Ltx25TransformerVariant::Dev)
+            && matches!(
+                (anchor.tier.as_str(), anchor.decoder),
+                ("q8", Some(Ltx25Decoder::DiffVae)) | ("q4", Some(Ltx25Decoder::Conv))
+            )
+    };
+    fixture.anchors.retain(&keep);
+    fixture.regime_anchors.retain(keep);
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -678,18 +696,25 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
             Ltx25Decoder::DiffVae
         )
         .is_some());
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
             "q8",
             Ltx25TransformerVariant::Distilled,
+            Ltx25Decoder::DiffVae
+        )
+        .is_none());
+    assert!(fixture
+        .anchor_for(
+            "ltx_2_5",
+            AnchorBackend::Mlx,
+            "q8",
+            Ltx25TransformerVariant::Dev,
             Ltx25Decoder::Conv
         )
         .is_none());
-    // Measured at q4: dev/diffvae (seed corpus) and, since the sc-22738 rerun, dev/conv.
-    // Never measured at q4: either distilled combo.
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -698,7 +723,7 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
             Ltx25Decoder::Conv
         )
         .is_some());
-    assert!(store()
+    assert!(fixture
         .anchor_for(
             "ltx_2_5",
             AnchorBackend::Mlx,
@@ -718,13 +743,16 @@ fn a_foreign_pipeline_cell_resolves_no_anchor() {
 /// keeps full force whenever the cell IS measured.
 #[test]
 fn an_anchor_measured_in_a_bounded_regime_refuses_the_unbounded_request() {
-    let Some(bounded) = store().anchor_for(
+    let key = ModelQuantKey::video(
         "ltx_2_5",
         AnchorBackend::Mlx,
         "bf16",
-        Ltx25TransformerVariant::Distilled,
-        Ltx25Decoder::Conv,
-    ) else {
+        Some(Ltx25TransformerVariant::Distilled),
+        Some(Ltx25Decoder::Conv),
+    );
+    // Once the resident endpoint is measured, it takes the primary store slot
+    // and the optimized endpoint moves into regimeAnchors.
+    let Some(bounded) = store().optimized_anchor_for(&key) else {
         return;
     };
     assert_eq!(bounded.load_shape, AnchorLoadShape::DeferredMaterialization);
@@ -1783,6 +1811,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         mode: str_at(target, "mode"),
         overlay: None,
         reference_count: 0,
+        identity_resident_bytes: None,
         load_shape: match record["loadShape"].as_str() {
             Some("eager_materialization") => AnchorLoadShape::EagerMaterialization,
             _ => AnchorLoadShape::DeferredMaterialization,
@@ -4154,6 +4183,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
         mode: "image_to_video".to_owned(),
         overlay: None,
         reference_count: 1,
+        identity_resident_bytes: None,
         load_shape: AnchorLoadShape::EagerMaterialization,
         measured_regime: AnchorMeasuredRegime {
             decode_tiled: false,
@@ -5786,8 +5816,8 @@ fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
 fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estimator() {
     let packaged = store();
 
-    // 1. Unwindowed LTX-2.5 capture (`ltx_2_5:mlx:q8:dev:conv`, retained as `interim` because
-    //    `transformerWindowed` is false): `scale_optimized_video_peak` scales via the anchored
+    // 1. Unwindowed LTX-2.5 capture (`ltx_2_5:mlx:q8:dev:conv`, fully optimized because the
+    //    dev refinement adapter prevents block streaming): `scale_optimized_video_peak` scales via the anchored
     //    `derive_video_phase_estimates_raw` path byte-for-byte (37,589,912,844 B before margins).
     let dev_key = ModelQuantKey::video(
         "ltx_2_5",
@@ -5798,8 +5828,9 @@ fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estima
     );
     let dev_pair = packaged.anchors_for_model_quant(&dev_key);
     let dev_anchor = dev_pair
-        .interim_source
-        .expect("packaged ltx_2_5:mlx:q8:dev:conv interim anchor");
+        .optimized
+        .expect("packaged ltx_2_5:mlx:q8:dev:conv optimized anchor");
+    assert!(!dev_anchor.measured_regime.transformer_windowed);
     let dev_facts = dev_anchor
         .resolved_architecture_facts()
         .expect("ltx_2_5 architecture facts");
@@ -5982,8 +6013,8 @@ fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometr
 /// ~43 GB.
 #[test]
 fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor() {
-    let packaged = store();
     let key = ModelQuantKey::video("wan_2_2_i2v_14b", AnchorBackend::Candle, "bf16", None, None);
+    let packaged = store_without_optimized(&key);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6015,7 +6046,7 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
     );
 
     let resolved = crate::admission::resolve_video_minimum_from_store(
-        packaged,
+        &packaged,
         &crate::admission::VideoMinimumQuery {
             model_id: "wan_2_2_i2v_14b",
             backend: AnchorBackend::Candle,
@@ -6059,7 +6090,7 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
         (1280, 720, 77, 512 * 1024 * 1024),
     ] {
         let extrapolated = crate::admission::resolve_video_minimum_from_store(
-            packaged,
+            &packaged,
             &crate::admission::VideoMinimumQuery {
                 model_id: "wan_2_2_i2v_14b",
                 backend: AnchorBackend::Candle,
@@ -6087,8 +6118,19 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor
 /// savings rather than treating the staging-only 28.8 GB peak as the calibrated optimized minimum.
 #[test]
 fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives_d5_savings() {
-    let packaged = store();
     let key = ModelQuantKey::image("flux2_dev", AnchorBackend::Mlx, "q4");
+    let mut packaged = store_without_optimized(&key);
+    // The staging-only evidence was superseded by a measured fully optimized anchor. Restore the
+    // exact historical packaged row in the fixture so the interim derivation remains testable.
+    let historic: MemoryAnchor = serde_json::from_str(include_str!(
+        "../../tests/fixtures/sw7549/flux2_dev_q4_mlx_staging_only_anchor.json"
+    ))
+    .expect("historical Flux2 staging-only anchor");
+    let id = key.canonical_id();
+    packaged.regime_anchors.retain(|row| {
+        row.canonical_model_quant_id() != id || row.regime != Some(AnchorRegime::Optimized)
+    });
+    packaged.regime_anchors.push(historic);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6118,7 +6160,7 @@ fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives
             exact_replay_pinned: false,
             unpriced_overlay: false,
         },
-        packaged,
+        &packaged,
     );
     let computed = min_res
         .resolved()
@@ -6146,8 +6188,8 @@ fn flux2_dev_q4_mlx_partial_explicit_optimized_capture_stays_interim_and_derives
 /// below the staged-only peak.
 #[test]
 fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_savings() {
-    let packaged = store();
     let key = ModelQuantKey::image("krea_2_raw", AnchorBackend::Candle, "bf16");
+    let packaged = store_without_optimized(&key);
     let pair = packaged.anchors_for_model_quant(&key);
     assert!(
         pair.optimized.is_none(),
@@ -6188,7 +6230,7 @@ fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_saving
             exact_replay_pinned: false,
             unpriced_overlay: false,
         },
-        packaged,
+        &packaged,
     );
     let computed = min_res
         .resolved()
@@ -6299,6 +6341,65 @@ fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_unde
         };
         let pair = packaged.anchors_for_model_quant(&key);
         let summary = packaged.cell_minimum(&key);
+        if let Some(estimates) = packaged.calibration_estimates(&key) {
+            assert_ne!(
+                summary.basis,
+                CellMinimumBasis::Measured,
+                "{}: a derived checkpoint cannot claim an independent measurement",
+                key.canonical_id()
+            );
+            let derived_pair = estimates.anchors();
+            let canonical =
+                crate::registry::calibration_parent(key.model_id).expect("canonical binding");
+            for endpoint in [
+                derived_pair.resident,
+                derived_pair.optimized,
+                derived_pair.interim_source,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert_eq!(endpoint.model_id, canonical.model_id);
+                assert_eq!(endpoint.tier, canonical.tier(key.tier));
+                for history in packaged
+                    .anchors
+                    .iter()
+                    .chain(&packaged.regime_anchors)
+                    .filter(|history| {
+                        history.model_id == key.model_id
+                            && history.backend == key.backend
+                            && history.tier == key.tier
+                            && history.geometry == endpoint.geometry
+                            && history.measured_regime == endpoint.measured_regime
+                            && history.load_shape == endpoint.load_shape
+                            && history.regime != Some(AnchorRegime::ResidentLarge)
+                            && (history.overlay.is_none()
+                                || (key.model_id == "qwen_image_edit_2511_lightning"
+                                    && history.overlay.as_deref() == Some("lora")))
+                    })
+                {
+                    assert!(
+                        endpoint.phase_active_peak_bytes.conditioning
+                            >= history.phase_active_peak_bytes.conditioning,
+                        "{} conditioning",
+                        history.id
+                    );
+                    assert!(
+                        endpoint.phase_active_peak_bytes.denoise
+                            >= history.phase_active_peak_bytes.denoise,
+                        "{} denoise",
+                        history.id
+                    );
+                    assert!(
+                        endpoint.phase_active_peak_bytes.decode
+                            >= history.phase_active_peak_bytes.decode,
+                        "{} decode",
+                        history.id
+                    );
+                }
+            }
+            continue;
+        }
         if let Some(opt) = pair.optimized {
             assert_eq!(
                 summary.basis,
@@ -6932,6 +7033,55 @@ fn resident_render(
     anchor
 }
 
+#[test]
+fn native_identity_pair_keeps_its_fixed_residency_out_of_scaled_activation() {
+    let components = ComponentBytes {
+        conditioning: 2 * GIB,
+        transformer: 3 * GIB,
+        decoder: GIB,
+    };
+    let facts = ArchitectureFacts::default();
+    let mut plain = resident_render("bf16", 1024, [10, 12, 11], Some(AnchorRegime::Resident));
+    plain.model_id = "instantid_realvisxl".into();
+    plain.provider = "instantid".into();
+    plain.route = plain.provider.clone();
+    plain.mode = "character_image".into();
+    plain.component_bytes = Some(components);
+    let mut identity = plain.clone();
+    identity.overlay = Some("identity".into());
+    identity.reference_count = 1;
+    identity.identity_resident_bytes = Some(2 * GIB);
+    identity.anchor_role = Some(AnchorRole::Resident);
+    identity.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: 12 * GIB,
+        denoise: 14 * GIB,
+        decode: 13 * GIB,
+    };
+    let request = ImageDeriveRequest::new(1536, 1536, RequestRegime::resident());
+    let baseline = plain
+        .derive_phase_peaks(&request, components, facts)
+        .unwrap();
+    let measured = identity
+        .derive_phase_peaks(&request, components, facts)
+        .unwrap();
+    assert_eq!(measured.conditioning - baseline.conditioning, 2 * GIB);
+    assert_eq!(measured.denoise - baseline.denoise, 2 * GIB);
+    assert_eq!(measured.decode - baseline.decode, 2 * GIB);
+
+    let mut optimized = identity.clone();
+    optimized.id = "synthetic:identity:optimized".into();
+    optimized.regime = Some(AnchorRegime::Optimized);
+    optimized.anchor_role = Some(AnchorRole::Optimized);
+    optimized.measured_regime.staged = true;
+    let store = growth_store(vec![], vec![identity, optimized]);
+    let pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+        "instantid_realvisxl",
+        AnchorBackend::Candle,
+        "bf16",
+    ));
+    assert!(pair.resident.is_some() && pair.optimized.is_some());
+}
+
 fn growth_store(
     anchors: Vec<MemoryAnchor>,
     regime_anchors: Vec<MemoryAnchor>,
@@ -7178,6 +7328,129 @@ fn every_packaged_resident_large_anchor_pairs_and_reproduces_its_measurements() 
                 priced_large >= measured_large,
                 "{label} {phase}: priced {priced_large} under the large measurement {measured_large}"
             );
+        }
+    }
+}
+
+/// The default Eros product is a local Q4 conversion of a checkpoint with the
+/// same LTX shape, with its required auto-distill adapter charged separately.
+#[test]
+fn eros_uses_q4_base_evidence_and_charges_the_pinned_adapter() {
+    let mut store = store().clone();
+    let parent = ModelQuantKey::video("ltx_2_3", AnchorBackend::Mlx, "q4", None, None);
+    let alias = ModelQuantKey::video("ltx_2_3_eros", AnchorBackend::Mlx, "default", None, None);
+    if store.anchors_for_model_quant(&parent).optimized.is_none() {
+        // Supply a second endpoint in this arithmetic fixture while the actual base
+        // optimization capture is pending. The packaged store still reports it missing.
+        let mut optimized = store
+            .anchors_for_model_quant(&parent)
+            .resident
+            .unwrap()
+            .clone();
+        optimized.id = "test:ltx_2_3:mlx:q4:optimized".to_owned();
+        optimized.regime = Some(AnchorRegime::Optimized);
+        optimized.anchor_role = Some(AnchorRole::Optimized);
+        store.regime_anchors.push(optimized);
+    }
+    let base = store.anchors_for_model_quant(&parent).resident.unwrap();
+    let estimates = store
+        .calibration_estimates(&alias)
+        .expect("Eros derives its base");
+    let derived = estimates.anchors().resident.unwrap();
+    assert_eq!(derived.id, base.id);
+    assert_eq!(
+        crate::registry::calibration_parent_adapter_bytes(alias.model_id),
+        662_072_824
+    );
+    assert_eq!(
+        derived.phase_active_peak_bytes.denoise,
+        base.phase_active_peak_bytes.denoise + 662_072_824
+    );
+}
+
+/// MOSS SFT has the same transformer tensor shapes and loaded component layout as Base.
+/// The SFT inference cell must resolve both newly measured canonical endpoints without
+/// installing a separate checkpoint-derived measurement.
+#[test]
+fn moss_sft_uses_both_measured_mlx_base_endpoints() {
+    let store = store();
+    let base = ModelQuantKey::image("moss_image_base", AnchorBackend::Mlx, "default");
+    let sft = ModelQuantKey::image("moss_image_sft", AnchorBackend::Mlx, "default");
+    let pair = store.anchors_for_model_quant(&base);
+    let estimates = store
+        .calibration_estimates(&sft)
+        .expect("SFT has canonical Base evidence");
+    let derived = estimates.anchors();
+    for (base, sft) in [
+        (pair.resident.unwrap(), derived.resident.unwrap()),
+        (pair.optimized.unwrap(), derived.optimized.unwrap()),
+    ] {
+        assert_eq!(sft.id, base.id);
+        assert_eq!(sft.model_id, "moss_image_base");
+        assert_eq!(sft.phase_active_peak_bytes, base.phase_active_peak_bytes);
+        assert_eq!(
+            sft.overall_allocator_envelope_bytes,
+            base.overall_allocator_envelope_bytes
+        );
+        assert_eq!(
+            sft.resolved_component_bytes(),
+            base.resolved_component_bytes()
+        );
+    }
+    assert_ne!(store.cell_minimum(&sft).basis, CellMinimumBasis::Measured);
+}
+
+#[test]
+fn moss_sft_requires_a_complete_canonical_parent_pair() {
+    let mut store = store().clone();
+    let base = ModelQuantKey::image("moss_image_base", AnchorBackend::Candle, "default");
+    let sft = ModelQuantKey::image("moss_image_sft", AnchorBackend::Candle, "default");
+    let is_optimized_base = |anchor: &MemoryAnchor| {
+        anchor.model_id == base.model_id
+            && anchor.backend == base.backend
+            && anchor.tier == base.tier
+            && anchor.anchor_role.is_some_and(|role| role.is_optimized())
+    };
+    store.anchors.retain(|anchor| !is_optimized_base(anchor));
+    store
+        .regime_anchors
+        .retain(|anchor| !is_optimized_base(anchor));
+    let pair = store.anchors_for_model_quant(&base);
+    assert!(pair.resident.is_some());
+    assert!(pair.optimized.is_none());
+    assert!(store.calibration_estimates(&sft).is_none());
+}
+
+#[test]
+fn lightning_preserves_executed_overlay_observations_without_promoting_them() {
+    let observations = qwen_lightning_candle_observations();
+    assert_eq!(observations.len(), 6);
+    let store = store();
+    for tier in ["q4", "q8", "bf16"] {
+        let key = ModelQuantKey::image(
+            "qwen_image_edit_2511_lightning",
+            AnchorBackend::Candle,
+            tier,
+        );
+        let estimates = store.calibration_estimates(&key).unwrap();
+        let pair = estimates.anchors();
+        assert!(pair.resident.is_some());
+        for anchor in [pair.resident, pair.interim_source, pair.optimized]
+            .into_iter()
+            .flatten()
+        {
+            assert_eq!(anchor.model_id, "qwen_image_edit_2511");
+            assert!(anchor.overlay.is_none());
+            for history in observations.iter().filter(|row| {
+                row.tier == tier
+                    && row.geometry == anchor.geometry
+                    && row.regime == anchor.measured_regime
+                    && row.shape == anchor.load_shape
+            }) {
+                assert!(anchor.phase_active_peak_bytes.conditioning >= history.active.conditioning);
+                assert!(anchor.phase_active_peak_bytes.denoise >= history.active.denoise);
+                assert!(anchor.phase_active_peak_bytes.decode >= history.active.decode);
+            }
         }
     }
 }

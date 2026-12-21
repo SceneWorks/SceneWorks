@@ -1,6 +1,6 @@
 # Manually-triggered memory-anchor measurement campaign (sc-22738, epic 22723).
 #
-# `scripts/measure-memory-catalog.mjs` walks every anchor the plan declares for ONE backend on ONE
+# `scripts/measure-memory-catalog.mjs` walks the canonical resident and optimized endpoints for ONE backend on ONE
 # host and COMMITS each measurement as it lands (capture -> check -> ingest -> extract -> stamp ->
 # matrix -> commit). It refuses a detached HEAD and a dirty tree, and it asserts BOTH checkouts stay
 # clean and stable for the whole walk. This workflow is the on-demand way to run that walk on the
@@ -61,22 +61,14 @@
 # that one anchor `weights_missing (download failed: …)` and never stops the walk. The flag reaches
 # the dry run (which fetches nothing) and the walk, never the `--list` pass.
 #
-# WHAT `--download-missing` CANNOT FETCH, AND WHO STAGES IT (sc-22738). Two identity stacks are not
-# manifest downloads on either lane — the worker fetches them on FIRST USE — so there is nothing for
-# the walk to resolve and no repository to pass the hub CLI. They are operator-staged, by design,
-# through the same env vars both worker lanes already read, and `--list` reports an unset or
-# half-staged one as `weights_missing` naming the variable and the missing file:
-#
-#   SCENEWORKS_INSTANTID_WEIGHTS     ip-adapter / scrfd_10g / arcface_iresnet100 (instantid_realvisxl)
-#   SCENEWORKS_INSTANTID_CONTROLNET  the IdentityNet `ControlNetModel` directory
-#   SCENEWORKS_PULID_WEIGHTS         the five loose PuLID files (pulid_flux, all three tiers)
-#
-# Run 34356681566 planned all four of those cells `weights_missing` because the CUDA box carries
-# none of the three variables. The inputs below are the way to supply them without touching the
-# runner service: each is optional, and an EMPTY one leaves whatever the runner's own environment
-# already exports intact rather than blanking it. `docs/calibration-runbook.md` §"Adapter
-# environment for the SDXL family" and the `SCENEWORKS_PULID_WEIGHTS` block list the exact file
-# names each directory must hold.
+# IDENTITY BUNDLES (SW-7549). The campaign resolves the pinned InstantID and PuLID sources,
+# stages the required files from the hub cache, and downloads missing files when enabled.
+# The optional paths below override this provisioning:
+#   SCENEWORKS_INSTANTID_WEIGHTS     ip-adapter / scrfd_10g / arcface_iresnet100
+#   SCENEWORKS_INSTANTID_CONTROLNET  the IdentityNet ControlNetModel directory
+#   SCENEWORKS_PULID_WEIGHTS         the five loose PuLID files
+# Empty inputs preserve any runner-provided paths. Missing pinned sources or missing files are
+# reported during classification. See docs/calibration-runbook.md for the exact bundles.
 #
 # Ready requests keep distinct per-run keys rather than evicting an older pending request.
 # Actual shared-host exclusion is the canonical Mac flock or exact Windows CUDA UUID lease,
@@ -179,7 +171,7 @@ on:
         type: string
         default: sc-22738
       anchors:
-        description: "Optional comma-separated anchor keys (<model>:<tier>:<backend>). Empty walks every planned anchor for the backend."
+        description: "Optional comma-separated anchor keys. Empty walks the canonical resident and fully optimized endpoints for the backend."
         required: false
         type: string
         default: ""
@@ -223,7 +215,8 @@ on:
           evidence job reads. Missing manifest-pinned files can be fetched there
           with download_missing. Requires models drawn from qwen_image_2_1 / qwen_image_2_1_turbo
           (space-separated) and empty hf_cache_roots.
-          This catalog measures base anchors; overlay/training evidence belongs to real-weights.
+          This catalog measures canonical model anchors, including the dedicated one-reference
+          identity routes. Optional adapter and training evidence belongs to real-weights.
         required: false
         type: boolean
         default: false
@@ -259,16 +252,17 @@ on:
         description: >-
           Absolute path on the runner to the InstantID identity bundle DIRECTORY holding
           ip-adapter.safetensors, scrfd_10g.safetensors and arcface_iresnet100.safetensors. Not a
-          manifest download on either lane -- the worker fetches it on first use -- so
-          --download-missing cannot supply it and the operator stages it. Empty keeps whatever the
-          runner already exports as $SCENEWORKS_INSTANTID_WEIGHTS.
+          manifest download on either lane. Empty keeps $SCENEWORKS_INSTANTID_WEIGHTS if set;
+          otherwise the campaign stages the pinned bundle from the hub cache, fetching missing
+          files when download_missing is enabled.
         required: false
         type: string
         default: ""
       instantid_controlnet:
         description: >-
           Absolute path on the runner to the InstantID IdentityNet `ControlNetModel` directory
-          (diffusion_pytorch_model.safetensors). Empty keeps $SCENEWORKS_INSTANTID_CONTROLNET.
+          (diffusion_pytorch_model.safetensors and config.json). Empty uses the pinned campaign
+          provisioning when $SCENEWORKS_INSTANTID_CONTROLNET is unset.
         required: false
         type: string
         default: ""
@@ -276,7 +270,8 @@ on:
         description: >-
           Absolute path on the runner to the PuLID-FLUX bundle DIRECTORY holding all five loose
           files (pulid_flux_v0.9.1, eva02_clip_l_336, bisenet_parsing, scrfd_10g,
-          arcface_iresnet100). Empty keeps $SCENEWORKS_PULID_WEIGHTS.
+          arcface_iresnet100). Empty uses the pinned campaign provisioning when
+          $SCENEWORKS_PULID_WEIGHTS is unset.
         required: false
         type: string
         default: ""

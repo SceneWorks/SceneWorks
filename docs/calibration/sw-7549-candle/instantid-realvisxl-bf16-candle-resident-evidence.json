@@ -1,0 +1,237 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/realvisxl-mlx",
+        "resolvedRevision": "e40202d63baef826c7df95a639a811698c1178d2",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "instantid-candle-staged-conditioning-v1",
+      "capturedAt": "2026-12-19T12:40:19Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 15144,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101484331008,
+        "gpu": "0",
+        "observedAt": "2026-12-19T12:39:54.119Z",
+        "requirementBytes": 13244563456,
+        "requirementSource": "packaged instantid_realvisxl:bf16:candle:resident anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 687865856,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13110345728
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13110345728
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 18378391552
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 18378391552
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "nativeIdentityExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "identityResidentBytes",
+            "unit": "bytes",
+            "value": 3624995684
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "instantid-realvisxl-candle-bf16-1024-seed18381-step2-resident",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-60c43ec53ef9d2c1581e",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/realvisxl-mlx@e40202d63baef826c7df95a639a811698c1178d2:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-ce5b9f4023943b731111",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 13110345728,
+          "allocatorBytes": 13110345728,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 18378391552,
+          "allocatorBytes": 18378391552,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 13110345728,
+          "allocatorBytes": 13110345728,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 18378391552,
+          "allocatorBytes": 18378391552,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 13824425984,
+        "decode": 19327352832,
+        "denoise": 13824425984,
+        "overall": 19327352832
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "bba36d40749be06da2ea847527d5297bc9be11e7f5f4bfcdc25f5271b1841c8e",
+          "dirty": false,
+          "revision": "b7442545fb26e2de3df57d5a18f5b4cd3c13e44d"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:4760a09d161625aa3a8ec5c36b0db4cb29c33c54",
+          "revision": "7ee4215905e80dd151dba4738706e11643fefbe2"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 19327352832,
+          "name": "exact_fit",
+          "predictedBytes": 19327352832,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "registered route \"instantid\" executed with declared overlay \"identity\"",
+          "result": "passed"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "character_image",
+        "modelId": "instantid_realvisxl",
+        "overlay": "identity",
+        "provider": "instantid",
+        "referenceCount": 1,
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
