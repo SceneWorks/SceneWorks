@@ -1,7 +1,7 @@
 import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossEdit, mossAccelerated, mossEditDefaults, mossBaseDefaults, mossFlowSampling, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "../../mossImage.js";
+import { isMossEdit, mossAccelerated, mossDmd2, mossDmd2Sampling, mossEditDefaults, mossBaseDefaults, mossFlowSampling, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
 import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
 import { isFlux3ImageModel } from "../../modelEligibility.js";
@@ -181,8 +181,12 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   // accelerated edit's LoRA off returns to.
   const editSampling = { sampler: MOSS_EDIT_SAMPLER, scheduler: MOSS_EDIT_SCHEDULER };
   const ordinaryEdit = replayMossEdit && !replayAccel;
-  values.sampler = rawSettings.sampler ?? (ordinaryEdit ? editSampling.sampler : "default");
-  values.scheduler = rawSettings.scheduler ?? (ordinaryEdit ? editSampling.scheduler : "default");
+  // DMD2's own LCM is its default, but the MOSS sampler menu has no "default" to keep it by: a DMD2
+  // recipe that recorded none (an API-authored one) replays LCM, not the model's Euler.
+  const recordedDefault = mossDmd2(rawSettings.mossImage) ? mossDmd2Sampling
+    : ordinaryEdit ? editSampling : { sampler: "default", scheduler: "default" };
+  values.sampler = rawSettings.sampler ?? recordedDefault.sampler;
+  values.scheduler = rawSettings.scheduler ?? recordedDefault.scheduler;
   values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? (replayMossEdit && replayFlowAccel ? editSampling : null);
   values.schedulerShift = replayFlowAccel ? rawSettings.mossOrdinarySettings?.schedulerShift ?? (replayMossEdit ? 5 : null) : rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
   // sc-25681: the recorded CFG interval / caption-overflow policy (absent = the model's own).

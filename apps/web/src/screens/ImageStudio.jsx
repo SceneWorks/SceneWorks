@@ -1736,7 +1736,13 @@ export function ImageStudio() {
   mossOrdinarySampling,
   setSampler,
   setScheduler,
-  setMossOrdinarySampling
+  setMossOrdinarySampling,
+  mossDmdSteps,
+  mossAccelGuidance,
+  mossAccelShift,
+  setMossDmdSteps,
+  setMossAccelGuidance,
+  setMossAccelShift
   });
 
   // Snap the guidance method back to "cfg" when the current choice isn't honored by

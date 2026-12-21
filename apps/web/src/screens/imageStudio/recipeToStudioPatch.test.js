@@ -224,6 +224,11 @@ describe("recipeToStudioPatch", () => {
     expect(withNestedMossPag.values.mossImage).not.toHaveProperty("pag");
   });
 
+  it.each(["edit_image", "text_to_image"])("replays a DMD2 %s recipe that recorded no sampler on DMD2's LCM", (mode) => {
+    const { values } = recipeToStudioPatch(launch({ mossImage: { acceleration: "dmd2_bf16" }, steps: 8 }, { model: "moss_image_base", mode }), context);
+    expect({ sampler: values.sampler, scheduler: values.scheduler }).toEqual({ sampler: "lcm", scheduler: "default" });
+  });
+
   it("replays an accelerated MOSS edit with its active options and the edit author's ordinary controls", () => {
     const mossImage = { acceleration: "turbo8_bf16", max_sequence_length: 4096, uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5 };
     const { values } = recipeToStudioPatch(

@@ -407,6 +407,38 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({guidanceScale:4.5,pag:{scale:1.5}});
  });
+ // An API-authored DMD2 edit records no sampler; the engine ran DMD2's LCM, so replay must too.
+ it("replays an API-authored DMD2 edit on LCM", async () => {
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"},moss_image_edit:{installState:"installed"}}};
+  const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"],steps:8,mossImage:{acceleration:"dmd2_bf16"}}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model],studioLaunch:{id:"dmd2-edit-replay",view:"Image",recipe}}));
+  expect((await f("Acceleration")).value).toBe("dmd2_bf16");
+  expect((await f("Sampler")).value).toBe("lcm");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"lcm",mossImage:{acceleration:"dmd2_bf16"}});
+ });
+ // Edit and text to image each keep their own accelerated steps, CFG and shift across a mode switch.
+ it("keeps text-to-image accelerated settings apart from an accelerated edit's", async () => {
+  const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};
+  const ctx = await render(baseContext({imageModels:[editable],models:[editable]}));
+  const modeTab = (name) => [...container.querySelectorAll(".mode-tabs button")].find(button => button.textContent === name);
+  await pick("Acceleration", "turbo8_bf16");expect((await f("Steps")).value).toBe("8");
+  await act(async () => setInput(field(container, "Steps"), "12"));
+  await act(async () => setInput(field(container, "Guidance"), "2"));
+  await act(async () => setInput(field(container, "Schedule shift"), "3"));
+  await openSettingsTab("Model");await click(modeTab("Edit"));
+  expect((await f("Acceleration")).value).toBe("off");
+  await pick("Acceleration", "turbo8_bf16");
+  expect((await f("Steps")).value).toBe("8");expect(field(container, "Guidance").value).toBe("");
+  await act(async () => setInput(field(container, "Steps"), "6"));
+  await act(async () => setInput(field(container, "Guidance"), "4"));
+  await act(async () => setInput(field(container, "Schedule shift"), "2"));
+  await openSettingsTab("Model");await click(modeTab("Text"));
+  expect((await f("Acceleration")).value).toBe("turbo8_bf16");
+  expect((await f("Steps")).value).toBe("12");expect(field(container, "Guidance").value).toBe("2");expect(field(container, "Schedule shift").value).toBe("3");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:12,guidanceScale:2,schedulerShift:3,mossImage:{acceleration:"turbo8_bf16"}});
+ });
  it("keeps 8-step CFG apart from ordinary CFG, disables only DMD's absent controls, and restores ordinary settings on OFF",async()=>{
   await render(); await advanced(); await openSettingsTab(TAB["Guidance"]);await act(async()=>setInput(field(container,"Guidance"),"4.5"));
   await toggleAcceleration(); expect((await f("Guidance")).disabled).toBe(false); expect((await f("Guidance")).value).toBe(""); expect((await f("Schedule shift")).disabled).toBe(false); expect((await f("Steps")).value).toBe("8");

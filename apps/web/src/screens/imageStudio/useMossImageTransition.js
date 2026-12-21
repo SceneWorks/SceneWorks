@@ -29,7 +29,13 @@ export function useMossImageTransition({
   mossOrdinarySampling,
   setSampler = () => {},
   setScheduler = () => {},
-  setMossOrdinarySampling = () => {}
+  setMossOrdinarySampling = () => {},
+  mossDmdSteps,
+  mossAccelGuidance,
+  mossAccelShift,
+  setMossDmdSteps = () => {},
+  setMossAccelGuidance = () => {},
+  setMossAccelShift = () => {}
 }) {
   useEffect(() => {
     const transition = mossEditTransition.current;
@@ -37,13 +43,16 @@ export function useMossImageTransition({
     transition.active = mossEdit;
     if (transition.replay) { transition.replay = false; return; }
     if (mossEdit) {
-      transition.ordinary = { mossImage, resolution, stepsOverride, guidanceOverride, schedulerShift, negativePrompt, widthOverride, heightOverride, sampler, scheduler, mossOrdinarySampling };
+      transition.ordinary = { mossImage, resolution, stepsOverride, guidanceOverride, schedulerShift, negativePrompt, widthOverride, heightOverride, sampler, scheduler, mossOrdinarySampling, mossDmdSteps, mossAccelGuidance, mossAccelShift };
       // The edit author's settings start every edit. They are defaults: acceleration, sampler,
       // schedule, skipped layers and SLG all stay adjustable.
       setResolution("512x512"); setStepsOverride(30); setGuidanceOverride(4); setSchedulerShift(5);
       setWidthOverride(""); setHeightOverride("");
       setSampler(MOSS_EDIT_SAMPLER); setScheduler(MOSS_EDIT_SCHEDULER); setMossOrdinarySampling(null);
       setMossImage((current) => ({ ...current, acceleration: "off", uncond_skip_layers: [], slg: null }));
+      // An accelerated edit starts from its LoRA's own steps, CFG and shift; leaving Edit restores the
+      // text-to-image accelerated settings rather than keeping the edit's.
+      setMossDmdSteps(8); setMossAccelGuidance(""); setMossAccelShift(null);
       setMossImageEdit(mossEditDefaults());
     } else if (transition.ordinary && isMossImage(selectedModel ?? model)) {
       const ordinary = transition.ordinary;
@@ -54,6 +63,9 @@ export function useMossImageTransition({
       if (ordinary.sampler !== undefined) setSampler(ordinary.sampler);
       if (ordinary.scheduler !== undefined) setScheduler(ordinary.scheduler);
       setMossOrdinarySampling(ordinary.mossOrdinarySampling ?? null);
+      if (ordinary.mossDmdSteps !== undefined) setMossDmdSteps(ordinary.mossDmdSteps);
+      if (ordinary.mossAccelGuidance !== undefined) setMossAccelGuidance(ordinary.mossAccelGuidance);
+      if (ordinary.mossAccelShift !== undefined) setMossAccelShift(ordinary.mossAccelShift);
       transition.ordinary = null;
     }
     // Only mode-boundary transitions seed or restore defaults. Editing knobs never resets them.
