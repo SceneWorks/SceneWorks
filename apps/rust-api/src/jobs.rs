@@ -3268,13 +3268,29 @@ async fn canonicalize_image_model_payload_with_replay_changes(
                     }
                 }
             }
-            model_manifest_entry = Value::Object(
-                sceneworks_core::moss_image::selected_components_for_purpose(
+            let installed = |row: &Value| {
+                crate::models::pinned_component_presence(&state.settings.data_dir, row)
+                    == sceneworks_core::model_artifacts::artifact_selection::CoRequisitePresence::Installed
+            };
+            let head = sceneworks_core::moss_image::enhancer_head_rows(entry);
+            if sceneworks_core::moss_image::enhances_prompt(payload)
+                && (head.is_empty() || !head.iter().all(installed))
+            {
+                let component = sceneworks_core::moss_image::PROMPT_ENHANCER_COMPONENT;
+                let purpose = sceneworks_core::moss_image::PROMPT_ENHANCER_PURPOSE;
+                return Err(ApiError::bad_request(format!("MOSS-Image prompt enhancement needs {component} at its frozen revision; install via /api/v1/models/{model_id}/conditional-components/{purpose}/download or turn enhancement off")));
+            }
+            // Bound whenever installed, so toggling enhancement never changes the load identity.
+            model_manifest_entry =
+                Value::Object(sceneworks_core::moss_image::with_installed_enhancer_head(
+                    sceneworks_core::moss_image::selected_components_for_purpose(
+                        entry,
+                        sceneworks_core::moss_image::request_purpose(payload, options),
+                    )
+                    .map_err(ApiError::bad_request)?,
                     entry,
-                    sceneworks_core::moss_image::request_purpose(payload, options),
-                )
-                .map_err(ApiError::bad_request)?,
-            );
+                    installed,
+                ));
         }
     }
 

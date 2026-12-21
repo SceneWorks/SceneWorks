@@ -307,7 +307,7 @@ pub fn portable_aux_source_shape(source_id: &str, entry: &Value) -> Option<Porta
         | "kolors_ip_adapter"
         | "utility_face_stack" => Some(Directory),
         "pid_checkpoint" => Some(Directory),
-        id if crate::moss_image::is_runtime_optional_component_id(id) => {
+        id if crate::moss_image::is_bound_component_id(id) => {
             let row = entry
                 .get("downloads")?
                 .as_array()?
@@ -527,9 +527,7 @@ pub fn required_portable_aux_source_ids_resolved(
                     .into_iter()
                     .flatten()
                     .filter_map(|row| row.get("componentId").and_then(Value::as_str))
-                    .filter(|component| {
-                        crate::moss_image::is_runtime_optional_component_id(component)
-                    })
+                    .filter(|component| crate::moss_image::is_bound_component_id(component))
                     .map(str::to_owned),
             );
         }

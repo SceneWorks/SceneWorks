@@ -25,6 +25,7 @@ pub const CUSTOM_RENDERERS: &[&str] = &[
     "mossImageEdit",
     "mossImageAdvanced",
     "mossOrdinary",
+    "mossPromptEnhancer",
     "mossTensor",
     "promptBatch",
     "sampleIndex",

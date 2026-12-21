@@ -154,6 +154,22 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("mossImage.slg", "scale", Number, Required, MOSS, WhatToMake, "MossSkipLayerGuidance.scale").limits(&["finite >=0"]),
     nested!("mossImage.slg", "start", Number, Required, MOSS, WhatToMake, "MossSkipLayerGuidance.start").limits(&["0 <= start <= stop <= 1"]),
     nested!("mossImage.slg", "stop", Number, Required, MOSS, WhatToMake, "MossSkipLayerGuidance.stop").limits(&["0 <= start <= stop <= 1"]),
+    nested!("mossImage", "prompt_enhancer", Object("MossPromptEnhancer"), Absent, MOSS, WhatToMake, "MossImageOptions.prompt_enhancer")
+        .limits(&["text_to_image; MossImageResolved::resolve"])
+        .effects(&[effect("present", "require", "advanced.enhancePrompt")])
+        .ui("Prompt enhancer", "mossPromptEnhancer")
+        .ui_group("model")
+        .compat("Absent keys use ComfyUI's MOSS TextGenerate defaults; captions replay recorded captions instead of generating."),
+    nested!("mossImage.prompt_enhancer", "captions", Strings, Absent, MOSS, WhatToMake, "MossPromptEnhancer.captions").limits(&["one nonempty caption per prompt"]),
+    nested!("mossImage.prompt_enhancer", "system_prompt", Text, Provider("MOSS_PROMPT_ENHANCER_SYSTEM_PROMPT"), MOSS, WhatToMake, "MossPromptEnhancer.system_prompt").compat("An empty string sends no system turn."),
+    nested!("mossImage.prompt_enhancer", "sampling", Bool, Literal("true"), MOSS, WhatToMake, "MossPromptEnhancer.sampling"),
+    nested!("mossImage.prompt_enhancer", "top_k", Integer, Literal("64"), MOSS, WhatToMake, "MossPromptEnhancer.top_k").limits(&["0 disables"]),
+    nested!("mossImage.prompt_enhancer", "top_p", Number, Literal("0.95"), MOSS, WhatToMake, "MossPromptEnhancer.top_p").limits(&["0..=1"]),
+    nested!("mossImage.prompt_enhancer", "min_p", Number, Literal("0.05"), MOSS, WhatToMake, "MossPromptEnhancer.min_p").limits(&["0..=1"]),
+    nested!("mossImage.prompt_enhancer", "repetition_penalty", Number, Literal("1"), MOSS, WhatToMake, "MossPromptEnhancer.repetition_penalty").limits(&["finite > 0"]),
+    nested!("mossImage.prompt_enhancer", "presence_penalty", Number, Literal("0"), MOSS, WhatToMake, "MossPromptEnhancer.presence_penalty").limits(&["finite"]),
+    nested!("mossImage.prompt_enhancer", "seed", Integer, Inherit("request seed"), MOSS, WhatToMake, "MossPromptEnhancer.seed"),
+    nested!("mossImage.prompt_enhancer", "thinking", Bool, Literal("false"), MOSS, WhatToMake, "MossPromptEnhancer.thinking"),
     nested!("mossImage", "pag", Object("PagConfig"), Absent, MOSS, WhatToMake, "MossImageOptions.pag").limits(&["MossImageResolved::resolve"]),
     nested!("mossImage.pag", "scale", Number, Required, MOSS, WhatToMake, "PagConfig.scale").limits(&["0..=15"]),
     nested!("mossImage.pag", "layers", Numbers, Absent, MOSS, WhatToMake, "PagConfig.layers").limits(&["integer layers 0..=41"]),

@@ -2237,7 +2237,15 @@ fn registered_with_selected_components(
     let advanced = payload.get("advanced").and_then(Value::as_object);
     let options = moss_image::options(advanced.unwrap_or(&JsonObject::new()))?;
     let purpose = moss_image::request_purpose(payload, &options);
-    moss_image::selected_components_for_purpose(entry, purpose).map(Value::Object)
+    let selected = moss_image::selected_components_for_purpose(entry, purpose)?;
+    // A portable bundle carries no install receipts to consult: bind the enhancer head for the
+    // requests that use it.
+    let enhance = moss_image::enhances_prompt(payload);
+    Ok(Value::Object(moss_image::with_installed_enhancer_head(
+        selected,
+        entry,
+        |_| enhance,
+    )))
 }
 
 /// The refusal for an installed model whose snapshot lost files its receipt or pinned source names.
