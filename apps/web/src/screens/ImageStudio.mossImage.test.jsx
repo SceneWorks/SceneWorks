@@ -221,6 +221,21 @@ describe("MOSS Image Studio", () => {
   expect(body.negativePrompt).toBe("blurry");
   expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
  });
+ // The original DMD sampler only has its trained 1-8 step codes; a longer flow count comes back to 8.
+ it("brings a turbo8 count above eight back to eight for the original DMD sampler", async () => {
+  const ctx = await render();
+  await pick("Acceleration", "turbo8_bf16");
+  await advanced();
+  await act(async () => setInput(await f("Steps"), "12"));
+  await act(async () => setSelect(await f("Sampler"), "default"));
+  expect((await f("Steps")).value).toBe("8");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,mossImage:{acceleration:"unmerged_bf16"}});
+  await act(async () => setSelect(await f("Sampler"), "euler"));
+  await act(async () => setInput(await f("Steps"), "6"));
+  await act(async () => setSelect(await f("Sampler"), "default"));
+  expect((await f("Steps")).value).toBe("6");
+ });
  it("starts 8-step from Euler when switching from a 4-step ER-SDE setup", async () => {
   await render();
   await pick("Acceleration", "turbo4_bf16");

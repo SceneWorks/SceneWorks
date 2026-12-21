@@ -111,6 +111,19 @@ describe("recipeToStudioPatch", () => {
       },
     });
   });
+  // A turbo/DMD2 render with CFG conditioned on the negative it sent; DMD's fixed step codes have
+  // no negative branch, so only they restore the inactive ordinary one.
+  it.each([["turbo8_bf16", false], ["dmd2_bf16", false], ["turbo4_bf16", false], ["unmerged_bf16", true]])("replays the active negative prompt of a %s recipe", (acceleration, ordinaryNegative) => {
+    const ordinary = { options: { acceleration: "off" }, steps: 40, guidanceScale: 4.5, negativePrompt: "ordinary negative", schedulerShift: 6 };
+    const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: [], lighting: null };
+    const withAppearance = launch({ steps: 8, guidanceScale: 3, mossImage: { acceleration }, mossOrdinarySettings: ordinary, appearance, appearancePrompt: "Subject: a dancer", appearanceNegativePrompt: "blurry, watermark" }, { negativePrompt: "blurry, watermark, preset negatives" });
+    const plain = launch({ steps: 8, guidanceScale: 3, mossImage: { acceleration }, mossOrdinarySettings: ordinary }, { negativePrompt: "blurry, preset negatives" });
+    expect(recipeToStudioPatch(withAppearance, context).values.negativePrompt).toBe(ordinaryNegative ? "ordinary negative" : "blurry, watermark");
+    const values = recipeToStudioPatch(plain, context).values;
+    expect(values.negativePrompt).toBe(ordinaryNegative ? "ordinary negative" : "blurry, preset negatives");
+    expect(values).toMatchObject({ stepsOverride: 40, guidanceOverride: 4.5 });
+    if (!ordinaryNegative) expect(values).toMatchObject({ mossAccelGuidance: 3, schedulerShift: 6 });
+  });
   it("restores raw appearance inputs and multiple look IDs rather than already composed text", () => {
     const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: ["look-moody-dark", "look-light-leaks"], lighting: null };
     const { values, flags } = recipeToStudioPatch(launch({ appearance, appearancePrompt: "Subject: a dancer", appearanceNegativePrompt: "authored", styleId: "style" }, { negativePrompt: "authored, recipe negatives" }), context);

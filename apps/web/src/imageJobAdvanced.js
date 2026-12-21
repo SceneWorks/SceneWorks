@@ -155,7 +155,9 @@ export function buildImageJobAdvanced(state) {
   // the ordinary flow schedule, so their own CFG and shift ride the request whenever the user set
   // one; blank leaves the mode's published default (CFG 1, its own shift).
   const fixedCodes = dmd && !flowTurbo;
-  const effectiveSteps = dmd ? state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8) : stepsOverride;
+  const accelSteps = state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8);
+  // DMD's fixed step codes exist only for 1-8 steps (a structural limit, not a recommendation).
+  const effectiveSteps = dmd ? (fixedCodes && Number(accelSteps) > 8 ? 8 : accelSteps) : stepsOverride;
   const effectiveGuidance = flowTurbo ? state.mossAccelGuidance : dmd ? "" : guidanceOverride;
   const effectiveShift = flowTurbo ? state.mossAccelShift : dmd ? null : schedulerShift;
   const strictControl = imageStrictControlAdvanced(state);

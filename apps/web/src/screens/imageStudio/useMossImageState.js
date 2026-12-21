@@ -1,6 +1,6 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd, mossComponentState } from "../../mossImage.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -62,6 +62,10 @@ export function useMossImageState({
       const next = { acceleration: value };
       if (![mossEightStep, mossFourStep].some((same) => same(mossImage) && same(next))) {
         setMossDmdSteps(mossFourStep(next) ? 4 : 8);
+      } else if (mossLegacyDmd(next)) {
+        // The original DMD sampler runs only its trained prefixes (1-8 steps); a longer flow count
+        // chosen under the 8-step LoRA comes back to its full eight.
+        setMossDmdSteps((steps) => (Number(steps) >= 1 && Number(steps) <= 8 ? steps : 8));
       }
       // DMD2 was distilled on its own shift; a shift chosen for the other LoRAs does not carry over.
       if (mossDmd2(mossImage) !== mossDmd2(next)) setMossAccelShift(null);

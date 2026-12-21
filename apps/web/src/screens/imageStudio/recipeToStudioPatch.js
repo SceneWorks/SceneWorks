@@ -205,7 +205,12 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
     const ordinary = rawSettings.mossOrdinarySettings;
     const { pag: _ignoredOrdinaryPag, ...ordinaryOptions } = ordinary.options ?? {};
     values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
-    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? ""; values.negativePrompt = ordinary.negativePrompt ?? ""; values.schedulerShift = ordinary.schedulerShift ?? null;
+    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? "";
+    // The flow modes condition on the negative prompt the render really sent (recorded above, with
+    // any Appearance stack). Only DMD's fixed step codes leave it inactive, so only they restore the
+    // ordinary one.
+    if (!replayFlowAccel) values.negativePrompt = ordinary.negativePrompt ?? "";
+    values.schedulerShift = ordinary.schedulerShift ?? null;
   }
   values.characterId = settings.characterId ?? "";
   values.characterLookId = settings.characterLookId ?? "";
