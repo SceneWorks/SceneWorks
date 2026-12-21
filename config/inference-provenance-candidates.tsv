@@ -438,7 +438,7 @@ crates/media/mlx-gen/mlx-gen-flux/src/loader.rs	747e1cc3e678839573a03131e1c02156
 crates/media/mlx-gen/mlx-gen-flux2/src/caption_upsample.rs	cbdcdd4608657c3313929cd15214619c118de807	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/convert.rs	7a9d2d922e8698b2aa84377bdb898c9da0355cbc	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs	a985331b039cf210470118b5af0fa1cf7aa5f00c	34685acc925d60791c8d6707c4027321ed9dc62c68dc213590994c517d1533f9	architecture:crates/media/mlx-gen/mlx-gen-flux2
-crates/media/mlx-gen/mlx-gen-flux2/src/transformer.rs	34f916026ded65e431220d9fa25f9075582372f0	3f9b1be1a66dd3f9ac31e7d30e4bdc8c9c6f7de4e40265537188a3db14dddd2b	architecture:crates/media/mlx-gen/mlx-gen-flux2
+crates/media/mlx-gen/mlx-gen-flux2/src/transformer.rs	97f6ed6023598b4255736b490748048576c2af6e	3f9b1be1a66dd3f9ac31e7d30e4bdc8c9c6f7de4e40265537188a3db14dddd2b	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/attention.rs	71813b7569845958f47d32574c7c4a84d125ddf7	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/block.rs	51fe4bd9cdedcfe4b53a0334222064cbae3c8e25	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/mlp.rs	64c50780cd79d7249639e2f2e5a6ede74bfad86a	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2

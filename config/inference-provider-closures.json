@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "e820d59dda4def933053c558cce6424551629e71",
+  "inferenceRevision": "7be7cd111ae879aeb5a7c9b8b2e6c2772abd07a0",
   "providers": {
     "candle:anima_base": {
       "crate": "crates/media/candle-gen/candle-gen-anima",
@@ -2212,7 +2212,7 @@
     },
     "mlx:flux2_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "75583df5dc398a2a6efaca380ccff64e3378424cd9bee2ac3e0098e3c33e9555",
+      "digest": "ab272f185ad20f36459e3803597cb22f327b9839cacafe9106e76459ac4dea7d",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2251,7 +2251,7 @@
     },
     "mlx:flux2_klein_9b": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "6c8661e706bba00a7404ee4cbca9499e57b668b96dc53ffde1c655a3cf44eaa9",
+      "digest": "2c777e85c5d16e3f452c653e049257539187b12472d27b0ce5f1ba19f5f2d3f5",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2370,7 +2370,7 @@
     },
     "mlx:ideogram_4": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "86bdae961c10873808097333168f7c401661f1e8002ae93435429c39f492b053",
+      "digest": "81bb1d6dd3b9168379bec52c7ba8a4cad8563c2888df9314c33d54772e50a1f4",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2410,7 +2410,7 @@
     },
     "mlx:ideogram_4_6_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "d89b72b2f552ee60ebe9f387ef5e3b41626ba5ec26d7d69a44f23b3102cb18a3",
+      "digest": "6f297c6386eb9123778af7c58edea5fe03c807117db531d952c498f0a62debb6",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2450,7 +2450,7 @@
     },
     "mlx:ideogram_4_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "76ccfa8500c997833d024c82255adfd8978d3a01a2acc29fd06554f3b3a314ee",
+      "digest": "8615e830e4058f36c8693a0e61ddaf084d9abd7f799573d9b427599755f65f72",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2994,7 +2994,7 @@
     },
     "mlx:moss_image_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-moss-image",
-      "digest": "3a920ea0f57184e28d49aa78c5f16727ef9edbfe7a1da873beb67119eeca659b",
+      "digest": "651c6794bfeefc23aab909ca402bc6f2a084586f19ae80cc8ff614e98ac51040",
       "sharedContractDigest": "3ce738ef6b076a3b5f641b9b2ec999e4dcbe17c7b149697b857beac280542a2b",
       "closureCrates": [
         "crates/contracts/core-llm",

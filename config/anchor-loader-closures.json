@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "e820d59dda4def933053c558cce6424551629e71",
+  "inferenceRevision": "7be7cd111ae879aeb5a7c9b8b2e6c2772abd07a0",
   "models": {
     "anima_base:candle": {
       "entryPoints": [
@@ -2518,7 +2518,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "367359a7b6c55dc64325968fa21458296fa2f0f4baab531e533cb1d5cc3f9109",
+      "digest": "c9df3486dc37132e043a232802e70eabbfeaeea5ca2a36d919a66cba0b1e2fc2",
       "closureFileCount": 628,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -3997,7 +3997,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "cb54ad3910c735b54975880e17722d84745b2c1f0a3921ecc73ea2feeb6b7de8",
+      "digest": "5e527e4f7a41c6ff2047aed7f96328963f58a9be738449c58accb1e871a0bcf9",
       "closureFileCount": 628,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -5478,7 +5478,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "a8f588ceb99eda8a587a9f47335a8de5951ae4c8cf13d765fd2fe5aff0555eec",
+      "digest": "f7e91d0275e1375a8405cb69be246e5f3c7b06877e6e60e9ea43b53e53b68f9a",
       "closureFileCount": 628,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -13429,7 +13429,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "b2e8e97f4cab847d231e5fe60d6b2729a768e34614f0a367f62c1df49af36ad2",
+      "digest": "e76e3b6281b339fc5cab7ae73a018171e19bf5b29d4e81d3a1f1a0b48d2d3594",
       "closureFileCount": 705,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -15005,7 +15005,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/loader.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/memory_strategy/dev_assets.rs"
       ],
-      "digest": "d17ac0779ad522f045e85caf738a1969a8225d2308c00541389218eaf78e6c77",
+      "digest": "703814956297d9ef3cefa9fda0bc8e56b552bb0acb39afe94522c05b5c3048e2",
       "closureFileCount": 705,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -16575,7 +16575,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "89ac49bda8121d6bb932808d9154348832fcce637c47134234582889a40469d3",
+      "digest": "91d64ce38ef2800095ac7229d921278b66a95f4d59942de93110441852b2d32b",
       "closureFileCount": 705,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
