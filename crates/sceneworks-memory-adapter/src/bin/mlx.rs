@@ -134,12 +134,11 @@ impl MlxTelemetrySession {
 
 impl CaptureTelemetrySession for MlxTelemetrySession {
     fn begin_load_window(&mut self) -> Result<(), String> {
+        eprintln!("memory calibration phase: common_load");
         if let Some(watchdog) = &self.watchdog {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase_if_next("common_load")?;
             }
-        } else {
-            eprintln!("memory calibration phase: common_load");
         }
         clear_cache();
         reset_peak_memory();
@@ -162,12 +161,11 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
         self.decode = None;
         self.progress_error = None;
         self.coherence_before = gpu_view_retries();
+        eprintln!("memory calibration phase: primary_conditioning");
         if let Some(watchdog) = &self.watchdog {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase("primary_conditioning")?;
             }
-        } else {
-            eprintln!("memory calibration phase: primary_conditioning");
         }
         Ok(())
     }
@@ -176,6 +174,7 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
         if self.progress_error.is_some() {
             return;
         }
+        eprintln!("memory calibration progress: {progress:?}");
         if let Some(next) = next_telemetry_phase(self.current_phase, progress) {
             self.record_current_phase();
             self.current_phase = next;
@@ -184,14 +183,13 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
                 MemoryPhase::Denoise => "primary_denoise",
                 MemoryPhase::Decode => "primary_decode",
             };
+            eprintln!("memory calibration phase: {phase_name}");
             if let Some(watchdog) = &self.watchdog {
                 if let Some(guard) = watchdog.borrow_mut().as_mut() {
                     if let Err(error) = guard.mark_phase(phase_name) {
                         self.progress_error = Some(error);
                     }
                 }
-            } else {
-                eprintln!("memory calibration phase: {phase_name}");
             }
         }
     }
@@ -205,12 +203,11 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
     }
 
     fn on_execution_boundary(&mut self, boundary: &str) -> Result<(), String> {
+        eprintln!("memory calibration phase: {boundary}");
         if let Some(watchdog) = &self.watchdog {
             if let Some(guard) = watchdog.borrow_mut().as_mut() {
                 guard.mark_phase_if_next(boundary)?;
             }
-        } else {
-            eprintln!("memory calibration phase: {boundary}");
         }
         Ok(())
     }
