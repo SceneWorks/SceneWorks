@@ -1443,7 +1443,7 @@ async function build(env, cfg, report) {
     const log = path.join(scratch, `build-${label}.jsonl`), started = Date.now();
     // Build scripts of the compared commits run here: they get no credential the runner may hold.
     // Each checkout builds into its own dev-host build slot (else cargo's default build folder).
-    let cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env), windowsTarget: path.join(scratch, "target") }); // dev-host: allow-path Windows folder until SW-7254
+    let cargoEnv = cargoBuildEnv(dir, { env: scrubSecrets(env) });
     const target = cargoTargetDir(dir, { env: cargoEnv });
     if (label === "head" && built.base) {
       const { stdout } = await execFile("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], {

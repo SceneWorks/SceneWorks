@@ -84,6 +84,38 @@ const MLX_WORKER_TESTS =
 const MLX_REST_TESTS =
   "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support";
 
+// SW-F409: self-hosted Windows jobs that build Rust take CARGO_TARGET_DIR from `dev-host env` (a
+// D:\dev-host build slot), like the macOS jobs since SW-F366. The H3 fine-tune campaign is the
+// documented exception (AGENTS.md): its receipts re-hash the binary built in its own folder.
+const WINDOWS_BUILD_SLOT_EXCEPTIONS = new Set(["h3-finetune-terminal.yml:terminal"]);
+function workflowJobs(workflow) {
+  const jobs = workflow.slice(workflow.search(/^jobs:\s*$/m));
+  const starts = [...jobs.matchAll(/^  ([A-Za-z0-9_-]+):\s*$/gm)];
+  return starts.map((start, index) => [start[1], jobs.slice(start.index, starts[index + 1]?.index)]);
+}
+function windowsBuildSlotStep(job) {
+  return job.split(/\n(?=      - )/).some((step) => step.startsWith("      - name: Use the dev-host build slot\n")
+    && /^        shell: powershell$/m.test(step) && /& \$devHost env --format github --project sceneworks --worktree \S+ --session /.test(step)
+    && step.includes("[IO.File]::AppendAllText($env:GITHUB_ENV"));
+}
+
+test("every self-hosted Windows job that builds Rust takes its build folder from dev-host env (SW-F409)", async () => {
+  const directory = new URL("../.github/workflows/", import.meta.url), seen = [];
+  for (const file of (await readdir(directory)).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    for (const [name, job] of workflowJobs(await readFile(new URL(file, directory), "utf8"))) {
+      const runsOn = job.match(/^    runs-on:.*$/m)?.[0] ?? "";
+      if (!/self-hosted/.test(runsOn) || !/windows/i.test(runsOn)) continue;
+      if (!/prepare-rust-runner|Rust pin|\bcargo (?:build|test|run|check|clippy|doc)\b/.test(job)) continue;
+      const key = `${file}:${name}`;
+      seen.push(key);
+      if (WINDOWS_BUILD_SLOT_EXCEPTIONS.has(key)) continue;
+      assert.ok(windowsBuildSlotStep(job) || /^          cargo-slot: 'true'$/m.test(job), `${key} must take CARGO_TARGET_DIR from dev-host env`);
+    }
+  }
+  for (const key of WINDOWS_BUILD_SLOT_EXCEPTIONS) assert.ok(seen.includes(key), `${key} is no longer a Windows Rust job; drop its exception`);
+  for (const key of ["windows-candle.yml:candle-worker", "desktop-windows.yml:package-windows"]) assert.ok(seen.includes(key), `the job scan must find ${key}`);
+});
+
 test("ordinary hosted macOS CI never opts into ignored H3 model forwards", async () => {
   const hosted = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-checks");
   const rest = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-workspace-tests");

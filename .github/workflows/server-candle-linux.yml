@@ -143,6 +143,18 @@ jobs:
           node scripts/select-windows-cargo-cache.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Cargo cache selection failed' }
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Build the pinned API without executing models
         shell: cmd
         run: |
@@ -277,6 +289,18 @@ jobs:
           node scripts/select-windows-cargo-cache.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Cargo cache selection failed' }
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Build the pinned native API and worker without executing models
         shell: cmd
         run: |
@@ -581,7 +605,6 @@ jobs:
         shell: powershell
         run: |
           "H3_PROOF_EVIDENCE=$env:RUNNER_TEMP\h3-import-cuda-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CARGO_TARGET_DIR=$env:RUNNER_TEMP\h3-import-cuda-target-${{ github.run_id }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: ./.github/actions/prepare-rust-runner
       - name: Disable sccache for the heavy Candle proof build
         shell: powershell
@@ -599,6 +622,18 @@ jobs:
       - name: Fetch source dependencies only, never model weights
         shell: cmd
         run: cargo fetch --locked
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Explicit H3 model proofs (pruned and W4A8)
         shell: cmd
         run: |
@@ -845,6 +880,18 @@ jobs:
           $currentPin = node scripts\starvector-terminal-diagnostic.mjs source-pin "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0 -or $currentPin -notmatch '^[a-f0-9]{40}$') { throw 'current source inference pin resolution failed' }
           "STARVECTOR_DIAGNOSTIC_PERMANENT_PIN=$currentPin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Run fixed CUDA 1B product-route diagnostic
         # CUDA 12.9 rejects the newer VS18/MSVC 14.51 toolset. Match the shipping
         # Windows CUDA lanes exactly: select VS2022 BuildTools in this shell so

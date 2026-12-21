@@ -859,6 +859,18 @@ jobs:
             node scripts/prepare-windows-flash-prebuilt.mjs
           }
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       # THE COMPILE CHAIN, skipped for a weights-only dispatch (sc-18691). The condition names
       # exactly one dispatch shape -- `provision_snapshot` true AND `run_five_rung_reference` false
       # -- and excludes only that. Everything else is untouched: PR and push runs (`github.event_name`
@@ -1577,6 +1589,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Test the fixed proof parser without running a model
         run: node --test scripts/ci/imported-nvfp4-proof.test.mjs
       - name: Fetch the pinned inference release for the imported NVFP4 smoke
@@ -1672,6 +1696,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Fetch the pinned inference release for the YuE2 terminal build
         env:
           CARGO_NET_OFFLINE: "false"
@@ -1873,6 +1909,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Fetch the pinned inference revision for the Iris worker smoke
         env:
           CARGO_NET_OFFLINE: "false"
@@ -2016,6 +2064,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Fetch the pinned dependencies
         env:
           CARGO_NET_OFFLINE: "false"
@@ -2082,6 +2142,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Fetch the pinned inference revision for the Supra2 worker smoke
         env:
           CARGO_NET_OFFLINE: "false"
@@ -2157,6 +2229,18 @@ jobs:
         run: |
           node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source, 'C:\dev-host-tools\dev-host.exe') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither on PATH nor at C:\dev-host-tools\dev-host.exe, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Test kernel controller without CUDA execution
         run: python -I scripts/ci/test_windows_cuda_execution.py
       - name: Fetch locked dependencies

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cargoBinary, cargoBuildEnv, cargoTargetDir } from "./cargo-target-dir.mjs";
+import { cargoBinary, cargoBuildEnv, cargoTargetDir, devHostBinary } from "./cargo-target-dir.mjs";
 
 const script = fileURLToPath(new URL("./cargo-target-dir.mjs", import.meta.url));
 const repo = path.resolve(path.dirname(script), "..", "..");
@@ -70,10 +70,19 @@ test("cargoBuildEnv drops a caller's folder and takes the dev-host slot", () => 
   assert.deepEqual(calls, [["/bin/dev-host", ["env", "--format", "github", "--project", "inference", "--worktree", path.resolve("/checkouts/inference")], undefined]], "dev-host keeps an inherited folder, so it must not see one");
 });
 
-test("cargoBuildEnv on Windows keeps the caller's folder until SW-7254 and never calls dev-host", () => {
-  const env = { DEV_HOST_ROOT: "D:\\dev-host", CARGO_TARGET_DIR: "D:\\job\\target" }; // dev-host: allow-path test fixture
-  assert.equal(cargoBuildEnv("C:\\ws", { env, exec: noExec, platform: "win32" }).CARGO_TARGET_DIR, "D:\\job\\target"); // dev-host: allow-path test fixture
-  assert.equal(cargoBuildEnv("C:\\ws", { env, exec: noExec, platform: "win32", windowsTarget: "D:\\run\\target" }).CARGO_TARGET_DIR, "D:\\run\\target"); // dev-host: allow-path test fixture
+test("cargoBuildEnv on Windows drops the job's folder and takes its dev-host slot (SW-F409)", () => {
+  const calls = [];
+  const exec = (bin, args, options) => { calls.push([bin, args, options.env.CARGO_TARGET_DIR]); return "CARGO_TARGET_DIR=D:\\dev-host\\build\\sceneworks\\k\\slot-1\r\nTEMP=D:\\dev-host\\t\\abcd1234\r\n"; }; // dev-host: allow-path test fixture
+  const env = { DEV_HOST_ROOT: "D:\\dev-host", DEV_HOST_BIN: "C:\\bin\\dev-host.exe", CARGO_TARGET_DIR: "D:\\job\\target" }; // dev-host: allow-path test fixture
+  assert.equal(cargoBuildEnv("C:\\ws", { env, exec, platform: "win32" }).CARGO_TARGET_DIR, "D:\\dev-host\\build\\sceneworks\\k\\slot-1"); // dev-host: allow-path test fixture
+  assert.deepEqual(calls, [["C:\\bin\\dev-host.exe", ["env", "--format", "github", "--project", "sceneworks", "--worktree", path.resolve("C:\\ws")], undefined]]); // dev-host: allow-path test fixture
+});
+
+test("devHostBinary on Windows finds the host's installed CLI before PATH", () => {
+  const installed = "C:\\dev-host-tools\\dev-host.exe"; // dev-host: allow-path test fixture
+  assert.equal(devHostBinary({}, "win32", (candidate) => candidate === installed), installed);
+  assert.equal(devHostBinary({}, "win32", () => false), "dev-host");
+  assert.equal(devHostBinary({ DEV_HOST_BIN: "X:\\dh.exe" }, "win32", () => true), "X:\\dh.exe"); // dev-host: allow-path test fixture
 });
 
 test("cargoBuildEnv without DEV_HOST_ROOT leaves cargo its default folder", () => {

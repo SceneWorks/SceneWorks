@@ -39,25 +39,23 @@ export function cargoTargetDir(root = repoRoot, { env = process.env, exec = exec
   return answers.get(key);
 }
 
-/** The dev-host CLI: DEV_HOST_BIN, else its install folder, else `dev-host` on PATH. */
-export function devHostBinary(env = process.env, platform = process.platform) {
+/** The dev-host CLI: DEV_HOST_BIN, else an install folder, else `dev-host` on PATH. */
+export function devHostBinary(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.DEV_HOST_BIN) return env.DEV_HOST_BIN;
   const installed = platform === "win32"
-    ? env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "dev-host", "bin", "dev-host.exe")
-    : env.HOME && path.posix.join(env.HOME, ".local", "bin", "dev-host"); // dev-host: allow-path documented install folder
-  return installed && existsSync(installed) ? installed : "dev-host";
+    ? [env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "dev-host", "bin", "dev-host.exe"), "C:\\dev-host-tools\\dev-host.exe"] // dev-host: allow-path installed CLI on the Windows CUDA host
+    : [env.HOME && path.posix.join(env.HOME, ".local", "bin", "dev-host")]; // dev-host: allow-path documented install folder
+  return installed.find((candidate) => candidate && exists(candidate)) ?? "dev-host";
 }
 
 /**
  * The environment for a cargo launch in the workspace at `worktree`: its dev-host build slot
  * (`dev-host env`) on a host with DEV_HOST_ROOT, else no CARGO_TARGET_DIR so cargo uses the
- * workspace's own default. Never a private folder of the caller's choosing (SW-F366 E4).
- * Windows keeps today's folders until SW-F409 moves its builds to D:\dev-host slots: the
- * caller's `windowsTarget`, else the job's own CARGO_TARGET_DIR.
+ * workspace's own default. Never a private folder of the caller's choosing (SW-F366 E4); the
+ * Windows CUDA host builds in D:\dev-host slots too (SW-F409).
  */
-export function cargoBuildEnv(worktree, { project = "sceneworks", windowsTarget, env = process.env, exec = execFileSync, platform = process.platform } = {}) {
+export function cargoBuildEnv(worktree, { project = "sceneworks", env = process.env, exec = execFileSync, platform = process.platform } = {}) {
   const next = { ...env };
-  if (platform === "win32") return windowsTarget ? { ...next, CARGO_TARGET_DIR: windowsTarget } : next; // dev-host: allow-path Windows folder until SW-7254
   delete next.CARGO_TARGET_DIR;
   if (!env.DEV_HOST_ROOT) return next;
   let out;
