@@ -2216,6 +2216,30 @@ fn incomplete(message: impl Into<String>) -> ApiError {
     ApiError::model_artifact_conflict(message.into(), "model_artifact_incomplete")
 }
 
+/// The server's row for an imported MOSS checkpoint as this request stages it. Enqueue adds the
+/// package of the selected step mode to the job's copy, so the comparison adds the same one; any
+/// other difference is still refused.
+fn registered_with_selected_components(
+    registered: Value,
+    payload: &JsonObject,
+) -> Result<Value, String> {
+    use sceneworks_core::moss_image;
+    let Some(entry) = registered.as_object() else {
+        return Ok(registered);
+    };
+    let policy = entry.get("policyModel").or_else(|| entry.get("id"));
+    if !policy
+        .and_then(Value::as_str)
+        .is_some_and(moss_image::is_moss)
+    {
+        return Ok(registered);
+    }
+    let advanced = payload.get("advanced").and_then(Value::as_object);
+    let options = moss_image::options(advanced.unwrap_or(&JsonObject::new()))?;
+    let purpose = moss_image::request_purpose(payload, &options);
+    moss_image::selected_components_for_purpose(entry, purpose).map(Value::Object)
+}
+
 /// The refusal for an installed model whose snapshot lost files its receipt or pinned source names.
 fn missing_installed_files(repo: &str, revision: &str, missing: &[String]) -> ApiError {
     const NAMED: usize = 3;
@@ -2602,6 +2626,8 @@ async fn capture_model_slot(
     if downloads.is_empty() || local_plan_primary {
         if frozen_model.is_none() {
             let registered = crate::models::resolve_model_manifest_entry(state, model_id).await?;
+            let registered =
+                registered_with_selected_components(registered, payload).map_err(incomplete)?;
             if registered.as_object().is_none_or(JsonObject::is_empty)
                 || [
                     "downloads",
@@ -4087,6 +4113,52 @@ async fn fetch_pinned_hf_files(
 /// (`SCENEWORKS_HUGGINGFACE_BASE_URL`); every other admission gets a deterministic offline
 /// ledger built from the request's own selectors, so a suite run is independent of the network,
 /// its latency and its rate limits.
+#[cfg(test)]
+mod selected_component_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_import_is_compared_with_the_package_its_request_selected() {
+        let mut entry = json!({"id":"serenity","type":"image","family":"moss-image",
+            "baseModel":"moss_image_base","policyModel":"moss_image_base"});
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(
+            entry.as_object_mut().unwrap(),
+        )
+        .unwrap();
+        let project = |mode: &str| {
+            let payload = json!({"model":"serenity","mode":"text_to_image",
+                "advanced":{"mossImage":{"acceleration":mode}}});
+            registered_with_selected_components(entry.clone(), payload.as_object().unwrap())
+                .unwrap()
+        };
+        let staged = |value: &Value, id: &str| {
+            value["downloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["componentId"] == id)
+        };
+        assert_eq!(project("off"), entry);
+        for (mode, own, other) in [
+            ("turbo8_bf16", "moss-dmd-lora", "moss-dmd2-lora"),
+            ("dmd2_bf16", "moss-dmd2-lora", "moss-dmd-lora"),
+        ] {
+            let projected = project(mode);
+            assert!(staged(&projected, own), "{mode}");
+            assert!(!staged(&projected, other), "{mode}");
+            assert_eq!(
+                projected["conditionalComponents"],
+                entry["conditionalComponents"]
+            );
+        }
+        // Other families keep the row exactly as registered.
+        let krea = json!({"id":"mine","policyModel":"krea_2_raw","downloads":[]});
+        let same = registered_with_selected_components(krea.clone(), &JsonObject::new()).unwrap();
+        assert_eq!(same, krea);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_network {
     use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;

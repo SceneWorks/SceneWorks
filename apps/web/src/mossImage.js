@@ -9,7 +9,9 @@ export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, step
 export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
 export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
 export const mossFourStep = (options) => ["turbo4_bf16", "turbo4_fp32"].includes(options?.acceleration);
-export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options);
+// data-archetype's DMD2 LoRA: eight steps from its own sampler and schedule, which stay changeable.
+export const mossDmd2 = (options) => options?.acceleration === "dmd2_bf16";
+export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options) || mossDmd2(options);
 export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
 export function mossEightStepAcceleration(options, flow) {
   const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);
@@ -48,9 +50,10 @@ export function mossComponentPurpose(options, mode) {
 // it runs only when a saved recipe names it or the user picks it in the Sampler menu.
 export const mossAccelerationMode = "turbo8_bf16";
 export const mossFourStepMode = "turbo4_bf16";
+export const mossDmd2Mode = "dmd2_bf16";
 // Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
 // catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
-// carries that purpose. Only MOSS-Image SFT ships it; Base declares none, so the control is absent.
+// carries that purpose. Base, SFT and their imported fine-tunes declare it.
 export function mossAccelerationAvailable(model, mode) {
   const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
   return Boolean(purpose && model?.conditionalPurposes?.[purpose]);

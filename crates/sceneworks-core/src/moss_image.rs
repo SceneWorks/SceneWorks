@@ -106,7 +106,10 @@ pub fn import_conditional_components(base: &JsonObject) -> Vec<Value> {
 }
 
 pub fn is_runtime_optional_component_id(id: &str) -> bool {
-    id.starts_with("moss-dmd-") || id.starts_with("moss-turbo4-") || id == EDIT_COMPONENT
+    ["moss-dmd-", "moss-dmd2-", "moss-turbo4-"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        || id == EDIT_COMPONENT
 }
 
 pub fn selected_components_for_purpose(
@@ -442,7 +445,7 @@ mod tests {
     }
     #[test]
     fn variant_conditioning_stride_and_expanded_batch_fail_closed() {
-        let mut p = body(json!({"mossImage":{"acceleration":"full_fp32"}}));
+        let mut p = body(json!({"mossImage":{"acceleration":"turbo4_bf16"}}));
         p.insert("model".into(), json!("moss_image_base"));
         assert!(native_request(&p, &entry()).is_err());
         p.insert("model".into(), json!("iris_3b"));

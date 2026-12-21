@@ -102,6 +102,13 @@ fn field<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(root, |value, key| value.get(key))
 }
 
+/// Built-in rows and imported checkpoints spell some families differently (`moss_image` and
+/// `moss-image`). The import spelling is what engine routing matches, so it stays stored as is.
+pub(crate) fn same_family(left: &str, right: &str) -> bool {
+    let spelled = |name: &str| name.replace('-', "_");
+    left == right || spelled(left) == spelled(right)
+}
+
 fn enabled(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
@@ -118,7 +125,11 @@ impl Predicate {
             Self::Always => true,
             Self::Operation(kind) => ctx.operation == kind,
             Self::Modality(kind) => ctx.model.get("type").and_then(Value::as_str) == Some(kind),
-            Self::Family(family) => ctx.model.get("family").and_then(Value::as_str) == Some(family),
+            Self::Family(family) => ctx
+                .model
+                .get("family")
+                .and_then(Value::as_str)
+                .is_some_and(|value| same_family(value, family)),
             Self::Capability(key) => ctx
                 .model
                 .get("capabilities")

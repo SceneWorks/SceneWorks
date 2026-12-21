@@ -1,3 +1,5 @@
+use super::adapters::resolve_prepared_adapters;
+use super::adapters::PreparedAdapters;
 use super::conditioning::non_empty;
 use super::conditioning::pose_entries;
 use super::events::consume_gen_events;
@@ -659,6 +661,20 @@ pub(crate) fn request_is_checkpoint_plan_backed(request: &ImageRequest) -> bool 
         && checkpoint_plan_serves_request_shape(request)
 }
 
+/// Whether this route can attach the request's LoRAs.
+///
+/// A family that declares `loader_reuse` loads through its built-in provider's own loader, which
+/// installs adapters exactly as it does for the built-in model, and it has no bespoke lane to hand
+/// them to. Every other family keeps its LoRA requests on its bespoke lane. Whether the bound
+/// provider accepts adapters is still the descriptor's answer, in
+/// [`checkpoint_plan_request_shape_refusal`].
+fn checkpoint_plan_accepts_adapters(request: &ImageRequest) -> bool {
+    request.loras.is_empty()
+        || crate::payload::trimmed_string(request.model_manifest_entry.get("family"))
+            .and_then(crate::inference_runtime::checkpoint_adapter)
+            .is_some_and(|adapter| adapter.loader_reuse.is_some())
+}
+
 /// The request shapes the route's own generation body implements today.
 ///
 /// Distinct from [`checkpoint_plan_binds_request_operation`], which asks the REGISTRY whether a
@@ -672,7 +688,7 @@ pub(crate) fn request_is_checkpoint_plan_backed(request: &ImageRequest) -> bool 
 /// what keeps importing a model from REMOVING a capability it had (sc-20636).
 fn checkpoint_plan_serves_request_shape(request: &ImageRequest) -> bool {
     !imported_generate_request_has_unsupported_shape(request)
-        && request.loras.is_empty()
+        && checkpoint_plan_accepts_adapters(request)
         && request.reference_asset_id.is_none()
         && !request.hires_fix.enabled
 }
@@ -681,7 +697,7 @@ fn checkpoint_plan_serves_request_shape_resolved(
     execution: &super::conditioning::ResolvedImageExecution,
 ) -> bool {
     !imported_generate_request_has_unsupported_shape_resolved(execution)
-        && execution.loras.is_empty()
+        && checkpoint_plan_accepts_adapters(execution)
         && execution.reference_asset_id.is_none()
         && !execution.hires_fix.enabled
 }
@@ -799,6 +815,8 @@ pub(super) struct PreparedCheckpointPlanSources {
     /// Existing loader's immutable base root, when the adapter declares component substitution.
     loader_base: Option<PathBuf>,
     companion_pins: Vec<gen_core::PinnedWeightsFile>,
+    /// The request's LoRAs, resolved and pinned with the rest of the sources.
+    adapters: PreparedAdapters,
 }
 
 /// The backbone role a given source shape's primary layer must carry.
@@ -1647,6 +1665,8 @@ mod reusable_loader_tests {
             checkpoint_plan_primary(&fx.resolved, gen_core::ImportedModelSource::TransformerFile)
                 .unwrap();
         let imported = primary.weights.clone();
+        let lora = fx.settings.data_dir.join("style.safetensors");
+        std::fs::write(&lora, b"selected style adapter").unwrap();
         let source = PreparedCheckpointPlanSources {
             checkpoint_id: fx.resolved.checkpoint_id.clone(),
             resolved: fx.resolved,
@@ -1665,11 +1685,25 @@ mod reusable_loader_tests {
             primary_pins: primary.pins,
             loader_base: Some(root.clone()),
             companion_pins,
+            adapters: PreparedAdapters {
+                specs: vec![gen_core::AdapterSpec::new(
+                    lora.clone(),
+                    0.8,
+                    gen_core::AdapterKind::Lora,
+                )],
+                pins: vec![gen_core::PinnedWeightsFile::pin(&lora).unwrap()],
+            },
         };
         let spec = checkpoint_plan_load_spec(&source, None).unwrap();
         assert_eq!(spec.weights, WeightsSource::Dir(root.clone()));
         assert_eq!(spec.checkpoint_component("transformer"), Some(&imported));
         assert!(spec.prepared_file_pins().get(&fx.shared_vae).is_some());
+        assert_eq!(spec.adapters.len(), 1);
+        assert_eq!(
+            (&spec.adapters[0].path, spec.adapters[0].scale),
+            (&lora, 0.8)
+        );
+        assert!(spec.prepared_file_pins().get(&lora).is_some());
         let old_base = root.join("transformer/diffusion_pytorch_model-00001-of-00003.safetensors");
         std::fs::write(&old_base, b"base bytes are not selected").unwrap();
         assert!(spec.prepared_file_pins().get(&old_base).is_none());
@@ -1925,6 +1959,7 @@ fn prepare_checkpoint_plan_sources_with_shape(
                 pin: None,
             }),
     );
+    let adapters = resolve_prepared_adapters(request, settings)?;
     // Last, because a component is one of the things that CAN consume a layer: only now is the
     // consumed set complete, so only now can "this plan carries bytes nobody loads" be decided.
     if let Err(error) = checkpoint_plan_unconsumed_layers(&resolved, &consumed) {
@@ -1944,6 +1979,7 @@ fn prepare_checkpoint_plan_sources_with_shape(
             primary_pins,
             loader_base,
             companion_pins,
+            adapters,
         },
     ))
 }
@@ -2368,6 +2404,9 @@ pub(super) fn checkpoint_plan_load_spec(
     if let Some(quant) = quant {
         spec = spec.with_quant(quant);
     }
+    if !sources.adapters.specs.is_empty() {
+        spec = spec.with_adapters(sources.adapters.specs.clone());
+    }
     // Every File token the plan contributed — the primary's file(s) and each component sourced from
     // a plan layer — finalized in one atomic pass on the spec admission and load both use, so no
     // await between selection and load can retarget one of them (sc-18306).
@@ -2377,6 +2416,7 @@ pub(super) fn checkpoint_plan_load_spec(
             .primary_pins
             .iter()
             .chain(sources.companion_pins.iter())
+            .chain(sources.adapters.pins.iter())
             .chain(
                 sources
                     .components
@@ -2454,10 +2494,10 @@ fn checkpoint_plan_raw_settings(
     raw
 }
 
-/// The plan route's MLX request inputs. This skeleton serves plain text-to-image only — no
-/// references, adapters, PiD, or phases reach it (`prepare_checkpoint_plan_sources` refuses those
-/// shapes) — so this is the identity `krea_imported_memory_inputs(request, &[], None, 0, None)` produces
-/// for the same request, and the two lanes price the same geometry.
+/// The plan route's MLX request inputs. This skeleton serves text-to-image only — no references,
+/// PiD, or phases reach it (`prepare_checkpoint_plan_sources` refuses those shapes) — so this is the
+/// identity `krea_imported_memory_inputs(request, &[], None, adapters, None)` produces for the same
+/// request, and the two lanes price the same geometry.
 #[cfg(target_os = "macos")]
 pub(super) fn checkpoint_plan_memory_inputs(
     request: &ImageRequest,
@@ -2470,7 +2510,7 @@ pub(super) fn checkpoint_plan_memory_inputs(
         height: request.height,
         count: request.count,
         mode: request.mode.clone(),
-        overlay: None,
+        overlay: (!spec.adapters.is_empty()).then(|| format!("adapters:{}", spec.adapters.len())),
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -2642,6 +2682,8 @@ pub(super) async fn generate_checkpoint_plan_stream(
     let checkpoint =
         super::stream::ImportedCheckpointPublisher::new(&request.model_manifest_entry, primary_pin);
     let spec = checkpoint_plan_load_spec(&sources, quant)?;
+    let adapter_identities =
+        super::lane_controls::adapter_identities(api, settings, job, request, &spec.adapters).await;
     let engine_id = sources.descriptor.id;
     let load_family = sources.resolved.family().to_owned();
     let load_source = sources.source;
@@ -2732,7 +2774,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
     type CompletedImage = (
         GeneratedImage,
         super::render::GuidanceReports,
-        gen_core::generator::ExecutionIdentity,
+        crate::JsonObject,
     );
     let generate_one = move |model: &dyn gen_core::Generator,
                              seed: i64,
@@ -2811,7 +2853,18 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 ));
             }
         };
-        let execution = report.execution;
+        // The image's facts: each LoRA joined with the provider's apply report, and what executed.
+        let mut facts = super::lane_controls::image_facts(
+            &[],
+            &adapter_identities,
+            &report.generation.adapter_apply_reports,
+            None,
+        )
+        .unwrap_or_default();
+        facts.insert(
+            "workerExecutionReport".into(),
+            serde_json::to_value(report.execution).map_err(WorkerError::Json)?,
+        );
         let reports = super::render::GuidanceReports {
             pag: report.generation.pag,
             nag: report.generation.nag,
@@ -2827,7 +2880,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 Ok(Some((
                     (seed, image.width, image.height, image.pixels),
                     reports,
-                    execution,
+                    facts,
                 )))
             }
             _ => Err(WorkerError::Engine(format!(
@@ -2899,7 +2952,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                     let _request_memory_limit = evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let Some((generated, reports, execution)) = generate_one(
+                    let Some((generated, reports, mut facts)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2915,18 +2968,8 @@ pub(super) async fn generate_checkpoint_plan_stream(
                     else {
                         return Ok(None);
                     };
-                    let mut pag_facts = crate::JsonObject::new();
-                    pag_facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
-                    );
-                    reports.record(&mut pag_facts);
-                    if !pag_facts.is_empty() {
-                        let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
-                            index,
-                            facts: pag_facts,
-                        });
-                    }
+                    reports.record(&mut facts);
+                    let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
                     checkpoint.publish(&facts_tx, model);
                     Ok(Some(generated))
                 },
@@ -2957,7 +3000,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 tx,
                 work,
                 move |index, (seed, prompt), preview, on_progress| {
-                    let Some((generated, reports, execution)) = generate_one(
+                    let Some((generated, reports, mut facts)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2974,18 +3017,8 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         return Ok(None);
                     };
                     item_cache_state = gen_core::MemoryCacheState::Warm;
-                    let mut pag_facts = crate::JsonObject::new();
-                    pag_facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
-                    );
-                    reports.record(&mut pag_facts);
-                    if !pag_facts.is_empty() {
-                        let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
-                            index,
-                            facts: pag_facts,
-                        });
-                    }
+                    reports.record(&mut facts);
+                    let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
                     // A plan-backed imported checkpoint reaches the same runtime handle as the
                     // bespoke imported-Krea route, so publish the handle's post-load receipt through
                     // the same event seam. The consumer applies this measured fact set to the image

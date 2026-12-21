@@ -128,7 +128,7 @@ pub fn edit_backend_eligible(model: &str, backend: &str) -> bool {
     is_moss(model) && matches!(backend, "mlx" | "candle")
 }
 
-const MODES: [MossImageAcceleration; 7] = [
+const MODES: [MossImageAcceleration; 8] = [
     MossImageAcceleration::Off,
     MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
     MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
@@ -136,6 +136,7 @@ const MODES: [MossImageAcceleration; 7] = [
     MossImageAcceleration::Turbo4Fp32,
     MossImageAcceleration::Turbo8Bf16,
     MossImageAcceleration::Turbo8Fp32,
+    MossImageAcceleration::Dmd2Bf16,
 ];
 
 /// Whether the mode a component purpose belongs to runs on an imported transformer. The FP32 modes
@@ -187,6 +188,7 @@ fn mode_purpose(mode: MossImageAcceleration) -> Option<&'static str> {
         MossImageAcceleration::Turbo4Fp32 => Some("moss_turbo4_fp32"),
         MossImageAcceleration::Turbo8Bf16 => Some("moss_turbo8_bf16"),
         MossImageAcceleration::Turbo8Fp32 => Some("moss_turbo8_fp32"),
+        MossImageAcceleration::Dmd2Bf16 => Some("moss_dmd2_bf16"),
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => {
             Some("moss_dmd_unmerged_bf16")
         }
@@ -342,7 +344,7 @@ pub fn native_request(
     };
     let opts = options(&advanced)?;
     if policy_model != model && opts.acceleration.is_full_fp32() {
-        return Err("An imported MOSS-Image checkpoint cannot run an FP32 acceleration mode: it would replace or expand the imported weights. Use turbo4_bf16, turbo8_bf16 or unmerged_bf16".into());
+        return Err("An imported MOSS-Image checkpoint cannot run an FP32 acceleration mode: it would replace or expand the imported weights. Use turbo8_bf16, dmd2_bf16 or unmerged_bf16, or turbo4_bf16 on an SFT import".into());
     }
     let pag = if let Some(raw) = advanced.get(crate::pag::PAG_KEY).filter(|v| !v.is_null()) {
         let cap = crate::pag::capability_from_entry(entry)
@@ -549,8 +551,9 @@ mod imported_policy_tests {
             "turbo4_fp32",
             "turbo8_bf16",
             "turbo8_fp32",
+            "dmd2_bf16",
         ] {
-            for sampler in ["euler", "er_sde"] {
+            for sampler in ["euler", "er_sde", "lcm"] {
                 for scheduler in [
                     "moss_training_grid",
                     "simple",
@@ -602,6 +605,35 @@ mod imported_policy_tests {
         invalid["advanced"]["mossImage"]["max_sequence_length"] = json!(0);
         assert!(native_request(&invalid, &entry).is_err());
     }
+    /// Serenity's author recommends Euler with the Simple scheduler. Every checkpoint takes it,
+    /// with or without a step mode, and Base fine-tunes take both eight-step LoRAs.
+    #[test]
+    fn a_base_import_takes_samplers_schedulers_and_both_eight_step_loras() {
+        let entry = json!({"id":"serenity","policyModel":"moss_image_base"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let run = |mode: &str, sampler: &str, scheduler: &str| {
+            let payload = json!({"model":"serenity","prompt":"a portrait","width":1024,"height":1024,
+                "advanced":{"sampler":sampler,"scheduler":scheduler,"mossImage":{"acceleration":mode}}});
+            native_request(payload.as_object().unwrap(), &entry)
+        };
+        for mode in ["off", "turbo8_bf16", "dmd2_bf16"] {
+            for (sampler, scheduler) in [
+                ("euler", "simple"),
+                ("er_sde", "beta"),
+                ("lcm", "moss_training_grid"),
+            ] {
+                let request = run(mode, sampler, scheduler).unwrap().unwrap();
+                assert_eq!(request.sampler.as_deref(), Some(sampler), "{mode}");
+                assert_eq!(request.scheduler.as_deref(), Some(scheduler), "{mode}");
+            }
+        }
+        // The four-step LoRA was distilled on SFT, and no FP32 mode runs on an import.
+        for mode in ["turbo4_bf16", "turbo8_fp32", "full_fp32"] {
+            assert!(run(mode, "euler", "simple").is_err(), "{mode}");
+        }
+    }
     /// A step mode adds low-rank rows beside the imported weights; an FP32 mode would replace or
     /// expand them. INT8 attention reaches text to image only, since edits run their own attention.
     #[test]
@@ -618,7 +650,7 @@ mod imported_policy_tests {
             }
             native_request(payload.as_object().unwrap(), &entry)
         };
-        for mode in ["unmerged_bf16", "turbo4_bf16", "turbo8_bf16"] {
+        for mode in ["unmerged_bf16", "turbo4_bf16", "turbo8_bf16", "dmd2_bf16"] {
             let request = run("text_to_image", json!({"mossImage":{"acceleration":mode}}));
             assert!(request.unwrap().is_some(), "{mode}");
         }

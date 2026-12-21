@@ -230,6 +230,8 @@ import mossImageBaseApache from "../../../desktop/licenses/moss-image-base/Apach
 import mossImageSftApache from "../../../desktop/licenses/moss-image-sft/Apache-2.0.txt?url&no-inline";
 import mossImageProvenance from "../../../desktop/licenses/moss-image-base/PROVENANCE.txt?url&no-inline";
 import mossImageDmdDeclaration from "../../../desktop/licenses/moss-image-sft-8-steps-dmd/DMD-LICENSE-DECLARATION.txt?url&no-inline";
+import mossImageBaseDmdDeclaration from "../../../desktop/licenses/moss-image-base-8-steps-dmd/DMD-LICENSE-DECLARATION.txt?url&no-inline";
+import mossImageDmd2Apache from "../../../desktop/licenses/moss-image-base-dmd2/LICENSE.txt?url&no-inline";
 
 import cargoDependencyNotices from "../../../desktop/licenses/cargo-dependencies/CARGO_THIRD_PARTY_NOTICES.txt?url&no-inline";
 import npmDependencyNotices from "../../../desktop/licenses/npm-dependencies/NPM_THIRD_PARTY_NOTICES.txt?url&no-inline";
@@ -259,6 +261,8 @@ const DOCUMENT_URL = {
   "moss-image-turbo4-declaration": mossTurbo4Declaration,
   "moss-image-provenance": mossImageProvenance,
   "moss-image-dmd-declaration": mossImageDmdDeclaration,
+  "moss-image-base-dmd-declaration": mossImageBaseDmdDeclaration,
+  "moss-image-dmd2-apache": mossImageDmd2Apache,
   "ffmpeg-notice": ffmpegNotice,
   "ffmpeg-gpl": ffmpegGpl,
   "onnxruntime-notice": onnxruntimeNotice,

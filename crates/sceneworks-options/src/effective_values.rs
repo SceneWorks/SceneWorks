@@ -113,10 +113,15 @@ fn visit(
     if effective.as_ref().is_none_or(Value::is_null) {
         effective = if defaults
             && spec.applies_when.matches(context)
-            && !matches!(
-                context.model.get("family").and_then(Value::as_str),
-                Some("moss_image" | "supra2")
-            )
+            && !context
+                .model
+                .get("family")
+                .and_then(Value::as_str)
+                .is_some_and(|family| {
+                    ["moss_image", "supra2"]
+                        .iter()
+                        .any(|own| crate::same_family(family, own))
+                })
             && context.model.get("id").and_then(Value::as_str) != Some("supra2_img")
         {
             match spec.default {
@@ -175,6 +180,19 @@ fn matches_shape(value: &Value, shape: Shape) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn an_imported_moss_checkpoint_resolves_the_same_defaults_as_its_base() {
+        let resolved = |family: &str| {
+            let entry = json!({"type":"image","family":family,"defaults":{"steps":50}});
+            let mut payload = json!({"model":"m","advanced":{"mossImage":{}}})
+                .as_object()
+                .unwrap()
+                .clone();
+            resolve_advanced(&mut payload, entry.as_object().unwrap());
+            payload
+        };
+        assert_eq!(resolved("moss-image"), resolved("moss_image"));
+    }
     #[test]
     fn legacy_image_flag_retains_bare_route_truthiness() {
         for value in [

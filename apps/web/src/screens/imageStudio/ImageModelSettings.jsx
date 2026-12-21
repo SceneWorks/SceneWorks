@@ -5,7 +5,8 @@ import { SourcePrecisionField, TierPickerField } from "../../components/generati
 import { GpuSelect } from "../../components/StudioFields.jsx";
 import { flashAttentionAvailable } from "../../components/FlashAttentionToggle.jsx";
 import { tierLabel } from "../../quantTier.js";
-import { mossAccelerationAvailable, mossAccelerationMode, mossFourStep, mossFourStepMode } from "../../mossImage.js";
+import { mossAccelerationAvailable } from "../../mossImage.js";
+import { mossAccelerationChoice, mossAccelerationChoices } from "../../mossImageStudio.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
 import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
@@ -199,14 +200,11 @@ export function ImageModelSettings({
       id: "advanced.mossImage.acceleration",
       visible: mossAccelerationAvailable(selectedModel) && !mossEdit,
       binding: {
-        value: mossFourStep(mossImage) ? mossFourStepMode : mossDmd ? mossAccelerationMode : "off",
+        value: mossDmd ? mossAccelerationChoice(mossImage) : "off",
         onChange: selectMossAcceleration,
         options: [
           { value: "off", label: "Off" },
-          { value: mossAccelerationMode, label: "8-step" },
-          ...(selectedModel?.conditionalPurposes?.moss_turbo4_bf16
-            ? [{ value: mossFourStepMode, label: "4-step" }]
-            : []),
+          ...mossAccelerationChoices(selectedModel).map(({ value, label }) => ({ value, label })),
         ],
       },
     },
@@ -215,7 +213,7 @@ export function ImageModelSettings({
       visible: Boolean(mossDmd && !mossComponents.ready),
       render: () => (
         <div className="span-full moss-acceleration-download" role="status">
-          <p>{mossFourStep(mossImage) ? "4-step" : "8-step"} package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
+          <p>{mossAccelerationChoices(selectedModel).find(({ value }) => value === mossAccelerationChoice(mossImage))?.name ?? "Acceleration"} package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
           <button type="button" disabled={mossDownload.busy} onClick={downloadMossAcceleration}>Download acceleration components</button>
         </div>
       ),

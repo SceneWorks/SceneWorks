@@ -29,7 +29,8 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { mossDmd2Sampling, mossSamplingModel } from "../mossImageStudio.js";
 import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
@@ -1527,17 +1528,20 @@ export function ImageStudio() {
   // override on the Windows/Linux candle build (a model exposes the curated menu
   // only on candle; SDXL only on MLX). The advanced panel hides the dropdowns when
   // the menu has fewer than 2 options (epic 1753 §7.4).
-  const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
-  // A new 8-step selection starts from Euler on the model's scheduler, whatever ordinary sampling used;
-  // leaving 8-step puts the ordinary choices back.
+  const samplingModel = useMemo(() => mossSamplingModel(selectedModel, mossImage), [selectedModel, mossImage]);
+  const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(samplingModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
+  // A new 8-step selection starts from Euler on the model's scheduler, and DMD2 from the sampler and
+  // schedule it was distilled on, whatever ordinary sampling used; leaving them puts the ordinary
+  // choices back.
   const selectMossAcceleration = (acceleration) => {
-    const wasEightStep = mossEightStep(mossImage);
-    const eightStep = mossEightStep({ acceleration });
-    if (eightStep && !wasEightStep) {
-      setMossOrdinarySampling({ sampler, scheduler });
-      setSampler("euler");
-      setScheduler(schedulerDefault);
-    } else if (wasEightStep && !eightStep && mossOrdinarySampling) {
+    const startsFrom = (options) => mossDmd2(options) ? mossDmd2Sampling
+      : mossEightStep(options) ? { sampler: "euler", scheduler: schedulerDefault } : null;
+    const [before, after] = [startsFrom(mossImage), startsFrom({ acceleration })];
+    if (after && (!before || mossDmd2(mossImage) !== mossDmd2({ acceleration }))) {
+      if (!before) setMossOrdinarySampling({ sampler, scheduler });
+      setSampler(after.sampler);
+      setScheduler(after.scheduler);
+    } else if (before && !after && mossOrdinarySampling) {
       setSampler(mossOrdinarySampling.sampler);
       setScheduler(mossOrdinarySampling.scheduler);
       setMossOrdinarySampling(null);
@@ -1583,7 +1587,7 @@ export function ImageStudio() {
   // historical blanket 3.0, which would be SENT for it and silently change the schedule.
   // Old drafts stored a blanket shift even when the default scheduler ignored it. Only an
   // explicit edit, a legacy curated scheduler, or the old standalone axis makes that value apply.
-  const shiftOverrideApplies = schedulerShiftExplicit || (supportsSchedulerShift && ["iris", "moss_image"].includes(selectedModel?.family)) || Boolean(scheduler && scheduler !== "default");
+  const shiftOverrideApplies = schedulerShiftExplicit || (supportsSchedulerShift && (selectedModel?.family === "iris" || isMossImage(selectedModel))) || Boolean(scheduler && scheduler !== "default");
   const schedulerShiftToSend = selectedModel?.image?.supportsSchedulerShift !== false && shiftOverrideApplies ? schedulerShift ?? selectedModel?.defaults?.schedulerShift : null;
   const effectiveSchedulerShift = schedulerShiftToSend ?? "";
   const showSchedulerShift = true;

@@ -218,7 +218,7 @@ fn prepared_preload_refuses_non_moss_before_source_lookup() {
 }
 
 #[test]
-fn prepared_preload_preserves_base_dmd_refusal_before_source_lookup() {
+fn prepared_preload_preserves_base_four_step_refusal_before_source_lookup() {
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");
     let _env = crate::test_env::EnvVars::set(&[
@@ -227,14 +227,14 @@ fn prepared_preload_preserves_base_dmd_refusal_before_source_lookup() {
         ("HUGGINGFACE_HUB_CACHE", ""),
     ]);
     let settings = Settings::for_test(temp.path().join("data"));
-    for mode in ["unmerged_bf16", "full_fp32"] {
+    for mode in ["turbo4_bf16", "turbo4_fp32"] {
         let payload = preload_payload_for_pure_test(MossImageVariant::Base, mode);
         let request = resolved_request(&payload);
         let error = prepare_moss_preload(&settings, &payload, &request, &mut |_, _| {})
             .err()
-            .expect("Base+DMD must fail before source/backend preparation");
+            .expect("four-step on Base must fail before source/backend preparation");
         assert!(
-            matches!(error, WorkerError::InvalidPayload(ref message) if message.contains("DMD requires the exact SFT parent")),
+            matches!(error, WorkerError::InvalidPayload(ref message) if message.contains("SFT")),
             "{mode}: {error}"
         );
         assert!(
@@ -260,9 +260,14 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
     let settings = Settings::for_test(temp.path().join("data"));
     for (variant, mode) in [
         (MossImageVariant::Base, "off"),
+        (MossImageVariant::Base, "unmerged_bf16"),
+        (MossImageVariant::Base, "full_fp32"),
+        (MossImageVariant::Base, "turbo8_bf16"),
+        (MossImageVariant::Base, "dmd2_bf16"),
         (MossImageVariant::Sft, "off"),
         (MossImageVariant::Sft, "unmerged_bf16"),
         (MossImageVariant::Sft, "full_fp32"),
+        (MossImageVariant::Sft, "dmd2_bf16"),
         (MossImageVariant::Sft, "turbo4_bf16"),
         (MossImageVariant::Sft, "turbo4_fp32"),
     ] {
@@ -2045,8 +2050,15 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
             MossImageAcceleration::Turbo8Fp32,
             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
             MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
+            MossImageAcceleration::Dmd2Bf16,
         ] {
-            if variant == MossImageVariant::Base && mode != MossImageAcceleration::Off {
+            // The four-step package was distilled on SFT and is offered only there.
+            if variant == MossImageVariant::Base
+                && matches!(
+                    mode,
+                    MossImageAcceleration::Turbo4Bf16 | MossImageAcceleration::Turbo4Fp32
+                )
+            {
                 continue;
             }
             let entry = manifest["models"]
@@ -2080,7 +2092,9 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                 .iter()
                 .filter(|a| {
                     if a.repository == BASE_REPO {
-                        return variant == MossImageVariant::Base;
+                        return variant == MossImageVariant::Base
+                            && !(mode.uses_replacement_transformer()
+                                && a.relative_path.starts_with("transformer/"));
                     }
                     if a.repository == SFT_REPO {
                         return !a.relative_path.starts_with("transformer/")
@@ -2098,9 +2112,19 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                             _ => false,
                         };
                     }
-                    if a.repository == DMD_REPO {
+                    if a.repository == DMD2_REPO {
+                        return mode == MossImageAcceleration::Dmd2Bf16
+                            && a.relative_path == DMD2_LORA_FILE;
+                    }
+                    // Each version has its own eight-step package.
+                    let dmd_repo = match variant {
+                        MossImageVariant::Base => BASE_DMD_REPO,
+                        MossImageVariant::Sft => DMD_REPO,
+                    };
+                    if a.repository == dmd_repo {
                         return match mode {
                             MossImageAcceleration::Off
+                            | MossImageAcceleration::Dmd2Bf16
                             | MossImageAcceleration::Turbo4Bf16
                             | MossImageAcceleration::Turbo4Fp32 => false,
                             MossImageAcceleration::Turbo8Bf16

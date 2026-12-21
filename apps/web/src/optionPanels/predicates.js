@@ -22,6 +22,12 @@ export function isEnabledValue(value) {
   return true;
 }
 
+// Imported checkpoints keep the import spelling of a family (`moss-image` for `moss_image`).
+function sameFamily(left, right) {
+  const spelled = (name) => (typeof name === "string" ? name.replaceAll("-", "_") : name);
+  return left === right || spelled(left) === spelled(right);
+}
+
 /**
  * Evaluates a serialized `sceneworks_options::Predicate` against an `OptionContext`.
  * Mirrors `Predicate::matches` in `crates/sceneworks-options/src/lib.rs`.
@@ -37,7 +43,7 @@ export function evaluatePredicate(predicate, ctx = {}) {
 
   if ("operation" in predicate) return operation === predicate.operation;
   if ("modality" in predicate) return model?.type === predicate.modality;
-  if ("family" in predicate) return model?.family === predicate.family;
+  if ("family" in predicate) return sameFamily(model?.family, predicate.family);
   if ("capability" in predicate) {
     return Array.isArray(model?.capabilities) && model.capabilities.includes(predicate.capability);
   }

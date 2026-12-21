@@ -2028,7 +2028,7 @@
           },
           {
             "role": "combobox",
-            "label": "AccelerationOff8-step4-step",
+            "label": "AccelerationOff8-step8-step DMD2 (data-archetype)4-step",
             "value": "off",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -2040,6 +2040,10 @@
               {
                 "id": "turbo8_bf16",
                 "label": "8-step"
+              },
+              {
+                "id": "dmd2_bf16",
+                "label": "8-step DMD2 (data-archetype)"
               },
               {
                 "id": "turbo4_bf16",
@@ -2099,7 +2103,7 @@
           },
           {
             "role": "combobox",
-            "label": "SamplerEulerER-SDE",
+            "label": "SamplerEulerLCMER-SDE",
             "value": "euler",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
@@ -2107,6 +2111,10 @@
               {
                 "id": "euler",
                 "label": "Euler"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
               },
               {
                 "id": "er_sde",
@@ -2423,27 +2431,51 @@
           },
           {
             "role": "combobox",
-            "label": "SamplerModel default",
-            "value": "default",
+            "label": "SamplerEulerLCMER-SDE",
+            "value": "euler",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": [
               {
-                "id": "default",
-                "label": "Model default"
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "er_sde",
+                "label": "ER-SDE"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "SchedulerModel default",
-            "value": "default",
+            "label": "SchedulerNormalSimple (uniform)SGM uniformBetaMOSS training grid",
+            "value": "moss_training_grid",
             "disabled": true,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": [
               {
-                "id": "default",
-                "label": "Model default"
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "moss_training_grid",
+                "label": "MOSS training grid"
               }
             ]
           },

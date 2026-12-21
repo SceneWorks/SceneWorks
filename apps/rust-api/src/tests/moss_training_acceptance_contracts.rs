@@ -131,18 +131,17 @@ fn cross_load_admits_ordinary_demand_without_training_or_dmd_requirements() {
     let forecasts =
         serde_json::json!({"off":{"requiredBytes":500,"provenance":"production ordinary headers"}});
     assert_eq!(
-        preflight_verdict(&metadata, &weights, "mlx", "sft", &forecasts, true).unwrap(),
+        preflight_verdict(&metadata, &weights, "mlx", &forecasts, true).unwrap(),
         500
     );
-    assert!(preflight_verdict(&metadata, &weights, "mlx", "sft", &forecasts, false).is_err());
+    assert!(preflight_verdict(&metadata, &weights, "mlx", &forecasts, false).is_err());
     metadata["resolvedCapBytes"] = serde_json::json!(499);
-    assert!(preflight_verdict(&metadata, &weights, "mlx", "sft", &forecasts, true).is_err());
+    assert!(preflight_verdict(&metadata, &weights, "mlx", &forecasts, true).is_err());
     metadata["resolvedCapBytes"] = serde_json::json!(600);
     assert!(preflight_verdict(
         &metadata,
         &serde_json::json!([{"present":false}]),
         "mlx",
-        "sft",
         &forecasts,
         true
     )
@@ -161,11 +160,11 @@ fn cross_load_ignores_unused_dmd_and_training_demand_but_capture_still_refuses()
         "unmerged_bf16":{"requiredBytes":700,"provenance":"production BF16 DMD headers"},
         "full_fp32":{"requiredBytes":800,"provenance":"production FP32 DMD headers"}});
     assert_eq!(
-        preflight_verdict(&metadata, &weights, "mlx", "sft", &forecasts, true).unwrap(),
+        preflight_verdict(&metadata, &weights, "mlx", &forecasts, true).unwrap(),
         500
     );
     assert!(
-        preflight_verdict(&metadata, &weights, "mlx", "sft", &forecasts, false)
+        preflight_verdict(&metadata, &weights, "mlx", &forecasts, false)
             .unwrap_err()
             .contains("demand exceeds")
     );

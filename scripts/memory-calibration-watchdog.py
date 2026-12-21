@@ -764,19 +764,23 @@ class OwnedGroup:
             self.child.wait(timeout=2)
         except subprocess.TimeoutExpired as error:
             raise RuntimeError("owned process-group leader did not terminate") from error
+        # SIGKILL is not instant: a member can still be exiting when the first census runs.
         verify_deadline = time.monotonic() + 2
         while True:
             try:
                 survivors = [
                     identity for identity in self.retained if identity_is_live(identity)]
-                break
             except TELEMETRY_SOURCE_ERRORS as error:
                 if time.monotonic() >= verify_deadline:
                     raise RuntimeError(
                         "could not verify the owned process group terminated") from error
-                time.sleep(0.02)
-        if survivors:
-            raise RuntimeError(f"owned process group retained live identities: {survivors}")
+            else:
+                if not survivors:
+                    return
+                if time.monotonic() >= verify_deadline:
+                    raise RuntimeError(
+                        f"owned process group retained live identities: {survivors}")
+            time.sleep(0.02)
 
 
 def js_canonical(value: object) -> object:
@@ -939,11 +943,34 @@ def guard(args: argparse.Namespace) -> int:
         signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)
     }
     interrupted_signum: int | None = None
+    sleeping = False
 
     def interrupted(signum: int, _frame: object) -> None:
-        nonlocal interrupted_signum
+        """Record the stop; raise only out of a policy sleep, where nothing is half done.
+
+        Raising wherever the signal lands loses it. The census makes and drops `Popen` objects on
+        every tick: Python discards an exception raised in `Popen.__del__`, and one raised just
+        after `Popen` takes its wait lock leaves that lock held, so the next wait never returns.
+        """
+        nonlocal interrupted_signum, sleeping
         interrupted_signum = signum
-        raise MonitorSignal(signum)
+        if sleeping:
+            sleeping = False
+            raise MonitorSignal(signum)
+
+    def raise_if_interrupted() -> None:
+        if interrupted_signum is not None:
+            raise MonitorSignal(interrupted_signum)
+
+    def policy_sleep(seconds: float) -> None:
+        nonlocal sleeping
+        sleeping = True
+        try:
+            # Checked after arming, so a stop that lands in between still cuts the sleep short.
+            raise_if_interrupted()
+            CLOCK.sleep(seconds)
+        finally:
+            sleeping = False
 
     for signum in previous_handlers:
         signal.signal(signum, interrupted)
@@ -1199,8 +1226,6 @@ def guard(args: argparse.Namespace) -> int:
         nonlocal last_live
         try:
             last_live = group.refresh()
-        except MonitorSignal:
-            raise
         except Exception as error:
             if tolerate_telemetry_fault(error, phase):
                 return last_live, False, None
@@ -1231,7 +1256,7 @@ def guard(args: argparse.Namespace) -> int:
         if runtime_deadline is not None:
             sleep_seconds = min(sleep_seconds, max(0.0, runtime_deadline - CLOCK.monotonic()))
         if sleep_seconds > 0:
-            CLOCK.sleep(sleep_seconds)
+            policy_sleep(sleep_seconds)
 
     def bounded_telemetry_timeout() -> float:
         if runtime_deadline is None:
@@ -1245,6 +1270,7 @@ def guard(args: argparse.Namespace) -> int:
         # A signal pending from the blocked launch window is delivered here, inside the cleanup
         # try, never in the gap between establishing the group and arming cleanup.
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        raise_if_interrupted()
         events.emit({
             "event": "started", "pid": group.child.pid, "pgid": group.pgid,
             "providerPhase": provider_phase,
@@ -1256,15 +1282,14 @@ def guard(args: argparse.Namespace) -> int:
         # about this host's memory, and refusing a capture on it is the same false negative as
         # killing one.
         while hard_stop is None:
+            raise_if_interrupted()
             try:
                 _, footprint, pressure, _ = observe_group(
                     group, sampler, host_sampler, args.telemetry_timeout,
                 )
-            except MonitorSignal:
-                raise
             except Exception as error:
                 if tolerate_telemetry_fault(error, "before_child_release"):
-                    CLOCK.sleep(args.sample_interval)
+                    policy_sleep(args.sample_interval)
                     continue
                 hard_stop = f"initial_telemetry_lost:{type(error).__name__}:{error}"
                 break
@@ -1319,6 +1344,7 @@ def guard(args: argparse.Namespace) -> int:
 
                 def observe_startup() -> tuple[
                         str | None, int | None, HostPressure | None]:
+                    raise_if_interrupted()
                     stopped = startup_deadline_reason()
                     if stopped is not None:
                         return stopped, None, None
@@ -1341,8 +1367,6 @@ def guard(args: argparse.Namespace) -> int:
                                 remaining,
                             ),
                         )
-                    except MonitorSignal:
-                        raise
                     except Exception as error:
                         failed_at_or_after_startup_deadline = (
                             CLOCK.monotonic() >= startup_deadline
@@ -1374,7 +1398,7 @@ def guard(args: argparse.Namespace) -> int:
                 def pause_startup() -> None:
                     remaining = startup_deadline - CLOCK.monotonic()
                     if remaining > 0:
-                        CLOCK.sleep(min(args.sample_interval, remaining))
+                        policy_sleep(min(args.sample_interval, remaining))
 
                 attestation_listener.setblocking(False)
                 while attestation_stream is None and hard_stop is None:
@@ -1466,6 +1490,7 @@ def guard(args: argparse.Namespace) -> int:
         while True:
             if hard_stop is not None:
                 break
+            raise_if_interrupted()
             if runtime_deadline is not None and CLOCK.monotonic() >= runtime_deadline:
                 # An open fault run predates the deadline: the deadline does not relabel it.
                 hard_stop = (
@@ -1534,7 +1559,7 @@ def guard(args: argparse.Namespace) -> int:
                 if hard_stop is not None:
                     break
                 if args.require_provider_phases and provider_phase is None:
-                    CLOCK.sleep(min(args.sample_interval, bounded_telemetry_timeout()))
+                    policy_sleep(min(args.sample_interval, bounded_telemetry_timeout()))
                     continue
             if (attestation_stream is not None and child_reported_done and not completion_released
                     and not args.require_completion_handshake):
@@ -1563,8 +1588,6 @@ def guard(args: argparse.Namespace) -> int:
                         group, sampler, host_sampler, bounded_telemetry_timeout())
                     if not identity_is_live(group.root):
                         raise RootTelemetryLost("completion root exited during final sample")
-                except MonitorSignal:
-                    raise
                 except Exception as error:
                     if runtime_deadline is not None and CLOCK.monotonic() >= runtime_deadline:
                         hard_stop = (
@@ -1603,8 +1626,6 @@ def guard(args: argparse.Namespace) -> int:
                 _, footprint, pressure, _ = observe_group(
                     group, sampler, host_sampler, bounded_telemetry_timeout(),
                 )
-            except MonitorSignal:
-                raise
             except Exception as error:  # fail closed on timeout, parse failure, or source loss
                 # A recheck cannot excuse an unacknowledged missing root: an erroneous
                 # omission while alive followed by exit would otherwise become success.
@@ -1685,6 +1706,8 @@ def guard(args: argparse.Namespace) -> int:
                     })
                     attestation_stream.setblocking(False)
             pause_runtime()
+        # A stop recorded during the tick that ended the run still owns the exit status.
+        raise_if_interrupted()
     except MonitorSignal as caught:
         hard_stop = f"monitor_signal_{signal.Signals(caught.signum).name}"
         exit_status = 128 + caught.signum

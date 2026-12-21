@@ -179,7 +179,11 @@ fn moss_execution_asset_selected(
     path: &str,
 ) -> bool {
     !(mode.uses_replacement_transformer()
-        && repo == gen_core::moss_image::SFT_REPO
+        && [
+            gen_core::moss_image::BASE_REPO,
+            gen_core::moss_image::SFT_REPO,
+        ]
+        .contains(&repo)
         && path.starts_with("transformer/"))
 }
 fn moss_owned_weight_bytes(generator: &dyn Generator, measured_load_delta: u64) -> u64 {

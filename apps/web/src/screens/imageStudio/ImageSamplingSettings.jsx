@@ -1,4 +1,5 @@
-import { mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossAccelerationDeclared } from "../../mossImageStudio.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { minStepsForModel } from "../../modelLimits.js";
@@ -10,6 +11,8 @@ import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
 import { IMAGE_CUSTOM_RENDERERS } from "./imageOptionRenderers.jsx";
 
+// In DMD2 mode "default" is the schedule the LoRA was distilled on.
+const MOSS_DMD2_SCHEDULER_LABELS = { ...SCHEDULER_LABELS, default: "DMD2 schedule (recommended)" };
 // In 8-step mode "default" is the distillation's original data-space sampler, not the model default.
 const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8-step · up to 2 MP" };
 
@@ -110,6 +113,7 @@ export function ImageSamplingSettings({
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
   const fourStep = mossDmd && mossFourStep(mossImage);
+  const dmd2 = mossDmd && mossDmd2(mossImage);
   const flowTurbo = mossDmd && mossFlowSampling(mossImage);
   const selectSampler = (value) => {
     if (eightStep) {
@@ -127,6 +131,16 @@ export function ImageSamplingSettings({
     }
     setScheduler(eightStep && value === "default" ? "moss_training_grid" : value);
   };
+  // Only the precisions the checkpoint declares a package for; one left means there is nothing to choose.
+  const precisionChoices = (choices) => choices.filter(({ value }) => mossAccelerationDeclared(selectedModel, value));
+  const fourStepPrecision = precisionChoices([
+    { value: "turbo4_bf16", label: "Standard precision · less memory" },
+    { value: "turbo4_fp32", label: "Full precision · more memory" },
+  ]);
+  const eightStepPrecision = precisionChoices([
+    { value: legacyEight ? "unmerged_bf16" : "turbo8_bf16", label: "Standard precision · less memory" },
+    { value: legacyEight ? "full_fp32" : "turbo8_fp32", label: "Full precision · more memory" },
+  ]);
   const modelSpecific = Boolean(moss || showH3ImageSampler || pagCapability || multiPhaseAvailable);
   const optionContext = buildOptionContext({
     operation: mossEdit ? "edit_image" : "text_to_image",
@@ -144,29 +158,23 @@ export function ImageSamplingSettings({
     {
       key: "moss-accel-4step",
       id: "advanced.mossImage.acceleration",
-      visible: Boolean(moss && fourStep),
+      visible: Boolean(moss && fourStep && fourStepPrecision.length > 1),
       binding: {
         label: "Acceleration precision",
         value: mossImage.acceleration,
         onChange: (value) => setMossField("acceleration", value),
-        options: [
-          { value: "turbo4_bf16", label: "Standard precision · less memory" },
-          { value: "turbo4_fp32", label: "Full precision · more memory" },
-        ],
+        options: fourStepPrecision,
       },
     },
     {
       key: "moss-accel-8step",
       id: "advanced.mossImage.acceleration",
-      visible: Boolean(moss && eightStep),
+      visible: Boolean(moss && eightStep && eightStepPrecision.length > 1),
       binding: {
         label: "Acceleration precision",
         value: mossImage.acceleration,
         onChange: (value) => setMossField("acceleration", value),
-        options: [
-          { value: legacyEight ? "unmerged_bf16" : "turbo8_bf16", label: "Standard precision · less memory" },
-          { value: legacyEight ? "full_fp32" : "turbo8_fp32", label: "Full precision · more memory" },
-        ],
+        options: eightStepPrecision,
       },
     },
     {
@@ -314,7 +322,7 @@ export function ImageSamplingSettings({
         onChange: selectScheduler,
         disabled: Boolean(mossEdit),
         options: resolvedSchedulerOptions,
-        optionLabels: SCHEDULER_LABELS,
+        optionLabels: dmd2 ? MOSS_DMD2_SCHEDULER_LABELS : SCHEDULER_LABELS,
       },
     },
     {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState } from "./mossImage.js";
+import { mossAccelerationChoices, mossAccelerationDeclared, mossSamplingModel } from "./mossImageStudio.js";
+import { schedulerOptionsFromModel } from "./samplerOptions.js";
 import { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
 import candidate from "./testUtils/catalogBaseline/candidate-catalog.json";
@@ -15,9 +17,34 @@ describe("MOSS 8-step acceleration availability", () => {
   };
   it("follows the declared package, not the checkpoint id", () => {
     expect(mossAccelerationAvailable({ id: "moss_image_sft", conditionalPurposes: purposes("moss_image_sft") })).toBe(true);
-    expect(mossAccelerationAvailable({ id: "moss_image_base", conditionalPurposes: purposes("moss_image_base") })).toBe(false);
+    expect(mossAccelerationAvailable({ id: "moss_image_base", conditionalPurposes: {} })).toBe(false);
     expect(mossAccelerationAvailable({ id: "moss_image_sft" })).toBe(false);
     expect(mossAccelerationAvailable({ id: "imported_moss", conditionalPurposes: { moss_turbo8_bf16: {} } })).toBe(true);
+  });
+  it("offers Base both 8-step packages and keeps 4-step on SFT", () => {
+    const choices = (id) => mossAccelerationChoices({ id, conditionalPurposes: purposes(id) }).map(({ value }) => value);
+    expect(choices("moss_image_base")).toEqual(["turbo8_bf16", "dmd2_bf16"]);
+    expect(choices("moss_image_sft")).toEqual(["turbo8_bf16", "dmd2_bf16", "turbo4_bf16"]);
+  });
+  it("adds DMD2's own schedule to the scheduler menu only while DMD2 is on", () => {
+    const model = { id: "serenity", family: "moss_image", limits: { schedulers: ["moss_training_grid", "simple"] } };
+    expect(mossSamplingModel(model, { acceleration: "dmd2_bf16" }).limits.schedulers).toEqual(["default", "moss_training_grid", "simple"]);
+    expect(mossSamplingModel(model, { acceleration: "turbo8_bf16" })).toBe(model);
+  });
+  it("adds DMD2's schedule to the backend menus an imported checkpoint carries", () => {
+    const menu = { samplers: ["euler", "lcm"], schedulers: ["moss_training_grid", "simple"] };
+    const model = { id: "serenity", family: "moss-image", policyModel: "moss_image_base", limits: menu, mlx: { limits: menu }, candle: { limits: menu } };
+    const dmd2 = mossSamplingModel(model, { acceleration: "dmd2_bf16" });
+    for (const backend of ["mlx", "candle"]) {
+      expect(schedulerOptionsFromModel(dmd2, backend)).toContain("default");
+      expect(schedulerOptionsFromModel(model, backend)).not.toContain("default");
+    }
+  });
+  it("offers only the precisions the checkpoint declares a package for", () => {
+    const imported = { conditionalPurposes: { moss_turbo8_bf16: {}, moss_dmd2_bf16: {} } };
+    expect(["turbo8_bf16", "turbo8_fp32", "full_fp32"].filter((value) => mossAccelerationDeclared(imported, value))).toEqual(["turbo8_bf16"]);
+    const sft = { conditionalPurposes: purposes("moss_image_sft") };
+    expect(["turbo4_bf16", "turbo4_fp32", "turbo8_fp32", "full_fp32"].every((value) => mossAccelerationDeclared(sft, value))).toBe(true);
   });
 });
 describe("MOSS product transport", () => {
@@ -28,6 +55,13 @@ describe("MOSS product transport", () => {
   const result = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: steps, sampler, scheduler }));
   expect(result.advanced).toMatchObject({ steps, sampler, scheduler, mossImage: { acceleration } });
   for (const key of ["guidanceScale", "schedulerShift", "guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key);
+ });
+ it("sends DMD2 with its own schedule or a chosen one", () => {
+  const sent=(scheduler)=>buildImageJobRequest(state({mossImage:{acceleration:"dmd2_bf16"},mossDmdSteps:8,sampler:"lcm",scheduler})).advanced;
+  expect(sent("default")).toMatchObject({steps:8,sampler:"lcm",mossImage:{acceleration:"dmd2_bf16"}});
+  expect(sent("default")).not.toHaveProperty("scheduler");
+  expect(sent("simple")).toMatchObject({sampler:"lcm",scheduler:"simple"});
+  for(const key of ["guidanceScale","schedulerShift","guidanceMethod"]) expect(sent("simple")).not.toHaveProperty(key);
  });
  it("preserves [] versus null and never derives acceleration from installed assets", () => { expect(mossWireOptions({uncond_skip_layers:[]}).uncond_skip_layers).toEqual([]); expect(mossWireOptions({uncond_skip_layers:null}).uncond_skip_layers).toBeNull(); expect(mossComponentState({}, {acceleration:"off"}).ready).toBe(true); expect(mossComponentState({}, {acceleration:"full_fp32"}).ready).toBe(false); });
  it("keeps CFG0 negative and exact empty/null layer selections in normal and batch payloads", () => {

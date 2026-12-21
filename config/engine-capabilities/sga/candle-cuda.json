@@ -21603,7 +21603,7 @@
       "backend_bindings": [
         {
           "backend": "candle",
-          "inherit_adapters": false,
+          "inherit_adapters": true,
           "operation": "generate",
           "provider_id": "moss_image_base",
           "required_components": null,
@@ -39366,7 +39366,7 @@
     },
     {
       "family": "moss-image",
-      "inherit_adapters": false,
+      "inherit_adapters": true,
       "operation": "generate",
       "provider_id": "moss_image_base",
       "required_components": null,
@@ -82713,10 +82713,16 @@
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
         "samplers": [
-          "euler"
+          "euler",
+          "er_sde",
+          "lcm"
         ],
         "schedulers": [
-          "moss_training_grid"
+          "moss_training_grid",
+          "simple",
+          "beta",
+          "normal",
+          "sgm_uniform"
         ],
         "size_floor": {
           "kind": "range_checked_on_grid",
@@ -83702,7 +83708,11 @@
       },
       "route_id": "moss_image_base",
       "schedules": [
-        "moss_training_grid"
+        "moss_training_grid",
+        "simple",
+        "beta",
+        "normal",
+        "sgm_uniform"
       ],
       "seed_and_batch": {
         "image_index_seed_relation": "base_seed_plus_index",
@@ -83711,7 +83721,9 @@
         "supports_prompt_batch": true
       },
       "solvers": [
-        "euler"
+        "euler",
+        "er_sde",
+        "lcm"
       ],
       "weight_plan": {
         "has_encoder_contract": false,
@@ -83809,7 +83821,8 @@
         "requires_sigma_shift": false,
         "samplers": [
           "euler",
-          "er_sde"
+          "er_sde",
+          "lcm"
         ],
         "schedulers": [
           "moss_training_grid",
@@ -84816,7 +84829,8 @@
       },
       "solvers": [
         "euler",
-        "er_sde"
+        "er_sde",
+        "lcm"
       ],
       "weight_plan": {
         "has_encoder_contract": false,
