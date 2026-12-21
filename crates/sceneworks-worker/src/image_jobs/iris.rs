@@ -1667,13 +1667,13 @@ mod tests {
     // sc-25684 (S6) — admission above the 1024² the floors were declared at.
     // ---------------------------------------------------------------------------------------
 
-    /// A budget that admits a weightless 1024² image but not a 2048² one: on MLX the generic estimate
-    /// scales its activation term with output megapixels; on Candle the gate adds
-    /// `candle.imageActivationGbPerMegapixel × (MP − 1)` (2048²: +18 GB on the 24 GB floor).
+    /// A budget that admits a weightless 1024² image but not a 2048² one. The qualified optimized
+    /// Candle anchor lowers the 1024² minimum, and the 2048² request still needs its area-dependent
+    /// activation allowance. The 16 GiB case exercises this distinction through the real arm.
     #[cfg(target_os = "macos")]
     const AREA_ADMISSION_CAP_GB: &str = "40";
     #[cfg(not(target_os = "macos"))]
-    const AREA_ADMISSION_CAP_GB: &str = "28";
+    const AREA_ADMISSION_CAP_GB: &str = "16";
 
     #[test]
     fn candle_iris_interim_anchor_preserves_the_declared_area_floor() {
