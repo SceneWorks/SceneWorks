@@ -29,7 +29,8 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossDmd2Sampling, mossSamplingModel, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { mossDmd2Sampling, mossSamplingModel } from "../mossImageStudio.js";
 import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";

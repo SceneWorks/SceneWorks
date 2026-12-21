@@ -1,4 +1,5 @@
-import { mossAccelerationDeclared, mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossAccelerationDeclared } from "../../mossImageStudio.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { minStepsForModel } from "../../modelLimits.js";
