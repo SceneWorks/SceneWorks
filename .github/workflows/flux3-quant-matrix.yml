@@ -261,6 +261,20 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "HF_HUB_CACHE=$hub"
           Write-Host "HF_HUB_CACHE=$hub"
           if ($env:DIAGNOSE_ONLY -eq 'true') { exit 0 }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Build, convert and measure the requested Candle cells
         if: ${{ !inputs.diagnose_only }}
         shell: powershell
