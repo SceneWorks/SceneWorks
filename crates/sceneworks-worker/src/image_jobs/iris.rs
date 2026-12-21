@@ -1677,6 +1677,11 @@ mod tests {
 
     #[test]
     fn candle_iris_interim_anchor_preserves_the_declared_area_floor() {
+        use sceneworks_core::admission::{
+            compute_image_cell_minimum_with_manifest, ImageCellMinimumRequest,
+        };
+        use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
+
         let manifest = json!({"candle": {
             "sequentialPeakGb": {"bf16": 12}, "imageActivationGbPerMegapixel": 6
         }})
@@ -1699,11 +1704,63 @@ mod tests {
             )
             .expect("Iris retained evidence")
         };
-        let small = estimate(1024, 0.0);
-        let large = estimate(2048, 18.0);
         let store = sceneworks_core::memory_anchor::packaged_memory_anchors().expect("anchors");
+        let key = ModelQuantKey::image("iris_3b", AnchorBackend::Candle, "bf16");
+        let optimized = store
+            .anchors_for_model_quant(&key)
+            .optimized
+            .expect("qualified optimized Iris evidence");
+        // The interim-floor regression needs the retained staged observation without the later
+        // resident/optimized measurements. Keep the completed production pair in a separate arm.
+        let mut interim = store.clone();
+        interim.regime_anchors.retain(|anchor| {
+            anchor.model_id != "iris_3b"
+                || anchor.backend != AnchorBackend::Candle
+                || anchor.tier != "bf16"
+        });
+        let pair = interim.anchors_for_model_quant(&key);
+        assert!(pair.interim_source.is_some() && pair.optimized.is_none());
+        let interim_estimate = |size, overlay_gb| {
+            compute_image_cell_minimum_with_manifest(
+                &ImageCellMinimumRequest {
+                    model_id: "iris_3b",
+                    imported_family: None,
+                    imported_weight_bytes: None,
+                    imported_transformer_only: false,
+                    backend: "candle",
+                    tier: "bf16",
+                    width: size,
+                    height: size,
+                    batch: 1,
+                    reference_count: 0,
+                    overlay_bytes: crate::admission::budget::gib_to_bytes_rounded(overlay_gb),
+                    mode: "text_to_image",
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                },
+                &interim,
+                Some(&manifest),
+            )
+            .resolved()
+            .expect("Iris interim minimum")
+            .clone()
+        };
+        let small = interim_estimate(1024, 0.0);
+        let large = interim_estimate(2048, 18.0);
+        let measured_small = estimate(1024, 0.0);
+        let measured_large = estimate(2048, 18.0);
+        assert_eq!(
+            measured_small.source_anchor_id.as_deref(),
+            Some(optimized.id.as_str())
+        );
+        assert!(measured_large.minimum_bytes > measured_small.minimum_bytes);
         let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
-        for (size, worker_minimum) in [(1024, &small), (2048, &large)] {
+        for (size, worker_minimum, anchor_store) in [
+            (1024, &small, &interim),
+            (2048, &large, &interim),
+            (1024, &measured_small, store),
+            (2048, &measured_large, store),
+        ] {
             let payload = json!({
                 "model": "iris_3b", "variant": "bf16", "mode": "text_to_image",
                 "width": size, "height": size, "modelManifestEntry": manifest,
@@ -1716,7 +1773,7 @@ mod tests {
                     &sceneworks_core::contracts::JobType::ImageGenerate,
                     &payload,
                     "candle",
-                    Some(store),
+                    Some(anchor_store),
                 ))
                 .resolved()
                 .expect("Iris submission minimum")
