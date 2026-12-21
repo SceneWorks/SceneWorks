@@ -1,10 +1,13 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
-// Layer 22 leaves the unconditional pass for the first half of the schedule, as ComfyUI's MOSS
-// template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
+// What every request falls back to. A restored recipe, preset or draft without the skip window keeps
+// that omission, which follows the SLG window or the whole schedule, as it did when it was saved.
+export const mossBaseDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// Fresh Studio state: layer 22 leaves the unconditional pass for the first half of the schedule, as
+// ComfyUI's MOSS template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
 export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop: 0.5 };
-export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096, ...MOSS_UNCOND_SKIP_WINDOW });
+export const mossDefaults = () => ({ ...mossBaseDefaults(), ...MOSS_UNCOND_SKIP_WINDOW });
 export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
@@ -22,7 +25,7 @@ export function mossEightStepAcceleration(options, flow) {
 }
 export const mossAccelerated = (options) => Boolean(options?.acceleration && options.acceleration !== "off");
 export function mossWireOptions(options) {
-  const value = { ...mossDefaults(), ...options };
+  const value = { ...mossBaseDefaults(), ...options };
   // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
   delete value.pag;
   // DMD's fixed step codes have no flow schedule, unconditional branch or SLG. The 4-step, 8-step and
@@ -141,12 +144,11 @@ export function buildMossEditJobAdvanced(state) {
       max_sequence_length: state.mossImage?.max_sequence_length ?? 4096,
       training_shift: state.mossImage?.training_shift ?? 1,
       uncond_skip_layers: state.mossImage?.uncond_skip_layers ?? [],
-      // Skipped layers carry the window the controls show (0-0.5 unless changed); with none, the
-      // edit's default request stays as it was.
-      ...(state.mossImage?.uncond_skip_layers?.length ? {
-        uncond_skip_start: state.mossImage.uncond_skip_start ?? MOSS_UNCOND_SKIP_WINDOW.uncond_skip_start,
-        uncond_skip_stop: state.mossImage.uncond_skip_stop ?? MOSS_UNCOND_SKIP_WINDOW.uncond_skip_stop,
-      } : {}),
+      // Skipped layers carry the window the state holds (fresh state has 0-0.5); a restored setting
+      // without one keeps the omission, which follows SLG's window or the whole run. With no skipped
+      // layers the edit's default request stays as it was.
+      ...(state.mossImage?.uncond_skip_layers?.length ? Object.fromEntries(["uncond_skip_start", "uncond_skip_stop"]
+        .filter((key) => state.mossImage[key] != null).map((key) => [key, state.mossImage[key]])) : {}),
       ...(state.mossImage?.slg ? { slg: state.mossImage.slg } : {}),
     },
     ...(sampler ? { sampler } : {}),
