@@ -1,4 +1,4 @@
-import { isMossImage, mossEditDefaults } from "../../mossImage.js";
+import { isMossImage, mossEditDefaults, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "../../mossImage.js";
 import { useEffect } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -23,7 +23,13 @@ export function useMossImageTransition({
   setHeightOverride,
   setMossImageEdit,
   setMossImage,
-  setNegativePrompt
+  setNegativePrompt,
+  sampler,
+  scheduler,
+  mossOrdinarySampling,
+  setSampler = () => {},
+  setScheduler = () => {},
+  setMossOrdinarySampling = () => {}
 }) {
   useEffect(() => {
     const transition = mossEditTransition.current;
@@ -31,9 +37,13 @@ export function useMossImageTransition({
     transition.active = mossEdit;
     if (transition.replay) { transition.replay = false; return; }
     if (mossEdit) {
-      transition.ordinary = { mossImage, resolution, stepsOverride, guidanceOverride, schedulerShift, negativePrompt, widthOverride, heightOverride };
+      transition.ordinary = { mossImage, resolution, stepsOverride, guidanceOverride, schedulerShift, negativePrompt, widthOverride, heightOverride, sampler, scheduler, mossOrdinarySampling };
+      // The edit author's settings start every edit. They are defaults: acceleration, sampler,
+      // schedule, skipped layers and SLG all stay adjustable.
       setResolution("512x512"); setStepsOverride(30); setGuidanceOverride(4); setSchedulerShift(5);
       setWidthOverride(""); setHeightOverride("");
+      setSampler(MOSS_EDIT_SAMPLER); setScheduler(MOSS_EDIT_SCHEDULER); setMossOrdinarySampling(null);
+      setMossImage((current) => ({ ...current, acceleration: "off", uncond_skip_layers: [], slg: null }));
       setMossImageEdit(mossEditDefaults());
     } else if (transition.ordinary && isMossImage(selectedModel ?? model)) {
       const ordinary = transition.ordinary;
@@ -41,6 +51,9 @@ export function useMossImageTransition({
       setStepsOverride(ordinary.stepsOverride); setGuidanceOverride(ordinary.guidanceOverride);
       setSchedulerShift(ordinary.schedulerShift); setNegativePrompt(ordinary.negativePrompt);
       setWidthOverride(ordinary.widthOverride); setHeightOverride(ordinary.heightOverride);
+      if (ordinary.sampler !== undefined) setSampler(ordinary.sampler);
+      if (ordinary.scheduler !== undefined) setScheduler(ordinary.scheduler);
+      setMossOrdinarySampling(ordinary.mossOrdinarySampling ?? null);
       transition.ordinary = null;
     }
     // Only mode-boundary transitions seed or restore defaults. Editing knobs never resets them.

@@ -2236,8 +2236,8 @@ fn registered_with_selected_components(
     }
     let advanced = payload.get("advanced").and_then(Value::as_object);
     let options = moss_image::options(advanced.unwrap_or(&JsonObject::new()))?;
-    let purpose = moss_image::request_purpose(payload, &options);
-    moss_image::selected_components_for_purpose(entry, purpose).map(Value::Object)
+    let purposes = moss_image::request_purposes(payload, &options);
+    moss_image::selected_components_for_purposes(entry, &purposes).map(Value::Object)
 }
 
 /// The refusal for an installed model whose snapshot lost files its receipt or pinned source names.

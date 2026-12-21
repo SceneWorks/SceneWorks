@@ -42,10 +42,18 @@ export function mossPresetWithOrdinarySettings(preset) {
     mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
   } };
 }
+// Every optional package a request runs on, acceleration first. An edit loads the edit adapter beside
+// the 4-step, 8-step or DMD2 LoRA it selects.
+export function mossComponentPurposes(options, mode) {
+  const edit = mode === "edit_image";
+  // An edit never runs DMD's fixed step codes (it has no edit sampler), so it needs none of their files.
+  const acceleration = mossFlowSampling(options) ? `moss_${options.acceleration}`
+    : mossAccelerated(options) && !edit ? `moss_dmd_${options.acceleration}` : null;
+  return [acceleration, edit ? "moss_image_edit" : null].filter(Boolean);
+}
 export function mossComponentPurpose(options, mode) {
   if (mode === "edit_image") return "moss_image_edit";
-  if (mossFlowSampling(options)) return `moss_${options.acceleration}`;
-  return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
+  return mossComponentPurposes(options)[0] ?? null;
 }
 // What the studio's 8-step and 4-step options select. 8-step starts with flow sampling: the original
 // data-space sampler (`unmerged_bf16` / `full_fp32`) duplicates subjects above about 2 megapixels, so
@@ -60,12 +68,15 @@ export function mossAccelerationAvailable(model, mode) {
   const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
   return Boolean(purpose && model?.conditionalPurposes?.[purpose]);
 }
+// The first package that is not installed, or ready when every one the request needs is.
 export function mossComponentState(model, options, mode) {
-  const purpose = mossComponentPurpose(options, mode);
-  if (!purpose) return { ready: true, purpose: null, state: "installed" };
-  const component = model?.conditionalPurposes?.[purpose];
-  const state = component?.blocked ? "blocked" : component?.installState ?? "missing";
-  return { ready: state === "installed", purpose, state };
+  const purposes = mossComponentPurposes(options, mode);
+  for (const purpose of purposes) {
+    const component = model?.conditionalPurposes?.[purpose];
+    const state = component?.blocked ? "blocked" : component?.installState ?? "missing";
+    if (state !== "installed") return { ready: false, purpose, state };
+  }
+  return { ready: true, purpose: purposes[0] ?? null, state: "installed" };
 }
 export function mossEditControlsError({ steps, guidanceScale, schedulerShift, max_sequence_length = 4096, training_shift = 1 }) {
   if (steps != null && steps !== "" && (!Number.isInteger(Number(steps)) || Number(steps) < 1)) return "MOSS edit steps must be a positive integer.";
@@ -85,17 +96,49 @@ export function mossEditWireOptions(options) {
   }
   return value;
 }
+// The edit author's sampler and schedule. They are defaults: a request omits them so the engine keeps
+// its exact author path, and any other choice rides the request.
+export const MOSS_EDIT_SAMPLER = "euler";
+export const MOSS_EDIT_SCHEDULER = "moss_training_grid";
+const chosen = (value) => value !== "" && value != null && Number.isFinite(Number(value));
 // Shared by Studio and the eager Library/editor builder without importing ordinary caption tooling.
+// Edit takes every flow control text-to-image does: the 4-step, 8-step and DMD2 LoRAs (with their own
+// steps, CFG and shift), any sampler and schedule, skipped layers and SLG. Only DMD's fixed step codes
+// have no edit sampler, so they never ride an edit.
 export function buildMossEditJobAdvanced(state) {
+  const requested = state.mossImage?.acceleration ?? "off";
+  const acceleration = mossLegacyDmd({ acceleration: requested }) ? "off" : requested;
+  const accelerated = acceleration !== "off";
+  const accelSteps = state.mossDmdSteps ?? (mossFourStep({ acceleration }) ? 4 : 8);
+  // Off, the author's Euler on the training grid is the engine's own edit path; an accelerated LoRA
+  // has its own defaults, so there every explicit choice rides.
+  const pick = (value, author) => value && value !== "default" && (accelerated || value !== author) ? value : null;
+  const sampler = pick(state.sampler, MOSS_EDIT_SAMPLER);
+  const scheduler = pick(state.scheduler, MOSS_EDIT_SCHEDULER);
   return {
     resolution: state.resolution,
-    mossImage: { acceleration: "off", max_sequence_length: state.mossImage?.max_sequence_length ?? 4096, training_shift: state.mossImage?.training_shift ?? 1, uncond_skip_layers: [] },
+    mossImage: {
+      acceleration,
+      max_sequence_length: state.mossImage?.max_sequence_length ?? 4096,
+      training_shift: state.mossImage?.training_shift ?? 1,
+      uncond_skip_layers: state.mossImage?.uncond_skip_layers ?? [],
+      ...(state.mossImage?.slg ? { slg: state.mossImage.slg } : {}),
+    },
+    ...(sampler ? { sampler } : {}),
+    ...(scheduler ? { scheduler } : {}),
     mossImageEdit: mossEditWireOptions(state.mossImageEdit),
     ...(state.mossImageAdvanced || state.mossPromptBatch?.length ? { mossImageAdvanced: mossAdvancedWire(state.mossImageAdvanced ?? { output: "images" }) } : {}),
     ...(state.mossPromptBatch?.length ? { promptBatch: state.mossPromptBatch.slice() } : {}),
-    steps: state.stepsOverride === "" || state.stepsOverride == null ? 30 : Number(state.stepsOverride),
-    guidanceScale: state.guidanceOverride === "" || state.guidanceOverride == null ? 4 : Number(state.guidanceOverride),
-    schedulerShift: state.schedulerShift == null || state.schedulerShift === "" ? 5 : Number(state.schedulerShift),
+    // An accelerated edit leaves a blank CFG or shift to the LoRA's own default (CFG 1, its shift).
+    ...(accelerated ? {
+      steps: Number(accelSteps),
+      ...(chosen(state.mossAccelGuidance) ? { guidanceScale: Number(state.mossAccelGuidance) } : {}),
+      ...(chosen(state.mossAccelShift) ? { schedulerShift: Number(state.mossAccelShift) } : {}),
+    } : {
+      steps: state.stepsOverride === "" || state.stepsOverride == null ? 30 : Number(state.stepsOverride),
+      guidanceScale: state.guidanceOverride === "" || state.guidanceOverride == null ? 4 : Number(state.guidanceOverride),
+      schedulerShift: state.schedulerShift == null || state.schedulerShift === "" ? 5 : Number(state.schedulerShift),
+    }),
     // Effective native rows replay directly; a scalar raw Style prompt cannot describe the batch.
     ...(state.styleId ? { styleId: state.styleId, ...(state.styleUserPrompt === null ? {} : { stylePrompt: state.styleUserPrompt ?? "" }) } : {}),
   };

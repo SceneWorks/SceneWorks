@@ -3255,7 +3255,8 @@ async fn canonicalize_image_model_payload_with_replay_changes(
                     serde_json::to_value(options).map_err(|e| ApiError::internal(e.to_string()))?,
                 );
 
-            if let Some(purpose) = sceneworks_core::moss_image::request_purpose(payload, options) {
+            let purposes = sceneworks_core::moss_image::request_purposes(payload, options);
+            for purpose in purposes.iter().copied() {
                 let rows = sceneworks_core::model_usage_policy::conditional_component_downloads(
                     &model_manifest_entry,
                     purpose,
@@ -3269,11 +3270,8 @@ async fn canonicalize_image_model_payload_with_replay_changes(
                 }
             }
             model_manifest_entry = Value::Object(
-                sceneworks_core::moss_image::selected_components_for_purpose(
-                    entry,
-                    sceneworks_core::moss_image::request_purpose(payload, options),
-                )
-                .map_err(ApiError::bad_request)?,
+                sceneworks_core::moss_image::selected_components_for_purposes(entry, &purposes)
+                    .map_err(ApiError::bad_request)?,
             );
         }
     }

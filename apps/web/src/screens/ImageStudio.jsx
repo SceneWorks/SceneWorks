@@ -29,7 +29,7 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError, buildMossEditJobAdvanced } from "../mossImage.js";
 import { mossDmd2Sampling, mossSamplingModel } from "../mossImageStudio.js";
 import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
@@ -163,7 +163,7 @@ import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttenti
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
-import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+import { fixedStepsForModel, schedulerDefaultFromModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
@@ -1532,14 +1532,17 @@ export function ImageStudio() {
   // override on the Windows/Linux candle build (a model exposes the curated menu
   // only on candle; SDXL only on MLX). The advanced panel hides the dropdowns when
   // the menu has fewer than 2 options (epic 1753 §7.4).
-  const samplingModel = useMemo(() => mossSamplingModel(selectedModel, mossImage), [selectedModel, mossImage]);
+  const samplingModel = useMemo(() => mossSamplingModel(selectedModel, mossImage, mode), [selectedModel, mossImage, mode]);
   const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(samplingModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
   // A new 8-step selection starts from Euler on the model's scheduler, and DMD2 from the sampler and
   // schedule it was distilled on, whatever ordinary sampling used; leaving them puts the ordinary
   // choices back.
+  // The 8-step LoRA starts from the model's own schedule, also in an edit, whose default is the
+  // author's training grid.
+  const flowSchedulerDefault = preferredOption(schedulerDefaultFromModel(selectedModel), schedulerOptions, [], { empty: "default" });
   const selectMossAcceleration = (acceleration) => {
     const startsFrom = (options) => mossDmd2(options) ? mossDmd2Sampling
-      : mossEightStep(options) ? { sampler: "euler", scheduler: schedulerDefault } : null;
+      : mossEightStep(options) ? { sampler: "euler", scheduler: flowSchedulerDefault } : null;
     const [before, after] = [startsFrom(mossImage), startsFrom({ acceleration })];
     if (after && (!before || mossDmd2(mossImage) !== mossDmd2({ acceleration }))) {
       if (!before) setMossOrdinarySampling({ sampler, scheduler });
@@ -1727,7 +1730,13 @@ export function ImageStudio() {
   setHeightOverride,
   setMossImageEdit,
   setMossImage,
-  setNegativePrompt
+  setNegativePrompt,
+  sampler,
+  scheduler,
+  mossOrdinarySampling,
+  setSampler,
+  setScheduler,
+  setMossOrdinarySampling
   });
 
   // Snap the guidance method back to "cfg" when the current choice isn't honored by
@@ -2533,7 +2542,7 @@ export function ImageStudio() {
     },
     extraSaveGuard: () => nagError,
     buildDefaults: () => ({
-      ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage), mossDmdSteps, mossAccelGuidance, mossAccelShift,
+      ...(moss ? { mossImage: mossEdit ? buildMossEditJobAdvanced({ mossImage }).mossImage : mossWireOptions(mossImage), mossDmdSteps, mossAccelGuidance, mossAccelShift,
         mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
       ...(mossEdit ? { mossImageEdit, mossImageAdvanced, mossPromptBatch } : {}),
       prompt,
@@ -2756,7 +2765,7 @@ export function ImageStudio() {
   function preflightError(kind) {
     if (kind === "batch" && portableBatchRefusal) return portableBatchRefusal.detail;
     if (kind === "batch" && h3BatchExpandTooMany) return h3BatchExpandTooMany;
-    if (!mossComponents.ready || mossEditError) return mossEditError || (mossEdit ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS acceleration components before generating.");
+    if (!mossComponents.ready || mossEditError) return mossEditError || (mossComponents.purpose === "moss_image_edit" ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS acceleration components before generating.");
     if (!selectedModelServesMode) return `Install or select a model that supports ${modeLabel} generation.`;
     if (replayTierUnavailable) return "Recipe tier unavailable. Install it on a supported worker or choose another tier.";
     if (characterReferenceError) return characterReferenceError;

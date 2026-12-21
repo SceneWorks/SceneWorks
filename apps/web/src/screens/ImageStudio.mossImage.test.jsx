@@ -540,16 +540,66 @@ describe("MOSS Image Studio", () => {
   const recipe={mode:"edit_image",model,prompt:"make image 2 blue",negativePrompt:"blur",normalizedSettings:{width:512,height:768,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0","ref-1","ref-0","ref-2"],mossImageEdit:{reference_max_edge:1024,use_kv_cache:false},steps:41,guidanceScale:4.5,schedulerShift:6,mossImageEditExecutionReport:{forged:true}}};
   const ctx=await render(baseContext({imageModels:[editable],models:[editable],studioLaunch:{id:"edit-replay",view:"Image",recipe}}));
   await advanced(); expect(field(container,"Reference maximum edge").value).toBe("1024"); expect(field(container,"Cache reference K/V").checked).toBe(false);
-  expect((await f("Acceleration"))).toBeUndefined(); expect((await f("Unconditional skip layers"))).toBeUndefined();
+  // The model declares no acceleration package; edit's own flow controls are all live.
+  expect((await f("Acceleration"))).toBeUndefined(); expect((await f("Unconditional skip layers")).placeholder).toBe("[] (edit default); [22] skips");
+  expect((await f("Sampler")).value).toBe("euler"); expect((await f("Sampler")).disabled).toBe(false);
+  expect((await f("Scheduler")).value).toBe("moss_training_grid"); expect((await f("Scheduler")).disabled).toBe(false);
   expect((await f("Steps")).value).toBe("41"); expect(generateButton().disabled).toBe(false);
   await click(generateButton()); const normal=ctx.createImageJob.mock.calls.at(-1)[0];
   expect(normal.referenceAssetIds).toEqual(recipe.rawAdapterSettings.referenceAssetIds); expect(normal.sourceAssetId).toBeUndefined();expect(normal.referenceAssetId).toBeUndefined();
   expect(normal.advanced).toMatchObject({mossImageEdit:recipe.rawAdapterSettings.mossImageEdit,steps:41,guidanceScale:4.5,schedulerShift:6});expect(normal.advanced.mossImageEditExecutionReport).toBeUndefined();
+  // The author's Euler on the training grid is the engine's own edit path, so the request leaves it out.
+  expect(normal.advanced).not.toHaveProperty("sampler"); expect(normal.advanced).not.toHaveProperty("scheduler");
   await render({...ctx,studioLaunch:{id:"edit-batch",view:"Image",recipe:{...recipe,rawAdapterSettings:{...recipe.rawAdapterSettings,promptBatch:["one","two"]}}}});
   expect(container.querySelector('select[aria-label="Batch dataset"]')).toBeNull();
   await click(generateButton());
   await vi.waitFor(()=>expect(ctx.createImageJob.mock.calls.length).toBeGreaterThan(1));
   const batch=ctx.createImageJob.mock.calls.at(-1)[0];expect(batch.referenceAssetIds).toEqual(normal.referenceAssetIds);expect(batch.advanced.mossImageEdit).toEqual(normal.advanced.mossImageEdit);expect(batch.prompts).toEqual(["one","two"]);
+ });
+ // Edit takes every flow control text to image does. The author's Euler on the training grid, 30 steps,
+ // CFG 4 and shift 5 are defaults; only DMD's fixed step codes have no edit sampler.
+ it.each(["turbo8_bf16", "turbo4_bf16", "dmd2_bf16"])("edits with %s and keeps every sampling control adjustable", async (acceleration) => {
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"},moss_image_edit:{installState:"installed"}}};
+  const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model],studioLaunch:{id:`edit-${acceleration}`,view:"Image",recipe}}));
+  expect((await f("Acceleration")).value).toBe("off");
+  await pick("Acceleration", acceleration);
+  expect((await f("Steps")).value).toBe(acceleration === "turbo4_bf16" ? "4" : "8");
+  // The original 8-step sampler cannot edit, so an edit's 8-step menus list the flow samplers only.
+  expect([...(await f("Sampler")).options].map((option) => option.textContent)).not.toContain("Original 8-step · up to 2 MP");
+  for (const label of ["Steps", "Guidance", "Schedule shift", "Sampler", "Scheduler", "Unconditional skip layers"]) expect((await f(label)).disabled).toBe(false);
+  await act(async () => setInput(field(container, "Steps"), "12"));
+  await act(async () => setInput(field(container, "Guidance"), "4"));
+  await act(async () => setInput(field(container, "Schedule shift"), "3"));
+  await act(async () => setInput(field(container, "Unconditional skip layers"), "[22]"));
+  await click([...container.querySelectorAll("label.checkline")].find((label) => label.textContent === "Skip-layer guidance").querySelector("input"));
+  await pick("Sampler", "er_sde");
+  await pick("Scheduler", "simple");
+  await click(generateButton());
+  const body = ctx.createImageJob.mock.calls.at(-1)[0];
+  expect(body.mode).toBe("edit_image");
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,sampler:"er_sde",scheduler:"simple",mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
+  // Turning an 8-step or DMD2 LoRA off returns to the edit author's sampling, as in text to image;
+  // the 4-step LoRA samples like ordinary MOSS, so its sampler choice stays.
+  await pick("Acceleration", "off");
+  const fourStep = acceleration === "turbo4_bf16";
+  expect((await f("Sampler")).value).toBe(fourStep ? "er_sde" : "euler");
+  expect((await f("Scheduler")).value).toBe(fourStep ? "simple" : "moss_training_grid");
+  await click(generateButton());
+  const off = ctx.createImageJob.mock.calls.at(-1)[0].advanced;
+  expect(off).toMatchObject({steps:30,guidanceScale:4,schedulerShift:5,mossImage:{acceleration:"off"}});
+  if (fourStep) expect(off).toMatchObject({sampler:"er_sde",scheduler:"simple"});
+  else expect(off).not.toHaveProperty("sampler");
+ });
+ it("asks for the acceleration package an edit needs beside the edit adapter", async () => {
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_turbo8_bf16:{installState:"missing"},moss_image_edit:{installState:"installed"}}};
+  const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model],studioLaunch:{id:"edit-missing-turbo8",view:"Image",recipe}}));
+  expect(generateButton().disabled).toBe(false);
+  await pick("Acceleration", "turbo8_bf16");
+  expect(generateButton().disabled).toBe(true);
+  await click((await modelEl(()=>buttonWithText("Download acceleration components"))));
+  expect(ctx.downloadConditionalComponents).toHaveBeenLastCalledWith("moss_image_sft", "moss_turbo8_bf16");
  });
  it("restores and submits a full advanced B2 count2 latent request with exact tensor identities and nullable seed",async()=>{
   const editable={...BASE,conditionalPurposes:{moss_image_edit:{installState:"installed"}}};

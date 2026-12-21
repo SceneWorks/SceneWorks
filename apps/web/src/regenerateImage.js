@@ -3,7 +3,7 @@ import { jobsApi } from "./api/jobsResources.js";
 import { imageApi } from "./api/imageResources.js";
 
 import { recipeResolution } from "./recipeFields.js";
-import { isMossImage, isMossEdit, mossComponentState, mossEditReferenceIds, mossEditControlsError, mossEditWireOptions } from "./mossImage.js";
+import { isMossImage, isMossEdit, mossComponentState, mossLegacyDmd, mossEditReferenceIds, mossEditControlsError, mossEditWireOptions } from "./mossImage.js";
 
 // Older assets can outlive their job row. Replay their recorded inputs without opening a form.
 // The prompt is already composed; reapplying its preset/style would wrap it a second time.
@@ -83,7 +83,8 @@ async function validateMossReplay(request, { models = [], assets = [], projectId
   if (!model) throw new Error("The recorded MOSS model is unavailable. Refresh Models before regenerating.");
   if (!mossComponentState(model, advanced.mossImage, request.mode).ready) throw new Error("Install or repair the exact selected MOSS component before regenerating.");
   if (!isMossEdit(model, request.mode)) return;
-  if (advanced.mossImage?.acceleration && advanced.mossImage.acceleration !== "off") throw new Error("Disable 8-step acceleration before regenerating a MOSS edit.");
+  // The 4-step, 8-step and DMD2 LoRAs replay in edit; DMD's fixed step codes have no edit sampler.
+  if (mossLegacyDmd(advanced.mossImage)) throw new Error("Choose 8-step Euler sampling or turn acceleration off before regenerating a MOSS edit: the original 8-step sampler cannot edit.");
   const references = mossEditReferenceIds(request);
   if (loadAsset) {
     const { mossTensorReferences } = await import("./mossImageAdvanced.js");

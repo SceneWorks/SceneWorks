@@ -174,9 +174,11 @@ export function buildImageJobAdvanced(state) {
       mossImageEdit: editAdvanced.mossImageEdit,
       ...(editAdvanced.mossImageAdvanced ? { mossImageAdvanced: editAdvanced.mossImageAdvanced } : {}),
       ...(editAdvanced.promptBatch ? { promptBatch: editAdvanced.promptBatch } : {}),
+      ...(editAdvanced.sampler ? { sampler: editAdvanced.sampler } : {}),
+      ...(editAdvanced.scheduler ? { scheduler: editAdvanced.scheduler } : {}),
       steps: editAdvanced.steps,
-      guidanceScale: editAdvanced.guidanceScale,
-      schedulerShift: editAdvanced.schedulerShift,
+      ...(Object.hasOwn(editAdvanced, "guidanceScale") ? { guidanceScale: editAdvanced.guidanceScale } : {}),
+      ...(Object.hasOwn(editAdvanced, "schedulerShift") ? { schedulerShift: editAdvanced.schedulerShift } : {}),
       ...(styleId ? { styleId: editAdvanced.styleId, ...(Object.hasOwn(editAdvanced, "stylePrompt") ? { stylePrompt: editAdvanced.stylePrompt } : {}) } : {}),
 
     } : {

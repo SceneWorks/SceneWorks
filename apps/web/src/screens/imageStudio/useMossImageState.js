@@ -40,7 +40,9 @@ export function useMossImageState({
 
   const mossEdit = isMossEdit(selectedModel, mode);
 
-  const mossDmd = moss && !mossEdit && mossAccelerated(mossImage);
+  // Edit runs the 4-step, 8-step and DMD2 LoRAs like text to image does. DMD's fixed step codes have no
+  // edit sampler, so an edit never runs them.
+  const mossDmd = moss && mossAccelerated(mossImage) && !(mossEdit && mossLegacyDmd(mossImage));
 
   const mossComponents = moss ? mossComponentState(imageModels.find((item) => item.id === model), mossImage, mode) : { ready: true };
 
