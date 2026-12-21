@@ -1959,8 +1959,9 @@ export function ImageStudio() {
   }));
   const nagRouteSupported = !nagBlockedBy;
   // The accelerator regime's sampler defaults CFG off, so a blank guidance means the CFG-off value.
+  // So do MOSS's 4-step, 8-step and DMD2 modes, whose blank accelerated Guidance is CFG 1.
   const nagCfgOff = samplingGuidanceOverrides.every((value) => nagGuidanceOff(nagCapability, supportsGuidance ? value : "",
-    acceleratorRegime ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
+    acceleratorRegime || mossFlowAccel ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
   const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
     options: nag,
     capability: nagCapability,

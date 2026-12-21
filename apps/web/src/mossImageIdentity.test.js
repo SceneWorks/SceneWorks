@@ -15,7 +15,7 @@ describe("MOSS image identity: served ModelSpec metadata vs isolated replay iden
       mossImage: { acceleration: "off", max_sequence_length: 2048 },
     });
     expect(request.model).toBe("serenity");
-    expect(request.advanced.mossImage).toEqual({ acceleration: "off", max_sequence_length: 2048, uncond_skip_start: 0, uncond_skip_stop: 0.5 });
+    expect(request.advanced.mossImage).toEqual({ acceleration: "off", max_sequence_length: 2048 });
   });
 
   it("derives live catalog checks from served family/adapter metadata rather than id literals", () => {

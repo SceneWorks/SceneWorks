@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
-import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState, mossPresetWithOrdinarySettings } from "./mossImage.js";
+import { mossAccelerationAvailable, mossBaseDefaults, mossDefaults, mossWireOptions, mossComponentState, mossPresetWithOrdinarySettings } from "./mossImage.js";
 import { mossAccelerationChoices, mossAccelerationDeclared, mossSamplingModel } from "./mossImageStudio.js";
 import { schedulerOptionsFromModel } from "./samplerOptions.js";
 import { mossSeededRecipeReplay } from "./mossImageReplay.js";
@@ -48,7 +48,7 @@ describe("MOSS 8-step acceleration availability", () => {
   });
 });
 describe("MOSS product transport", () => {
- it("preserves exact multilingual/tag/JSON prompt and explicit OFF for normal/batch", () => { const input=state(), normal=buildImageJobRequest(input); expect(buildImageJobRequest({...input})).toEqual(normal); expect(normal.prompt).toBe(input.promptToSend); expect(normal.advanced.mossImage).toEqual(mossDefaults()); expect(normal.advanced.steps).toBe(50); });
+ it("preserves exact multilingual/tag/JSON prompt and explicit OFF for normal/batch", () => { const input=state(), normal=buildImageJobRequest(input); expect(buildImageJobRequest({...input})).toEqual(normal); expect(normal.prompt).toBe(input.promptToSend); expect(normal.advanced.mossImage).toEqual(mossBaseDefaults()); expect(normal.advanced.steps).toBe(50); });
  it.each(["unmerged_bf16", "full_fp32"])("transports %s without incompatible hidden controls", (acceleration) => { const result=buildImageJobRequest(state({mossImage:{acceleration,uncond_skip_layers:[],training_shift:1,slg:{layers:[22],scale:1,start:0,stop:1}},mossDmdSteps:6})); expect(result.advanced.mossImage).toEqual({acceleration,max_sequence_length:4096}); expect(result.advanced.steps).toBe(6); for(const key of ["sampler","scheduler","guidanceScale","schedulerShift","guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key); });
  it.each(["turbo4_bf16", "turbo4_fp32", "turbo8_bf16", "turbo8_fp32"].flatMap(acceleration => ["euler", "er_sde"].flatMap(sampler => ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"].map(scheduler => [acceleration, sampler, scheduler]))))("transports experimental %s %s/%s choices", (acceleration, sampler, scheduler) => {
   const steps = acceleration.startsWith("turbo4_") ? 4 : 8;
@@ -64,8 +64,12 @@ describe("MOSS product transport", () => {
   for(const key of ["guidanceScale","schedulerShift","guidanceMethod"]) expect(sent("simple")).not.toHaveProperty(key);
  });
  // ComfyUI's MOSS template and the Serenity recipe skip layer 22 from the unconditional pass for 0-0.5.
- it("defaults the unconditional skip to the first half and keeps a chosen window", () => {
-  expect(mossWireOptions({})).toMatchObject({uncond_skip_start:0,uncond_skip_stop:0.5});
+ it("defaults fresh state's unconditional skip to the first half and keeps a chosen or omitted window", () => {
+  expect(mossWireOptions(mossDefaults())).toMatchObject({uncond_skip_start:0,uncond_skip_stop:0.5});
+  // A restored setting saved before the window existed keeps that omission (SLG's window, else the run).
+  const restored = mossWireOptions({acceleration:"off",uncond_skip_layers:[22]});
+  expect(restored).not.toHaveProperty("uncond_skip_start");
+  expect(restored).not.toHaveProperty("uncond_skip_stop");
   expect(mossWireOptions({acceleration:"turbo8_bf16",uncond_skip_start:0.1,uncond_skip_stop:0.9})).toMatchObject({uncond_skip_start:0.1,uncond_skip_stop:0.9});
   for (const acceleration of ["unmerged_bf16","full_fp32"]) {
    const wire = mossWireOptions({acceleration,uncond_skip_start:0.1,uncond_skip_stop:0.9});

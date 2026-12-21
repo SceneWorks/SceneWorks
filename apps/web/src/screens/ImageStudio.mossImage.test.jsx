@@ -480,6 +480,30 @@ describe("MOSS Image Studio", () => {
   await render();await pick("Sampler", "er_sde");await toggleAcceleration();await unmountRoot(root,container);({root,container}=mountRoot());await render();expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");
   await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");
  });
+ // A recipe saved before the skip window existed skipped its layers on SLG's window or the whole run;
+ // replay keeps that, while a fresh Studio sends the 0-0.5 default.
+ it("replays an older CFG recipe without adding a skip window, and defaults fresh state to 0-0.5",async()=>{
+  const fresh=await render();await advanced();expect((await f("Unconditional skip stop")).value).toBe("0.5");
+  await click(generateButton());expect(fresh.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toMatchObject({uncond_skip_start:0,uncond_skip_stop:0.5});
+  const recipe={mode:"text_to_image",model:TURBO.id,prompt:"a cup",negativePrompt:"blurry",loras:[],normalizedSettings:{count:1},rawAdapterSettings:{mossImage:{acceleration:"off",max_sequence_length:4096,uncond_skip_layers:[22]},steps:30,guidanceScale:4}};
+  const ctx=await render(baseContext({studioLaunch:{id:"old-cfg",view:"Image",recipe}}));await advanced();
+  expect((await f("Unconditional skip stop")).value).toBe("");expect((await f("Unconditional skip stop")).placeholder).toBe("1");
+  await click(generateButton());const replayed=ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage;
+  expect(replayed).toMatchObject({uncond_skip_layers:[22]});expect(replayed).not.toHaveProperty("uncond_skip_start");expect(replayed).not.toHaveProperty("uncond_skip_stop");
+ });
+ // NAG needs CFG off. Ordinary Guidance 1 with NAG on stays valid after choosing a flow acceleration,
+ // whose blank accelerated Guidance is its CFG-1 default (MOSS's ordinary default is 3).
+ it.each(["turbo8_bf16","dmd2_bf16"])("keeps a CFG-off NAG setup valid after choosing %s",async(acceleration)=>{
+  const model={...TURBO,conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"}}};
+  const ctx=await render(baseContext({imageModels:[model],models:[model]}));await advanced();
+  await act(async()=>setInput(await f("Guidance"),"1"));
+  const nag=container.querySelector('[role="group"][aria-label="Normalized Attention Guidance"] input[type="checkbox"]');await click(nag);
+  await act(async()=>setInput(field(container,"NAG negative prompt"),"watermark"));
+  await pick("Acceleration",acceleration);await advanced();
+  expect((await f("Guidance")).value).toBe("");
+  expect(container.textContent).not.toContain("NAG requires CFG off");
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({mossImage:{acceleration},nag:{negativePrompt:"watermark"}});
+ });
  // Preset Manager edits a saved preset's top-level Guidance, Schedule shift and steps; applying the
  // edited preset must run those, not values copied when it was saved.
  it("applies a flow preset's Preset Manager edits to its accelerated controls",async()=>{
@@ -506,7 +530,7 @@ describe("MOSS Image Studio", () => {
   await click((await styleEl(()=>buttonWithText("Moss authored"))));expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");expect((await f("Context limit")).value).toBe("1536");expect((await f("Training shift")).value).toBe("2");expect((await f("Unconditional skip layers")).value).toBe("[]");expect((await f("SLG layers")).value).toBe("[]");
   await click((await styleEl(()=>container.querySelector(".preset-chips button"))));expect((await f("Acceleration")).value).toBe("off");expect((await f("Context limit")).value).toBe("512");expect((await f("Steps")).value).toBe("60");expect((await f("Guidance")).value).toBe("2");expect((await f("Schedule shift")).value).toBe("4");expect((await f("Negative prompt")).value).toBe("previous negative");expect((await f("Unconditional skip layers")).value).toBe("[3]");
   await click((await styleEl(()=>buttonWithText("Moss authored"))));await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");expect((await f("Scheduler")).value).toBe("beta");expect((await f("Steps")).value).toBe("70");expect((await f("Guidance")).value).toBe("4.5");expect((await f("Schedule shift")).value).toBe("6");expect((await f("Negative prompt")).value).toBe("saved negative");
-  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual({...options,uncond_skip_start:0,uncond_skip_stop:0.5});
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual(options);
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id));
   await render({...ctx,presets:[preset],studioLaunch:{id:"cross-model-preset",view:"Image",presetId:preset.id,presetModel:TURBO.id,presetMode:"text_to_image"}});
   expect((await f("Model")).value).toBe(TURBO.id);expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Context limit")).value).toBe("1536");
