@@ -27,7 +27,10 @@
   (the H3 fine-tune scripts): it builds into its own output folder, marked `allow-path`.
 - CI: each self-hosted macOS or Windows job that builds Rust has a "Use the dev-host
   build slot" step after its toolchain step (`dev-host env --format github >> "$GITHUB_ENV"`;
-  on Windows a PowerShell step finds `dev-host` on PATH, else `C:\dev-host-tools\dev-host.exe`).
+  on Windows a PowerShell step uses `DEV_HOST_BIN`, else `C:\dev-host-tools\dev-host.exe`, else
+  PATH). Release builds never use a slot: `release.yml` (signing Mac) and `release-sidecars.yml`
+  (Windows) build in a fresh `$RUNNER_TEMP/release-target`, so no pull-request job's cached output
+  reaches a release.
 - The Codex block in `~/.zshenv` (host setup, once per Mac):
 
   ```sh

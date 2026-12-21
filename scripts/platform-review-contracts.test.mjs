@@ -85,9 +85,11 @@ const MLX_REST_TESTS =
   "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support";
 
 // SW-F409: self-hosted Windows jobs that build Rust take CARGO_TARGET_DIR from `dev-host env` (a
-// D:\dev-host build slot), like the macOS jobs since SW-F366. The H3 fine-tune campaign is the
-// documented exception (AGENTS.md): its receipts re-hash the binary built in its own folder.
-const WINDOWS_BUILD_SLOT_EXCEPTIONS = new Set(["h3-finetune-terminal.yml:terminal"]);
+// D:\dev-host build slot), like the macOS jobs since SW-F366. Two documented exceptions (AGENTS.md):
+// the H3 fine-tune campaign, whose receipts re-hash the binary built in its own folder, and the
+// release sidecar build, which uses a fresh RUNNER_TEMP folder so no pull-request job's cached
+// output can reach a release (asserted below).
+const WINDOWS_BUILD_SLOT_EXCEPTIONS = new Set(["h3-finetune-terminal.yml:terminal", "release-sidecars.yml:windows"]);
 function workflowJobs(workflow) {
   const jobs = workflow.slice(workflow.search(/^jobs:\s*$/m));
   const starts = [...jobs.matchAll(/^  ([A-Za-z0-9_-]+):\s*$/gm)];
@@ -118,6 +120,10 @@ test("every self-hosted Windows job that builds Rust takes its build folder from
   }
   for (const key of WINDOWS_BUILD_SLOT_EXCEPTIONS) assert.ok(seen.includes(key), `${key} is no longer a Windows Rust job; drop its exception`);
   for (const key of ["windows-candle.yml:candle-worker", "desktop-windows.yml:package-windows"]) assert.ok(seen.includes(key), `the job scan must find ${key}`);
+  const release = workflowJob(await source(".github/workflows/release-sidecars.yml"), "windows");
+  assert.doesNotMatch(release, /dev-host env|cargo-slot/, "the release sidecar must never build in a persistent dev-host slot");
+  const fresh = release.indexOf("CARGO_TARGET_DIR=$env:RUNNER_TEMP\\release-target"), build = release.indexOf("build-sidecar.mjs"); // dev-host: allow-path asserts the release folder
+  assert.ok(fresh > 0 && fresh < build, "the release sidecar builds in a fresh RUNNER_TEMP folder set before build-sidecar.mjs");
 });
 
 test("ordinary hosted macOS CI never opts into ignored H3 model forwards", async () => {
