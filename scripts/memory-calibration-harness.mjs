@@ -2332,7 +2332,7 @@ function ltx25InputContentIdentity(input) {
   };
 }
 
-function execute(command, args, input, { env } = {}) {
+function execute(command, args, input, { env, forwardStderr = false } = {}) {
   return new Promise((resolve, reject) => {
     const hasInput = input !== undefined;
     const child = spawn(command, args, metalChildOptions({
@@ -2345,7 +2345,10 @@ function execute(command, args, input, { env } = {}) {
     let spawnError;
     let stdinError;
     child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (forwardStderr) process.stderr.write(chunk);
+    });
     child.on("error", (error) => (spawnError = error));
     child.stdin?.on("error", (error) => (stdinError = error));
     child.on("close", (code) => {
@@ -2808,7 +2811,10 @@ export async function capturePlannedCase({
       providerCommand[0],
       providerCommand.slice(1),
       providerRequest,
-      ltx25Artifacts ? { env: ltx25ProviderEnvironment(ltx25Artifacts, planned) } : undefined,
+      {
+        forwardStderr: true,
+        ...(ltx25Artifacts ? { env: ltx25ProviderEnvironment(ltx25Artifacts, planned) } : {}),
+      },
     );
   } finally {
     if (ltx25Artifacts) await assertLtx25ArtifactsStable(ltx25Artifacts, [planned]);

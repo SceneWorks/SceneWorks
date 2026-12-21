@@ -1545,6 +1545,65 @@ test("one capture command writes exactly one record in the extractor's bundle sh
   }
 });
 
+test("capture forwards provider progress before the render exits", { timeout: 20000 }, async (t) => {
+  const repo = await cleanFixtureRepo(t);
+  const scratch = await mkdtemp(path.join(tmpdir(), "anchor-progress-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const planPath = path.join(scratch, "plan.json");
+  const output = path.join(scratch, "anchor.json");
+  const release = path.join(scratch, "release-provider");
+  const key = "fixture_model:q4:candle";
+  await writeFile(planPath, JSON.stringify(anchorPlanFixture(key)));
+  const fixture = fileURLToPath(new URL("./fixtures/memory-provider-fixture.mjs", import.meta.url));
+  // The provider cannot finish its render until the outer test observes the live progress line.
+  // Buffering stderr until exit would cause the provider deadline to expire.
+  const provider = `
+    const { readFileSync, existsSync } = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const [fixture, release] = process.argv.slice(1);
+    const input = readFileSync(0, "utf8");
+    async function run() {
+      if (JSON.parse(input).action === "run") {
+        process.stderr.write("memory calibration progress: Step { current: 1, total: 2 }\\n");
+        const deadline = Date.now() + 10000;
+        while (!existsSync(release) && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        if (!existsSync(release)) throw new Error("progress was not forwarded before exit");
+      }
+      const result = spawnSync(process.execPath, [fixture], { input, encoding: "utf8" });
+      process.stdout.write(result.stdout);
+      process.stderr.write(result.stderr);
+      process.exitCode = result.status;
+    }
+    run().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  const child = spawn(process.execPath, [
+    fileURLToPath(new URL("./memory-calibration-harness.mjs", import.meta.url)),
+    "capture", "--plan", planPath, "--anchor", key,
+    "--provider-command", JSON.stringify([process.execPath, "-e", provider, fixture, release]),
+    "--sceneworks-repo", repo, "--inference-repo", repo, "--output", output,
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  let stderr = "";
+  let forwarded = false;
+  const exited = new Promise((resolve, reject) => {
+    child.stdout.resume();
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (!forwarded && stderr.includes("memory calibration progress: Step { current: 1, total: 2 }")) {
+        forwarded = true;
+        writeFile(release, "").catch(reject);
+      }
+    });
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  assert.equal(await exited, 0, stderr);
+  assert.equal(forwarded, true);
+  assert.equal(JSON.parse(await readFile(output, "utf8")).records.length, 1);
+});
+
 test("a capture names one anchor the plan declares, before starting the provider", async () => {
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   await assert.rejects(
