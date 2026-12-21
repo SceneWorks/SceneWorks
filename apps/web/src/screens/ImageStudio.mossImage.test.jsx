@@ -480,6 +480,20 @@ describe("MOSS Image Studio", () => {
   await render();await pick("Sampler", "er_sde");await toggleAcceleration();await unmountRoot(root,container);({root,container}=mountRoot());await render();expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");
   await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");
  });
+ // Preset Manager edits a saved preset's top-level Guidance, Schedule shift and steps; applying the
+ // edited preset must run those, not values copied when it was saved.
+ it("applies a flow preset's Preset Manager edits to its accelerated controls",async()=>{
+  const ctx=await render();await pick("Acceleration","turbo8_bf16");await advanced();
+  await act(async()=>setInput(await f("Guidance"),"4"));await act(async()=>setInput(await f("Schedule shift"),"3"));
+  await openSettingsTab("Style");await act(async()=>setInput(container.querySelector('input[aria-label="Preset name"]'),"Turbo cfg"));await click((await styleEl(()=>buttonWithText("Save as preset"))));await click([...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find(b=>b.textContent.includes("This project")));
+  const saved=ctx.createPreset.mock.calls[0][0];
+  expect(saved.defaults).toMatchObject({guidanceScale:4,schedulerShift:3,steps:8});
+  expect(saved.defaults).not.toHaveProperty("mossAccelGuidance");
+  const edited={...saved,defaults:{...saved.defaults,guidanceScale:6,schedulerShift:7,steps:12}};
+  await render({...ctx,presets:[edited]});await click((await styleEl(()=>buttonWithText("Turbo cfg"))));
+  expect((await f("Guidance")).value).toBe("6");expect((await f("Schedule shift")).value).toBe("7");expect((await f("Steps")).value).toBe("12");
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:12,guidanceScale:6,schedulerShift:7,mossImage:{acceleration:"turbo8_bf16"}});
+ });
  it("saves, selects and deselects a DMD preset without losing authored ordinary controls",async()=>{
   const options={acceleration:"off",max_sequence_length:1536,training_shift:2,uncond_skip_layers:[],slg:{layers:[],scale:0.375,start:0.123,stop:0.777}};
   const recipe={mode:"text_to_image",model:TURBO.id,prompt:"a cup",negativePrompt:"saved negative",loras:[],normalizedSettings:{count:2},rawAdapterSettings:{mossImage:options,steps:70,guidanceScale:4.5,schedulerShift:6,sampler:"er_sde",scheduler:"beta"}};
