@@ -93,10 +93,14 @@ function workflowJobs(workflow) {
   const starts = [...jobs.matchAll(/^  ([A-Za-z0-9_-]+):\s*$/gm)];
   return starts.map((start, index) => [start[1], jobs.slice(start.index, starts[index + 1]?.index)]);
 }
+// True when the job's slot step runs before its first step that builds Rust.
 function windowsBuildSlotStep(job) {
-  return job.split(/\n(?=      - )/).some((step) => step.startsWith("      - name: Use the dev-host build slot\n")
-    && /^        shell: powershell$/m.test(step) && /& \$devHost env --format github --project sceneworks --worktree \S+ --session /.test(step)
+  const steps = job.split(/\n(?=      - )/);
+  const slot = steps.findIndex((step) => step.startsWith("      - name: Use the dev-host build slot\n")
+    && /^        shell: powershell$/m.test(step) && /Remove-Item Env:CARGO_TARGET_DIR[^\n]*\n[^\n]*& \$devHost env --format github --project sceneworks --worktree \S+ --session /.test(step)
     && step.includes("[IO.File]::AppendAllText($env:GITHUB_ENV"));
+  const build = steps.findIndex((step) => /\bcargo (?:build|test|run|check|clippy|doc)\b|--build-only|\brun build\b|build-sidecar\.mjs/.test(step.replace(/^\s*#.*$/gm, "")));
+  return slot >= 0 && (build < 0 || slot < build);
 }
 
 test("every self-hosted Windows job that builds Rust takes its build folder from dev-host env (SW-F409)", async () => {
@@ -109,7 +113,7 @@ test("every self-hosted Windows job that builds Rust takes its build folder from
       const key = `${file}:${name}`;
       seen.push(key);
       if (WINDOWS_BUILD_SLOT_EXCEPTIONS.has(key)) continue;
-      assert.ok(windowsBuildSlotStep(job) || /^          cargo-slot: 'true'$/m.test(job), `${key} must take CARGO_TARGET_DIR from dev-host env`);
+      assert.ok(windowsBuildSlotStep(job) || /^          cargo-slot: 'true'$/m.test(job), `${key} must take CARGO_TARGET_DIR from dev-host env before it builds`);
     }
   }
   for (const key of WINDOWS_BUILD_SLOT_EXCEPTIONS) assert.ok(seen.includes(key), `${key} is no longer a Windows Rust job; drop its exception`);

@@ -81,6 +81,7 @@ test("cargoBuildEnv on Windows drops the job's folder and takes its dev-host slo
 test("devHostBinary on Windows finds the host's installed CLI before PATH", () => {
   const installed = "C:\\dev-host-tools\\dev-host.exe"; // dev-host: allow-path test fixture
   assert.equal(devHostBinary({}, "win32", (candidate) => candidate === installed), installed);
+  assert.equal(devHostBinary({ LOCALAPPDATA: "C:\\Users\\m\\AppData\\Local" }, "win32", () => true), installed); // dev-host: allow-path test fixture
   assert.equal(devHostBinary({}, "win32", () => false), "dev-host");
   assert.equal(devHostBinary({ DEV_HOST_BIN: "X:\\dh.exe" }, "win32", () => true), "X:\\dh.exe"); // dev-host: allow-path test fixture
 });

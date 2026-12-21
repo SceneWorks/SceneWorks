@@ -43,7 +43,7 @@ export function cargoTargetDir(root = repoRoot, { env = process.env, exec = exec
 export function devHostBinary(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.DEV_HOST_BIN) return env.DEV_HOST_BIN;
   const installed = platform === "win32"
-    ? [env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "dev-host", "bin", "dev-host.exe"), "C:\\dev-host-tools\\dev-host.exe"] // dev-host: allow-path installed CLI on the Windows CUDA host
+    ? ["C:\\dev-host-tools\\dev-host.exe", env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "dev-host", "bin", "dev-host.exe")] // dev-host: allow-path the CUDA host's pre-job hook binary first, then the per-user install
     : [env.HOME && path.posix.join(env.HOME, ".local", "bin", "dev-host")]; // dev-host: allow-path documented install folder
   return installed.find((candidate) => candidate && exists(candidate)) ?? "dev-host";
 }

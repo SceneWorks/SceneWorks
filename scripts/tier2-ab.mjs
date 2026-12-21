@@ -19,7 +19,7 @@
 //
 // Modes: --preflight-only (inputs, both checkouts, pins, tools, hub presence; no build, no model)
 //        --stage-wan      (opt-in pinned public Wan download before the comparison)
-//        --build-only     (release API/worker for base then head into one shared scratch target)
+//        --build-only     (release API/worker for base then head, each in its own build folder)
 //        --run            (the comparison; requires --build-only output from the same work dir)
 // Configuration is environment-only so the same invocation works from bash, cmd and PowerShell:
 //   TIER2_AB_BACKEND mlx|cuda, TIER2_AB_BASE_SHA/HEAD_SHA (40 hex), TIER2_AB_BASE_DIR/HEAD_DIR,
