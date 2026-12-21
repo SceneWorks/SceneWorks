@@ -224,4 +224,17 @@ describe("recipeToStudioPatch", () => {
     expect(withNestedMossPag.values.mossImage).not.toHaveProperty("pag");
   });
 
+  it("replays an accelerated MOSS edit with its active options and the edit author's ordinary controls", () => {
+    const mossImage = { acceleration: "turbo8_bf16", max_sequence_length: 4096, uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+    const { values } = recipeToStudioPatch(
+      launch({ mossImage, steps: 12, guidanceScale: 3, schedulerShift: 2, sampler: "er_sde", scheduler: "simple" }, { model: "moss_image_sft", mode: "edit_image" }),
+      context,
+    );
+    expect(values.mossImage).toMatchObject(mossImage);
+    expect({ steps: values.mossDmdSteps, guidance: values.mossAccelGuidance, shift: values.mossAccelShift }).toEqual({ steps: 12, guidance: 3, shift: 2 });
+    // Turning acceleration off returns to the edit author's 30 steps, CFG 4, shift 5 and Euler grid.
+    expect({ steps: values.stepsOverride, guidance: values.guidanceOverride, shift: values.schedulerShift }).toEqual({ steps: 30, guidance: 4, shift: 5 });
+    expect(values.mossOrdinarySampling).toEqual({ sampler: "euler", scheduler: "moss_training_grid" });
+  });
+
 });

@@ -574,6 +574,28 @@ describe("MOSS Image Studio", () => {
  });
  // Edit takes every flow control text to image does. The author's Euler on the training grid, 30 steps,
  // CFG 4 and shift 5 are defaults; only DMD's fixed step codes have no edit sampler.
+ // An accelerated edit preset restores through the same top-level steps, Guidance and Schedule
+ // shift as a text-to-image one, and keeps its active edit options (skipped layers and window).
+ it("saves and applies an accelerated edit preset with its Preset Manager edits",async()=>{
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_image_edit:{installState:"installed"}}};
+  const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model],studioLaunch:{id:"edit-preset",view:"Image",recipe}}));
+  await pick("Acceleration","turbo8_bf16");expect((await f("Steps")).value).toBe("8");
+  await act(async()=>setInput(field(container,"Guidance"),"4"));await act(async()=>setInput(field(container,"Schedule shift"),"3"));
+  await act(async()=>setInput(field(container,"Unconditional skip layers"),"[22]"));
+  await openSettingsTab("Style");await act(async()=>setInput(container.querySelector('input[aria-label="Preset name"]'),"Turbo edit"));await click((await styleEl(()=>buttonWithText("Save as preset"))));await click([...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find(b=>b.textContent.includes("This project")));
+  const saved=ctx.createPreset.mock.calls[0][0];
+  expect(saved.defaults).toMatchObject({mode:"edit_image",guidanceScale:4,schedulerShift:3,steps:8,mossImage:{acceleration:"turbo8_bf16",uncond_skip_layers:[22],uncond_skip_start:0,uncond_skip_stop:0.5}});
+  expect(saved.defaults).not.toHaveProperty("mossDmdSteps");
+  const edited={...saved,defaults:{...saved.defaults,guidanceScale:6,schedulerShift:7,steps:12}};
+  await render({...ctx,presets:[edited],studioLaunch:{id:"edit-preset-again",view:"Image",recipe}});await click((await styleEl(()=>buttonWithText("Turbo edit"))));
+  expect((await f("Acceleration")).value).toBe("turbo8_bf16");
+  expect((await f("Guidance")).value).toBe("6");expect((await f("Schedule shift")).value).toBe("7");expect((await f("Steps")).value).toBe("12");
+  expect((await f("Unconditional skip layers")).value).toBe("[22]");
+  await click(generateButton());const body=ctx.createImageJob.mock.calls.at(-1)[0];
+  expect(body.mode).toBe("edit_image");
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:6,schedulerShift:7,mossImage:{acceleration:"turbo8_bf16",uncond_skip_layers:[22],uncond_skip_start:0,uncond_skip_stop:0.5}});
+ });
  it.each(["turbo8_bf16", "turbo4_bf16", "dmd2_bf16"])("edits with %s and keeps every sampling control adjustable", async (acceleration) => {
   const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"},moss_image_edit:{installState:"installed"}}};
   const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};
