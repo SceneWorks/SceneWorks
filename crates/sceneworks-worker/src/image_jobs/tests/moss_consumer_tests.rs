@@ -841,6 +841,7 @@ fn completed_receipt_for(
         component_dtypes,
         adapter_reports,
         pag: None,
+        prompt_enhancement: None,
     })
     .unwrap()
 }
