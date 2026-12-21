@@ -165,6 +165,8 @@ pub fn options_schema() -> Value {
         "acceleration":{"type":"string","enum":modes,"default":"off"},
         "max_sequence_length":{"type":"integer","minimum":1,"maximum":4096,"default":4096},
         "uncond_skip_layers":{"anyOf":[{"type":"null"},layers.clone()]},
+        "uncond_skip_start":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},
+        "uncond_skip_stop":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},
         "training_shift":{"anyOf":[{"type":"null"},{"type":"number","exclusiveMinimum":0}]},
         "slg":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["layers","scale","start","stop"],"properties":{"layers":layers.clone(),"scale":{"type":"number","minimum":0},"start":{"type":"number","minimum":0,"maximum":1},"stop":{"type":"number","minimum":0,"maximum":1}}}]},
         "pag":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["scale"],"properties":{"scale":{"type":"number","minimum":0,"maximum":15},"layers":{"anyOf":[{"type":"null"},layers]},"start":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},"stop":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},"adaptive_scale":{"anyOf":[{"type":"null"},{"type":"number","minimum":0}]}}}]}

@@ -1,7 +1,10 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
-export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// Layer 22 leaves the unconditional pass for the first half of the schedule, as ComfyUI's MOSS
+// template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
+export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096, ...MOSS_UNCOND_SKIP_WINDOW });
 export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
@@ -27,6 +30,8 @@ export function mossWireOptions(options) {
   if (mossLegacyDmd(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
+    delete value.uncond_skip_start;
+    delete value.uncond_skip_stop;
     delete value.slg;
   }
   return value;

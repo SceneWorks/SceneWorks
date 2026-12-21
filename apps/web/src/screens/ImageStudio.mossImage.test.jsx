@@ -106,7 +106,7 @@ describe("MOSS Image Studio", () => {
  async function advanced() { await openSettingsTab("Sampling"); }
  // One settings tab is open at a time: open the tab that holds a control before reading it.
  const TAB={"Acceleration":"Model","Model":"Model","Variations":"Model","Upscale":"Upscale & finish"};
- for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","SLG scale","SLG start","SLG stop","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
+ for(const label of ["Sampler","Scheduler","Guidance","Schedule shift","Steps","Negative prompt","Unconditional skip layers","Unconditional skip start","Unconditional skip stop","SLG scale","SLG start","SLG stop","SLG layers","Context limit","Training shift","Acceleration precision","Seed"]) TAB[label]="Sampling";
  async function f(label) { await openSettingsTab(TAB[label]); return field(container,label); }
  async function toggleAcceleration() {
   const select = await f("Acceleration");
@@ -212,6 +212,8 @@ describe("MOSS Image Studio", () => {
   await act(async () => setInput(field(container, "Guidance"), "4"));
   await act(async () => setInput(field(container, "Schedule shift"), "3"));
   await act(async () => setInput(field(container, "Unconditional skip layers"), "[22]"));
+  expect(field(container, "Unconditional skip stop").value).toBe("0.5");
+  await act(async () => setInput(field(container, "Unconditional skip stop"), "0.3"));
   const slg = [...container.querySelectorAll("label.checkline")].find((label) => label.textContent === "Skip-layer guidance").querySelector("input");
   expect(slg.disabled).toBe(false);
   await click(slg);
@@ -219,7 +221,7 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   const body = ctx.createImageJob.mock.calls.at(-1)[0];
   expect(body.negativePrompt).toBe("blurry");
-  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],slg:{layers:[22],scale:1,start:0,stop:1}}});
+  expect(body.advanced).toMatchObject({steps:12,guidanceScale:4,schedulerShift:3,mossImage:{acceleration,uncond_skip_layers:[22],uncond_skip_start:0,uncond_skip_stop:0.3,slg:{layers:[22],scale:1,start:0,stop:1}}});
  });
  // The original DMD sampler only has its trained 1-8 step codes; a longer flow count comes back to 8.
  it("brings a turbo8 count above eight back to eight for the original DMD sampler", async () => {
@@ -490,7 +492,7 @@ describe("MOSS Image Studio", () => {
   await click((await styleEl(()=>buttonWithText("Moss authored"))));expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Sampler")).value).toBe("euler");expect((await f("Context limit")).value).toBe("1536");expect((await f("Training shift")).value).toBe("2");expect((await f("Unconditional skip layers")).value).toBe("[]");expect((await f("SLG layers")).value).toBe("[]");
   await click((await styleEl(()=>container.querySelector(".preset-chips button"))));expect((await f("Acceleration")).value).toBe("off");expect((await f("Context limit")).value).toBe("512");expect((await f("Steps")).value).toBe("60");expect((await f("Guidance")).value).toBe("2");expect((await f("Schedule shift")).value).toBe("4");expect((await f("Negative prompt")).value).toBe("previous negative");expect((await f("Unconditional skip layers")).value).toBe("[3]");
   await click((await styleEl(()=>buttonWithText("Moss authored"))));await toggleAcceleration();expect((await f("Sampler")).value).toBe("er_sde");expect((await f("Scheduler")).value).toBe("beta");expect((await f("Steps")).value).toBe("70");expect((await f("Guidance")).value).toBe("4.5");expect((await f("Schedule shift")).value).toBe("6");expect((await f("Negative prompt")).value).toBe("saved negative");
-  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual(options);
+  await click(generateButton());expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.mossImage).toEqual({...options,uncond_skip_start:0,uncond_skip_stop:0.5});
   await openSettingsTab(TAB["Model"]);await act(async()=>setSelect(field(container,"Model"),BASE.id));
   await render({...ctx,presets:[preset],studioLaunch:{id:"cross-model-preset",view:"Image",presetId:preset.id,presetModel:TURBO.id,presetMode:"text_to_image"}});
   expect((await f("Model")).value).toBe(TURBO.id);expect((await f("Acceleration")).value).toBe("turbo8_bf16");expect((await f("Context limit")).value).toBe("1536");

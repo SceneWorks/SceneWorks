@@ -1941,7 +1941,9 @@
         "advanced": {
           "mossImage": {
             "acceleration": "off",
-            "max_sequence_length": 4096
+            "max_sequence_length": 4096,
+            "uncond_skip_start": 0,
+            "uncond_skip_stop": 0.5
           },
           "resolution": "1024x1024",
           "sampler": "euler",
@@ -2209,6 +2211,26 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Unconditional skip start",
+            "value": "0",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "1",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Unconditional skip stop",
+            "value": "0.5",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "1",
+            "step": "any"
           },
           {
             "role": "checkbox",

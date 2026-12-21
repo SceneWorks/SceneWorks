@@ -214,7 +214,6 @@ export function ImageSamplingSettings({
         value: mossImage,
         disabled: Boolean(fixedCodes),
         onChange: setMossField,
-        uncondPlaceholder: flowTurbo ? "[] (accelerated default); [22] skips" : undefined,
       },
     },
     /* SW-7106: MiniMax-H3-Image's sampler. Euler is the released deterministic step;

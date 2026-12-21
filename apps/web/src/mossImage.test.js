@@ -63,6 +63,16 @@ describe("MOSS product transport", () => {
   expect(sent("simple")).toMatchObject({sampler:"lcm",scheduler:"simple"});
   for(const key of ["guidanceScale","schedulerShift","guidanceMethod"]) expect(sent("simple")).not.toHaveProperty(key);
  });
+ // ComfyUI's MOSS template and the Serenity recipe skip layer 22 from the unconditional pass for 0-0.5.
+ it("defaults the unconditional skip to the first half and keeps a chosen window", () => {
+  expect(mossWireOptions({})).toMatchObject({uncond_skip_start:0,uncond_skip_stop:0.5});
+  expect(mossWireOptions({acceleration:"turbo8_bf16",uncond_skip_start:0.1,uncond_skip_stop:0.9})).toMatchObject({uncond_skip_start:0.1,uncond_skip_stop:0.9});
+  for (const acceleration of ["unmerged_bf16","full_fp32"]) {
+   const wire = mossWireOptions({acceleration,uncond_skip_start:0.1,uncond_skip_stop:0.9});
+   expect(wire).not.toHaveProperty("uncond_skip_start");
+   expect(wire).not.toHaveProperty("uncond_skip_stop");
+  }
+ });
  it("preserves [] versus null and never derives acceleration from installed assets", () => { expect(mossWireOptions({uncond_skip_layers:[]}).uncond_skip_layers).toEqual([]); expect(mossWireOptions({uncond_skip_layers:null}).uncond_skip_layers).toBeNull(); expect(mossComponentState({}, {acceleration:"off"}).ready).toBe(true); expect(mossComponentState({}, {acceleration:"full_fp32"}).ready).toBe(false); });
  it("keeps CFG0 negative and exact empty/null layer selections in normal and batch payloads", () => {
   for(const layers of [[],null]) { const input=state({guidanceOverride:0,negativePrompt:"unconditional 日本語",mossImage:{acceleration:"off",uncond_skip_layers:layers,slg:{layers:[],scale:0.5,start:0,stop:1}}});
