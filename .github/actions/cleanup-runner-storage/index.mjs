@@ -56,7 +56,7 @@ export async function prepareDevHost(env, { run = execute, nonce = randomUUID() 
   const root = await realpath(env.DEV_HOST_ROOT);
   // Windows models remain in the shared Hub cache. Job state must be on D:.
   if (!/^D:[\\/]/i.test(root)) throw Error('Windows DEV_HOST_ROOT must be on D:');
-  const candidates = [env.DEV_HOST_BIN, resolve(env.LOCALAPPDATA ?? '', 'dev-host/bin/dev-host.exe'), 'C:\\dev-host-tools\\dev-host.exe'].filter(Boolean); // dev-host: allow-path Windows dev-host install folder, Windows host path until SW-F409
+  const candidates = [env.DEV_HOST_BIN, 'C:\\dev-host-tools\\dev-host.exe', resolve(env.LOCALAPPDATA ?? '', 'dev-host/bin/dev-host.exe')].filter(Boolean); // dev-host: allow-path the Windows host's pre-job hook binary first, then the per-user install
   let binary;
   for (const candidate of candidates) if (await exists(candidate)) { binary = candidate; break; }
   if (!binary) throw Error('Install dev-host 0.1.1 or newer before enabling job storage');

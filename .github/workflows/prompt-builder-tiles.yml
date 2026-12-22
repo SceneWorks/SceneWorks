@@ -276,8 +276,6 @@ jobs:
           if ($env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$') { Write-Host '::error::source_sha must be 40 lowercase hex'; exit 1 }
           $line = "PB_TILES_OUTPUT=$env:RUNNER_TEMP\prompt-builder-tiles-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT`n"
           [IO.File]::AppendAllText($env:GITHUB_ENV, $line, [Text.UTF8Encoding]::new($false))
-          # A cold build target per run, under RUNNER_TEMP (cleared by the runner).
-          [IO.File]::AppendAllText($env:GITHUB_ENV, "CARGO_TARGET_DIR=$env:RUNNER_TEMP\pb-tiles-target-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT`n", [Text.UTF8Encoding]::new($false))
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha }}
@@ -348,6 +346,20 @@ jobs:
         run: |
           node scripts\select-windows-cargo-cache.mjs
           if ($LASTEXITCODE -ne 0) { throw 'listener Cargo cache selection failed' }
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree $env:GITHUB_WORKSPACE --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Build the release API with the Candle backend (outside the GPU lease)
         shell: cmd
         run: |

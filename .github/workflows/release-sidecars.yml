@@ -29,6 +29,14 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "false"
         run: cargo fetch --locked
+      - name: Use a fresh release-only build folder
+        # Never a dev-host slot: slots persist between jobs, and pull-request jobs on this host can
+        # write to them, so cached build output there could reach the released sidecar (SW-F409).
+        # RUNNER_TEMP is emptied before and after every job, as for release.yml's signing Mac.
+        shell: powershell
+        run: |
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "CARGO_TARGET_DIR=$env:RUNNER_TEMP\release-target`n", [Text.UTF8Encoding]::new($false)) # dev-host: allow-path fresh per-job release build, never a shared slot
       - name: Build and seal the CUDA API sidecar
         shell: cmd
         run: |

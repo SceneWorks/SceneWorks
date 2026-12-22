@@ -56,7 +56,6 @@ jobs:
       RUSTC_WRAPPER: ""
       CARGO_BUILD_JOBS: "4"
       CARGO_INCREMENTAL: "0"
-      CARGO_TARGET_DIR: ${{ github.workspace }}/../moss-bounded-target-${{ inputs.workflowSource }}
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: none
@@ -85,6 +84,20 @@ jobs:
       - uses: ./sceneworks-source/.github/actions/prepare-rust-runner
         with:
           workspace-directory: sceneworks-source
+      - name: Use the dev-host build slot
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree "$env:GITHUB_WORKSPACE\sceneworks-source" --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: moss-dataset
@@ -155,13 +168,6 @@ jobs:
         shell: powershell
         run: Add-Content -Path $env:GITHUB_ENV -Value ('MOSS_CROSS_LOAD_JOB_STARTED_AT=' + [DateTimeOffset]::UtcNow.UtcDateTime.ToString('o'))
         working-directory: ${{ github.workspace }}
-      - name: Keep the Windows lane's build folder until SW-7254 moves it to a dev-host slot
-        if: ${{ matrix.backend == 'cuda' }}
-        shell: powershell
-        working-directory: ${{ github.workspace }}
-        env:
-          WINDOWS_CARGO_TARGET_DIR: ${{ github.workspace }}/../moss-training-target-${{ inputs.workflowSource }}-${{ matrix.backend }} # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
-        run: Add-Content -Path $env:GITHUB_ENV -Value ('CARGO_TARGET_DIR=' + $env:WINDOWS_CARGO_TARGET_DIR) # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.workflowSource }}
@@ -184,6 +190,21 @@ jobs:
         if: ${{ matrix.backend == 'cuda' }}
         with:
           workspace-directory: sceneworks-source
+      - name: Use the dev-host build slot
+        if: ${{ matrix.backend == 'cuda' }}
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree "$env:GITHUB_WORKSPACE\sceneworks-source" --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - name: Check Windows bounded CPU metadata before compilation
         if: ${{ matrix.backend == 'cuda' }}
         timeout-minutes: 3
@@ -314,13 +335,6 @@ jobs:
         shell: powershell
         run: Add-Content -Path $env:GITHUB_ENV -Value ('MOSS_CROSS_LOAD_JOB_STARTED_AT=' + [DateTimeOffset]::UtcNow.UtcDateTime.ToString('o'))
         working-directory: ${{ github.workspace }}
-      - name: Keep the Windows lane's build folder until SW-7254 moves it to a dev-host slot
-        if: ${{ matrix.backend == 'cuda' }}
-        shell: powershell
-        working-directory: ${{ github.workspace }}
-        env:
-          WINDOWS_CARGO_TARGET_DIR: ${{ github.workspace }}/../moss-training-target-${{ inputs.workflowSource }}-${{ matrix.backend }} # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
-        run: Add-Content -Path $env:GITHUB_ENV -Value ('CARGO_TARGET_DIR=' + $env:WINDOWS_CARGO_TARGET_DIR) # dev-host: allow-path Windows lane keeps its existing folder until SW-7254 moves it to a D:\dev-host slot
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.workflowSource }}
@@ -343,6 +357,21 @@ jobs:
         if: ${{ matrix.backend == 'cuda' }}
         with:
           workspace-directory: sceneworks-source
+      - name: Use the dev-host build slot
+        if: ${{ matrix.backend == 'cuda' }}
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree "$env:GITHUB_WORKSPACE\sceneworks-source" --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         if: ${{ matrix.backend == 'mlx' }}
         with:
