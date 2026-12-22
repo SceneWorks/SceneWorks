@@ -161,7 +161,8 @@ import { irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.j
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
 import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
 import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
-import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
+import { styleTextForId } from "../data/styleCatalog.js";
+import { useStyleHint } from "../data/styleHints.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
 import { fixedStepsForModel, schedulerDefaultFromModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
@@ -1258,7 +1259,7 @@ export function ImageStudio() {
   // sc-13366: when a style is selected, replace the generic scene/character suggestion pills with a
   // single hint pill carrying that style's tailored subject prompt (styleThumbnailPrompts.json) — a
   // strong, style-fitting starting point. Falls back to the normal suggestions with no style.
-  const styleHint = styleHintForId(effectiveStyleId);
+  const styleHint = useStyleHint(effectiveStyleId);
   const suggestions = styleHint
     ? [styleHint]
     : mode === "character_image"

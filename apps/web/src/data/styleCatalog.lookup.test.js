@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import catalog from "./styles.json";
 import thumbnailPrompts from "./styleThumbnailPrompts.json";
-import { STYLE_GROUPS, findStyleById, styleHintForId, styleTextForId } from "./styleCatalog.js";
+import { STYLE_GROUPS, findStyleById, styleTextForId } from "./styleCatalog.js";
+import { loadStyleHints, styleHintForId } from "./styleHints.js";
 
 // sc-13130: the runtime lookup that bridges the studio's `styleId` selection to the free-text
 // `prompt` the composer consumes. (Catalog-vs-source drift is guarded separately in
@@ -62,8 +63,10 @@ describe("styleCatalog runtime lookup", () => {
   });
 
   // sc-13366: styleHintForId surfaces the per-style tailored prompt as the Image Studio "Try:" hint.
-  it("returns the tailored thumbnail prompt for a sub-style id AND a group id", () => {
+  it("returns the tailored thumbnail prompt for a sub-style id AND a group id, once loaded", async () => {
     const subId = catalog.groups[0].styles[0].id;
+    expect(styleHintForId(subId)).toBeNull();
+    await loadStyleHints();
     expect(styleHintForId(subId)).toBe(thumbnailPrompts.prompts[subId]);
     expect(styleHintForId(subId)).toEqual(expect.any(String));
     const groupId = catalog.groups[0].id;
@@ -77,7 +80,8 @@ describe("styleCatalog runtime lookup", () => {
     expect(styleHintForId("not-a-real-style-id")).toBeNull();
   });
 
-  it("has a tailored hint for every catalog id (map covers the whole catalog)", () => {
+  it("has a tailored hint for every catalog id (map covers the whole catalog)", async () => {
+    await loadStyleHints();
     const ids = [...catalog.groups.map((g) => g.id), ...catalog.groups.flatMap((g) => g.styles.map((s) => s.id))];
     for (const id of ids) {
       expect(styleHintForId(id)).toBeTruthy();

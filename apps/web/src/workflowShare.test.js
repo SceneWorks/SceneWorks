@@ -12,12 +12,14 @@ import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.j
 import { validateChainedDenoiseImport } from "./workflowChainedImportValidation.js";
 
 import {
-  ADVANCED_PREFILL,
   assetImportedWorkflow,
   isChainedDenoisePassesActive,
   isLowResStartActive,
   looksLikeWorkflowCandidate,
   MAX_WORKFLOW_INSPECT_BYTES,
+} from "./embeddedWorkflow.js";
+import {
+  ADVANCED_PREFILL,
   OMITTED_CHAINED_DENOISE_PASSES,
   OMITTED_LOW_RES_START,
   PREFILL_CONTROL,
