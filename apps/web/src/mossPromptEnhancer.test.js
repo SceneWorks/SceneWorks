@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 import { mossDefaults } from "./mossImage.js";
-import { mossEnhancerFromRecipe, mossEnhancerWire, mossReplayAdvanced } from "./mossPromptEnhancer.js";
+import { mossEnhancerFromRecipe, mossEnhancerWire, mossReplayOptions } from "./mossPromptEnhancer.js";
 import { promptEnhancementAvailable } from "./promptEnhancement.js";
 import { imageRecipeRequest } from "./regenerateImage.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
@@ -88,7 +88,7 @@ describe("MOSS prompt enhancer replay", () => {
     const request = imageRecipeRequest(asset, [sft]);
     expect(request.advanced.mossImage.prompt_enhancer).toEqual({ top_k: 32, captions: [caption] });
     expect(request.advanced).not.toHaveProperty("promptEnhancement");
-    expect(mossReplayAdvanced(raw, { ...fact, outcome: "fallback" })).toBe(raw);
-    expect(mossReplayAdvanced(raw, fact, { prompts: ["a", "b"] })).toBe(raw);
+    expect(mossReplayOptions(raw, { ...fact, outcome: "fallback" })).toBeNull();
+    expect(mossReplayOptions(raw, fact, { prompts: ["a", "b"] })).toBeNull();
   });
 });

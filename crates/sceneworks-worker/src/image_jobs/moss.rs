@@ -90,9 +90,29 @@ fn moss_admit_with_minimum(
 /// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
 /// Flattening to count=1 keeps the native output order and seed+index contract intact.
 /// Preserve the native choice of scalar prompt or prompt batch; they are mutually exclusive.
+/// A replay carries one recorded caption per prompt. Checked before the batch is split, because a
+/// chunk could otherwise satisfy the engine's own per-call check with the wrong captions.
+fn check_moss_recorded_captions(native: &GenerationRequest) -> WorkerResult<()> {
+    let captions = native
+        .extensions
+        .moss_image
+        .as_ref()
+        .and_then(|moss| moss.options.as_ref()?.prompt_enhancer.as_ref())
+        .map_or(0, |enhancer| enhancer.captions.len());
+    let prompts = native.prompt_batch.len().max(1);
+    if captions != 0 && captions != prompts {
+        return Err(WorkerError::InvalidPayload(format!(
+            "advanced.mossImage.prompt_enhancer.captions has {captions} captions for {prompts} prompts"
+        )));
+    }
+    Ok(())
+}
+
 fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> GenerationRequest {
     let mut chunk = native.clone();
     chunk.count = 1;
+    // Which of the request's prompts each of the chunk's prompts is.
+    let mut prompts: Vec<usize> = Vec::new();
     if !native.prompt_batch.is_empty()
         && start.is_multiple_of(native.count as usize)
         && len.is_multiple_of(native.count as usize)
@@ -100,13 +120,28 @@ fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> Gene
         // Keep images-per-prompt when the chunk lands on prompt boundaries, avoiding duplicate
         // text encoding and preserving the original native request when the entire batch fits.
         let per_prompt = native.count as usize;
-        chunk.prompt_batch =
-            native.prompt_batch[start / per_prompt..(start + len) / per_prompt].to_vec();
+        prompts = (start / per_prompt..(start + len) / per_prompt).collect();
         chunk.count = native.count;
     } else if !native.prompt_batch.is_empty() {
-        chunk.prompt_batch = (start..start + len)
-            .map(|index| native.prompt_batch[index / native.count as usize].clone())
+        prompts = (start..start + len)
+            .map(|index| index / native.count as usize)
             .collect();
+    }
+    if !native.prompt_batch.is_empty() {
+        let pick = |rows: &[String]| -> Vec<String> {
+            prompts.iter().map(|&prompt| rows[prompt].clone()).collect()
+        };
+        chunk.prompt_batch = pick(&native.prompt_batch);
+        // Recorded captions are one per prompt, so they follow the prompts into the chunk.
+        if let Some(enhancer) = chunk
+            .extensions
+            .moss_image
+            .as_mut()
+            .and_then(|moss| moss.options.as_mut()?.prompt_enhancer.as_mut())
+            .filter(|enhancer| enhancer.captions.len() == native.prompt_batch.len())
+        {
+            enhancer.captions = pick(&enhancer.captions);
+        }
     }
     chunk.seed = native.seed.map(|seed| seed.wrapping_add(start as u64));
     chunk
@@ -1422,6 +1457,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
             .map(MossEnhancementReports::sink)
             .unwrap_or_default(),
     );
+    check_moss_recorded_captions(&native)?;
     let moss_options = native
         .extensions
         .moss_image

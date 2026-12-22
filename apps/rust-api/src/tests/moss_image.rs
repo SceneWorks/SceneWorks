@@ -145,6 +145,59 @@ async fn moss_component_download_repairs_wrong_revision_and_skips_exact_cached_r
     }
 }
 #[tokio::test]
+async fn moss_enhancer_head_download_repairs_a_cached_sibling_revision() {
+    let _hf = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    setup(&temp);
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("moss_image_sft")
+        .expect("moss_image_sft is registered");
+    let head = entry["conditionalComponents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["componentId"] == "moss-prompt-enhancer-head")
+        .expect("the enhancer head is registered")
+        .clone();
+    let mut sibling = head.clone();
+    sibling["revision"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    super::yue2_catalog::seed_snapshot(&temp, &sibling);
+    let route =
+        "/api/v1/models/moss_image_sft/conditional-components/moss_prompt_enhancer/download";
+    for (installed, status_text) in [(false, "queued"), (true, "installed")] {
+        if installed {
+            super::yue2_catalog::seed_snapshot(&temp, &head);
+        }
+        // A fresh app, because the catalog snapshot is cached and seeding bypasses invalidation.
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let models = crate::models::model_catalog_snapshot(&state).await.unwrap();
+        let sft = models
+            .iter()
+            .find(|model| model["id"] == "moss_image_sft")
+            .unwrap();
+        assert_eq!(
+            sft["conditionalPurposes"]["moss_prompt_enhancer"]["installState"],
+            if installed { "installed" } else { "missing" }
+        );
+        let (status, response) = request(
+            app.clone(),
+            "POST",
+            route,
+            json!({"licenseAcknowledged":true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{response}");
+        assert_eq!(
+            response["components"][0]["status"], status_text,
+            "{response}"
+        );
+        let jobs = response["jobs"].as_array().unwrap();
+        assert_eq!(jobs.is_empty(), installed, "{response}");
+        if let Some(job) = jobs.first() {
+            assert_eq!(job["payload"]["revision"], head["revision"], "{response}");
+        }
+    }
+}
+#[tokio::test]
 async fn moss_typed_enqueue_defaults_off_preserves_prompt_and_scrubs_reports() {
     let _hf = isolate_hf_cache();
     let temp = tempfile::tempdir().unwrap();

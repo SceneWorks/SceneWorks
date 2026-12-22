@@ -1411,7 +1411,11 @@ fn the_discovery_scan_still_sees_every_literal_shape() {
 fn the_image_recipe_replay_only_passes_through_persisted_keys() {
     let builder = builder_for(AdvancedKeySource::ImageRecipeReplayBuilder);
     let source = read_repo_file(builder.path);
-    assert!(emitted_keys(builder, &source).is_empty());
+    // `mossImage` is itself persisted: the replay only puts the recorded caption inside it.
+    assert_eq!(
+        emitted_keys(builder, &source),
+        BTreeSet::from(["mossImage".to_owned()])
+    );
 }
 
 #[test]
