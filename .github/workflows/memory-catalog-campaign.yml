@@ -84,11 +84,12 @@ on:
         type: string
         default: "{}"
       profile:
-        description: "Catalog by default; app/worker proof profiles run only their reusable proof, with no catalog walk or publication."
+        description: "Catalog by default; catalog-local-staging copies installed, pinned MLX anchor weights to job-local storage; app/worker proof profiles run only their reusable proof."
         required: false
         type: choice
         options:
           - catalog
+          - catalog-local-staging
           - load-progress-acceptance
           - qwen-image-2-1-app-lifecycle
           - flux3-image-klein-app-lifecycle
@@ -296,7 +297,7 @@ env:
   SKIP_CURRENT: ${{ inputs.skip_current }}
   HF_CACHE_INPUT: ${{ inputs.hf_cache_roots }}
   DOWNLOAD_MISSING: ${{ inputs.download_missing }}
-  ARTIFACT_ONLY: ${{ inputs.push_every == 'artifact-only' && (inputs.profile == '' || inputs.profile == 'catalog') }}
+  ARTIFACT_ONLY: ${{ inputs.push_every == 'artifact-only' && (inputs.profile == '' || inputs.profile == 'catalog' || inputs.profile == 'catalog-local-staging') }}
   # The per-lane wall-clock budget, straight through to `--probe-budget-minutes` (sc-22738 review).
   # It is a dispatch input rather than a constant so a cell that needs longer than its lane's
   # default can be re-measured without a source edit and a PR.
@@ -338,6 +339,9 @@ jobs:
           // The existing options input is profile-specific; keep all 25 registered inputs.
           if (i.profile === 'load-progress-acceptance') { emit('enabled','false'); process.exit(0); }
           if (i.profile === 'tier2-ab') { emit('enabled','false'); process.exit(0); }
+          if (i.profile === 'catalog-local-staging' && (i.backend !== 'mlx' || !i.anchors?.trim() || i.download_missing)) {
+            throw new Error('catalog-local-staging requires explicit MLX anchors already installed in the cache; use catalog to download missing snapshots first');
+          }
           if (i.profile === 'prompt-builder-tiles') {
             // SW-7481 renders on nax-macos-2 (secondary, the default). primary = the dev Mac, only when
             // the dispatch names it (Michael's explicit loan); anything else is refused.
@@ -655,7 +659,7 @@ jobs:
       backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
       options_json: ${{ inputs.moss_options_json }}
   mlx:
-    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog' || inputs.profile == 'catalog-local-staging') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight
     name: mlx catalog campaign
     # `cv-validation` is advertised only by `nax-macos-2`, so the secondary-Mac choice cannot
@@ -786,6 +790,17 @@ jobs:
         if: ${{ inputs.qwen_persistent_weights }}
         run: node scripts/ci/memory-catalog/bind-qwen-persistent-cache.mjs
 
+      - name: Stage verified pinned weights on local storage
+        if: ${{ inputs.profile == 'catalog-local-staging' }}
+        run: |
+          source scripts/ci/memory-catalog/common.sh
+          stage_parent="${TMPDIR:-$RUNNER_TEMP}"
+          stage=$(mktemp -d "${stage_parent%/}/catalog-weights-XXXXXX")
+          echo "STAGED_LOCAL_WEIGHTS_ROOT=$stage" >> "$GITHUB_ENV"
+          hub=$(node scripts/ci/memory-catalog/stage-local-cache.mjs "$(hf_cache_roots)" "$stage" "$INFERENCE_REPO" "$ANCHORS_INPUT")
+          echo "HF_CACHE_INPUT=$hub" >> "$GITHUB_ENV"
+          echo "HF_HUB_CACHE=$hub" >> "$GITHUB_ENV"
+
       - name: Provide a Hugging Face CLI for --download-missing
         # The walk probes `hf` then `huggingface-cli` once and, finding neither, fetches nothing
         # (run 43975075897 on nax-macos; nax-macos-2 happens to have `hf`). When neither is on PATH,
@@ -837,6 +852,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/memory-catalog/pr.sh
+
+      - name: Remove the job-owned local weight copy
+        if: ${{ always() && inputs.profile == 'catalog-local-staging' }}
+        run: |
+          if [[ -n "${STAGED_LOCAL_WEIGHTS_ROOT:-}" ]]; then
+            stage_parent="${TMPDIR:-$RUNNER_TEMP}"
+            case "$STAGED_LOCAL_WEIGHTS_ROOT" in
+              "${stage_parent%/}"/catalog-weights-*) rm -rf -- "$STAGED_LOCAL_WEIGHTS_ROOT" ;;
+              *) echo "Invalid local staging cleanup path"; exit 1 ;;
+            esac
+          fi
 
   candle:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == 'sdxl-cuda-endpoints' || inputs.profile == 'sdxl-cuda-admitted-replay' || ((inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'candle')) }}
