@@ -667,6 +667,15 @@ pub fn requested_nag(
         if phases.is_none_or(Vec::is_empty) && declared_accelerator_regime(payload, entry) {
             cap.default_guidance = cap.cfg_off_guidance;
         }
+        // MOSS's 4-step, 8-step and DMD2 LoRAs run CFG 1 (off) when the request sets no guidance,
+        // in text to image and edit alike, so a blank guidance under them is CFG off.
+        if advanced.contains_key("mossImage")
+            && crate::moss_validation::options(advanced).is_ok_and(|options| {
+                options.acceleration.default_guidance() == cap.cfg_off_guidance
+            })
+        {
+            cap.default_guidance = cap.cfg_off_guidance;
+        }
         if cap.workspace.is_none_or(|w| !w.is_valid()) {
             return Err(ValidationRefusal::new(
                 "advanced.nag",
@@ -793,6 +802,34 @@ mod tests {
         advanced.insert("guidanceScale".into(), json!(0));
         advanced.insert("phases".into(), json!([{"guidance":0},{"guidance":1}]));
         assert!(requested_nag("model", &JsonObject::new(), &advanced, &entry()).is_err());
+    }
+    #[test]
+    fn moss_flow_accelerations_default_to_cfg_off_for_nag() {
+        let mut model = entry();
+        model["nag"]["defaultGuidance"] = json!(3);
+        model["nag"]["cfgOffGuidance"] = json!(1);
+        for mode in ["edit_image", "text_to_image"] {
+            let payload = json!({"model":"moss_image_sft","mode":mode})
+                .as_object()
+                .unwrap()
+                .clone();
+            for acceleration in ["turbo4_bf16", "turbo8_fp32", "dmd2_bf16"] {
+                // A preset or request that leaves guidance blank runs the LoRA's CFG 1.
+                let advanced = json!({"nag":{"negativePrompt":"blur"},"mossImage":{"acceleration":acceleration}})
+                    .as_object()
+                    .unwrap()
+                    .clone();
+                assert!(requested_nag("moss_image_sft", &payload, &advanced, &model)
+                    .unwrap()
+                    .is_some());
+            }
+            // Ordinary MOSS keeps its CFG default, which NAG cannot run beside.
+            let off = json!({"nag":{"negativePrompt":"blur"},"mossImage":{"acceleration":"off"}})
+                .as_object()
+                .unwrap()
+                .clone();
+            assert!(requested_nag("moss_image_sft", &payload, &off, &model).is_err());
+        }
     }
     #[test]
     fn nag_uses_provider_defaults_and_only_the_actual_acceleration_route() {
