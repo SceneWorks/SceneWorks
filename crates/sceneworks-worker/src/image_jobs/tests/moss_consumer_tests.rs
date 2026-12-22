@@ -37,8 +37,8 @@ use super::PathBuf;
 use super::Progress;
 use super::ProjectStore;
 use super::Settings;
+use super::{check_moss_recorded_captions, moss_fitting_batch, moss_text_chunk};
 use super::{emit_moss_advanced_outputs, emit_moss_advanced_outputs_with_stager};
-use super::{moss_fitting_batch, moss_text_chunk};
 
 use super::Value;
 use super::WeightsSource;
@@ -56,6 +56,59 @@ pub(super) fn validate_native_moss_request(
     descriptor
         .capabilities
         .validate_request(descriptor.id, request)
+}
+
+#[test]
+fn moss_captions_reach_every_image_of_their_prompt_before_the_images() {
+    let reports = super::MossEnhancementReports::default();
+    let sink = reports.sink();
+    sink.emit(
+        gen_core::PromptEnhancementReport::enhanced("a fox", "caption fox")
+            .with_mode("moss_caption"),
+    );
+    sink.emit(
+        gen_core::PromptEnhancementReport::enhanced("a cat", "caption cat")
+            .with_mode("moss_caption"),
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let prompts = ["a fox".to_owned(), "a cat".to_owned()];
+    reports.forward(&tx, 4, &prompts, 2).unwrap();
+    drop(tx);
+    let mut seen = Vec::new();
+    while let Some(event) = rx.blocking_recv() {
+        let GenEvent::PromptEnhancement {
+            index,
+            expected_prompt,
+            report,
+        } = event
+        else {
+            panic!("only enhancement events");
+        };
+        seen.push((index, expected_prompt, report.effective_prompt));
+    }
+    assert_eq!(
+        seen,
+        [
+            (4, "a fox".into(), "caption fox".into()),
+            (5, "a fox".into(), "caption fox".into()),
+            (6, "a cat".into(), "caption cat".into()),
+            (7, "a cat".into(), "caption cat".into()),
+        ]
+    );
+    // A render that reported a different number of prompts than it was given fails closed.
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    reports
+        .sink()
+        .emit(gen_core::PromptEnhancementReport::enhanced(
+            "a fox", "caption",
+        ));
+    let error = reports.forward(&tx, 0, &prompts, 1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("1 prompt enhancements for 2 prompts"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -100,6 +153,49 @@ fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
             validate_native_moss_request(variant, chunk).unwrap();
         }
     }
+}
+
+#[test]
+fn recorded_captions_follow_their_prompts_into_every_chunk() {
+    let mut request = GenerationRequest {
+        prompt_batch: vec!["first".into(), "second".into(), "third".into()],
+        count: 2,
+        ..Default::default()
+    };
+    let with_captions = |request: &mut GenerationRequest, captions: &[&str]| {
+        request.extensions.moss_image_mut().options = Some(MossImageOptions {
+            prompt_enhancer: Some(gen_core::moss_image::MossPromptEnhancer {
+                captions: captions.iter().map(|&caption| caption.into()).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    };
+    let captions = |chunk: &GenerationRequest| {
+        let moss = chunk.extensions.moss_image.clone().unwrap();
+        moss.options.unwrap().prompt_enhancer.unwrap().captions
+    };
+    with_captions(&mut request, &["one", "two", "three"]);
+    check_moss_recorded_captions(&request).unwrap();
+    assert_eq!(
+        captions(&moss_text_chunk(&request, 0, 6)),
+        ["one", "two", "three"]
+    );
+    // On a prompt boundary the chunk keeps images-per-prompt, so one caption covers both images.
+    let aligned = moss_text_chunk(&request, 2, 2);
+    assert_eq!((aligned.count, captions(&aligned)), (2, vec!["two".into()]));
+    // Across a boundary the prompts are flattened per image, and their captions with them.
+    let crossing = moss_text_chunk(&request, 1, 3);
+    assert_eq!(crossing.prompt_batch, ["first", "second", "second"]);
+    assert_eq!(captions(&crossing), ["one", "two", "two"]);
+
+    // Two captions for three prompts would satisfy a two-prompt chunk, so it is refused up front.
+    with_captions(&mut request, &["one", "two"]);
+    let error = check_moss_recorded_captions(&request).unwrap_err();
+    assert!(
+        error.to_string().contains("2 captions for 3 prompts"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -383,6 +479,70 @@ fn turbo4_bf16_preparation_binds_only_the_four_step_lora_file() {
     ] {
         assert!(!spec.components.contains_key(other), "{other}");
     }
+}
+
+#[test]
+fn an_installed_enhancer_head_joins_candle_loads_and_never_mlx_loads() {
+    use gen_core::moss_image::{
+        PROMPT_ENHANCER_HEAD_COMPONENT, PROMPT_ENHANCER_HEAD_FILE, PROMPT_ENHANCER_HEAD_REPO,
+        PROMPT_ENHANCER_HEAD_REVISION,
+    };
+    assert!(super::moss_load_takes_component(
+        PROMPT_ENHANCER_HEAD_COMPONENT,
+        false
+    ));
+    assert!(!super::moss_load_takes_component(
+        PROMPT_ENHANCER_HEAD_COMPONENT,
+        true
+    ));
+    for mlx in [false, true] {
+        assert!(super::moss_load_takes_component(TURBO4_LORA_COMPONENT, mlx));
+        assert!(!super::moss_load_takes_component(
+            "moss-shared-snapshot",
+            mlx
+        ));
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let head = hub
+        .join(format!(
+            "models--{}",
+            PROMPT_ENHANCER_HEAD_REPO.replace('/', "--")
+        ))
+        .join("snapshots")
+        .join(PROMPT_ENHANCER_HEAD_REVISION);
+    std::fs::create_dir_all(&head).unwrap();
+    std::fs::write(head.join(PROMPT_ENHANCER_HEAD_FILE), b"head").unwrap();
+    // An ordinary job, not enhanced: the API attaches the head because it is installed.
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "off");
+    let entry = payload["modelManifestEntry"].as_object().unwrap();
+    let selected = sceneworks_core::moss_image::with_installed_enhancer_head(
+        sceneworks_core::moss_image::selected_components(entry, &MossImageOptions::default())
+            .unwrap(),
+        entry,
+        |_| true,
+    );
+    assert!(selected["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["componentId"] == PROMPT_ENHANCER_HEAD_COMPONENT));
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        &selected,
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    assert_eq!(
+        spec.components.contains_key(PROMPT_ENHANCER_HEAD_COMPONENT),
+        !cfg!(target_os = "macos")
+    );
 }
 
 #[test]
@@ -788,6 +948,7 @@ fn completed_receipt_for(
         component_dtypes,
         adapter_reports,
         pag: None,
+        prompt_enhancement: None,
     })
     .unwrap()
 }

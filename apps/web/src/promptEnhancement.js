@@ -1,4 +1,5 @@
 import { isFlux3ImageModel } from "./modelEligibility.js";
+import { isMossImageCatalogEntry } from "./mossImageIdentity.js";
 const SUPPORTED_MODES_BY_BACKEND = new Map([
   // MLX's native FLUX.2 edit provider owns the character/reference route as well as ordinary edits.
   ["mlx", new Set(["text_to_image", "edit_image", "character_image"])],
@@ -18,6 +19,11 @@ export function promptEnhancementAvailable({ model, backend, mode, strictControl
     // they are not a second user-selected mode that could disagree with the attached inputs.
     return (backend === "mlx" || backend === "candle") &&
       ["text_to_image", "edit_image", "character_image", "image_to_image"].includes(mode);
+  }
+  if (isMossImageCatalogEntry(model)) {
+    // MOSS-Image captions text-to-image prompts on the text encoder its job already loaded. The
+    // enhancer ships on Candle; MLX has no MOSS enhancer yet.
+    return backend === "candle" && mode === "text_to_image";
   }
   const supportedModes = SUPPORTED_MODES_BY_BACKEND.get(backend);
   return Boolean(model?.family === "flux2-dev" && model?.type === "image" && supportedModes?.has(mode));

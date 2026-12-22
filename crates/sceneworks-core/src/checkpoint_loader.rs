@@ -298,6 +298,18 @@ mod tests {
         // The studio shows an option when its predicate matches the model, so both must match alike.
         let none = json!({});
         for spec in sceneworks_options::registry() {
+            // The in-job prompt enhancer is gated by model id (enqueue shape, options, worker and
+            // its recorded fact), so imports do not offer it yet; their surface omits the flag.
+            if [
+                "advanced.enhancePrompt",
+                "advanced.enhanceMaxTokens",
+                "advanced.enhanceTemperature",
+            ]
+            .contains(&spec.id)
+            {
+                assert!(entry["ui"].get("promptEnhance").is_none(), "{}", spec.id);
+                continue;
+            }
             for operation in ["text_to_image", "edit_image"] {
                 let applies = |model: &Value| {
                     spec.applies_when

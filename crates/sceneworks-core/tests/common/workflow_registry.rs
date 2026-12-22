@@ -112,11 +112,24 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
         shape: AdvancedBuilderShape::AssignedObject,
         lane: "POST /api/v1/image/jobs — replay persisted image recipe inputs when the original \
                job is unavailable, written by `write_image_asset`",
-        // The persisted map's producers own its key classifications. This builder only removes
-        // receipts; any new explicit key still has to pass the same classification check.
-        anchors: &[],
-        minimum_keys: 0,
+        // The persisted map's producers own its key classifications. This builder removes receipts
+        // and rewrites `mossImage` (StudioBuilder's key) to carry an enhanced image's recorded
+        // caption; any new explicit key still has to pass the same classification check.
+        anchors: &["mossImage"],
+        minimum_keys: 1,
         spread_of: &["raw"],
+    },
+    AdvancedBuilder {
+        source: AdvancedKeySource::ImageDuplicateReplayBuilder,
+        path: "apps/web/src/regenerateImage.js",
+        function: "duplicateReplayChanges",
+        shape: AdvancedBuilderShape::AssignedObject,
+        lane: "POST /api/v1/jobs/:job_id/duplicate for an image job, written by \
+               `write_image_asset`",
+        // The original job's builder owns the keys in its map, `mossImage` included.
+        anchors: &["mossImage"],
+        minimum_keys: 1,
+        spread_of: &["recorded"],
     },
     AdvancedBuilder {
         source: AdvancedKeySource::EditBuilder,
@@ -744,6 +757,10 @@ const GENERATE_JOB_BUILDERS: &[WebBuilderRef] = &[
         function: "imageRecipeRequest",
     },
     WebBuilderRef {
+        path: "apps/web/src/regenerateImage.js",
+        function: "duplicateReplayChanges",
+    },
+    WebBuilderRef {
         path: "apps/web/src/imageJobs.js",
         function: "buildEditJobBody",
     },
@@ -777,6 +794,10 @@ const IMAGE_JOB_BUILDERS: &[WebBuilderRef] = &[
     WebBuilderRef {
         path: "apps/web/src/regenerateImage.js",
         function: "imageRecipeRequest",
+    },
+    WebBuilderRef {
+        path: "apps/web/src/regenerateImage.js",
+        function: "duplicateReplayChanges",
     },
     WebBuilderRef {
         path: "apps/web/src/imageJobs.js",

@@ -36,6 +36,22 @@ describe("background image regeneration", () => {
     expect(opts.onCreated).toHaveBeenCalledWith({ id: "new-job" });
   });
 
+  it.each([
+    ["enhanced", { mossImage: { acceleration: "off", prompt_enhancer: { top_k: 32, captions: ["a red fox, dusk light"] } } }],
+    ["fallback", null],
+  ])("duplicates a MOSS job whose enhancer outcome was %s with the matching caption change", async (outcome, replayed) => {
+    const advanced = { enhancePrompt: true, steps: 28, mossImage: { acceleration: "off", prompt_enhancer: { top_k: 32 } } };
+    apiFetch.mockReset()
+      .mockResolvedValueOnce({ id: "original", type: "image_generate", projectId: "project-1", payload: { model: "moss_image_sft", mode: "text_to_image", prompt: "a red fox", advanced } })
+      .mockResolvedValueOnce({ id: "new-job" });
+    await regenerateImage(options({
+      models: [{ id: "moss_image_sft", family: "moss_image" }], assets: [],
+      asset: { ...asset, recipe: { ...asset.recipe, mode: "text_to_image", model: "moss_image_sft", rawAdapterSettings: { ...advanced, promptEnhancement: { outcome, originalPrompt: "a red fox", effectivePrompt: "a red fox, dusk light" } } } },
+    }));
+    const { payloadChanges } = JSON.parse(apiFetch.mock.calls[1][2].body);
+    expect(payloadChanges).toEqual({ seed: expect.any(Number), seeds: [], ...(replayed ? { advanced: { ...advanced, ...replayed } } : {}) });
+  });
+
   it.each([false, true])("replays recipes when the original job is missing (has job id: %s)", async (hasJobId) => {
     apiFetch.mockReset();
     if (hasJobId) apiFetch.mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }));

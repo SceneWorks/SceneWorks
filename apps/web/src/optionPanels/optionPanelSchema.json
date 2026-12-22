@@ -10,6 +10,7 @@
     "mossImageEdit",
     "mossImageAdvanced",
     "mossOrdinary",
+    "mossPromptEnhancer",
     "mossTensor",
     "promptBatch",
     "sampleIndex",
@@ -1785,6 +1786,164 @@
       "ui": {
         "label": "stop",
         "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer",
+      "shape": {
+        "object": "MossPromptEnhancer"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "require",
+          "target": "advanced.enhancePrompt"
+        }
+      ],
+      "ui": {
+        "label": "Prompt enhancer",
+        "renderer": "mossPromptEnhancer",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.captions",
+      "shape": "strings",
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "captions",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.system_prompt",
+      "shape": "text",
+      "default": {
+        "provider": "MOSS_PROMPT_ENHANCER_SYSTEM_PROMPT"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "system_prompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.sampling",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "sampling",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.top_k",
+      "shape": "integer",
+      "default": {
+        "literal": "64"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "top_k",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.top_p",
+      "shape": "number",
+      "default": {
+        "literal": "0.95"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "top_p",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.min_p",
+      "shape": "number",
+      "default": {
+        "literal": "0.05"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "min_p",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.repetition_penalty",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "repetition_penalty",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.presence_penalty",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "presence_penalty",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.seed",
+      "shape": "integer",
+      "default": {
+        "inherit": "request seed"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "seed",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mossImage.prompt_enhancer.thinking",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "family": "moss_image"
+      },
+      "ui": {
+        "label": "thinking",
+        "renderer": "checkbox"
       }
     },
     {

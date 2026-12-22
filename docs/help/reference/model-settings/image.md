@@ -23,10 +23,10 @@ The size and shape of the image. Choose an **Aspect** first, then a **Size** or 
 
 ### Enhance prompt
 
-Asks the model's own prompt enhancer to rewrite your prompt before it generates. FLUX 3 uses its separately installed optional upsampler. The saved recipe records both your original prompt and the one that was used. It is off by default and is separate from **Refine**.
+Asks the model's own prompt enhancer to rewrite your prompt before it generates. FLUX 3 uses its separately installed optional upsampler; MOSS-Image captions the prompt with the text encoder it already loads. The saved recipe records both your original prompt and the one that was used. It is off by default and is separate from **Refine**.
 
 - **Default:** off
-- **Models:** 3 of 44: FLUX 3 Image Klein, FLUX 3 Image Klein Base, FLUX.2 [dev].
+- **Models:** 5 of 44: FLUX 3 Image Klein, FLUX 3 Image Klein Base, FLUX.2 [dev], MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.enhancePrompt`
 
 ### Flash attention
@@ -67,6 +67,13 @@ Switches MOSS-Image from its normal render to a distilled **8-step**, **8-step D
 - **Choices:** `off`, `unmerged_bf16`, `full_fp32`, `turbo4_bf16`, `turbo4_fp32`, `turbo8_bf16`, `turbo8_fp32`, `dmd2_bf16`
 - **Models:** 2 of 44: MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.mossImage.acceleration`
+
+### Prompt enhancer
+
+Shown for MOSS-Image while **Enhance prompt** is on. MOSS writes a detailed caption from your prompt with the text encoder its render already loads, then draws from that caption, so no extra model loads. It needs a one-time 5.3 GB download of that encoder's output head. Every setting is editable: the system prompt (empty sends none), sampling or greedy decoding, temperature, the token budget (up to 32768), top-k, top-p, min-p, the repetition and presence penalties, a caption seed (defaults to the image seed) and thinking. The defaults match ComfyUI's MOSS workflow. The caption is saved with the image, and **Use this recipe** or **Regenerate** reuses it while the prompt is unchanged.
+
+- **Models:** 2 of 44: MOSS-Image Base, MOSS-Image SFT.
+- **Setting key:** `advanced.mossImage.prompt_enhancer`
 
 ### Model
 

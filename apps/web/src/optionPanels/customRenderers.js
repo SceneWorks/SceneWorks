@@ -12,6 +12,7 @@ export const CORE_CUSTOM_RENDERERS = Object.freeze([
   "mossImageEdit",
   "mossImageAdvanced",
   "mossOrdinary",
+  "mossPromptEnhancer",
   "mossTensor",
   "promptBatch",
   "sampleIndex",

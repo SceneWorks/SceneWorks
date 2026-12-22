@@ -1,6 +1,7 @@
 import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
+import { mossEnhancerFromRecipe } from "../../mossPromptEnhancer.js";
 import { isMossEdit, mossAccelerated, mossDmd2, mossDmd2Sampling, mossEditDefaults, mossBaseDefaults, mossFlowSampling, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
 import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
@@ -223,6 +224,13 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
     // ordinary one.
     if (!replayFlowAccel) values.negativePrompt = ordinary.negativePrompt ?? "";
     values.schedulerShift = ordinary.schedulerShift ?? null;
+  }
+  // MOSS's enhancer: its sent knobs plus this image's recorded caption, which replays while the
+  // prompt is unchanged (never the recorded caption list of another image in the set).
+  {
+    const { prompt_enhancer: _sentEnhancer, ...mossOptions } = values.mossImage ?? {};
+    const enhancer = mossEnhancerFromRecipe(rawSettings);
+    values.mossImage = enhancer ? { ...mossOptions, prompt_enhancer: enhancer } : mossOptions;
   }
   values.characterId = settings.characterId ?? "";
   values.characterLookId = settings.characterLookId ?? "";

@@ -9,7 +9,8 @@ use gen_core::{
 pub use sceneworks_options::moss_validation::{
     edit_backend_eligible, edit_options, edit_options_schema, edit_reference_ids,
     edit_reference_slots, is_edit, is_moss, options_schema, EditOptions, EDIT_OPTIONS_KEY,
-    EDIT_PURPOSE, EDIT_REPORT_KEY, OPTIONS_KEY, REPORT_KEY,
+    EDIT_PURPOSE, EDIT_REPORT_KEY, OPTIONS_KEY, PROMPT_ENHANCER_COMPONENT, PROMPT_ENHANCER_KEY,
+    PROMPT_ENHANCER_PURPOSE, REPORT_KEY,
 };
 use serde_json::{json, Value};
 pub fn options(advanced: &JsonObject) -> Result<MossImageOptions, String> {
@@ -113,6 +114,12 @@ pub fn is_runtime_optional_component_id(id: &str) -> bool {
         || id == EDIT_COMPONENT
 }
 
+/// Optional components a MOSS load binds by component id: the runtime-selected step packages and
+/// edit adapter, and the prompt-enhancer head (bound whenever its row is selected).
+pub fn is_bound_component_id(id: &str) -> bool {
+    is_runtime_optional_component_id(id) || id == PROMPT_ENHANCER_COMPONENT
+}
+
 pub fn selected_components_for_purpose(
     entry: &JsonObject,
     purpose: Option<&str>,
@@ -167,6 +174,52 @@ pub fn selected_components_for_purposes(
         }
     }
     Ok(result)
+}
+/// Whether a request turns on MOSS's in-job prompt enhancer.
+pub fn enhances_prompt(payload: &JsonObject) -> bool {
+    let model = payload.get("model").and_then(Value::as_str).unwrap_or("");
+    payload
+        .get("advanced")
+        .and_then(Value::as_object)
+        .and_then(|advanced| {
+            crate::request_validation::prompt_enhancement::fields(model, advanced).ok()
+        })
+        .is_some_and(|(enabled, _, _)| enabled)
+}
+/// The enhancer head's download rows, when the entry declares them.
+pub fn enhancer_head_rows(entry: &JsonObject) -> Vec<Value> {
+    // Select the purpose over an entry holding only its conditional components, so the rows carry
+    // the same license fields every other selected optional package does.
+    let mut probe = JsonObject::new();
+    probe.insert("downloads".into(), json!([]));
+    if let Some(components) = entry.get("conditionalComponents") {
+        probe.insert("conditionalComponents".into(), components.clone());
+    }
+    selected_components_for_purpose(&probe, Some(PROMPT_ENHANCER_PURPOSE))
+        .ok()
+        .and_then(|probe| probe.get("downloads").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+/// Add the enhancer head to a request's selected downloads whenever it is installed, whether or
+/// not this request enhances: the head then belongs to the generator's load identity for good, so
+/// turning enhancement on or off never changes the cached generator or reloads the model. The
+/// engine attaches it to the resident text encoder only for a request that generates a caption.
+pub fn with_installed_enhancer_head(
+    mut selected: JsonObject,
+    entry: &JsonObject,
+    installed: impl Fn(&Value) -> bool,
+) -> JsonObject {
+    let rows = enhancer_head_rows(entry);
+    if rows.is_empty() || !rows.iter().all(&installed) {
+        return selected;
+    }
+    if let Some(downloads) = selected.get_mut("downloads").and_then(Value::as_array_mut) {
+        downloads.retain(|row| {
+            row.get("componentId").and_then(Value::as_str) != Some(PROMPT_ENHANCER_COMPONENT)
+        });
+        downloads.extend(rows);
+    }
+    selected
 }
 /// Reports are exclusively worker-produced. Replay keeps requested options but cannot reuse outcomes.
 pub fn scrub_reports(payload: &mut JsonObject) {

@@ -450,6 +450,7 @@ export function ImageStudio() {
     mossDownloadProgress,
     setMossField,
     downloadMossAcceleration,
+    downloadMossEnhancer,
     mossEditTransition
   } = useMossImageState({
     model,
@@ -3927,6 +3928,7 @@ export function ImageStudio() {
                     mossDownload={mossDownload}
                     mossDownloadProgress={mossDownloadProgress}
                     downloadMossAcceleration={downloadMossAcceleration}
+                    downloadMossEnhancer={downloadMossEnhancer}
                     handleResolutionChange={handleResolutionChange}
                     resolution={resolution}
                     sizeEnvelope={sizeEnvelope}
@@ -3965,6 +3967,7 @@ export function ImageStudio() {
                     promptEnhance={promptEnhance}
                     enhancePrompt={enhancePrompt}
                     setEnhancePrompt={setEnhancePrompt}
+                    setMossField={setMossField}
                     validationSummary={panelValidationSummary}
                   />
                 ),

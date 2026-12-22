@@ -90,9 +90,29 @@ fn moss_admit_with_minimum(
 /// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
 /// Flattening to count=1 keeps the native output order and seed+index contract intact.
 /// Preserve the native choice of scalar prompt or prompt batch; they are mutually exclusive.
+/// A replay carries one recorded caption per prompt. Checked before the batch is split, because a
+/// chunk could otherwise satisfy the engine's own per-call check with the wrong captions.
+fn check_moss_recorded_captions(native: &GenerationRequest) -> WorkerResult<()> {
+    let captions = native
+        .extensions
+        .moss_image
+        .as_ref()
+        .and_then(|moss| moss.options.as_ref()?.prompt_enhancer.as_ref())
+        .map_or(0, |enhancer| enhancer.captions.len());
+    let prompts = native.prompt_batch.len().max(1);
+    if captions != 0 && captions != prompts {
+        return Err(WorkerError::InvalidPayload(format!(
+            "advanced.mossImage.prompt_enhancer.captions has {captions} captions for {prompts} prompts"
+        )));
+    }
+    Ok(())
+}
+
 fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> GenerationRequest {
     let mut chunk = native.clone();
     chunk.count = 1;
+    // Which of the request's prompts each of the chunk's prompts is.
+    let mut prompts: Vec<usize> = Vec::new();
     if !native.prompt_batch.is_empty()
         && start.is_multiple_of(native.count as usize)
         && len.is_multiple_of(native.count as usize)
@@ -100,13 +120,28 @@ fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> Gene
         // Keep images-per-prompt when the chunk lands on prompt boundaries, avoiding duplicate
         // text encoding and preserving the original native request when the entire batch fits.
         let per_prompt = native.count as usize;
-        chunk.prompt_batch =
-            native.prompt_batch[start / per_prompt..(start + len) / per_prompt].to_vec();
+        prompts = (start / per_prompt..(start + len) / per_prompt).collect();
         chunk.count = native.count;
     } else if !native.prompt_batch.is_empty() {
-        chunk.prompt_batch = (start..start + len)
-            .map(|index| native.prompt_batch[index / native.count as usize].clone())
+        prompts = (start..start + len)
+            .map(|index| index / native.count as usize)
             .collect();
+    }
+    if !native.prompt_batch.is_empty() {
+        let pick = |rows: &[String]| -> Vec<String> {
+            prompts.iter().map(|&prompt| rows[prompt].clone()).collect()
+        };
+        chunk.prompt_batch = pick(&native.prompt_batch);
+        // Recorded captions are one per prompt, so they follow the prompts into the chunk.
+        if let Some(enhancer) = chunk
+            .extensions
+            .moss_image
+            .as_mut()
+            .and_then(|moss| moss.options.as_mut()?.prompt_enhancer.as_mut())
+            .filter(|enhancer| enhancer.captions.len() == native.prompt_batch.len())
+        {
+            enhancer.captions = pick(&enhancer.captions);
+        }
     }
     chunk.seed = native.seed.map(|seed| seed.wrapping_add(start as u64));
     chunk
@@ -366,6 +401,49 @@ fn moss_render(
         serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
     );
     Ok((images, facts))
+}
+/// Collects the engine's per-prompt caption reports for one MOSS render, in prompt order.
+#[derive(Clone, Default)]
+struct MossEnhancementReports(Arc<std::sync::Mutex<Vec<gen_core::PromptEnhancementReport>>>);
+impl MossEnhancementReports {
+    fn sink(&self) -> gen_core::PromptEnhancementSink {
+        let reports = self.0.clone();
+        gen_core::PromptEnhancementSink::new(move |report| {
+            reports
+                .lock()
+                .expect("MOSS enhancement reports")
+                .push(report)
+        })
+    }
+    /// Forward one render's reports as its images' enhancement events, before the images: each
+    /// prompt's caption conditions its `per_prompt` consecutive images from `start`. The engine
+    /// must report exactly the prompts it was given.
+    fn forward(
+        &self,
+        tx: &tokio::sync::mpsc::Sender<GenEvent>,
+        start: usize,
+        prompts: &[String],
+        per_prompt: usize,
+    ) -> WorkerResult<()> {
+        let reports = std::mem::take(&mut *self.0.lock().expect("MOSS enhancement reports"));
+        if reports.len() != prompts.len() {
+            return Err(WorkerError::Engine(format!(
+                "MOSS reported {} prompt enhancements for {} prompts",
+                reports.len(),
+                prompts.len()
+            )));
+        }
+        for (k, (report, prompt)) in reports.into_iter().zip(prompts).enumerate() {
+            for image in 0..per_prompt.max(1) {
+                let _ = tx.blocking_send(GenEvent::PromptEnhancement {
+                    index: start + k * per_prompt.max(1) + image,
+                    expected_prompt: prompt.clone(),
+                    report: report.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 fn moss_load_reference(
     data_dir: &Path,
@@ -1060,6 +1138,13 @@ pub(super) trait MossStreamRuntime: Send + Sync {
         crate::generator_cache::GeneratorCacheHandle::global()
     }
 }
+/// Whether a load on this engine takes the optional component. The API attaches the installed
+/// prompt-enhancer head to every job, enhanced or not, but MLX has no enhancer and its loader
+/// refuses a component it does not know.
+fn moss_load_takes_component(id: &str, mlx: bool) -> bool {
+    sceneworks_core::moss_image::is_bound_component_id(id)
+        && !(mlx && id == sceneworks_core::moss_image::PROMPT_ENHANCER_COMPONENT)
+}
 // Component binding is the common preparation stage before frozen-byte sealing.
 fn moss_bind_optional_components(
     mut spec: LoadSpec,
@@ -1076,7 +1161,7 @@ fn moss_bind_optional_components(
         if let Some(id) = row
             .get("componentId")
             .and_then(Value::as_str)
-            .filter(|id| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+            .filter(|id| moss_load_takes_component(id, cfg!(target_os = "macos")))
         {
             let source = if request.portable_aux.has_paths() {
                 let path = request
@@ -1372,6 +1457,18 @@ pub(super) async fn generate_moss_stream_with_runtime(
     // guidance this stream runs, forwarded on the native request and priced below on top of the
     // NAG-off peak. Refused here, before any source preparation, when the provider would refuse it.
     native.features.nag = moss_resolved_nag(request, &resolved, advanced.inputs())?;
+    // The in-job enhancer runs on the loaded text encoder; the head is bound whenever installed,
+    // so the toggle changes only the request, never the load.
+    let enhance = super::prompt_upsampling::PromptEnhance::from_resolved(request)?;
+    let enhancement = enhance.enabled.then(MossEnhancementReports::default);
+    enhance.apply(
+        &mut native,
+        enhancement
+            .as_ref()
+            .map(MossEnhancementReports::sink)
+            .unwrap_or_default(),
+    );
+    check_moss_recorded_captions(&native)?;
     let moss_options = native
         .extensions
         .moss_image
@@ -1668,6 +1765,9 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     let mut progress = |p| send_gen_progress(&tx, index, p);
                     let (images, facts) =
                         moss_render(generator, &native, &adapter_identities, &mut progress)?;
+                    if let Some(reports) = &enhancement {
+                        reports.forward(&tx, index, std::slice::from_ref(&native.prompt), 1)?;
+                    }
                     if images.len() != 1 {
                         return Err(WorkerError::Engine(
                             "MOSS single-image output count mismatch".into(),
@@ -1724,6 +1824,9 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     chunk.preview = preview_sink_for(&tx, start);
                     let (images, facts) =
                         moss_render(generator, &chunk, &adapter_identities, &mut progress)?;
+                    if let Some(reports) = &enhancement {
+                        reports.forward(&tx, start, &chunk.prompt_batch, chunk.count as usize)?;
+                    }
                     if images.len() != len {
                         return Err(WorkerError::Engine(
                             "MOSS batch output count mismatch".into(),

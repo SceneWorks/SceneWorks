@@ -1,5 +1,6 @@
 import { isIdeogram46, ideogram46Advanced } from "./ideogram46.js";
 import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossFourStep, mossFlowSampling, buildMossEditJobAdvanced } from "./mossImage.js";
+import { mossEnhancerWire } from "./mossPromptEnhancer.js";
 import { buildStructuredPromptRecipe } from "./ideogramCaption.js";
 import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier, isW4a8Tier, sourcePrecisionLabel } from "./quantTier.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
@@ -143,11 +144,16 @@ export function buildImageJobAdvanced(state) {
     phases,
   } = state;
   const selectablePrecision = !sourcePrecisionLabel(selectedModel);
-  const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
-    isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46) : {};
-
   const moss = isMossImage(selectedModel ?? state.model);
   const mossEdit = isMossEdit(selectedModel ?? state.model, mode);
+  // MOSS-Image's in-job enhancer: its knobs ride `mossImage.prompt_enhancer`, temperature and the
+  // token budget the shared enhancement fields. Off sends none of them.
+  const mossEnhancer = moss && !mossEdit && promptEnhance && enhancePrompt
+    ? mossEnhancerWire(state.mossImage?.prompt_enhancer, { prompt: state.mossEnhancedPrompt ?? "", prompts: state.mossEnhancedPrompts })
+    : null;
+  const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
+    isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46)
+      : mossEnhancer ? { enhanceMaxTokens: mossEnhancer.enhanceMaxTokens, enhanceTemperature: mossEnhancer.enhanceTemperature } : {};
   const editAdvanced = mossEdit ? buildMossEditJobAdvanced(state) : null;
   const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
   const flowTurbo = dmd && mossFlowSampling(state.mossImage);
@@ -182,7 +188,7 @@ export function buildImageJobAdvanced(state) {
       ...(styleId ? { styleId: editAdvanced.styleId, ...(Object.hasOwn(editAdvanced, "stylePrompt") ? { stylePrompt: editAdvanced.stylePrompt } : {}) } : {}),
 
     } : {
-    ...(moss ? { mossImage: mossWireOptions(state.mossImage) } : {}),
+    ...(moss ? { mossImage: { ...mossWireOptions(state.mossImage), ...(mossEnhancer && Object.keys(mossEnhancer.promptEnhancer).length ? { prompt_enhancer: mossEnhancer.promptEnhancer } : {}) } } : {}),
     ...(dmd && state.mossOrdinarySettings ? { mossOrdinarySettings: state.mossOrdinarySettings } : {}),
     resolution,
     ...(isFlux3ImageModel(selectedModel) && flux3Layout?.boxes?.length ? {

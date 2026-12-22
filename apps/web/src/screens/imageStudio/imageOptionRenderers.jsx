@@ -46,6 +46,10 @@ const LazyMultiPhaseEditor = trackedLazy(() => import("../../components/MultiPha
 const MossOrdinaryControls = lazyInteraction(
   () => import("./MossOrdinaryControls.jsx"), "MossOrdinaryControls", "MOSS settings", { className: "span-full" },
 );
+// Only mounted for an enhanced MOSS-Image request; carries the enhancer's long default system prompt.
+const MossPromptEnhancerControls = lazyInteraction(
+  () => import("./MossPromptEnhancerControls.jsx"), "MossPromptEnhancerControls", "MOSS prompt enhancer", { className: "span-full" },
+);
 const MossImageEditControls = lazyInteraction(
   () => import("../../components/MossImageEditControls.jsx"), "MossImageEditControls", "MOSS edit settings", { className: "span-full" },
 );
@@ -524,6 +528,16 @@ function MossOrdinaryRenderer({ disabled, binding }) {
   );
 }
 
+function MossPromptEnhancerRenderer({ disabled, binding }) {
+  return (
+    <MossPromptEnhancerControls
+      disabled={disabled}
+      onChange={binding.onChange}
+      value={binding.value}
+    />
+  );
+}
+
 function AppearanceMenuRenderer({ binding }) {
   return <StyleAxisRow {...binding.styleAxisProps} />;
 }
@@ -565,6 +579,7 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   pag: PagRenderer,
   h3ImageSampler: H3ImageSamplerRenderer,
   mossOrdinary: MossOrdinaryRenderer,
+  mossPromptEnhancer: MossPromptEnhancerRenderer,
   phaseEditor: createPhaseEditorRenderer(SuspendedMultiPhaseEditor, InfoTip),
   poseEditor: createPoseEditorRenderer(SuspendedPoseLibraryPicker),
   layoutEditor: createLayoutEditorRenderer(SuspendedFlux3LayoutEditor),

@@ -839,7 +839,8 @@ If the lint says a *builder* is unaccounted for, decide whether its lane embeds.
 | --- | --- | --- |
 | `apps/web/src/imageJobAdvanced.js` | `buildImageJobAdvanced` | The Image Studio's ~30-knob builder. |
 | `apps/web/src/mossImage.js` | `buildMossEditJobAdvanced` | The shared MOSS edit controls, prompt batches and advanced tensor inputs used by Studio and Editor. |
-| `apps/web/src/regenerateImage.js` | `imageRecipeRequest` | Background image regeneration when the original job is unavailable. Replays persisted adapter inputs, removes output receipts, and feeds the image generation and inline-upscale embedding lanes without authoring new advanced controls. |
+| `apps/web/src/regenerateImage.js` | `imageRecipeRequest` | Background image regeneration when the original job is unavailable. Replays persisted adapter inputs, removes output receipts, and feeds the image generation and inline-upscale embedding lanes without authoring new advanced controls. An enhanced MOSS image's `mossImage` options carry the caption it recorded. |
+| `apps/web/src/regenerateImage.js` | `duplicateReplayChanges` | Background image regeneration by duplicating the original job. For an enhanced MOSS image it resends that job's advanced settings with the recorded caption in `mossImage`; otherwise it sends no `advanced` map. |
 | `apps/web/src/imageJobs.js` | `buildEditJobBody` | The Image Editor's prompt-edit body. |
 | `apps/web/src/imageJobs.js` | `buildDetailJobBody` | The standalone Detail pass. |
 | `apps/web/src/components/CharacterAdvancedOptions.jsx` | `buildAdvanced` | The character lane's shared tuning block. |
