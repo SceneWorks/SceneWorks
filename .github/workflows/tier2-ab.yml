@@ -3,7 +3,7 @@
 # Called ONLY by memory-catalog-campaign.yml (workflow_dispatch, profile `tier2-ab`). This file has
 # no dispatch, push, pull_request, schedule or merge trigger, so no ordinary CI event can reach it.
 # One job per backend checks out the dispatched driver plus the two exact SHAs into separate
-# directories, builds the release API/worker of each into one shared scratch target, then runs
+# directories, builds the release API/worker of each in its own build folder, then runs
 # scripts/tier2-ab.mjs: base#1, head, and (only when head differs) base#2 per route, against the
 # same read-only model hub on the same runner. It writes JSON + Markdown evidence as an artifact.
 # The DEC-7 stop rule, skip-with-reason for absent weights, watchdogs and decoded-content
@@ -204,7 +204,7 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
-      - name: Build base then head release API/worker into one shared scratch target
+      - name: Build base then head release API/worker, each in its own build folder
         if: ${{ !inputs.preflight_only }}
         run: node tier2-ab-driver/scripts/tier2-ab.mjs --build-only
       - name: Run base#1, head and (if needed) base#2 per route under the shared Metal lock
@@ -368,7 +368,22 @@ jobs:
         run: |
           node ..\tier2-ab-driver\scripts\select-windows-cargo-cache.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
-      - name: Build base then head release API/worker into one shared scratch target
+      - name: Use the dev-host build slot
+        if: ${{ !inputs.preflight_only }}
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree "$env:GITHUB_WORKSPACE\tier2-ab-head" --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+      - name: Build base then head release API/worker, each in its own build folder
         if: ${{ !inputs.preflight_only }}
         shell: cmd
         run: |
@@ -445,7 +460,7 @@ jobs:
 
   # SW-7071 (feature SW-F355, DEC-18): bounded old-vs-new paired equivalence proof for
   # memory-mlx-adapter (nax-macos-2) and memory-candle-adapter (Windows CUDA GPU1).
-  # Builds ONLY the adapter binary (not API/worker) into one shared scratch target.
+  # Builds ONLY the adapter binary (not API/worker), base and head each in its own build folder.
   memory-adapter-equivalence-mlx:
     if: ${{ inputs.backend == 'mlx' && inputs.suite == 'memory-adapter-equivalence' }}
     # Route to nax-macos-2 specifically (cv-validation distinguishes it from dev Mac nax-macos).
@@ -538,7 +553,7 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
-      - name: Build base then head memory-mlx-adapter into one shared scratch target
+      - name: Build base then head memory-mlx-adapter, each in its own build folder
         if: ${{ !inputs.preflight_only }}
         run: node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --build-only
       - name: Run paired memory-adapter equivalence proof under the shared Metal lock
@@ -662,7 +677,22 @@ jobs:
         run: |
           node ..\tier2-ab-driver\scripts\select-windows-cargo-cache.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
-      - name: Build base then head memory-candle-adapter into one shared scratch target
+      - name: Use the dev-host build slot
+        if: ${{ !inputs.preflight_only }}
+        # Inline (not a local action) so a checkout of an older source SHA still runs it. After the
+        # toolchain step: dev-host keys the slot by toolchain (SW-F366 E4, SW-F409). A job with managed
+        # dev-host storage (cleanup-runner-storage dev-host) keeps that storage's TMPDIR, TEMP and TMP.
+        shell: powershell
+        run: |
+          $devHost = @($env:DEV_HOST_BIN, 'C:\dev-host-tools\dev-host.exe', (Get-Command dev-host -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 # dev-host: allow-path installed CLI on the Windows CUDA host
+          if (-not $devHost) { throw 'dev-host is neither at C:\dev-host-tools\dev-host.exe nor on PATH, so this job has no build slot' } # dev-host: allow-path installed CLI on the Windows CUDA host
+          # dev-host keeps an inherited CARGO_TARGET_DIR under its root and ignores --worktree.
+          Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          $lines = @(& $devHost env --format github --project sceneworks --worktree "$env:GITHUB_WORKSPACE\tier2-ab-head" --session "actions-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_JOB-$env:RUNNER_NAME-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+          if ($LASTEXITCODE -ne 0) { throw "dev-host env failed with exit code $LASTEXITCODE" }
+          if ($env:DEV_HOST_JOB_ROOT) { $lines = @($lines | Where-Object { $_ -notmatch '^(TMPDIR|TEMP|TMP)=' }) }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+      - name: Build base then head memory-candle-adapter, each in its own build folder
         if: ${{ !inputs.preflight_only }}
         shell: cmd
         run: |
