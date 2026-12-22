@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { licenseTermsMatch, writeLicenseAck } from "../../licenseAcknowledgment.js";
-import { deleteLicenseAcknowledgment, getLicenseAcknowledgment, putLicenseAcknowledgment } from "../../api/yue2.js";
+import { deleteLicenseAcknowledgment, getLicenseAcknowledgment, putLicenseAcknowledgment } from "../../api/licenseAcknowledgments.js";
 
 // Extracted from Yue2SongLab along its existing concern boundary.
 export function useYue2License({

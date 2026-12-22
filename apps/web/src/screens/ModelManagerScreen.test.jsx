@@ -6,7 +6,7 @@ import { servedCatalogFacts, servedGuidance } from "../testUtils/servedCatalogFa
 
 // Existing terms-bound server store; localStorage alone is deliberately insufficient.
 const { serverAcks } = vi.hoisted(() => ({ serverAcks: new Set() }));
-vi.mock("../api/yue2.js", () => ({
+vi.mock("../api/licenseAcknowledgments.js", () => ({
   getLicenseAcknowledgment: vi.fn(async (id) => ({ modelId: id, acknowledged: serverAcks.has(id), termsSha256: "current" })),
   putLicenseAcknowledgment: vi.fn(async (id) => { serverAcks.add(id); return { modelId: id, acknowledged: true }; }),
   deleteLicenseAcknowledgment: vi.fn(async (id) => { serverAcks.delete(id); return { modelId: id, acknowledged: false }; }),

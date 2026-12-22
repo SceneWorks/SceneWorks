@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
+import { waitForLazyScreenImports } from "./components/LazyScreen.jsx";
 import { pollJobToCompletion } from "./pollJob.js";
 import { QueueScreen } from "./screens/QueueScreen.jsx";
 import { qualityChoices, GPU_REQUIRED_JOB_TYPES, errorStatuses } from "./jobTypes.js";
@@ -1159,6 +1160,7 @@ describe("SceneWorks app shell", () => {
     }
 
     await act(async () => actionButtons()[0].click());
+    await act(waitForLazyScreenImports);
     const form = container.querySelector('[aria-label="Continue training"]');
     const input = form.querySelector("input");
     act(() => {

@@ -9,7 +9,7 @@ import { servedCatalogFacts, servedGuidance } from "../testUtils/servedCatalogFa
 const { serverAcknowledgments, getLicenseAcknowledgment } = vi.hoisted(() => ({
   serverAcknowledgments: new Set(), getLicenseAcknowledgment: vi.fn(),
 }));
-vi.mock("../api/yue2.js", async (original) => ({ ...(await original()), getLicenseAcknowledgment }));
+vi.mock("../api/licenseAcknowledgments.js", async (original) => ({ ...(await original()), getLicenseAcknowledgment }));
 beforeEach(() => {
   serverAcknowledgments.clear();
   getLicenseAcknowledgment.mockImplementation(async (modelId) => ({ modelId, acknowledged: serverAcknowledgments.has(modelId) }));

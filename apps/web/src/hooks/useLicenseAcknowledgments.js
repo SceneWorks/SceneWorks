@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { getLicenseAcknowledgment, putLicenseAcknowledgment, deleteLicenseAcknowledgment } from "../api/yue2.js";
+import { getLicenseAcknowledgment, putLicenseAcknowledgment, deleteLicenseAcknowledgment } from "../api/licenseAcknowledgments.js";
 import { licenseTermsMatch, requiresLicenseAcknowledgment, writeLicenseAck } from "../licenseAcknowledgment.js";
 
 // One React transport for the Models card and onboarding. Cache data is never

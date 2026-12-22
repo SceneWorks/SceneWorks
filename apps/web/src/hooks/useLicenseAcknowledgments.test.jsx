@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
 const { get, put, remove } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), remove: vi.fn() }));
-vi.mock("../api/yue2.js", () => ({ getLicenseAcknowledgment: get, putLicenseAcknowledgment: put, deleteLicenseAcknowledgment: remove }));
+vi.mock("../api/licenseAcknowledgments.js", () => ({ getLicenseAcknowledgment: get, putLicenseAcknowledgment: put, deleteLicenseAcknowledgment: remove }));
 import { useLicenseAcknowledgments } from "./useLicenseAcknowledgments.js";
 const model = { id: "licensed", requiresLicenseAcknowledgment: true, licenseNotice: "terms 1" };
 let container, root, state;

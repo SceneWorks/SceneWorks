@@ -1,8 +1,8 @@
 import { modelsApi } from "./modelsResources.js";
 import { API_BASE_URL, apiFetch } from "../api.js";
 
-// YuE2 (epic 22988) client seam: the song-job route, the server-side licence acknowledgment and
-// the score-version / comparison records. Every call goes through `apiFetch`, so a refusal arrives
+// YuE2 (epic 22988) client seam: the song-job route and the
+// score-version / comparison records. Every call goes through `apiFetch`, so a refusal arrives
 // as an `ApiError` carrying the server's typed `code` and `context` (for example `component_blocked`
 // with the blocked components' reasons, or `yue2_invariant_violation` with the invariant report).
 // Nothing here swallows an error — the lab renders each one.
@@ -19,25 +19,6 @@ export function submitYue2Jobs(projectId, body, token) {
     method: "POST",
     body: JSON.stringify(body),
   });
-}
-
-// GET/PUT/DELETE /api/v1/models/:id/license-acknowledgment → { modelId, required, termsSha256,
-// terms, acknowledged, acknowledgment }. The acknowledgment is stored server-side for the entry's CURRENT
-// terms, so it survives a relaunch and lapses when the terms change.
-export function getLicenseAcknowledgment(modelId, token) {
-  return apiFetch(`/api/v1/models/${enc(modelId)}/license-acknowledgment`, token);
-}
-
-// UIs pass the hydrated commitment so an old notice cannot accept unseen new terms.
-export function putLicenseAcknowledgment(modelId, token, termsSha256) {
-  return apiFetch(`/api/v1/models/${enc(modelId)}/license-acknowledgment`, token, {
-    method: "PUT",
-    ...(termsSha256 ? { headers: { "If-Match": `"${termsSha256}"` } } : {}),
-  });
-}
-
-export function deleteLicenseAcknowledgment(modelId, token) {
-  return apiFetch(`/api/v1/models/${enc(modelId)}/license-acknowledgment`, token, { method: "DELETE" });
 }
 
 // Stateless inspection of any ABC text (exact events, or a typed 422 for unsupported notation).
