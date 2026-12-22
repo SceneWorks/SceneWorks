@@ -1326,6 +1326,39 @@ fn flux3_weights_require_exact_receipts_and_never_fall_back_to_distilled_or_cach
     assert!(resolve().is_err());
 }
 
+/// An imported MOSS checkpoint is admitted as the base its entry binds, and only where that base's
+/// enhancer runs.
+#[test]
+fn a_moss_import_passes_the_enhancement_gate_as_its_bound_base() {
+    let _env = crate::test_env::env_lock();
+    let mut settings = crate::test_env::offline_settings();
+    settings.backend_candle_enabled = true;
+    let import = |policy: &str, mode: &str, tokens: u32| {
+        request(json!({"model":"serenity","mode":mode,"prompt":"a fox",
+            "modelManifestEntry":{"id":"serenity","type":"image","family":"moss-image",
+                "baseModel":policy,"policyModel":policy},
+            "advanced":{"enhancePrompt":true,"enhanceMaxTokens":tokens}}))
+    };
+    let request = import("moss_image_base", "text_to_image", 32_768);
+    assert_eq!(request.enhancer_model(), "moss_image_base");
+    assert_eq!(
+        crate::image_jobs::resolved_prompt_enhancement_fields(&request).unwrap(),
+        (true, None, Some(32_768))
+    );
+    let result = validate_prompt_enhancement_request(&request, &settings);
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    result.unwrap();
+    #[cfg(any(target_os = "macos", not(feature = "backend-candle")))]
+    result.unwrap_err();
+    for refused in [
+        import("moss_image_base", "text_to_image", 32_769),
+        import("moss_image_base", "edit_image", 4_096),
+        import("krea_2_raw", "text_to_image", 512),
+    ] {
+        validate_prompt_enhancement_request(&refused, &settings).unwrap_err();
+    }
+}
+
 #[test]
 fn flux3_enhancement_worker_guard_remains_authoritative_for_actual_native_availability() {
     let _env = crate::test_env::env_lock();

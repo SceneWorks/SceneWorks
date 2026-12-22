@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { settle } from "../testUtils/dom.js";
+import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 import { AppContext } from "../context/AppContext.js";
 import { trainingApi } from "../api/trainingResources.js";
 import { TrainingStudio } from "./TrainingStudio.jsx";
@@ -65,6 +66,7 @@ it("offers saved-run continuation with an empty Queue, no dataset and no install
     .toBe("Training Run - Saved LoRA - SDXL");
   expect(trainingApi.savedRuns).toHaveBeenCalledWith("project", "token", { offset: 0 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   await click("Continue training", history());
+  await act(waitForLazyScreenImports);
   expect(history().textContent).toContain("3,000 → 4,000 total steps");
   await act(async () => history().querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   expect(ctx.jobAction).toHaveBeenCalledExactlyOnceWith(saved, "continue-training", { body: { additionalSteps: 1000 } });

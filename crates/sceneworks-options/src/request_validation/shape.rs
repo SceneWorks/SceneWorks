@@ -89,7 +89,7 @@ pub fn validate_image_job<A: Serialize, M: Serialize>(
     payload: &ImageJobRequest<A, M>,
 ) -> Result<(), ApiError> {
     crate::asset_tags::normalize_asset_tags(&payload.tags).map_err(ApiError::bad_request)?;
-    crate::prompt_enhancement::fields(&payload.model, &payload.advanced)?;
+    crate::prompt_enhancement::shape_fields(&payload.model, &payload.advanced)?;
     if payload.project_id.is_empty() {
         return Err(ApiError::bad_request("projectId is required"));
     }

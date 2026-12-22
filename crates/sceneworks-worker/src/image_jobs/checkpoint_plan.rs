@@ -9,6 +9,7 @@ use super::krea_imported::KREA_IMPORTED_DEFAULT_STEPS;
 use super::krea_multiphase::request_has_multiphase;
 #[cfg(not(target_os = "macos"))]
 use super::prepare_cached_candle_base_floor;
+use super::prompt_upsampling::PromptEnhance;
 use super::resolve_seed;
 #[cfg(not(target_os = "macos"))]
 use super::routing::imported_base_snapshot_companions;
@@ -16,7 +17,10 @@ use super::routing::imported_generate_request_has_unsupported_shape;
 use super::routing::imported_generate_request_has_unsupported_shape_resolved;
 use super::sdxl_imported::resolve_sdxl_imported_component_cache_only;
 use super::sdxl_imported::resolve_sdxl_ldm_tokenizer_root_cache_only;
+#[cfg(target_os = "macos")]
 use super::stream::drive_gen_items;
+#[cfg(not(target_os = "macos"))]
+use super::stream::drive_gen_items_reported;
 #[cfg(not(target_os = "macos"))]
 use super::stream::start_cached_gen_stream_after_cold_admission_with_placement_using;
 #[cfg(target_os = "macos")]
@@ -1320,6 +1324,23 @@ pub(super) fn prepare_checkpoint_plan_candle_floor(
     } else {
         checkpoint_plan_candle_components(sources, spec)?
     };
+    // The engine reads the prompt enhancer's head only for a request that writes a caption, and
+    // prices it on that request. Its file is not part of the cold load.
+    let mut enhancer_head_bytes = 0_u64;
+    for component in &sources.components {
+        if component.id.as_ref() != sceneworks_core::moss_image::PROMPT_ENHANCER_COMPONENT {
+            continue;
+        }
+        if let WeightsSource::File(path) = &component.source {
+            let pin = spec.prepared_file_pin_for(path).map_err(|error| {
+                crate::classify_engine_error(
+                    "Checkpoint plan enhancer head admission failed",
+                    error,
+                )
+            })?;
+            enhancer_head_bytes = pin.map_or(0, |pin| pin.target_fingerprint().size);
+        }
+    }
     let companion_refs = companions.iter().map(PathBuf::as_path).collect::<Vec<_>>();
     Ok(
         prepare_cached_candle_base_floor(
@@ -1329,6 +1350,7 @@ pub(super) fn prepare_checkpoint_plan_candle_floor(
             spec,
             &companion_refs,
         )?
+        .without_unloaded_source(enhancer_head_bytes)
         .without_auxiliary_reclaim_credit(auxiliary_bytes),
     )
 }
@@ -1416,18 +1438,23 @@ fn prepare_reused_checkpoint_loader(
     };
     let root = snapshot(&primary)?;
     let mut components = crate::model_jobs::resolve_co_requisites(descriptor, &base, settings)?;
-    // The selected step mode's published low-rank files, from the base's own frozen declaration.
+    // The selected step mode's published low-rank files, and the prompt enhancer's head when the
+    // request's entry binds the installed one, from the base's own frozen declaration.
     let base_entry = base.as_object().expect("builtin base object");
     let selected = match moss_options {
         Some(options) => sceneworks_core::moss_image::selected_components(base_entry, options)
             .map_err(WorkerError::InvalidPayload)?,
         None => base_entry.clone(),
     };
-    let selected = Value::Object(selected);
-    let is_step_mode = |row: &Value| {
+    let selected = Value::Object(sceneworks_core::moss_image::with_installed_enhancer_head(
+        selected,
+        base_entry,
+        |_| binds_prompt_enhancer_head(entry),
+    ));
+    let is_optional = |row: &Value| {
         row.get("componentId")
             .and_then(Value::as_str)
-            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+            .is_some_and(sceneworks_core::moss_image::is_bound_component_id)
     };
     let downloads = selected
         .get("downloads")
@@ -1435,7 +1462,7 @@ fn prepare_reused_checkpoint_loader(
         .map_or(&[][..], Vec::as_slice);
     for id in downloads
         .iter()
-        .filter(|row| is_step_mode(row))
+        .filter(|row| is_optional(row))
         .filter_map(|row| row.get("componentId").and_then(Value::as_str))
     {
         let source = crate::model_jobs::resolve_optional_component(&selected, id, settings)
@@ -1477,8 +1504,8 @@ fn prepare_reused_checkpoint_loader(
             continue;
         };
         if let WeightsSource::File(path) = source {
-            if is_step_mode(row) {
-                verify_moss_step_mode_file(row, path)?;
+            if is_optional(row) {
+                verify_moss_optional_file(row, path)?;
             }
             pin(path.clone())?;
             continue;
@@ -1515,8 +1542,15 @@ fn prepare_reused_checkpoint_loader(
     Ok(Some((root, components, pins)))
 }
 
-/// The frozen identity of one published step-mode file, as the built-in MOSS lane checks it.
-fn verify_moss_step_mode_file(row: &Value, path: &Path) -> WorkerResult<()> {
+/// Whether the server bound the installed prompt-enhancer head to this request's entry. It does so
+/// whether or not the request enhances, so the toggle never changes the load. The MLX loader has no
+/// enhancer and refuses the component.
+fn binds_prompt_enhancer_head(entry: &JsonObject) -> bool {
+    !cfg!(target_os = "macos") && sceneworks_core::moss_image::binds_enhancer_head(entry)
+}
+
+/// The frozen identity of one published optional file, as the built-in MOSS lane checks it.
+fn verify_moss_optional_file(row: &Value, path: &Path) -> WorkerResult<()> {
     let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
     let relative = row
         .pointer("/files/0")
@@ -1786,6 +1820,132 @@ mod reusable_loader_tests {
         );
     }
 
+    /// The enhancer head joins the load only when the server bound the installed one to the
+    /// import's entry, and only its frozen bytes are accepted.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn an_import_binds_the_installed_enhancer_head_and_checks_its_identity() {
+        let mut fx = fixture();
+        let head = sceneworks_core::moss_image::enhancer_head_rows(&fx.entry)
+            .first()
+            .cloned()
+            .expect("the import inherits the enhancer head");
+        let prepare = |fx: &Fixture| {
+            prepare_reused_checkpoint_loader(
+                &gen_core::MOSS_IMAGE_CHECKPOINT_ADAPTER,
+                &fx.descriptor,
+                &fx.resolved,
+                &fx.entry,
+                None,
+                &fx.settings,
+            )
+        };
+        let (_, components, _) = prepare(&fx).unwrap().unwrap();
+        assert!(!components.contains_key("moss-prompt-enhancer-head"));
+
+        fx.entry = sceneworks_core::moss_image::with_installed_enhancer_head(
+            fx.entry.clone(),
+            &fx.entry,
+            |_| true,
+        );
+        assert!(binds_prompt_enhancer_head(&fx.entry));
+        let error = prepare(&fx).unwrap_err();
+        assert!(
+            error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+        let path = fx
+            .settings
+            .data_dir
+            .join("hub")
+            .join(format!(
+                "models--{}",
+                head["repo"].as_str().unwrap().replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(head["revision"].as_str().unwrap())
+            .join(head["files"][0].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not the published head").unwrap();
+        let error = prepare(&fx).unwrap_err();
+        assert!(
+            !error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+    }
+
+    /// One engine call renders one image, so a replay's captions follow their prompts.
+    #[test]
+    fn recorded_captions_follow_their_prompt_to_each_image() {
+        let request = |count: u32| {
+            ImageRequest::from_payload(
+                json!({"model":"serenity","prompt":"a fox","prompts":["a fox","a wolf"],
+                    "count":count,"seed":7,"advanced":{"enhancePrompt":true}})
+                .as_object()
+                .unwrap(),
+            )
+        };
+        let prototype = |captions: &[&str]| {
+            let mut prototype = GenerationRequest::default();
+            prototype.extensions.moss_image = Some(gen_core::MossImageExtension {
+                options: Some(gen_core::moss_image::MossImageOptions {
+                    prompt_enhancer: Some(gen_core::moss_image::MossPromptEnhancer {
+                        captions: captions.iter().map(|value| (*value).to_owned()).collect(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            prototype
+        };
+        let replay = prototype(&["a red fox at dawn", "a grey wolf in snow"]);
+        let request = request(2);
+        let images = checkpoint_plan_images(&request, &replay).unwrap();
+        assert_eq!(images.len(), 4);
+        for image in &images {
+            let expected = if image.prompt == "a fox" {
+                "a red fox at dawn"
+            } else {
+                "a grey wolf in snow"
+            };
+            assert_eq!(image.caption.as_deref(), Some(expected));
+        }
+        assert!(checkpoint_plan_images(&request, &prototype(&["only one"])).is_err());
+        assert!(checkpoint_plan_images(&request, &prototype(&[]))
+            .unwrap()
+            .iter()
+            .all(|image| image.caption.is_none()));
+
+        let enhance = PromptEnhance::from_advanced(
+            "moss_image_base",
+            json!({"enhancePrompt":true,"enhanceMaxTokens":32768})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+        let mut generation = replay.clone();
+        checkpoint_plan_enhance(
+            &enhance,
+            &mut generation,
+            images[3].caption.clone(),
+            gen_core::PromptEnhancementSink::default(),
+        );
+        assert!(generation.enhance_prompt);
+        assert_eq!(
+            generation
+                .extensions
+                .moss_image
+                .unwrap()
+                .options
+                .unwrap()
+                .prompt_enhancer
+                .unwrap()
+                .captions,
+            ["a grey wolf in snow"]
+        );
+    }
+
     #[test]
     fn missing_companion_and_changed_base_binding_refuse_before_loading() {
         let mut fx = fixture();
@@ -1947,11 +2107,12 @@ fn prepare_checkpoint_plan_sources_with_shape(
         }
         components.push(resolved_component);
     }
-    // What the provider does not require: the step mode's files, already pinned above.
+    // What the provider does not require: the step mode's files and the prompt enhancer's head,
+    // already pinned above.
     components.extend(
         declared_components
             .into_iter()
-            .filter(|(id, _)| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+            .filter(|(id, _)| sceneworks_core::moss_image::is_bound_component_id(id))
             .map(|(id, source)| CheckpointPlanComponent {
                 id: id.into(),
                 source,
@@ -2624,6 +2785,64 @@ fn checkpoint_plan_provider_memory_context(
     }
 }
 
+/// One image of a plan-driven job.
+struct CheckpointPlanImage {
+    seed: i64,
+    prompt: String,
+    /// The caption a replay recorded for this image's prompt.
+    caption: Option<String>,
+}
+
+/// The job's images in output order. This route renders one image per engine call, so a replay's
+/// captions, one per prompt, are split to the images of their prompt.
+fn checkpoint_plan_images(
+    request: &ImageRequest,
+    prototype: &GenerationRequest,
+) -> WorkerResult<Vec<CheckpointPlanImage>> {
+    let captions = prototype
+        .extensions
+        .moss_image
+        .as_ref()
+        .and_then(|moss| moss.options.as_ref())
+        .and_then(|options| options.prompt_enhancer.as_ref())
+        .map_or(&[][..], |enhancer| enhancer.captions.as_slice());
+    let prompts = request.prompts.len().max(1);
+    if !captions.is_empty() && captions.len() != prompts {
+        return Err(WorkerError::InvalidPayload(format!(
+            "advanced.mossImage.prompt_enhancer.captions has {} captions for {prompts} prompts",
+            captions.len()
+        )));
+    }
+    Ok((0..request.image_count() as usize)
+        .map(|index| CheckpointPlanImage {
+            seed: resolve_seed(request, index),
+            prompt: request.image_prompt(index).to_owned(),
+            caption: captions.get(request.image_prompt_index(index)).cloned(),
+        })
+        .collect())
+}
+
+/// Turn on the provider's in-job prompt enhancer for one image's request.
+fn checkpoint_plan_enhance(
+    enhance: &PromptEnhance,
+    generation: &mut GenerationRequest,
+    caption: Option<String>,
+    sink: gen_core::PromptEnhancementSink,
+) {
+    enhance.apply(generation, sink);
+    if let (Some(caption), Some(enhancer)) = (
+        caption,
+        generation
+            .extensions
+            .moss_image
+            .as_mut()
+            .and_then(|moss| moss.options.as_mut())
+            .and_then(|options| options.prompt_enhancer.as_mut()),
+    ) {
+        enhancer.captions = vec![caption];
+    }
+}
+
 /// Plan-driven text-to-image: `prompts × count` renders, each its own seed, through the provider the
 /// registry bound for the plan's family and source shape.
 #[allow(clippy::too_many_arguments)]
@@ -2665,14 +2884,8 @@ pub(super) async fn generate_checkpoint_plan_stream(
     let guidance = prototype.guidance;
     let raw_settings = checkpoint_plan_raw_settings(request, &sources, steps, guidance, quant_bits);
     let negative_prompt = checkpoint_plan_negative_prompt(request, &sources.descriptor);
-    let work: Vec<(i64, String)> = (0..request.image_count() as usize)
-        .map(|index| {
-            (
-                resolve_seed(request, index),
-                request.image_prompt(index).to_owned(),
-            )
-        })
-        .collect();
+    let enhance = PromptEnhance::from_resolved(request)?;
+    let work = checkpoint_plan_images(request, &prototype)?;
     let total = work.len();
 
     // Primary selection pins the verified backbone before its sidecars and companions.
@@ -2777,8 +2990,8 @@ pub(super) async fn generate_checkpoint_plan_stream(
         crate::JsonObject,
     );
     let generate_one = move |model: &dyn gen_core::Generator,
-                             seed: i64,
-                             prompt: String,
+                             image: CheckpointPlanImage,
+                             enhancement: gen_core::PromptEnhancementSink,
                              memory: Option<gen_core::GenerationMemory>,
                              context: Option<&gen_core::MemoryRunContext>,
                              _cache_state: gen_core::MemoryCacheState,
@@ -2791,6 +3004,11 @@ pub(super) async fn generate_checkpoint_plan_stream(
         if cancel.is_cancelled() {
             return Ok(None);
         }
+        let CheckpointPlanImage {
+            seed,
+            prompt,
+            caption,
+        } = image;
         let mut generation = GenerationRequest {
             prompt,
             prompt_batch: Vec::new(),
@@ -2806,6 +3024,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
             memory,
             ..prototype.clone()
         };
+        checkpoint_plan_enhance(&enhance, &mut generation, caption, enhancement);
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
         let provider_context = if context.is_none() {
             reused_loader_context.as_ref().map(|(gpu_id, precision, quant)| {
@@ -2915,65 +3134,61 @@ pub(super) async fn generate_checkpoint_plan_stream(
             let mut request_cache_state = initial_cache_state;
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
             let facts_tx = tx.clone();
-            drive_gen_items(
-                tx,
-                work,
-                move |index, (seed, prompt), preview, on_progress| {
-                    if cancel.is_cancelled() {
-                        return Ok(None);
-                    }
-                    let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
-                        model,
-                        &memory_plan,
-                        &memory_inputs,
-                        request_cache_state,
-                        loaded_policy.offload_policy,
-                        warm_policy.take(),
-                        external_committed_bytes,
+            drive_gen_items(tx, work, move |index, image, preview, on_progress| {
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
+                    model,
+                    &memory_plan,
+                    &memory_inputs,
+                    request_cache_state,
+                    loaded_policy.offload_policy,
+                    warm_policy.take(),
+                    external_committed_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                )?;
+                if let Some(warning) =
+                    crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                        &evaluation,
                         cell_minimum.as_ref(),
                         exact_replay_pin.as_ref(),
-                    )?;
-                    if let Some(warning) =
-                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
-                            &evaluation,
-                            cell_minimum.as_ref(),
-                            exact_replay_pin.as_ref(),
-                        )
-                    {
-                        crate::progress::spawn_report_memory_warning(
-                            &run_warning_runtime,
-                            run_warning_api.clone(),
-                            run_warning_settings.clone(),
-                            run_warning_job_id.clone(),
-                            warning,
-                        );
-                    }
-                    request_cache_state = gen_core::MemoryCacheState::Warm;
-                    let _request_memory_limit = evaluation
-                        .process_limit_bytes
-                        .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let Some((generated, reports, mut facts)) = generate_one(
-                        model,
-                        seed,
-                        prompt,
-                        Some(evaluation.memory),
-                        Some(&evaluation.context),
-                        evaluation.context.cache_state,
-                        preview,
-                        &cancel,
-                        on_progress,
-                        negative_prompt.clone(),
-                        &checkpoint_id,
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    reports.record(&mut facts);
-                    let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
-                    checkpoint.publish(&facts_tx, model);
-                    Ok(Some(generated))
-                },
-            )
+                    )
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &run_warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
+                request_cache_state = gen_core::MemoryCacheState::Warm;
+                let _request_memory_limit = evaluation
+                    .process_limit_bytes
+                    .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
+                let Some((generated, reports, mut facts)) = generate_one(
+                    model,
+                    image,
+                    gen_core::PromptEnhancementSink::default(),
+                    Some(evaluation.memory),
+                    Some(&evaluation.context),
+                    evaluation.context.cache_state,
+                    preview,
+                    &cancel,
+                    on_progress,
+                    negative_prompt.clone(),
+                    &checkpoint_id,
+                )?
+                else {
+                    return Ok(None);
+                };
+                reports.record(&mut facts);
+                let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
+                checkpoint.publish(&facts_tx, model);
+                Ok(Some(generated))
+            })
         },
     );
 
@@ -2996,14 +3211,15 @@ pub(super) async fn generate_checkpoint_plan_stream(
         move |model, cache_state, _loaded_policy, tx, cancel| {
             let mut item_cache_state = cache_state;
             let facts_tx = tx.clone();
-            drive_gen_items(
+            drive_gen_items_reported(
                 tx,
                 work,
-                move |index, (seed, prompt), preview, on_progress| {
+                move |index, image, preview, enhancement, on_progress| {
+                    let enhancement = enhancement.for_prompt(&image.prompt);
                     let Some((generated, reports, mut facts)) = generate_one(
                         model,
-                        seed,
-                        prompt,
+                        image,
+                        enhancement,
                         None,
                         None,
                         item_cache_state,

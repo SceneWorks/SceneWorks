@@ -21,7 +21,7 @@
 // localStorage helpers below are only a model paint cache. Separately namespaced
 // training-target notices retain their own consent contract. Neither downloads nor
 // model license controls authorize from the browser cache.
-import { getLicenseAcknowledgment } from "./api/yue2.js";
+import { getLicenseAcknowledgment } from "./api/licenseAcknowledgments.js";
 
 const LICENSE_ACK_KEY_PREFIX = "sceneworks-license-ack:";
 
