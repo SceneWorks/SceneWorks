@@ -1,7 +1,7 @@
 import { modelsApi } from "../api/modelsResources.js";
 import React, { useState } from "react";
 
-import { mossComponentState } from "../mossImage.js";
+import { mossComponentState } from "../mossImageComponents.js";
 import { MossTensorControls } from "./MossTensorControls.jsx";
 import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
 import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";

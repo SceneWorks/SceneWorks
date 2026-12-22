@@ -1,6 +1,7 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd } from "../../mossImage.js";
+import { mossComponentState } from "../../mossImageComponents.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -40,7 +41,9 @@ export function useMossImageState({
 
   const mossEdit = isMossEdit(selectedModel, mode);
 
-  const mossDmd = moss && !mossEdit && mossAccelerated(mossImage);
+  // Edit runs the 4-step, 8-step and DMD2 LoRAs like text to image does. DMD's fixed step codes have no
+  // edit sampler, so an edit never runs them.
+  const mossDmd = moss && mossAccelerated(mossImage) && !(mossEdit && mossLegacyDmd(mossImage));
 
   const mossComponents = moss ? mossComponentState(imageModels.find((item) => item.id === model), mossImage, mode) : { ready: true };
 

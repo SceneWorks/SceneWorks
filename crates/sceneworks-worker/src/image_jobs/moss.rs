@@ -1475,9 +1475,9 @@ pub(super) async fn generate_moss_stream_with_runtime(
         .as_ref()
         .and_then(|ext| ext.options.as_ref())
         .expect("options");
-    let entry = sceneworks_core::moss_image::selected_components_for_purpose(
+    let entry = sceneworks_core::moss_image::selected_components_for_purposes(
         &request.model_manifest_entry,
-        sceneworks_core::moss_image::request_purpose(&job.payload, moss_options),
+        &sceneworks_core::moss_image::request_purposes(&job.payload, moss_options),
     )
     .map_err(WorkerError::InvalidPayload)?;
     let prepared = runtime.prepare(

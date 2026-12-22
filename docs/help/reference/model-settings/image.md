@@ -190,7 +190,7 @@ Lists the model layers (0 to 41) that MOSS-Image skips in its unconditional pass
 
 ### Training shift
 
-Adjusts the training timestep grid that MOSS-Image's step schedule snaps to. It is separate from **Schedule shift**. Keep the default of 1 unless you are deliberately experimenting; the value must be above 0, and it is not used while **Acceleration** is on.
+Adjusts the training timestep grid that MOSS-Image's step schedule snaps to. It is separate from **Schedule shift**. Keep the default of 1 unless you are deliberately experimenting; the value must be above 0. The 4-step, 8-step and DMD2 accelerations use it too; only the original 8-step sampler ignores it.
 
 - **Default:** `1`
 - **Range:** 0 or more

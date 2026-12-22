@@ -116,6 +116,9 @@ export function ImageSamplingSettings({
 }) {
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
+  // The original 8-step sampler ("default" in the 8-step menus) has no edit sampler, so an edit lists
+  // the flow samplers and schedules only.
+  const eightStepMenus = eightStep && !mossEdit;
   const fourStep = mossDmd && mossFourStep(mossImage);
   const dmd2 = mossDmd && mossDmd2(mossImage);
   const flowTurbo = mossDmd && mossFlowSampling(mossImage);
@@ -128,7 +131,7 @@ export function ImageSamplingSettings({
   const declaredScheduler = selectedModel?.defaults?.scheduler;
   const flowSchedulerDefault = declaredScheduler && declaredScheduler !== "default" ? declaredScheduler : "simple";
   const selectSampler = (value) => {
-    if (eightStep) {
+    if (eightStepMenus) {
       if (value === "default") { setMossField("acceleration", mossEightStepAcceleration(mossImage, false)); return; }
       if (legacyEight) setScheduler(flowSchedulerDefault);
       setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
@@ -136,12 +139,12 @@ export function ImageSamplingSettings({
     setSampler(value);
   };
   const selectScheduler = (value) => {
-    if (eightStep) {
+    if (eightStepMenus) {
       if (legacyEight && value === "default") return;
       if (legacyEight) setSampler("euler");
       setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
     }
-    setScheduler(eightStep && value === "default" ? flowSchedulerDefault : value);
+    setScheduler(eightStepMenus && value === "default" ? flowSchedulerDefault : value);
   };
   // Only the precisions the checkpoint declares a package for; one left means there is nothing to choose.
   const precisionChoices = (choices) => choices.filter(({ value }) => mossAccelerationDeclared(selectedModel, value));
@@ -159,10 +162,10 @@ export function ImageSamplingSettings({
     model: selectedModel ?? { type: "image" },
   });
 
-  const resolvedSamplerOptions = eightStep
+  const resolvedSamplerOptions = eightStepMenus
     ? [...samplerOptions.filter((value) => value !== "default"), "default"]
     : samplerOptions;
-  const resolvedSchedulerOptions = eightStep
+  const resolvedSchedulerOptions = eightStepMenus
     ? ["default", ...schedulerOptions.filter((value) => value !== "default")]
     : schedulerOptions;
 
@@ -199,21 +202,13 @@ export function ImageSamplingSettings({
       },
     },
     {
-      id: "advanced.mossImage.training_shift",
-      visible: Boolean(moss && mossEdit),
-      binding: {
-        value: mossImage.training_shift ?? 1,
-        parse: Number,
-        onChange: (value) => setMossField("training_shift", value),
-      },
-    },
-    {
       id: "advanced.mossImage.uncond_skip_layers",
-      visible: Boolean(moss && !mossEdit),
+      visible: Boolean(moss),
       binding: {
         value: mossImage,
         disabled: Boolean(fixedCodes),
         onChange: setMossField,
+        uncondPlaceholder: mossEdit ? "[] (edit default); [22] skips" : undefined,
       },
     },
     /* SW-7106: MiniMax-H3-Image's sampler. Euler is the released deterministic step;
@@ -319,11 +314,10 @@ export function ImageSamplingSettings({
       visible: resolvedSamplerOptions.length > 0,
       skipPredicate: true,
       binding: {
-        value: mossEdit ? "euler" : legacyEight ? "default" : sampler,
+        value: legacyEight ? "default" : sampler,
         onChange: selectSampler,
-        disabled: Boolean(mossEdit),
         options: resolvedSamplerOptions,
-        optionLabels: eightStep ? MOSS_EIGHT_STEP_SAMPLER_LABELS : SAMPLER_LABELS,
+        optionLabels: eightStepMenus ? MOSS_EIGHT_STEP_SAMPLER_LABELS : SAMPLER_LABELS,
       },
     },
     {
@@ -331,9 +325,8 @@ export function ImageSamplingSettings({
       visible: resolvedSchedulerOptions.length > 0,
       skipPredicate: true,
       binding: {
-        value: mossEdit ? "moss_training_grid" : legacyEight ? "default" : scheduler,
+        value: legacyEight ? "default" : scheduler,
         onChange: selectScheduler,
-        disabled: Boolean(mossEdit),
         options: resolvedSchedulerOptions,
         optionLabels: dmd2 ? MOSS_DMD2_SCHEDULER_LABELS : SCHEDULER_LABELS,
       },

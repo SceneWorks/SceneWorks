@@ -23,12 +23,13 @@ pub fn purpose(options: &MossImageOptions) -> Option<&'static str> {
         .expect("MOSS options ABI");
     sceneworks_options::moss_validation::purpose(&portable)
 }
-pub fn request_purpose(payload: &JsonObject, options: &MossImageOptions) -> Option<&'static str> {
-    if is_edit(payload) {
-        Some(EDIT_PURPOSE)
-    } else {
-        purpose(options)
-    }
+/// Every optional package a request runs on: an edit adds the edit adapter to its acceleration's.
+pub fn request_purposes(payload: &JsonObject, options: &MossImageOptions) -> Vec<&'static str> {
+    is_edit(payload)
+        .then_some(EDIT_PURPOSE)
+        .into_iter()
+        .chain(purpose(options))
+        .collect()
 }
 pub fn native_request(
     payload: &JsonObject,
@@ -123,6 +124,14 @@ pub fn selected_components_for_purpose(
     entry: &JsonObject,
     purpose: Option<&str>,
 ) -> Result<JsonObject, String> {
+    selected_components_for_purposes(entry, purpose.as_slice())
+}
+
+/// Stage the optional packages of every listed purpose, each component once.
+pub fn selected_components_for_purposes(
+    entry: &JsonObject,
+    purposes: &[&str],
+) -> Result<JsonObject, String> {
     let mut result = entry.clone();
     let downloads = result
         .entry("downloads".to_owned())
@@ -134,7 +143,7 @@ pub fn selected_components_for_purpose(
             .and_then(Value::as_str)
             .is_some_and(is_runtime_optional_component_id)
     });
-    if let Some(purpose) = purpose {
+    for purpose in purposes {
         let mut components = crate::model_usage_policy::conditional_component_downloads(
             &Value::Object(entry.clone()),
             purpose,
@@ -157,7 +166,12 @@ pub fn selected_components_for_purpose(
                 }
             }
         }
-        downloads.extend(components);
+        for row in components {
+            let id = row.get("componentId");
+            if id.is_none() || !downloads.iter().any(|v| v.get("componentId") == id) {
+                downloads.push(row);
+            }
+        }
     }
     Ok(result)
 }
@@ -262,7 +276,7 @@ mod tests {
             assert_eq!(resolved.shift, 5.0);
             assert!(resolved.uncond_skip_layers.is_empty());
             assert_eq!(
-                request_purpose(
+                request_purposes(
                     &p,
                     request
                         .extensions
@@ -271,7 +285,7 @@ mod tests {
                         .and_then(|ext| ext.options.as_ref())
                         .unwrap(),
                 ),
-                Some(EDIT_PURPOSE)
+                [EDIT_PURPOSE]
             );
             let options = edit_options(p["advanced"].as_object().unwrap()).unwrap();
             assert_eq!(options.reference_max_edge, 768);
@@ -392,8 +406,9 @@ mod tests {
         }
         for advanced in [
             json!({"strength":0.5}),
+            // DMD's fixed step codes have no edit sampler; every flow control is accepted below.
             json!({"mossImage":{"acceleration":"unmerged_bf16"}}),
-            json!({"mossImage":{"uncond_skip_layers":[22]}}),
+            json!({"mossImage":{"acceleration":"full_fp32"}}),
             json!({"mossImageEdit":{"reference_max_edge":0}}),
             json!({"mossImageEdit":{"use_kv_cache":"yes"}}),
             json!({"mossImageEdit":{"crop":true}}),
@@ -401,6 +416,94 @@ mod tests {
             let mut malformed = p.clone();
             malformed.insert("advanced".into(), advanced);
             assert!(native_request(&malformed, &entry()).is_err());
+        }
+    }
+    #[test]
+    fn edit_accepts_every_flow_control_and_stages_both_packages() {
+        let mut catalog = entry();
+        catalog["conditionalComponents"].as_array_mut().unwrap().extend([
+            json!({"provider":"huggingface","repo":"turbo8","revision":"pin","componentId":"moss-dmd-turbo8-lora","requiredFor":["moss_turbo8_bf16"],"files":["lora.safetensors"]}),
+            json!({"provider":"huggingface","repo":"edit","revision":"pin","componentId":EDIT_COMPONENT,"requiredFor":[EDIT_PURPOSE],"files":["adapter_model.safetensors"]}),
+        ]);
+        let edit = |advanced: Value| {
+            json!({"model":"moss_image_sft","mode":"edit_image","prompt":"blue cup","referenceAssetIds":["a"],"advanced":advanced})
+                .as_object().unwrap().clone()
+        };
+        let slg = json!({"layers":[7,8,9],"scale":2.0,"start":0.25,"stop":0.5});
+        for (advanced, acceleration, steps, guidance) in [
+            (
+                json!({"mossImage":{"uncond_skip_layers":[22],"slg":slg}}),
+                MossImageAcceleration::Off,
+                30,
+                4.0,
+            ),
+            (
+                json!({"sampler":"er_sde","scheduler":"simple"}),
+                MossImageAcceleration::Off,
+                30,
+                4.0,
+            ),
+            (
+                json!({"mossImage":{"acceleration":"turbo8_bf16"}}),
+                MossImageAcceleration::Turbo8Bf16,
+                8,
+                1.0,
+            ),
+            (
+                json!({"steps":12,"guidanceScale":3.0,"sampler":"euler","scheduler":"simple","mossImage":{"acceleration":"turbo8_bf16","slg":slg}}),
+                MossImageAcceleration::Turbo8Bf16,
+                12,
+                3.0,
+            ),
+            (
+                json!({"mossImage":{"acceleration":"dmd2_bf16"}}),
+                MossImageAcceleration::Dmd2Bf16,
+                8,
+                1.0,
+            ),
+            (
+                json!({"mossImage":{"acceleration":"turbo4_bf16"}}),
+                MossImageAcceleration::Turbo4Bf16,
+                4,
+                1.0,
+            ),
+        ] {
+            let payload = edit(advanced.clone());
+            let request = native_request(&payload, &catalog)
+                .unwrap_or_else(|e| panic!("{advanced}: {e}"))
+                .unwrap();
+            let resolved = MossImageResolved::resolve(MossImageVariant::Sft, &request).unwrap();
+            assert_eq!(resolved.acceleration, acceleration, "{advanced}");
+            assert_eq!(
+                (resolved.steps, resolved.guidance),
+                (steps, guidance),
+                "{advanced}"
+            );
+            let options = request
+                .extensions
+                .moss_image
+                .as_ref()
+                .and_then(|ext| ext.options.as_ref())
+                .unwrap();
+            let purposes = request_purposes(&payload, options);
+            assert_eq!(purposes[0], EDIT_PURPOSE);
+            assert_eq!(
+                purposes.len(),
+                1 + usize::from(acceleration != MossImageAcceleration::Off)
+            );
+            if acceleration == MossImageAcceleration::Turbo8Bf16 {
+                let staged = selected_components_for_purposes(&catalog, &purposes).unwrap();
+                let ids: Vec<_> = staged["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|row| row["componentId"].as_str())
+                    .collect();
+                assert!(
+                    ids.contains(&EDIT_COMPONENT) && ids.contains(&"moss-dmd-turbo8-lora"),
+                    "{ids:?}"
+                );
+            }
         }
     }
     #[test]
