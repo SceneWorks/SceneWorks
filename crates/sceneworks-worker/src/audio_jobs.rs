@@ -6276,6 +6276,27 @@ mod yue_job_surface_tests {
         /// Read only by the registry-backed stage-2 tier test (same cfg).
         #[cfg(native_lane)]
         components: BTreeMap<String, WeightsSource>,
+        /// Input, not a record: the stub API's progress posts. When set, [`Behavior::Song`] holds
+        /// each event until the API has received it, so a test can assert on every one.
+        observed_posts: Option<Arc<Mutex<Vec<Value>>>>,
+    }
+
+    /// Block until the stub API has received a post carrying `message`. The pump re-posts its latest
+    /// update on every tick, so this ends as soon as a loaded machine gets round to the post.
+    fn wait_for_post(posts: &Mutex<Vec<Value>>, message: &str) -> gen_core::Result<()> {
+        let start = Instant::now();
+        while !posts
+            .lock()
+            .expect("progress lock")
+            .iter()
+            .any(|post| post["message"] == message)
+        {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err(gen_core::Error::Msg(format!("never posted: {message}")));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 
     #[derive(Clone, Copy)]
@@ -6368,22 +6389,27 @@ mod yue_job_surface_tests {
                 }
                 Behavior::Song => {
                     // The YuE provider's progress contract: Loading per LM, one Step per lyric
-                    // segment and per stage-2 track (total = segments + 2), one Decoding. Each event
-                    // is spaced past the pump's post interval, the way a real multi-second segment
-                    // is, so every one is observable as its own job event.
-                    let mut emit = |progress: Progress| {
+                    // segment and per stage-2 track (total = segments + 2), one Decoding. The pump
+                    // coalesces events closer than its post interval, so with `observed_posts` each
+                    // Step and the Decoding waits for its own post. A fixed sleep loses steps
+                    // whenever a busy machine delays the pump past the next event.
+                    let posts = self.seen.lock().expect("seen lock").observed_posts.clone();
+                    let mut emit = |progress: Progress, message: &str| {
                         on_progress(progress);
-                        std::thread::sleep(PROGRESS_POST_INTERVAL + Duration::from_millis(40));
+                        match posts.as_deref() {
+                            Some(posts) => wait_for_post(posts, message),
+                            None => Ok(()),
+                        }
                     };
-                    emit(Progress::Loading(gen_core::LoadPhase::Renderer));
-                    for current in 1..=2 {
-                        emit(Progress::Step { current, total: 4 });
-                    }
-                    emit(Progress::Loading(gen_core::LoadPhase::Renderer));
-                    for current in 3..=4 {
-                        emit(Progress::Step { current, total: 4 });
-                    }
-                    emit(Progress::Decoding);
+                    let loading = || Progress::Loading(gen_core::LoadPhase::Renderer);
+                    let step = |current| Progress::Step { current, total: 4 };
+                    emit(loading(), "Preparing generation.")?;
+                    emit(step(1), "Generating audio (1/4).")?;
+                    emit(step(2), "Generating audio (2/4).")?;
+                    emit(loading(), "Preparing generation.")?;
+                    emit(step(3), "Generating audio (3/4).")?;
+                    emit(step(4), "Generating audio (4/4).")?;
+                    emit(Progress::Decoding, "Decoding audio.")?;
                     Ok(song_output())
                 }
                 Behavior::WaitForCancel => {
@@ -6844,7 +6870,10 @@ mod yue_job_surface_tests {
         let staged = stage(base_url);
         let api = ApiClient::new(&staged.settings);
         let job = job_snapshot("yue-complete", full_payload(&staged.project_id));
-        let seen = Arc::new(Mutex::new(Seen::default()));
+        let seen = Arc::new(Mutex::new(Seen {
+            observed_posts: Some(api_state.progress.clone()),
+            ..Seen::default()
+        }));
 
         run_audio_generate_job_using(
             &api,

@@ -1,7 +1,7 @@
 import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossEdit, mossAccelerated, mossEditDefaults, mossDefaults } from "../../mossImage.js";
+import { isMossEdit, mossAccelerated, mossEditDefaults, mossBaseDefaults, mossFlowSampling } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
 import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
 import { isFlux3ImageModel } from "../../modelEligibility.js";
@@ -159,7 +159,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (replayMossEdit) { values.widthOverride = settings.width ?? ""; values.heightOverride = settings.height ?? ""; }
   values.selectedLoraIds = loraIds;
   values.loraWeights = loraWeightMap;
-  const { pag: nestedMossPag, ...restMossImage } = rawSettings.mossImage ?? mossDefaults();
+  const { pag: nestedMossPag, ...restMossImage } = rawSettings.mossImage ?? mossBaseDefaults();
   values.mossImage = restMossImage;
   values.mossImageEdit = rawSettings.mossImageEdit ?? mossEditDefaults();
   values.mossImageAdvanced = rawSettings.mossImageAdvanced ?? mossAdvancedDefaults();
@@ -170,10 +170,15 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   // the turbo flows). That is not an ordinary CFG choice: carried into the ordinary control, turning
   // acceleration off samples the unconditional branch alone and ignores the prompt.
   values.guidanceOverride = mossAccelerated(rawSettings.mossImage) ? "" : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
+  // The 4-step, 8-step and DMD2 modes keep their own CFG and shift, so a replay restores the ones the
+  // render used into those controls and leaves ordinary sampling's alone.
+  const replayFlowAccel = !replayMossEdit && mossFlowSampling(rawSettings.mossImage);
+  values.mossAccelGuidance = replayFlowAccel ? rawSettings.guidanceScale ?? "" : "";
+  values.mossAccelShift = replayFlowAccel ? rawSettings.schedulerShift ?? null : null;
   values.sampler = rawSettings.sampler ?? "default";
   values.scheduler = rawSettings.scheduler ?? "default";
   values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? null;
-  values.schedulerShift = rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
+  values.schedulerShift = replayFlowAccel ? rawSettings.mossOrdinarySettings?.schedulerShift ?? null : rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
   // sc-25681: the recorded CFG interval / caption-overflow policy (absent = the model's own).
   values.cfgInterval = rawSettings.cfgInterval?.join?.(", ") ?? "";
   values.captionOverflow = rawSettings.captionOverflow ?? "default";
@@ -199,8 +204,15 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (rawSettings.mossOrdinarySettings) {
     const ordinary = rawSettings.mossOrdinarySettings;
     const { pag: _ignoredOrdinaryPag, ...ordinaryOptions } = ordinary.options ?? {};
-    values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
-    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? ""; values.negativePrompt = ordinary.negativePrompt ?? ""; values.schedulerShift = ordinary.schedulerShift ?? null;
+    // A flow render ran the recorded MOSS options (SLG, skipped layers, training shift); only DMD's
+    // fixed step codes ignored them, so only they bring back the inactive ordinary ones.
+    if (!replayFlowAccel) values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
+    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? "";
+    // The flow modes condition on the negative prompt the render really sent (recorded above, with
+    // any Appearance stack). Only DMD's fixed step codes leave it inactive, so only they restore the
+    // ordinary one.
+    if (!replayFlowAccel) values.negativePrompt = ordinary.negativePrompt ?? "";
+    values.schedulerShift = ordinary.schedulerShift ?? null;
   }
   values.characterId = settings.characterId ?? "";
   values.characterLookId = settings.characterLookId ?? "";

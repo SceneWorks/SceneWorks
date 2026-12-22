@@ -338,6 +338,8 @@ export function buildImageJobRequest(state) {
       mossImageAdvanced: mossEdit ? state.mossImageAdvanced : undefined,
       mossPromptBatch: mossPrompts,
       mossDmdSteps: state.mossDmdSteps,
+      mossAccelGuidance: state.mossAccelGuidance,
+      mossAccelShift: state.mossAccelShift,
       mossOrdinarySettings: state.mossOrdinarySettings,
       resolution: resolutionOverride
         ? `${resolutionOverride.width}x${resolutionOverride.height}`

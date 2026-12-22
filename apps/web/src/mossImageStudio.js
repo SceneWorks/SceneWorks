@@ -3,6 +3,8 @@
 import { isMossImage, mossAccelerated, mossComponentPurpose, mossDmd2, mossDmd2Mode, mossFourStep, mossAccelerationMode, mossFourStepMode } from "./mossImage.js";
 // The sampler each accelerated mode starts from; a "default" scheduler is the mode's own schedule.
 export const mossDmd2Sampling = { sampler: "lcm", scheduler: "default" };
+// The flow shift DMD2 was distilled on (e^1.5), its default; the engine's MOSS_DMD2_SHIFT.
+export const MOSS_DMD2_SHIFT = 4.481689;
 // DMD2 adds its own schedule to the model's scheduler menu, as "default". The menu comes from the
 // active backend's limits when the entry has them (an imported checkpoint does), so add it there too.
 export function mossSamplingModel(model, options) {

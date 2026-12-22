@@ -436,6 +436,10 @@ export function ImageStudio() {
     setMossPromptBatch,
     mossDmdSteps,
     setMossDmdSteps,
+    mossAccelGuidance,
+    setMossAccelGuidance,
+    mossAccelShift,
+    setMossAccelShift,
     mossOrdinarySampling,
     setMossOrdinarySampling,
     mossDownload,
@@ -1609,7 +1613,12 @@ export function ImageStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
-  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossFlowSampling(mossImage)) ? selectedModel.pag : null;
+  // The 4-step, 8-step and DMD2 LoRAs sample on the ordinary flow schedule, so every sampling
+  // control stays live for them (their published CFG 1 and shift are only defaults). DMD's fixed step
+  // codes have no schedule, shift or CFG branch.
+  const mossFlowAccel = mossDmd && mossFlowSampling(mossImage);
+  const mossFixedCodes = mossDmd && !mossFlowAccel;
+  const pagCapability = supportsPag(selectedModel) ? selectedModel.pag : null;
   const { block: outgoingPag, error: pagError } = resolvePag({
     model: pagCapability ? selectedModel : null,
     options: pag,
@@ -1678,6 +1687,8 @@ export function ImageStudio() {
     if (mossEdit && isMossImage(imageModels.find((entry) => entry.id === previousModel) ?? previousModel)) return;
     setMossImage(mossDefaults());
     setMossDmdSteps(8);
+    setMossAccelGuidance("");
+    setMossAccelShift(null);
     setMossOrdinarySampling(null);
     setSampler(samplerDefault);
     setScheduler(schedulerDefault);
@@ -1694,7 +1705,7 @@ export function ImageStudio() {
     );
     setStepsOverride("");
     setGuidanceOverride("");
-  }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
+  }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossAccelGuidance, setMossAccelShift, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
     selectedModel,
@@ -1936,10 +1947,10 @@ export function ImageStudio() {
   const acceleratorRegime = multiPhaseAvailable && !multiPhaseActive && !strictConditioning &&
     !(supportsImg2img && img2imgReferenceAssetId) && Boolean(acceleratorLora(selectedLoras));
   const guidanceOffValue = selectedModel?.image?.guidanceOffValue ?? 1;
-  const samplingGuidanceDefault = acceleratorRegime ? guidanceOffValue : guidanceDefaultFromModel(selectedModel);
+  const samplingGuidanceDefault = acceleratorRegime || mossFlowAccel ? guidanceOffValue : guidanceDefaultFromModel(selectedModel);
   const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
     ? serializedPhases.map(({ guidance }) => guidance)
-    : [guidanceOverride];
+    : [mossFlowAccel ? mossAccelGuidance : guidanceOverride];
   // SW-7523: NAG is blocked only by the strict-control carriers this request actually emits (the
   // dedicated control lanes carry no NAG); every other mode and reference/identity input is left to
   // the model's declared capability, exactly as the server validates it.
@@ -1948,8 +1959,9 @@ export function ImageStudio() {
   }));
   const nagRouteSupported = !nagBlockedBy;
   // The accelerator regime's sampler defaults CFG off, so a blank guidance means the CFG-off value.
+  // So do MOSS's 4-step, 8-step and DMD2 modes, whose blank accelerated Guidance is CFG 1.
   const nagCfgOff = samplingGuidanceOverrides.every((value) => nagGuidanceOff(nagCapability, supportsGuidance ? value : "",
-    acceleratorRegime ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
+    acceleratorRegime || mossFlowAccel ? nagCapability?.cfgOffGuidance : nagCapability?.defaultGuidance));
   const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
     options: nag,
     capability: nagCapability,
@@ -1965,7 +1977,7 @@ export function ImageStudio() {
   const nagEngaged = Boolean(outgoingNag || (nagError && nagCfgOff));
   const showCfgNegativePrompt = supportsNegativePrompt && !nagEngaged && !samplingGuidanceOverrides.every((value) =>
     negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
-  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
+  const cfgNegativeEnabled = showCfgNegativePrompt && !mossFixedCodes;
   const applyTurboFinishPreset = useCallback(() => {
     setMultiPhasePhases(buildTurboFinishPhases(selectedLoras));
     setMultiPhaseEnabled(true);
@@ -2053,6 +2065,8 @@ export function ImageStudio() {
   setMossImageAdvanced,
   setMossPromptBatch,
   setMossDmdSteps,
+  setMossAccelGuidance,
+  setMossAccelShift,
   setMossOrdinarySampling,
   setStepsOverride,
   setGuidanceOverride,
@@ -2441,6 +2455,8 @@ export function ImageStudio() {
       ["mossImageAdvanced", setMossImageAdvanced],
       ["mossPromptBatch", setMossPromptBatch],
       ["mossDmdSteps", setMossDmdSteps],
+      ["mossAccelGuidance", setMossAccelGuidance],
+      ["mossAccelShift", setMossAccelShift],
       ["mossOrdinarySampling", setMossOrdinarySampling],
       ["prompt", setPrompt],
       ["negativePrompt", setNegativePrompt],
@@ -2518,7 +2534,9 @@ export function ImageStudio() {
     },
     extraSaveGuard: () => nagError,
     buildDefaults: () => ({
-      ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage), mossDmdSteps,
+      ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage),
+        // An accelerated preset's steps, CFG and shift live once, in the top-level fields Preset
+        // Manager edits; applying the preset reads them back into the accelerated controls.
         mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
       ...(mossEdit ? { mossImageEdit, mossImageAdvanced, mossPromptBatch } : {}),
       prompt,
@@ -2531,10 +2549,11 @@ export function ImageStudio() {
       count,
       mode,
       guidanceScale: supportsGuidance && !mossDmd ? finiteNumberOrUndefined(guidanceOverride) : undefined,
+      ...(mossFlowAccel && supportsGuidance && finiteNumberOrUndefined(mossAccelGuidance) != null ? { guidanceScale: Number(mossAccelGuidance) } : {}),
       steps: mossDmd ? Number(mossDmdSteps) : stepsFixed ? undefined : finiteNumberOrUndefined(stepsOverride),
       sampler,
       scheduler,
-      schedulerShift: mossDmd ? undefined : finiteNumberOrUndefined(schedulerShiftToSend),
+      schedulerShift: mossDmd ? (mossFlowAccel ? finiteNumberOrUndefined(mossAccelShift) : undefined) : finiteNumberOrUndefined(schedulerShiftToSend),
       ...(resolvedCfgInterval ? { cfgInterval: resolvedCfgInterval } : {}),
       ...(outgoingCaptionOverflow !== "default" ? { captionOverflow: outgoingCaptionOverflow } : {}),
       // SW-7106: a MiniMax-H3-Image preset always records its sampler, Euler included, so applying
@@ -2582,6 +2601,8 @@ export function ImageStudio() {
     mossImageAdvanced,
     mossPromptBatch,
     mossDmdSteps,
+    mossAccelGuidance,
+    mossAccelShift,
     mossOrdinarySampling,
     styleId,
     appearance: appearance.selection,
@@ -2684,7 +2705,7 @@ export function ImageStudio() {
     decoder,
   }), [
     mode, prompt, mossImage, mossImageEdit, mossImageAdvanced, mossPromptBatch,
-    mossDmdSteps, mossOrdinarySampling, styleId, appearance.selection, caption,
+    mossDmdSteps, mossAccelGuidance, mossAccelShift, mossOrdinarySampling, styleId, appearance.selection, caption,
     promptMode, promptTool, magicPromptBackend, count, settingsTab, model,
     textEncoderModel, seed, negativePromptDraft, resolution, sizeRequest, widthOverride,
     heightOverride, fitMode, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId,
@@ -2875,6 +2896,8 @@ export function ImageStudio() {
       mossImageEdit,
       mossImageAdvanced,
       mossDmdSteps,
+      mossAccelGuidance,
+      mossAccelShift,
       mossOrdinarySettings: mossDmd ? { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } : undefined,
       resolution,
       mode,
@@ -3450,6 +3473,7 @@ export function ImageStudio() {
     appearanceActive: appearance.active,
     mossDmd,
     mossDmdSteps,
+    mossAccelGuidance,
     stepsOverride,
     guidanceOverride,
     seed,
@@ -4047,6 +4071,10 @@ export function ImageStudio() {
                     setMossDmdSteps={setMossDmdSteps}
                     setStepsOverride={setStepsOverride}
                     mossDmdSteps={mossDmdSteps}
+                    mossAccelGuidance={mossAccelGuidance}
+                    setMossAccelGuidance={setMossAccelGuidance}
+                    mossAccelShift={mossAccelShift}
+                    setMossAccelShift={setMossAccelShift}
                     stepsOverride={stepsOverride}
                     supportsGuidance={supportsGuidance}
                     setGuidanceOverride={setGuidanceOverride}

@@ -519,6 +519,7 @@ function MossOrdinaryRenderer({ disabled, binding }) {
       disabled={disabled}
       onChange={binding.onChange}
       options={binding.value}
+      uncondPlaceholder={binding.uncondPlaceholder}
     />
   );
 }
