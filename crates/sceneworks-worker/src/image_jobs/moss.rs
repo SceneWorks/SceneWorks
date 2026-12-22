@@ -1138,6 +1138,13 @@ pub(super) trait MossStreamRuntime: Send + Sync {
         crate::generator_cache::GeneratorCacheHandle::global()
     }
 }
+/// Whether a load on this engine takes the optional component. The API attaches the installed
+/// prompt-enhancer head to every job, enhanced or not, but MLX has no enhancer and its loader
+/// refuses a component it does not know.
+fn moss_load_takes_component(id: &str, mlx: bool) -> bool {
+    sceneworks_core::moss_image::is_bound_component_id(id)
+        && !(mlx && id == sceneworks_core::moss_image::PROMPT_ENHANCER_COMPONENT)
+}
 // Component binding is the common preparation stage before frozen-byte sealing.
 fn moss_bind_optional_components(
     mut spec: LoadSpec,
@@ -1154,7 +1161,7 @@ fn moss_bind_optional_components(
         if let Some(id) = row
             .get("componentId")
             .and_then(Value::as_str)
-            .filter(|id| sceneworks_core::moss_image::is_bound_component_id(id))
+            .filter(|id| moss_load_takes_component(id, cfg!(target_os = "macos")))
         {
             let source = if request.portable_aux.has_paths() {
                 let path = request

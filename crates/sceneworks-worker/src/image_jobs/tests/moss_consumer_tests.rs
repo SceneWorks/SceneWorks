@@ -482,6 +482,70 @@ fn turbo4_bf16_preparation_binds_only_the_four_step_lora_file() {
 }
 
 #[test]
+fn an_installed_enhancer_head_joins_candle_loads_and_never_mlx_loads() {
+    use gen_core::moss_image::{
+        PROMPT_ENHANCER_HEAD_COMPONENT, PROMPT_ENHANCER_HEAD_FILE, PROMPT_ENHANCER_HEAD_REPO,
+        PROMPT_ENHANCER_HEAD_REVISION,
+    };
+    assert!(super::moss_load_takes_component(
+        PROMPT_ENHANCER_HEAD_COMPONENT,
+        false
+    ));
+    assert!(!super::moss_load_takes_component(
+        PROMPT_ENHANCER_HEAD_COMPONENT,
+        true
+    ));
+    for mlx in [false, true] {
+        assert!(super::moss_load_takes_component(TURBO4_LORA_COMPONENT, mlx));
+        assert!(!super::moss_load_takes_component(
+            "moss-shared-snapshot",
+            mlx
+        ));
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let head = hub
+        .join(format!(
+            "models--{}",
+            PROMPT_ENHANCER_HEAD_REPO.replace('/', "--")
+        ))
+        .join("snapshots")
+        .join(PROMPT_ENHANCER_HEAD_REVISION);
+    std::fs::create_dir_all(&head).unwrap();
+    std::fs::write(head.join(PROMPT_ENHANCER_HEAD_FILE), b"head").unwrap();
+    // An ordinary job, not enhanced: the API attaches the head because it is installed.
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "off");
+    let entry = payload["modelManifestEntry"].as_object().unwrap();
+    let selected = sceneworks_core::moss_image::with_installed_enhancer_head(
+        sceneworks_core::moss_image::selected_components(entry, &MossImageOptions::default())
+            .unwrap(),
+        entry,
+        |_| true,
+    );
+    assert!(selected["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["componentId"] == PROMPT_ENHANCER_HEAD_COMPONENT));
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        &selected,
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    assert_eq!(
+        spec.components.contains_key(PROMPT_ENHANCER_HEAD_COMPONENT),
+        !cfg!(target_os = "macos")
+    );
+}
+
+#[test]
 fn full_prepared_consumer_config_reaches_native_shared_preparation_without_ordinary_dit() {
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");
