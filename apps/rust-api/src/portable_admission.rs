@@ -2217,10 +2217,11 @@ fn incomplete(message: impl Into<String>) -> ApiError {
 }
 
 /// The server's row for an imported MOSS checkpoint as this request stages it. Enqueue adds the
-/// package of the selected step mode to the job's copy, so the comparison adds the same one; any
-/// other difference is still refused.
+/// package of the selected step mode to the job's copy, and the prompt enhancer's head whenever it
+/// is installed, so the comparison adds the same ones; any other difference is still refused.
 fn registered_with_selected_components(
     registered: Value,
+    stamped: &Value,
     payload: &JsonObject,
 ) -> Result<Value, String> {
     use sceneworks_core::moss_image;
@@ -2238,13 +2239,16 @@ fn registered_with_selected_components(
     let options = moss_image::options(advanced.unwrap_or(&JsonObject::new()))?;
     let purpose = moss_image::request_purpose(payload, &options);
     let selected = moss_image::selected_components_for_purpose(entry, purpose)?;
-    // A portable bundle carries no install receipts to consult: bind the enhancer head for the
-    // requests that use it.
-    let enhance = moss_image::enhances_prompt(payload);
+    // Enqueue binds the installed head whether or not this request enhances, and one that enhances
+    // needs it. The row compared is always the registered one.
+    let bound = moss_image::enhances_prompt(payload)
+        || stamped
+            .as_object()
+            .is_some_and(moss_image::binds_enhancer_head);
     Ok(Value::Object(moss_image::with_installed_enhancer_head(
         selected,
         entry,
-        |_| enhance,
+        |_| bound,
     )))
 }
 
@@ -2634,8 +2638,8 @@ async fn capture_model_slot(
     if downloads.is_empty() || local_plan_primary {
         if frozen_model.is_none() {
             let registered = crate::models::resolve_model_manifest_entry(state, model_id).await?;
-            let registered =
-                registered_with_selected_components(registered, payload).map_err(incomplete)?;
+            let registered = registered_with_selected_components(registered, entry, payload)
+                .map_err(incomplete)?;
             if registered.as_object().is_none_or(JsonObject::is_empty)
                 || [
                     "downloads",
@@ -4137,7 +4141,7 @@ mod selected_component_tests {
         let project = |mode: &str| {
             let payload = json!({"model":"serenity","mode":"text_to_image",
                 "advanced":{"mossImage":{"acceleration":mode}}});
-            registered_with_selected_components(entry.clone(), payload.as_object().unwrap())
+            registered_with_selected_components(entry.clone(), &entry, payload.as_object().unwrap())
                 .unwrap()
         };
         let staged = |value: &Value, id: &str| {
@@ -4160,9 +4164,37 @@ mod selected_component_tests {
                 entry["conditionalComponents"]
             );
         }
+        // The enhancer head is bound whenever installed, also for a request that does not enhance.
+        let plain = json!({"model":"serenity","mode":"text_to_image"});
+        let stamped = Value::Object(sceneworks_core::moss_image::with_installed_enhancer_head(
+            entry.as_object().unwrap().clone(),
+            entry.as_object().unwrap(),
+            |_| true,
+        ));
+        assert!(staged(&stamped, "moss-prompt-enhancer-head"));
+        let compare = |stamped: &Value, payload: &Value| {
+            registered_with_selected_components(
+                entry.clone(),
+                stamped,
+                payload.as_object().unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(compare(&stamped, &plain), stamped);
+        // A request that enhances without the head bound differs from the registration.
+        let enhanced = json!({"model":"serenity","mode":"text_to_image",
+            "advanced":{"enhancePrompt":true}});
+        assert_ne!(compare(&entry, &enhanced), entry);
+        // A forged head row is not echoed: the registered one is compared.
+        let mut forged = stamped.clone();
+        for row in forged["downloads"].as_array_mut().unwrap() {
+            row["repo"] = json!("someone/else");
+        }
+        assert_ne!(compare(&forged, &plain), forged);
         // Other families keep the row exactly as registered.
         let krea = json!({"id":"mine","policyModel":"krea_2_raw","downloads":[]});
-        let same = registered_with_selected_components(krea.clone(), &JsonObject::new()).unwrap();
+        let same =
+            registered_with_selected_components(krea.clone(), &krea, &JsonObject::new()).unwrap();
         assert_eq!(same, krea);
     }
 }

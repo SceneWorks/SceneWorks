@@ -665,6 +665,15 @@ impl ImageRequest {
             .unwrap_or(&self.model)
     }
 
+    /// The model whose prompt enhancer this request runs: an imported MOSS checkpoint runs its
+    /// bound base's.
+    pub fn enhancer_model(&self) -> &str {
+        crate::request_validation::prompt_enhancement::enhancer_model(
+            &self.model,
+            &self.model_manifest_entry,
+        )
+    }
+
     /// Reuse the selected base model's request policy while retaining this checkpoint's identity.
     /// Ordinary provider requests return `None` and keep the caller's shared sampling builder.
     pub fn native_generation_request(&self) -> Result<Option<gen_core::GenerationRequest>, String> {
@@ -1543,15 +1552,20 @@ impl ImageRequest {
         if self.prompts.is_empty() {
             &self.prompt
         } else {
-            // MOSS repeats each prompt's images together (prompt-major); other providers use
-            // the historical prompt-minor convention.
-            let prompt_index = if crate::moss_image::is_moss(self.policy_model()) {
-                index / self.count.max(1) as usize
-            } else {
-                index % self.prompts.len()
-            };
-            &self.prompts[prompt_index % self.prompts.len()]
+            &self.prompts[self.image_prompt_index(index)]
         }
+    }
+
+    /// Which of the request's prompts image `index` rendered; 0 without a prompt batch.
+    pub fn image_prompt_index(&self, index: usize) -> usize {
+        // MOSS repeats each prompt's images together (prompt-major); other providers use
+        // the historical prompt-minor convention.
+        let prompt_index = if crate::moss_image::is_moss(self.policy_model()) {
+            index / self.count.max(1) as usize
+        } else {
+            index
+        };
+        prompt_index % self.prompts.len().max(1)
     }
 
     /// The images this request produces: `count`, or `prompts × count` for a native prompt batch.

@@ -392,10 +392,6 @@ pub(crate) async fn create_image_job(
     // Strip prompt directives before caption expansion and prompt-batch/negative-prompt gates.
     // Resolve them at the ordinary LoRA gate, preserving request-validation error precedence.
     let prompt_loras = crate::loras::prompt_directives::take_from_payload(&mut job_payload);
-    // Prompt enhancement is route-specific, so validate the canonical post-preset model rather
-    // than trusting the DTO's pre-expansion model. This is also where client attempts to forge the
-    // worker-owned report block are refused.
-    validate_prompt_enhancement_payload(&job_payload)?;
     // Ideogram 4 headless/API parity (sc-6519, fully async per sc-9120): a plain-text Ideogram 4 job
     // needs its prompt expanded into a rich JSON caption via the magic-prompt utility model — the same
     // separate prompt_refine job the web runs (sc-6501) — or it stochastically renders the safety-filter
@@ -433,6 +429,10 @@ pub(crate) async fn create_image_job(
                 ApiError::internal("image model canonicalization returned no catalog entry")
             })?
     };
+    // Prompt enhancement is route-specific, so validate the canonical post-preset model rather
+    // than trusting the DTO's pre-expansion model, and only once the server-owned catalog entry is
+    // stamped: an import's entry names the base whose enhancer it runs.
+    validate_prompt_enhancement_payload(&job_payload)?;
     // Overlay the authored text-encoder selection onto the canonical entry and re-stamp it, so the
     // worker sees the resolved encoder rather than the catalog default. The decoder gate then runs
     // against the same server-owned entry.

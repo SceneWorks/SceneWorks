@@ -405,6 +405,14 @@ impl CachedCandleBaseFloorAdmission {
         self
     }
 
+    /// Drop pinned source bytes the cold load does not read, so they are neither charged to it nor
+    /// credited back when its generator is evicted.
+    #[cfg_attr(not(feature = "backend-candle"), allow(dead_code))]
+    pub(super) fn without_unloaded_source(mut self, bytes: u64) -> Self {
+        self.source_weight_bytes = self.source_weight_bytes.saturating_sub(bytes);
+        self
+    }
+
     #[cfg(test)]
     pub(super) fn source_floor_bytes(&self) -> u64 {
         self.source_weight_bytes

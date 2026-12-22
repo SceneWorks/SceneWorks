@@ -86,8 +86,9 @@ pub fn selected_components(
 }
 pub const EDIT_COMPONENT: &str = gen_core::moss_image_edit::EDIT_COMPONENT;
 
-/// The step-mode rows of `base` an imported transformer can use: the unmerged low-rank modes, none
-/// of the FP32 ones and not the edit adapter, which loads beside the published base only.
+/// The optional rows of `base` an imported transformer can use: the unmerged low-rank step modes
+/// and the prompt enhancer's head, which belongs to the shared text encoder. None of the FP32 modes
+/// and not the edit adapter, which loads beside the published base only.
 pub fn import_conditional_components(base: &JsonObject) -> Vec<Value> {
     base.get("conditionalComponents")
         .and_then(Value::as_array)
@@ -168,9 +169,9 @@ pub fn enhances_prompt(payload: &JsonObject) -> bool {
         .get("advanced")
         .and_then(Value::as_object)
         .and_then(|advanced| {
-            crate::request_validation::prompt_enhancement::fields(model, advanced).ok()
+            crate::request_validation::prompt_enhancement::shape_fields(model, advanced).ok()
         })
-        .is_some_and(|(enabled, _, _)| enabled)
+        .unwrap_or(false)
 }
 /// The enhancer head's download rows, when the entry declares them.
 pub fn enhancer_head_rows(entry: &JsonObject) -> Vec<Value> {
@@ -206,6 +207,17 @@ pub fn with_installed_enhancer_head(
         downloads.extend(rows);
     }
     selected
+}
+/// Whether the server bound the installed enhancer head to this request's stamped entry.
+pub fn binds_enhancer_head(entry: &JsonObject) -> bool {
+    entry
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|row| {
+            row.get("componentId").and_then(Value::as_str) == Some(PROMPT_ENHANCER_COMPONENT)
+        })
 }
 /// Reports are exclusively worker-produced. Replay keeps requested options but cannot reuse outcomes.
 pub fn scrub_reports(payload: &mut JsonObject) {

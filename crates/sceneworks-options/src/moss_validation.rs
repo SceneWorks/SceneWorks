@@ -144,12 +144,13 @@ const MODES: [MossImageAcceleration; 8] = [
     MossImageAcceleration::Dmd2Bf16,
 ];
 
-/// Whether the mode a component purpose belongs to runs on an imported transformer. The FP32 modes
-/// replace it or expand its weights.
+/// Whether what a component purpose belongs to runs on an imported transformer. The FP32 modes
+/// replace it or expand its weights; the prompt enhancer never touches it.
 pub fn purpose_runs_on_import(name: &str) -> bool {
-    MODES
-        .into_iter()
-        .any(|mode| !mode.is_full_fp32() && mode_purpose(mode) == Some(name))
+    name == PROMPT_ENHANCER_PURPOSE
+        || MODES
+            .into_iter()
+            .any(|mode| !mode.is_full_fp32() && mode_purpose(mode) == Some(name))
 }
 
 /// Discovery metadata only. Request validation always uses the native strict serde + resolver.
@@ -575,6 +576,30 @@ mod imported_policy_tests {
                 web.contains(&format!("  {key}: {value},")),
                 "the Studio's {key} default must be the engine's {value}"
             );
+        }
+    }
+    /// The whole request check, as enqueue and the Studio run it, for an import by its own id.
+    #[test]
+    fn an_enhanced_request_for_an_import_validates_end_to_end() {
+        let specs: Value = serde_json::from_str(include_str!(
+            "../../../config/manifests/registry/specs.json"
+        ))
+        .unwrap();
+        for base in ["moss_image_base", "moss_image_sft"] {
+            let mut entry = specs[base]["product"].as_object().unwrap().clone();
+            entry.insert("id".into(), json!("serenity"));
+            entry.insert("family".into(), json!("moss-image"));
+            entry.insert("policyModel".into(), json!(base));
+            let check = |mode: &str, tokens: u64| {
+                let payload = json!({"projectId":"p","model":"serenity","mode":mode,
+                    "prompt":"a cat","advanced":{
+                    "enhancePrompt":true,"enhanceTemperature":0.9,"enhanceMaxTokens":tokens,
+                    "mossImage":{"prompt_enhancer":{"top_k":10}}}});
+                crate::request_validation::validate("image", payload.as_object().unwrap(), &entry)
+            };
+            check("text_to_image", 32_768).unwrap();
+            assert!(check("text_to_image", 32_769).is_err());
+            assert!(check("edit_image", 4_096).is_err());
         }
     }
     #[test]

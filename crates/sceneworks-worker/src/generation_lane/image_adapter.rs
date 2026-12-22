@@ -212,7 +212,7 @@ impl OutputSink for LegacyImageOutputSink<'_> {
         crate::image_jobs::prompt_upsampling::prompt_enhancement_fact_for_model(
             report,
             expected_prompt,
-            &self.plan.request.model,
+            self.plan.request.enhancer_model(),
         )
     }
 

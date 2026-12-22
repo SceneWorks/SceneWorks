@@ -292,7 +292,7 @@ pub(super) fn resolved_prompt_enhancement_fields(
             Ok(value as f32)
         })
         .transpose()?;
-    let max_token_limit = crate::prompt_enhancement_max_tokens(&request.model);
+    let max_token_limit = crate::prompt_enhancement_max_tokens(request.enhancer_model());
     let max_tokens = options
         .enhance_max_tokens
         .as_ref()
@@ -460,7 +460,7 @@ fn validate_prompt_enhancement_request(
         // Production must bind the shared resolver's effective request first.
         #[cfg(test)]
         {
-            parse_prompt_enhancement_fields(&request.model, &request.advanced)?
+            parse_prompt_enhancement_fields(request.enhancer_model(), &request.advanced)?
         }
         #[cfg(not(test))]
         {
@@ -472,8 +472,9 @@ fn validate_prompt_enhancement_request(
     if !enabled {
         return Ok(());
     }
+    let model = request.enhancer_model();
     if !matches!(
-        request.model.as_str(),
+        model,
         "flux2_dev"
             | "flux3_klein"
             | "flux3_klein_base"
@@ -486,7 +487,7 @@ fn validate_prompt_enhancement_request(
                 .to_owned(),
         ));
     }
-    if sceneworks_core::moss_image::is_moss(&request.model) {
+    if sceneworks_core::moss_image::is_moss(model) {
         // The in-job enhancer ships on Candle; the MLX MOSS route refuses enhance_prompt.
         if cfg!(target_os = "macos") {
             return Err(WorkerError::InvalidPayload(

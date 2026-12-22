@@ -20,6 +20,24 @@ describe("MOSS prompt enhancer availability", () => {
   });
 });
 
+describe("MOSS prompt enhancer on an imported fine-tune", () => {
+  const serenity = { id: "serenity", family: "moss-image", policyModel: "moss_image_base", type: "image", ui: { promptEnhance: true } };
+
+  it("offers the toggle wherever its base does", () => {
+    expect(promptEnhancementAvailable({ model: serenity, backend: "candle", mode: "text_to_image" })).toBe(true);
+    expect(promptEnhancementAvailable({ model: serenity, backend: "candle", mode: "edit_image" })).toBe(false);
+    expect(promptEnhancementAvailable({ model: serenity, backend: "mlx", mode: "text_to_image" })).toBe(false);
+  });
+
+  it("sends the knobs under its own id and replays the recorded caption", () => {
+    const request = buildImageJobRequest(state({ model: "serenity", selectedModel: serenity, promptEnhance: true, enhancePrompt: true, mossImage: { ...mossDefaults(), prompt_enhancer: { top_k: 10, max_tokens: 32768 } } }));
+    expect(request.model).toBe("serenity");
+    expect(request.advanced).toMatchObject({ enhancePrompt: true, enhanceMaxTokens: 32768, mossImage: { prompt_enhancer: { top_k: 10 } } });
+    const asset = { id: "img", projectId: "p", type: "image", recipe: { model: "serenity", mode: "text_to_image", prompt: "a red fox", normalizedSettings: { count: 1 }, rawAdapterSettings: { enhancePrompt: true, mossImage: { acceleration: "off" }, promptEnhancement: fact } } };
+    expect(imageRecipeRequest(asset, [serenity]).advanced.mossImage.prompt_enhancer).toEqual({ captions: [caption] });
+  });
+});
+
 describe("MOSS prompt enhancer request", () => {
   it("sends nothing while off, even with knobs set", () => {
     const advanced = buildImageJobRequest(state({ promptEnhance: true, enhancePrompt: false, mossImage: { ...mossDefaults(), prompt_enhancer: { top_k: 10, temperature: 1.2 } } })).advanced;

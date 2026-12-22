@@ -2114,3 +2114,195 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
     assert_eq!(std::fs::read(&media).unwrap(), original_pixels);
     assert_eq!(std::fs::read(&second_media).unwrap(), second_pixels);
 }
+
+/// A Candle worker that holds the exact bytes of a compiled checkpoint's one layer.
+fn register_plan_fixture_worker(
+    state: &crate::AppState,
+    model_id: &str,
+    weights: &std::path::Path,
+) {
+    use sceneworks_core::contracts::WorkerCapability;
+    use sceneworks_core::model_artifacts::portable_binding::{
+        portable_file_ledger_sha256, PortableArtifactFile, PortableSourceClaim,
+        PortableSourceProvenance,
+    };
+    let bytes = std::fs::read(weights).unwrap();
+    let files = vec![PortableArtifactFile {
+        relative_path: "artifact".into(),
+        size_bytes: bytes.len() as u64,
+        sha256: format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(&bytes)),
+    }];
+    let source_id = sceneworks_core::portable_sources::registered_digest_claim_id(
+        "model-bytes",
+        model_id,
+        None,
+        &portable_file_ledger_sha256(&files).unwrap(),
+    )
+    .unwrap();
+    let claim =
+        PortableSourceClaim::new(source_id, PortableSourceProvenance::OperatorOverride, files)
+            .unwrap();
+    state
+        .jobs_store
+        .register_worker_with_portable_sources(
+            sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "moss-import-worker".into(),
+                gpu_id: "cuda:0".into(),
+                gpu_name: None,
+                capabilities: vec![
+                    WorkerCapability::Gpu,
+                    WorkerCapability::ImageGenerate,
+                    WorkerCapability::Unknown("candle".into()),
+                ],
+                loaded_models: vec![],
+                utilization: None,
+            },
+            Some("linux"),
+            Some(&[claim]),
+        )
+        .unwrap();
+}
+
+/// An imported fine-tune keeps its own id. Its enhanced request is judged as the base it is bound
+/// to, needs the same optional head, and queues with that head bound to its own entry.
+#[tokio::test]
+async fn an_import_enqueues_an_enhanced_job_with_its_bases_enhancer_head() {
+    let _hf = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    setup(&temp);
+    let settings = {
+        let mut settings = test_settings(&temp);
+        settings.candle_required = true;
+        settings
+    };
+    // A real import renders through its compiled plan, so link and compile a small checkpoint with
+    // the native MOSS transformer's signature.
+    let weights = temp.path().join("library/serenity.safetensors");
+    std::fs::create_dir_all(weights.parent().unwrap()).unwrap();
+    std::fs::write(
+        &weights,
+        test_safetensors_bytes_with_typed_keys(
+            &[
+                "video_embedder.weight",
+                "shared_block_modulation.weight",
+                "layers.0.proj.qkv.weight",
+                "final_linear_video.weight",
+                "text_embedder.proj.weight",
+            ]
+            .map(|key| (key, "BF16")),
+        ),
+    )
+    .unwrap();
+    let mut import = json!({
+        "id":"serenity","name":"Serenity","type":"image","family":"moss-image",
+        "baseModel":"moss_image_base","policyModel":"moss_image_base",
+        "importSourceShape":"transformer_file","importQuantFormat":"bf16",
+        "capabilities":["text_to_image"],"downloads":[]
+    });
+    let store =
+        sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(&settings.data_dir);
+    let root = store.approve_root(weights.parent().unwrap()).unwrap();
+    let compiled = store
+        .compile_linked_with_context(
+            &root.root_id,
+            "serenity.safetensors",
+            sceneworks_core::model_artifacts::provenance::import_declaration_context(
+                import.as_object().unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    import["importPlan"] = json!({"checkpointId":compiled.checkpoint_id,
+        "planId":compiled.plan.plan_id,
+        "semanticDigest":compiled.record.plan.semantic_digest});
+    std::fs::write(
+        temp.path().join("config/manifests/user.models.jsonc"),
+        json!({"schemaVersion":1,"models":[import]}).to_string(),
+    )
+    .unwrap();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    register_plan_fixture_worker(&state, "serenity", &weights);
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"MOSS").await;
+    let enqueue = |advanced: Value| {
+        request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":project["id"],"model":"serenity","prompt":"a fox","advanced":advanced}),
+        )
+    };
+    let bound_head = |job: &Value| {
+        job["payload"]["modelManifestEntry"]["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["componentId"] == "moss-prompt-enhancer-head")
+    };
+    let enhanced = json!({"enhancePrompt":true,"enhanceTemperature":0.9,"enhanceMaxTokens":32768,
+        "mossImage":{"prompt_enhancer":{"top_k":10}}});
+
+    let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let entry = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "serenity")
+        .expect("the import is listed");
+    assert_eq!(entry["ui"]["promptEnhance"], true, "{entry}");
+
+    let (status, body) = enqueue(json!({"enhancePrompt":true,"enhanceMaxTokens":32769})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("between 1 and 32768"), "{body}");
+
+    let (status, body) = enqueue(enhanced.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.to_string()
+            .contains("serenity/conditional-components/moss_prompt_enhancer/download"),
+        "{body}"
+    );
+    let (status, plain) = enqueue(json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert!(!bound_head(&plain), "{plain}");
+
+    let base = sceneworks_core::builtin_manifests::builtin_model_entry("moss_image_base")
+        .expect("moss_image_base is registered");
+    let head = base["conditionalComponents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["componentId"] == "moss-prompt-enhancer-head")
+        .expect("the base declares the enhancer head");
+    super::yue2_catalog::seed_snapshot(&temp, head);
+    // Bound whenever installed, so the toggle never changes the load identity.
+    let (status, plain) = enqueue(json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert!(bound_head(&plain), "{plain}");
+    // A CPU-only API build refuses in-job enhancement for every MOSS model.
+    #[cfg(not(any(target_os = "macos", feature = "backend-candle")))]
+    {
+        let (status, body) = enqueue(enhanced).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.to_string().contains("native MLX or Candle"), "{body}");
+    }
+    #[cfg(any(target_os = "macos", feature = "backend-candle"))]
+    {
+        let (status, job) = enqueue(enhanced).await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        assert!(bound_head(&job), "{job}");
+        let payload = &job["payload"];
+        assert_eq!(payload["model"], "serenity");
+        assert_eq!(payload["advanced"]["enhancePrompt"], true);
+        assert_eq!(payload["advanced"]["enhanceMaxTokens"], 32768);
+        assert_eq!(
+            payload["advanced"]["mossImage"]["prompt_enhancer"]["top_k"],
+            10
+        );
+        let route = format!("/api/v1/jobs/{}/duplicate", job["id"].as_str().unwrap());
+        let (status, replay) =
+            request(app.clone(), "POST", &route, json!({"payloadChanges":{}})).await;
+        assert_eq!(status, StatusCode::CREATED, "{replay}");
+        assert!(bound_head(&replay), "{replay}");
+    }
+}

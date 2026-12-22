@@ -258,6 +258,8 @@ pub(super) fn validate_prompt_enhancement_route(payload: &JsonObject) -> Result<
 /// grants enhancement to strict control or backendless builds,
 /// or a reference-bearing mode that would fall through to a plain base render. Keeping this check
 /// on the final payload also covers presets and retry/duplicate's shallow-merged canonical payload.
+/// Call it after canonicalization has replaced `modelManifestEntry` with the catalog's own entry:
+/// an imported MOSS checkpoint is judged as the base that entry binds.
 pub(super) fn validate_prompt_enhancement_payload(payload: &JsonObject) -> Result<(), ApiError> {
     let empty = JsonObject::new();
     let advanced = payload
@@ -268,6 +270,12 @@ pub(super) fn validate_prompt_enhancement_payload(payload: &JsonObject) -> Resul
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let entry = payload
+        .get("modelManifestEntry")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let model =
+        sceneworks_core::request_validation::prompt_enhancement::enhancer_model(model, entry);
     if !sceneworks_core::request_validation::prompt_enhancement::validate(model, advanced)
         .map_err(|error| ApiError::from(error.with_request("image", payload)))?
     {

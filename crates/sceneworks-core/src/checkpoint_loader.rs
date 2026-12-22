@@ -136,6 +136,15 @@ pub fn refresh_bound_moss_surface(entry: &mut Value) -> Result<(), String> {
             object.insert(key.into(), value.clone());
         }
     }
+    if let (Some(enhance), Some(ui)) = (
+        base.get("ui").and_then(|ui| ui.get("promptEnhance")),
+        object
+            .entry("ui")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut(),
+    ) {
+        ui.insert("promptEnhance".into(), enhance.clone());
+    }
     if let (Some(defaults), Some(saved)) = (
         base.get("defaults").and_then(Value::as_object),
         object
@@ -241,6 +250,7 @@ mod tests {
             [
                 "moss_dmd2_bf16",
                 "moss_dmd_unmerged_bf16",
+                "moss_prompt_enhancer",
                 "moss_turbo4_bf16",
                 "moss_turbo8_bf16"
             ]
@@ -256,6 +266,7 @@ mod tests {
             [
                 "moss_dmd2_bf16",
                 "moss_dmd_unmerged_bf16",
+                "moss_prompt_enhancer",
                 "moss_turbo8_bf16"
             ]
         );
@@ -274,6 +285,7 @@ mod tests {
             [
                 "moss_dmd2_bf16",
                 "moss_dmd_unmerged_bf16",
+                "moss_prompt_enhancer",
                 "moss_turbo8_bf16"
             ]
         );
@@ -293,23 +305,12 @@ mod tests {
         assert_eq!(entry["defaults"]["steps"], 20);
         assert_eq!(entry["defaults"]["scheduler"], "simple");
         assert_eq!(entry["defaults"]["sampler"], "euler");
+        assert_eq!(entry["ui"]["promptEnhance"], true);
         assert_eq!(entry["downloads"][0]["repo"], "kept");
         assert_eq!(entry["paths"]["model"], "owned/model");
         // The studio shows an option when its predicate matches the model, so both must match alike.
         let none = json!({});
         for spec in sceneworks_options::registry() {
-            // The in-job prompt enhancer is gated by model id (enqueue shape, options, worker and
-            // its recorded fact), so imports do not offer it yet; their surface omits the flag.
-            if [
-                "advanced.enhancePrompt",
-                "advanced.enhanceMaxTokens",
-                "advanced.enhanceTemperature",
-            ]
-            .contains(&spec.id)
-            {
-                assert!(entry["ui"].get("promptEnhance").is_none(), "{}", spec.id);
-                continue;
-            }
             for operation in ["text_to_image", "edit_image"] {
                 let applies = |model: &Value| {
                     spec.applies_when

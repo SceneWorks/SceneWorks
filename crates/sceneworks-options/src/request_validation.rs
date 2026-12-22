@@ -535,7 +535,10 @@ pub fn validate(
             "image" => {
                 crate::supra2::validate_request(payload,entry).map_err(ValidationRefusal::bad_request)?;
                 crate::moss_validation::native_request(payload,entry).map_err(ValidationRefusal::bad_request)?;
-                crate::prompt_enhancement::validate(model, advanced)?;
+                crate::prompt_enhancement::validate(
+                    crate::prompt_enhancement::enhancer_model(model, entry),
+                    advanced,
+                )?;
                 check(
                     "advanced.quantTier",
                     crate::image_request::image_quant_tier_refusal(model, advanced),
