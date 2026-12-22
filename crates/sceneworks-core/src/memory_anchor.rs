@@ -1501,6 +1501,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/wan-2-2-vace-fun-14b-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/wan-2-2-vace-fun-14b-q4-mlx-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),

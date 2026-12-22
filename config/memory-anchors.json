@@ -16805,6 +16805,77 @@
       "stagedResidencyRequired": true
     },
     {
+      "id": "wan_2_2_vace_fun_14b:mlx:q4:base:base:sc-22736-wan2-2-vace-fun-14b-mlx-q4-v1:imc-15d372e3313dd2138dda",
+      "modelQuantId": "wan_2_2_vace_fun_14b:mlx:q4",
+      "modelId": "wan_2_2_vace_fun_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_vace_fun_14b",
+      "provider": "wan2_2_vace_fun_14b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "replace_person",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/wan-2-2-vace-fun-14b-q4-mlx-evidence.json",
+        "sha256": "fa246427976dc9fed48c16b9a89d76523e0ec4d5780b1c9c66b9f28ce1446e25",
+        "recordId": "imc-15d372e3313dd2138dda",
+        "calibrationFingerprint": "sc-22736-wan2-2-vace-fun-14b-mlx-q4-v1",
+        "loaderClosureDigest": "0c67f472020263b581cccf86cd9843699a501cb205214b22eeda484ab3926a14"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 45,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8613589568,
+        "denoise": 35679506820,
+        "decode": 67990439312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8613589568,
+        "denoise": 35695088028,
+        "decode": 67990439312
+      },
+      "overallAllocatorEnvelopeBytes": 68006020520,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8472660000,
+        "transformer": 15734940000,
+        "decoder": 508000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyUnconditional": true,
+      "stagedResidencyRequired": true
+    },
+    {
       "id": "z_image:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-77368bd5bc1d2af78b98",
       "modelQuantId": "z_image:candle:bf16",
       "modelId": "z_image",
@@ -18801,17 +18872,6 @@
       "route": "wan2_2_vace_fun_14b",
       "backend": "candle",
       "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_vace_fun_14b:mlx:q4",
-      "modelId": "wan_2_2_vace_fun_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_vace_fun_14b",
-      "backend": "mlx",
-      "tier": "q4",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
