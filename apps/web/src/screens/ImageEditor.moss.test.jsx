@@ -178,6 +178,25 @@ describe("Image Editor MOSS edit controls", () => {
     expect(container.textContent).toContain("8-step package: missing. queued");
   });
 
+  it.each([
+    ["answer", (request) => request.resolve({ jobs: [{ id: "old", status: "queued" }] })],
+    ["failure", (request) => request.reject(new Error("old package failed"))],
+  ])("ignores a late download %s for a package that is no longer selected", async (_name, settle) => {
+    const requests = [];
+    const downloadConditionalComponents = vi.fn(() => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }));
+    await open(model({ conditionalPurposes: install((id) => id === "moss_image_edit") }), { downloadConditionalComponents });
+    await set("Acceleration", "turbo8_bf16");
+    await click(button("Download acceleration components"));
+    expect(button("Download acceleration components").disabled).toBe(true);
+    await set("Acceleration", "dmd2_bf16");
+    await act(async () => settle(requests[0]));
+    expect(container.textContent).toContain("DMD2 package: missing. Install");
+    expect(container.textContent).not.toContain("old package failed");
+    expect(button("Download acceleration components").disabled).toBe(false);
+    await click(button("Download acceleration components"));
+    expect(downloadConditionalComponents).toHaveBeenLastCalledWith("moss_image_sft", "moss_dmd2_bf16");
+  });
+
   it("offers the same controls in the Boxes panel, which appear once a box is drawn", async () => {
     const setMossEditSettings = vi.fn(), downloadConditionalComponents = vi.fn(async () => ({ jobs: [] })), entry = model({ conditionalPurposes: install((id) => id === "moss_image_edit") });
     const box = { id: "box", color: "#ff0000", desc: "a hat" };

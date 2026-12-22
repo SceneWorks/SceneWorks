@@ -50,7 +50,7 @@ function EditorMossSettings({ sharedGuidance = false, sourceNote, selectedEditMo
       onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }}
     />
     <MossEditSamplingControls
-      model={selectedEditModel} backend={mossBackend} jobs={jobs}
+      token={token} model={selectedEditModel} backend={mossBackend} jobs={jobs}
       settings={mossEditSettings} onChange={setMossEditSettings}
       pagError={mossSampling?.pagError} onDownload={downloadConditionalComponents}
     />

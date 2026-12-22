@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useConsentRequestOwner } from "../hooks/useConsentRequestOwner.js";
 import { mossFourStep, mossDmd2 } from "../mossImage.js";
 import { mossComponentState } from "../mossImageComponents.js";
 import { mossAccelerationName } from "../mossEditSampling.js";
@@ -22,11 +23,13 @@ const noDownload = { busy: false, error: "", jobs: [] };
 
 // The sampling and guidance controls Image Studio offers a MOSS edit, for the Image Editor. Steps,
 // Guidance and shift stay with the editor's other edit settings. `onChange` takes a state updater.
-export function MossEditSamplingControls({ model, backend, settings, onChange, pagError, jobs = [], onDownload }) {
+export function MossEditSamplingControls({ token, model, backend, settings, onChange, pagError, jobs = [], onDownload }) {
   const [download, setDownload] = useState(noDownload);
   const { ready, purpose, state } = mossComponentState(model, settings, "edit_image");
   const scope = `${model?.id}/${purpose}`;
-  useEffect(() => { setDownload(noDownload); }, [scope]);
+  useEffect(() => { setDownload(noDownload); }, [token, scope]);
+  // A late answer for another package, model or session must not touch this one's state.
+  const captureOwner = useConsentRequestOwner(token, undefined, undefined, scope);
   const patch = (values) => onChange((current) => ({ ...current, ...values }));
   const draft = (key) => (update) => onChange((current) => ({ ...current, [key]: update(current[key]) }));
   const declared = mossAccelerationDeclared(model, settings.acceleration);
@@ -48,12 +51,13 @@ export function MossEditSamplingControls({ model, backend, settings, onChange, p
     acceleration,
   }));
   async function install() {
+    const owns = captureOwner(token);
     setDownload({ ...noDownload, busy: true });
     try {
       const result = await onDownload(model.id, purpose);
-      setDownload({ ...noDownload, jobs: result?.jobs ?? [] });
+      if (owns()) setDownload({ ...noDownload, jobs: result?.jobs ?? [] });
     } catch (error) {
-      setDownload({ ...noDownload, error: error.message });
+      if (owns()) setDownload({ ...noDownload, error: error.message });
     }
   }
 
