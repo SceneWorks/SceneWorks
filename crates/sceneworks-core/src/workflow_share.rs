@@ -575,6 +575,9 @@ pub enum AdvancedKeySource {
     MossEditBuilder,
     /// `imageRecipeRequest` — replays persisted adapter settings without authoring new controls.
     ImageRecipeReplayBuilder,
+    /// `duplicateReplayChanges` — regenerates from the original job's settings, giving an enhanced
+    /// MOSS image its recorded caption.
+    ImageDuplicateReplayBuilder,
     /// `buildEditJobBody` — the Image Editor's prompt-edit body (sc-15948 follow-up: it emits
     /// `advanced.guidanceScale` and feeds an embedding lane, so it is registered even though
     /// every key it emits was already classified).
@@ -644,6 +647,7 @@ impl AdvancedKeySource {
         Self::StudioBuilder,
         Self::MossEditBuilder,
         Self::ImageRecipeReplayBuilder,
+        Self::ImageDuplicateReplayBuilder,
         Self::EditBuilder,
         Self::DetailBuilder,
         Self::CharacterBuilder,

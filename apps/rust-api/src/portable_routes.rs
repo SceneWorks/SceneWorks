@@ -772,9 +772,7 @@ pub(crate) fn selected_route_source_rows_resolved(
                     let Some(component_id) = download
                         .get("componentId")
                         .and_then(Value::as_str)
-                        .filter(|id| {
-                            sceneworks_core::moss_image::is_runtime_optional_component_id(id)
-                        })
+                        .filter(|id| sceneworks_core::moss_image::is_bound_component_id(id))
                     else {
                         continue;
                     };
@@ -2530,7 +2528,8 @@ mod tests {
     fn moss_loader_components_get_stable_bound_member_ids() {
         let entry = json!({"id":"moss_image_sft","downloads":[
             {"componentId":"moss-dmd-time","provider":"huggingface","repo":"test/dmd","revision":"0123456789012345678901234567890123456789","files":["time_embedding.safetensors"]},
-            {"componentId":"moss-image-edit","provider":"huggingface","repo":"test/edit","revision":"0123456789012345678901234567890123456789","files":["adapter_config.json","adapter_model.safetensors"]}
+            {"componentId":"moss-image-edit","provider":"huggingface","repo":"test/edit","revision":"0123456789012345678901234567890123456789","files":["adapter_config.json","adapter_model.safetensors"]},
+            {"componentId":"moss-prompt-enhancer-head","provider":"huggingface","repo":"test/head","revision":"0123456789012345678901234567890123456789","files":["model.safetensors-00001-of-00004.safetensors"]}
         ]});
         let entries = [("modelManifestEntry".to_owned(), &entry)];
         let payload = json!({"model":"moss_image_sft"});
@@ -2546,7 +2545,11 @@ mod tests {
             rows.iter()
                 .map(|row| row.component_id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["moss-dmd-time", "moss-image-edit"]
+            vec![
+                "moss-dmd-time",
+                "moss-image-edit",
+                "moss-prompt-enhancer-head"
+            ]
         );
         assert!(rows
             .iter()

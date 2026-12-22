@@ -455,14 +455,7 @@ pub(crate) async fn create_conditional_components_download_jobs(
     let mut components = Vec::new();
     for row in &rows {
         let component_id = row.get("componentId").cloned().unwrap_or(Value::Null);
-        let presence = if component_id
-            .as_str()
-            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
-        {
-            pinned_component_presence(&state.settings.data_dir, row)
-        } else {
-            co_requisite_presence(&state.settings.data_dir, row)
-        };
+        let presence = conditional_component_presence(&state.settings.data_dir, row);
         if presence == CoRequisitePresence::Installed {
             components.push(json!({
                 "componentId": component_id,
@@ -508,6 +501,24 @@ pub(crate) async fn create_conditional_components_download_jobs(
     ))
 }
 
+/// Whether a conditional component is installed. MOSS admission requires its optional packages and
+/// enhancer head at their exact revision, so a cached sibling revision must not count here either:
+/// it would skip the very download that admission asks for.
+fn conditional_component_presence(
+    data_dir: &FsPath,
+    row: &Value,
+) -> sceneworks_core::model_artifacts::artifact_selection::CoRequisitePresence {
+    if row
+        .get("componentId")
+        .and_then(Value::as_str)
+        .is_some_and(sceneworks_core::moss_image::is_bound_component_id)
+    {
+        pinned_component_presence(data_dir, row)
+    } else {
+        co_requisite_presence(data_dir, row)
+    }
+}
+
 /// Stamp each conditional component row of a catalog entry with its install state (sc-23002) and
 /// summarize each purpose — `conditionalPurposes.<purpose>.installState` is `installed` only when
 /// every component the purpose needs is, `incomplete` when any is partly on disk, else `missing`,
@@ -524,15 +535,7 @@ pub(super) fn apply_conditional_component_state(object: &mut JsonObject, data_di
     let mut purposes: std::collections::BTreeMap<String, (bool, bool, bool)> =
         std::collections::BTreeMap::new();
     for row in rows.iter_mut() {
-        let presence = if row
-            .get("componentId")
-            .and_then(Value::as_str)
-            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
-        {
-            pinned_component_presence(data_dir, row)
-        } else {
-            co_requisite_presence(data_dir, row)
-        };
+        let presence = conditional_component_presence(data_dir, row);
         let blocked = row.get("blocked").is_some();
         let state = match presence {
             CoRequisitePresence::Installed => "installed",

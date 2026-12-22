@@ -52,12 +52,12 @@ export function mossEnhancerFromRecipe(raw = {}) {
   };
 }
 
-// Replaying a finished enhanced MOSS image encodes the caption it recorded instead of writing a
-// new one. A single image records only its own prompt's caption, so a multi-prompt request
-// (whose other captions this image cannot know) is returned unchanged.
-export function mossReplayAdvanced(advanced = {}, fact, { prompts = [] } = {}) {
-  if (advanced.enhancePrompt !== true || prompts.length > 1) return advanced;
-  if (fact?.outcome !== "enhanced" || typeof fact.effectivePrompt !== "string" || !fact.effectivePrompt) return advanced;
-  const mossImage = advanced.mossImage ?? {};
-  return { ...advanced, mossImage: { ...mossImage, prompt_enhancer: { ...mossImage.prompt_enhancer, captions: [fact.effectivePrompt] } } };
+// The `mossImage` options that replay a finished enhanced MOSS image: they encode the caption it
+// recorded instead of writing a new one. Null when there is no caption to replay, including for a
+// multi-prompt request, whose other captions a single image does not record.
+export function mossReplayOptions(settings = {}, fact, { prompts = [] } = {}) {
+  if (settings.enhancePrompt !== true || prompts.length > 1) return null;
+  if (fact?.outcome !== "enhanced" || typeof fact.effectivePrompt !== "string" || !fact.effectivePrompt) return null;
+  const { mossImage = {} } = settings;
+  return { ...mossImage, prompt_enhancer: { ...mossImage.prompt_enhancer, captions: [fact.effectivePrompt] } };
 }
