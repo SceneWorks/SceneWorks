@@ -2411,6 +2411,27 @@
           },
           {
             "role": "combobox",
+            "label": "AccelerationOff8-step8-step DMD2 (data-archetype)",
+            "value": "off",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "off",
+                "label": "Off"
+              },
+              {
+                "id": "turbo8_bf16",
+                "label": "8-step"
+              },
+              {
+                "id": "dmd2_bf16",
+                "label": "8-step DMD2 (data-archetype)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
             "label": "GPU",
             "value": "",
             "disabled": false,
@@ -2455,7 +2476,7 @@
             "role": "combobox",
             "label": "SamplerEulerLCMER-SDE",
             "value": "euler",
-            "disabled": true,
+            "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": [
               {
@@ -2476,7 +2497,7 @@
             "role": "combobox",
             "label": "SchedulerNormalSimple (uniform)SGM uniformBetaMOSS training grid",
             "value": "moss_training_grid",
-            "disabled": true,
+            "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": [
               {
@@ -2552,6 +2573,40 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "min": "0",
             "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "Unconditional skip layers",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Unconditional skip start",
+            "value": "0",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "1",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Unconditional skip stop",
+            "value": "0.5",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "1",
+            "step": "any"
+          },
+          {
+            "role": "checkbox",
+            "label": "Skip-layer guidance",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "number",

@@ -5,7 +5,7 @@ import { SourcePrecisionField, TierPickerField } from "../../components/generati
 import { GpuSelect } from "../../components/StudioFields.jsx";
 import { flashAttentionAvailable } from "../../components/FlashAttentionToggle.jsx";
 import { tierLabel } from "../../quantTier.js";
-import { mossAccelerationAvailable } from "../../mossImage.js";
+import { mossAccelerationAvailable } from "../../mossImageComponents.js";
 import { mossAccelerationChoice, mossAccelerationChoices } from "../../mossImageStudio.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
@@ -198,7 +198,7 @@ export function ImageModelSettings({
     },
     {
       id: "advanced.mossImage.acceleration",
-      visible: mossAccelerationAvailable(selectedModel) && !mossEdit,
+      visible: mossAccelerationAvailable(selectedModel),
       binding: {
         value: mossDmd ? mossAccelerationChoice(mossImage) : "off",
         onChange: selectMossAcceleration,
@@ -210,7 +210,8 @@ export function ImageModelSettings({
     },
     {
       key: "moss-download-status",
-      visible: Boolean(mossDmd && !mossComponents.ready),
+      // The edit adapter has its own install control beside the edit references.
+      visible: Boolean(mossDmd && !mossComponents.ready && mossComponents.purpose !== "moss_image_edit"),
       render: () => (
         <div className="span-full moss-acceleration-download" role="status">
           <p>{mossAccelerationChoices(selectedModel).find(({ value }) => value === mossAccelerationChoice(mossImage))?.name ?? "Acceleration"} package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>

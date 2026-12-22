@@ -112,12 +112,14 @@ pub fn edit_reference_slots(payload: &JsonObject) -> Result<Vec<String>, String>
 pub fn is_edit(payload: &JsonObject) -> bool {
     payload.get("mode").and_then(Value::as_str) == Some("edit_image")
 }
-pub fn request_purpose(payload: &JsonObject, options: &MossImageOptions) -> Option<&'static str> {
-    if is_edit(payload) {
-        Some(EDIT_PURPOSE)
-    } else {
-        purpose(options)
-    }
+/// Every optional package a request runs on. An edit loads the edit adapter beside whatever
+/// acceleration package it selects (the 4-step, 8-step or DMD2 LoRA stacks under the adapter).
+pub fn request_purposes(payload: &JsonObject, options: &MossImageOptions) -> Vec<&'static str> {
+    is_edit(payload)
+        .then_some(EDIT_PURPOSE)
+        .into_iter()
+        .chain(purpose(options))
+        .collect()
 }
 pub const REPORT_KEY: &str = "mossImageExecutionReport";
 pub fn is_moss(model: &str) -> bool {

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 import { buildSimpleImageRequest } from "./simple/simpleJobs.js";
 import { buildEditJobBody } from "./imageJobs.js";
-import { mossEditDefaults, mossComponentState, mossEditReferenceIds, mossEditWireOptions } from "./mossImage.js";
+import { mossEditDefaults, mossEditReferenceIds, mossEditWireOptions } from "./mossImage.js";
+import { mossComponentState } from "./mossImageComponents.js";
 import { imageModelServesMode } from "./modelEligibility.js";
 
 const state = (more = {}) => ({ model: "moss_image_sft", mode: "edit_image", lossyAttention: { int8: {} }, promptToSend: "日本語: make image 2 blue", negativePrompt: "blur", count: 2, seed: "0", width: 512, height: 768, posePayload: [], referenceAssetIds: ["wide", "tall", "wide", "square"], loras: [{ id: "stale" }], mossImage: { acceleration: "full_fp32", slg: { layers: [22] }, uncond_skip_layers: [22] }, mossOrdinarySettings: { steps: 5 }, mossDmdSteps: 8, showPidToggle: true, usePid: true, supportsImg2img: true, img2imgReferenceAssetId: "stale", img2imgStrength: 0.8, hiresFixEnabled: true, sampler: "dpmpp_2m", scheduler: "custom", stepsOverride: "", guidanceOverride: "", schedulerShift: "", ...more });
@@ -20,15 +21,35 @@ describe("MOSS edit shared product boundary", () => {
     expect(imageModelServesMode({id:"moss_image_sft",capabilities:["text_to_image","edit_image"]},"edit_image",{platform:"linux"})).toBe(true);
     expect(imageModelServesMode({id:"krea_2",capabilities:["edit_image"]},"edit_image",null)).toBe(true);
   });
-  it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots and edit defaults without sticky ordinary/DMD controls for %s", (model) => {
+  // Edit takes the flow controls text to image does: the request carries the sampler, schedule, skipped
+  // layers and SLG the edit shows. DMD's fixed step codes have no edit sampler, so they fall back to off.
+  it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots, the edit's own flow controls and no DMD step codes for %s", (model) => {
     const body = buildImageJobRequest(state({ model }));
+    expect(body.advanced).toEqual({ resolution: undefined, mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [22], slg: { layers: [22] } }, mossImageEdit: mossEditDefaults(), sampler: "dpmpp_2m", scheduler: "custom", steps: 30, guidanceScale: 4, schedulerShift: 5 });
+    // The skip window travels as the state holds it; a restored setting without one keeps the omission.
+    const windowed = buildImageJobRequest(state({ model, mossImage: { acceleration: "off", uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5 } }));
+    expect(windowed.advanced.mossImage).toMatchObject({ uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5 });
+  });
+  it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots and the edit author's defaults for %s", (model) => {
+    const body = buildImageJobRequest(state({ model, mossImage: { acceleration: "off", uncond_skip_layers: [] }, sampler: "euler", scheduler: "moss_training_grid" }));
     expect(body.referenceAssetIds).toEqual(["wide", "tall", "wide", "square"]);
     expect(body.sourceAssetId).toBeUndefined(); expect(body.referenceAssetId).toBeUndefined(); expect(body.fitMode).toBe("crop");
     expect(body.prompt).toBe("日本語: make image 2 blue"); expect(body.seed).toBe(0); expect(body.negativePrompt).toBe("blur");
     expect(body.loras).toEqual([]); expect(body.hiresFix).toBeUndefined();
     expect(body.advanced).toEqual({ resolution: undefined, mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [] }, mossImageEdit: mossEditDefaults(), steps: 30, guidanceScale: 4, schedulerShift: 5 });
-    const batch = buildImageJobRequest(state({ model, promptToSend: "batch item" }));
+    const batch = buildImageJobRequest(state({ model, promptToSend: "batch item", mossImage: { acceleration: "off", uncond_skip_layers: [] }, sampler: "euler", scheduler: "moss_training_grid" }));
     expect(batch.advanced).toEqual(body.advanced); expect(batch.referenceAssetIds).toEqual(body.referenceAssetIds);
+  });
+  it.each([["turbo8_bf16", 8], ["turbo4_fp32", 4], ["dmd2_bf16", 8]])("sends an accelerated edit's own steps and leaves blank CFG and shift to its LoRA (%s)", (acceleration, steps) => {
+    const body = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: undefined, sampler: "euler", scheduler: "simple", mossAccelGuidance: "", mossAccelShift: null }));
+    expect(body.advanced).toMatchObject({ steps, sampler: "euler", scheduler: "simple", mossImage: { acceleration, uncond_skip_layers: [] } });
+    expect(body.advanced).not.toHaveProperty("guidanceScale");
+    expect(body.advanced).not.toHaveProperty("schedulerShift");
+    // A cleared Steps box runs the LoRA default it shows, never steps 0.
+    const cleared = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: "" }));
+    expect(cleared.advanced.steps).toBe(steps);
+    const tuned = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: 12, mossAccelGuidance: "3", mossAccelShift: 2 }));
+    expect(tuned.advanced).toMatchObject({ steps: 12, guidanceScale: 3, schedulerShift: 2 });
   });
   it("shares nondefault controls across Full, Simple and Editor emitters", () => {
     const controls = { reference_max_edge: 1024, use_kv_cache: false };
@@ -56,6 +77,14 @@ describe("MOSS edit shared product boundary", () => {
     for (const installState of ["missing", "incomplete", "corrupt", "installing"]) expect(mossComponentState({ conditionalPurposes: { moss_image_edit: { installState } } }, null, "edit_image").ready).toBe(false);
     expect(mossComponentState({ conditionalPurposes: { moss_image_edit: { installState: "installed", blocked: true } } }, null, "edit_image").ready).toBe(false);
     expect(mossComponentState({ conditionalPurposes: { moss_image_edit: { installState: "installed" } } }, null, "edit_image").ready).toBe(true);
+  });
+  it("needs the acceleration package an edit selects beside the edit adapter", () => {
+    const edit = { moss_image_edit: { installState: "installed" } };
+    expect(mossComponentState({ conditionalPurposes: edit }, { acceleration: "turbo8_bf16" }, "edit_image")).toEqual({ ready: false, purpose: "moss_turbo8_bf16", state: "missing" });
+    expect(mossComponentState({ conditionalPurposes: { moss_turbo8_bf16: { installState: "installed" } } }, { acceleration: "turbo8_bf16" }, "edit_image")).toEqual({ ready: false, purpose: "moss_image_edit", state: "missing" });
+    expect(mossComponentState({ conditionalPurposes: { ...edit, moss_turbo8_bf16: { installState: "installed" } } }, { acceleration: "turbo8_bf16" }, "edit_image").ready).toBe(true);
+    // DMD's fixed step codes never run in an edit, so their files are not asked for.
+    expect(mossComponentState({ conditionalPurposes: edit }, { acceleration: "unmerged_bf16" }, "edit_image").ready).toBe(true);
   });
 });
 
