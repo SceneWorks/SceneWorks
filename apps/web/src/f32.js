@@ -10,3 +10,9 @@ export function f32Decimal(value) {
   }
   return value;
 }
+
+// The bounds compare in f32: the worker records each scale as an f32, so a replayed 0.01 comes back
+// as 0.009999999776482582 and must still sit inside [0.01, …] — while a truly out-of-range value,
+// which differs at f32 precision, is still refused.
+export const withinF32Bounds = (value, min, max) =>
+  Math.fround(value) >= Math.fround(min) && Math.fround(value) <= Math.fround(max);

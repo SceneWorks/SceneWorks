@@ -29,8 +29,8 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossEightStep, mossDmd2, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError, buildMossEditJobAdvanced } from "../mossImage.js";
-import { mossDmd2Sampling, mossSamplingModel } from "../mossImageStudio.js";
+import { isMossImage, mossDefaults, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError, buildMossEditJobAdvanced } from "../mossImage.js";
+import { mossAccelerationSamplingPatch, mossSamplingModel } from "../mossImageStudio.js";
 import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
@@ -1536,25 +1536,13 @@ export function ImageStudio() {
   // the menu has fewer than 2 options (epic 1753 §7.4).
   const samplingModel = useMemo(() => mossSamplingModel(selectedModel, mossImage, mode), [selectedModel, mossImage, mode]);
   const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(samplingModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
-  // A new 8-step selection starts from Euler on the model's scheduler, and DMD2 from the sampler and
-  // schedule it was distilled on, whatever ordinary sampling used; leaving them puts the ordinary
-  // choices back.
   // The 8-step LoRA starts from the model's own schedule, also in an edit, whose default is the
   // author's training grid.
   const flowSchedulerDefault = preferredOption(schedulerDefaultFromModel(selectedModel), schedulerOptions, [], { empty: "default" });
   const selectMossAcceleration = (acceleration) => {
-    const startsFrom = (options) => mossDmd2(options) ? mossDmd2Sampling
-      : mossEightStep(options) ? { sampler: "euler", scheduler: flowSchedulerDefault } : null;
-    const [before, after] = [startsFrom(mossImage), startsFrom({ acceleration })];
-    if (after && (!before || mossDmd2(mossImage) !== mossDmd2({ acceleration }))) {
-      if (!before) setMossOrdinarySampling({ sampler, scheduler });
-      setSampler(after.sampler);
-      setScheduler(after.scheduler);
-    } else if (before && !after && mossOrdinarySampling) {
-      setSampler(mossOrdinarySampling.sampler);
-      setScheduler(mossOrdinarySampling.scheduler);
-      setMossOrdinarySampling(null);
-    }
+    const patch = mossAccelerationSamplingPatch({ ...mossImage, sampler, scheduler, mossOrdinarySampling }, acceleration, flowSchedulerDefault);
+    if ("mossOrdinarySampling" in patch) setMossOrdinarySampling(patch.mossOrdinarySampling);
+    if ("sampler" in patch) { setSampler(patch.sampler); setScheduler(patch.scheduler); }
     setMossField("acceleration", acceleration);
   };
 

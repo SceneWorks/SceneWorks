@@ -1,6 +1,7 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossDmd2, mossEightStep, mossFourStep, mossLegacyDmd } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossLegacyDmd } from "../../mossImage.js";
+import { mossAccelerationStepPatch } from "../../mossImageStudio.js";
 import { mossComponentState } from "../../mossImageComponents.js";
 import { useEffect, useRef, useState } from "react";
 
@@ -60,18 +61,10 @@ export function useMossImageState({
   const mossDownloadProgress = mossDownloadJobs.map((job) => `${job.payload?.files?.join(", ") ?? "component"}: ${job.status ?? "queued"}${Number.isFinite(job.progress) ? ` ${Math.round(job.progress * 100)}%` : ""}`).join("; ");
 
   const setMossField = (key, value) => {
-    if (key === "acceleration" && value !== mossImage.acceleration && value !== "off") {
-      // Changing precision or sampling within one distillation keeps its step count.
-      const next = { acceleration: value };
-      if (![mossEightStep, mossFourStep].some((same) => same(mossImage) && same(next))) {
-        setMossDmdSteps(mossFourStep(next) ? 4 : 8);
-      } else if (mossLegacyDmd(next)) {
-        // The original DMD sampler runs only its trained prefixes (1-8 steps); a longer flow count
-        // chosen under the 8-step LoRA comes back to its full eight.
-        setMossDmdSteps((steps) => (Number(steps) >= 1 && Number(steps) <= 8 ? steps : 8));
-      }
-      // DMD2 was distilled on its own shift; a shift chosen for the other LoRAs does not carry over.
-      if (mossDmd2(mossImage) !== mossDmd2(next)) setMossAccelShift(null);
+    if (key === "acceleration") {
+      const patch = mossAccelerationStepPatch({ ...mossImage, mossDmdSteps }, value);
+      if ("mossDmdSteps" in patch) setMossDmdSteps(patch.mossDmdSteps);
+      if ("mossAccelShift" in patch) setMossAccelShift(patch.mossAccelShift);
     }
     setMossImage((current) => ({ ...current, [key]: value }));
   };

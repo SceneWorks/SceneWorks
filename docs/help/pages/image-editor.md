@@ -250,6 +250,11 @@ over, and **Cancel** leaves the tool.
 - **Reference images** (models that take several pictures) adds pictures with **+**. The
   working image is always Image 1; the arrows change the order the others are read in.
 - **Seed** (blank is random) and **Guidance** (blank uses the model default).
+- MOSS edit models, including imported fine-tunes, add the edit settings Image Studio has:
+  [Acceleration](help:image-model-settings#acceleration), steps, shifts and reference options, and
+  under **Sampling and guidance (optional)** the sampler, scheduler, skip layers, skip-layer
+  guidance, PAG and NAG. An acceleration whose files are missing offers **Download acceleration
+  components**.
 
 The button reads **Generate edit**, or **Inpaint region** when a mask is active. The result
 replaces the canvas image, and you can undo it.
