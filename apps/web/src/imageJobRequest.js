@@ -339,6 +339,8 @@ export function buildImageJobRequest(state) {
       mossPromptBatch: mossPrompts,
       // The text the MOSS enhancer captions; a recorded caption replays only for this exact text.
       mossEnhancedPrompt: effectivePrompt,
+      // Set only for a packed native batch, whose other prompts have no recorded caption.
+      mossEnhancedPrompts: state.appearancePromptBatch,
       mossDmdSteps: state.mossDmdSteps,
       mossOrdinarySettings: state.mossOrdinarySettings,
       resolution: resolutionOverride
