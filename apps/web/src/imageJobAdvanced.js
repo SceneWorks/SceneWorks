@@ -149,7 +149,7 @@ export function buildImageJobAdvanced(state) {
   // MOSS-Image's in-job enhancer: its knobs ride `mossImage.prompt_enhancer`, temperature and the
   // token budget the shared enhancement fields. Off sends none of them.
   const mossEnhancer = moss && !mossEdit && promptEnhance && enhancePrompt
-    ? mossEnhancerWire(state.mossImage?.prompt_enhancer, { prompt: state.mossEnhancedPrompt ?? "" })
+    ? mossEnhancerWire(state.mossImage?.prompt_enhancer, { prompt: state.mossEnhancedPrompt ?? "", prompts: state.mossEnhancedPrompts })
     : null;
   const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
     isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46)

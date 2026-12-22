@@ -9,6 +9,8 @@ import { emptyCaption, serializeCaption } from "../../ideogramCaption.js";
 import { resolveDatasetBatchSource } from "./datasetBatch.js";
 import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../../createJob.js";
 import { submitJobRequest } from "../../api/jobs.js";
+import { createImageRequestBuilder, createPromptComposer } from "./imageRequestPlan.js";
+import { mossDefaults } from "../../mossImage.js";
 import { createModelLibraryGate, MODEL_LIBRARY_UNAVAILABLE_CODE, setModelLibraryHandler } from "../../modelLibrary.js";
 vi.mock("../../api/jobs.js", async (original) => ({ ...await original(), submitJobRequest: vi.fn() }));
 vi.mock("./datasetBatch.js", () => ({ resolveDatasetBatchSource: vi.fn() }));
@@ -557,6 +559,37 @@ it("preserves native prompt groups, per-prompt sizes and progress accounting", a
   expect(state()).toMatchObject({ submitted: 5, failed: 0, sizes: { "job-Styled one": 2, "job-Styled three": 3 } });
   runtime.observeJobs([{ id: "job-Styled one", status: "completed" }, { id: "job-Styled three", status: "failed" }]);
   expect(state()).toMatchObject({ completed: 2, failed: 3, activeJobIds: [], sizes: {} });
+});
+
+it("drops a reopened recipe's MOSS caption when its prompt is packed with others", async () => {
+  // "Use this recipe" on an enhanced image keeps the caption bound to that image's prompt.
+  const selectedModel = {
+    id: "moss_image_sft", family: "moss_image", type: "image", ui: { promptEnhance: true }, image: { maxPromptBatchImages: 8 },
+  };
+  const { buildBatchJobRequest } = createImageRequestBuilder({
+    settings: {
+      model: selectedModel.id, selectedModel, mode: "text_to_image", resolution: "1024x1024", width: 1024, height: 1024,
+      count: 1, seed: "42", posePayload: [], referenceAssetIds: [], loras: [], sampler: "default", scheduler: "default",
+      stepsOverride: 28, guidanceOverride: 4, guidanceMethod: "cfg", negativePrompt: "", promptEnhance: true, enhancePrompt: true,
+      mossImage: { ...mossDefaults(), prompt_enhancer: { top_k: 32, captions: ["A long fox caption."], recorded_prompt: "a red fox" } },
+    },
+    composeJobPrompt: createPromptComposer({ generalStack: [], selectedPreset: null, resolutionOptions: [], selectedModel }),
+    mossPromptBatch: [],
+  });
+  const submit = async (batchPrompts) => {
+    const { runtime, plan } = runtimeBatch({ selectedModel, buildBatchJobRequest, batchPrompts, batchJobCount: batchPrompts.length });
+    await runtime.runBatch(plan);
+    expect(plan.createImageJob).toHaveBeenCalledTimes(1);
+    return plan.createImageJob.mock.calls[0][0];
+  };
+  const packed = await submit(["a red fox", "a grey wolf"]);
+  expect(packed.prompts).toEqual(["a red fox", "a grey wolf"]);
+  expect(packed.advanced.enhancePrompt).toBe(true);
+  expect(packed.advanced.mossImage.prompt_enhancer).toEqual({ top_k: 32 });
+  // Alone, the same prompt still replays its caption.
+  const alone = await submit(["a red fox"]);
+  expect(alone).not.toHaveProperty("prompts");
+  expect(alone.advanced.mossImage.prompt_enhancer).toEqual({ top_k: 32, captions: ["A long fox caption."] });
 });
 
 it("submits only the valid prefix and counts a refused native group by its prompt count", async () => {
