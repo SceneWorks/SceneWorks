@@ -342,6 +342,8 @@ export function buildImageJobRequest(state) {
       // Set only for a packed native batch, whose other prompts have no recorded caption.
       mossEnhancedPrompts: state.appearancePromptBatch,
       mossDmdSteps: state.mossDmdSteps,
+      mossAccelGuidance: state.mossAccelGuidance,
+      mossAccelShift: state.mossAccelShift,
       mossOrdinarySettings: state.mossOrdinarySettings,
       resolution: resolutionOverride
         ? `${resolutionOverride.width}x${resolutionOverride.height}`

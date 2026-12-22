@@ -8977,7 +8977,7 @@
         "guidanceScale": 3,
         "resolution": "1024x1024",
         "sampler": "euler",
-        "scheduler": "moss_training_grid",
+        "scheduler": "simple",
         "schedulerShift": 5,
         "steps": 50
       },
@@ -9614,7 +9614,7 @@
         "guidanceScale": 3,
         "resolution": "1024x1024",
         "sampler": "euler",
-        "scheduler": "moss_training_grid",
+        "scheduler": "simple",
         "schedulerShift": 5,
         "steps": 50
       },
@@ -18823,12 +18823,15 @@
             "mossImage": {
               "acceleration": "turbo4_fp32",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
             "steps": 4,
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "width": 1024,
           "height": 1024,
@@ -18860,12 +18863,15 @@
             "mossImage": {
               "acceleration": "turbo4_bf16",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
             "steps": 4,
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "width": 1024,
           "height": 1024,
@@ -18903,11 +18909,14 @@
             "mossImage": {
               "acceleration": "turbo4_fp32",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "count": 1
         }
@@ -18947,11 +18956,14 @@
             "mossImage": {
               "acceleration": "turbo4_fp32",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "count": 1
         }
@@ -18989,12 +19001,15 @@
             "mossImage": {
               "acceleration": "turbo8_bf16",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
             "steps": 8,
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "count": 1
         }
@@ -19028,12 +19043,15 @@
             "mossImage": {
               "acceleration": "turbo8_fp32",
               "max_sequence_length": 4096,
-              "uncond_skip_layers": null,
+              "uncond_skip_layers": [
+                22
+              ],
               "slg": null,
-              "training_shift": null
+              "training_shift": 1.0
             },
             "steps": 8,
-            "guidanceScale": 1.0
+            "guidanceScale": 1.0,
+            "schedulerShift": 5.0
           },
           "width": 1024,
           "height": 1024,

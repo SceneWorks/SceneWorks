@@ -114,7 +114,8 @@ describe("PAT-8 pre-APP-3 baseline preservation for Image Studio and Simple Stud
       await mounted.close();
     }
 
-    // 2. MOSS DMD 8-step disables guidance & negative prompt
+    // 2. MOSS 8-step keeps guidance live (CFG 1 is its default, never a lock); only the original
+    // DMD sampler, whose fixed step codes have no CFG branch, disables guidance & negative prompt
     const moss = { platform: "linux", studio: "image", model: "moss_image_sft", mode: "text_to_image" };
     const mossMounted = await mount(catalog, moss, { advancedOpen: false });
     try {
@@ -125,15 +126,13 @@ describe("PAT-8 pre-APP-3 baseline preservation for Image Studio and Simple Stud
       expect(accelSelect).toBeTruthy();
       await change(accelSelect, "turbo8_bf16");
       await openSettingsTab("Sampling", mossMounted.container);
-      const samplingPanel = settingsPanel(mossMounted.container);
-      const guidanceInput = [...samplingPanel.querySelectorAll('input[type="number"]')].find((el) =>
-        el.closest("label")?.textContent.includes("Guidance"),
+      const labelled = (selector, text) => [...settingsPanel(mossMounted.container).querySelectorAll(selector)].find((el) =>
+        el.closest("label")?.textContent.includes(text),
       );
-      const negTextarea = [...samplingPanel.querySelectorAll("textarea")].find((el) =>
-        el.closest("label")?.textContent.includes("Negative prompt"),
-      );
-      expect(guidanceInput?.disabled).toBe(true);
-      expect(negTextarea?.disabled).toBe(true);
+      expect(labelled('input[type="number"]', "Guidance")?.disabled).toBe(false);
+      await change(labelled("select", "Sampler"), "default");
+      expect(labelled('input[type="number"]', "Guidance")?.disabled).toBe(true);
+      expect(labelled("textarea", "Negative prompt")?.disabled).toBe(true);
     } finally {
       await mossMounted.close();
     }

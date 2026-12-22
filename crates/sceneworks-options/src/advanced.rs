@@ -143,6 +143,12 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .ui("Unconditional skip layers", "mossOrdinary")
         .ui_group("sampling")
         .compat("Null uses default; [] disables skipping."),
+    nested!("mossImage", "uncond_skip_start", Number, Literal("0"), MOSS, WhatToMake, "MossImageOptions.uncond_skip_start")
+        .limits(&["0 <= start <= stop <= 1"])
+        .compat("Omitted with stop: the skip follows the SLG window, else the whole schedule."),
+    nested!("mossImage", "uncond_skip_stop", Number, Literal("1"), MOSS, WhatToMake, "MossImageOptions.uncond_skip_stop")
+        .limits(&["0 <= start <= stop <= 1"])
+        .compat("Omitted with start: the skip follows the SLG window, else the whole schedule. Studio sends 0.5."),
     nested!("mossImage", "training_shift", Number, Literal("1"), MOSS, WhatToMake, "MossImageOptions.training_shift")
         .limits(&["positive finite"])
         .ui("Training shift", "number")

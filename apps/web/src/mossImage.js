@@ -1,7 +1,13 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
-export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// What every request falls back to. A restored recipe, preset or draft without the skip window keeps
+// that omission, which follows the SLG window or the whole schedule, as it did when it was saved.
+export const mossBaseDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// Fresh Studio state: layer 22 leaves the unconditional pass for the first half of the schedule, as
+// ComfyUI's MOSS template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
+export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+export const mossDefaults = () => ({ ...mossBaseDefaults(), ...MOSS_UNCOND_SKIP_WINDOW });
 export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
@@ -19,14 +25,18 @@ export function mossEightStepAcceleration(options, flow) {
 }
 export const mossAccelerated = (options) => Boolean(options?.acceleration && options.acceleration !== "off");
 export function mossWireOptions(options) {
-  const value = { ...mossDefaults(), ...options };
+  const value = { ...mossBaseDefaults(), ...options };
   // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
   delete value.pag;
   // The enhancer's knobs ride only an enhanced request (buildImageJobAdvanced adds them back).
   delete value.prompt_enhancer;
-  if (mossAccelerated(value)) {
+  // DMD's fixed step codes have no flow schedule, unconditional branch or SLG. The 4-step, 8-step and
+  // DMD2 LoRAs sample the ordinary flow schedule, so the user's controls ride along with them.
+  if (mossLegacyDmd(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
+    delete value.uncond_skip_start;
+    delete value.uncond_skip_stop;
     delete value.slg;
   }
   return value;
@@ -34,12 +44,26 @@ export function mossWireOptions(options) {
 // Hydrate inactive ordinary controls through the same state setters/snapshots as
 // active controls, so selecting None restores the author's previous settings.
 export function mossPresetWithOrdinarySettings(preset) {
-  const ordinary = preset?.defaults?.mossOrdinarySettings;
-  if (!ordinary) return preset;
+  const defaults = preset?.defaults;
+  if (!defaults) return preset;
+  const active = defaults.mossImage ?? {};
+  const flow = mossFlowSampling(active);
+  // An accelerated preset's top-level steps, Guidance and Schedule shift are the values its render
+  // used and the ones Preset Manager edits, so they are the one source for the accelerated controls.
+  const accelerated = mossAccelerated(active) ? {
+    ...(defaults.steps != null ? { mossDmdSteps: defaults.steps } : {}),
+    ...(flow ? { mossAccelGuidance: defaults.guidanceScale ?? "", mossAccelShift: defaults.schedulerShift ?? null } : {}),
+  } : {};
+  const ordinary = defaults.mossOrdinarySettings;
+  if (!ordinary) return Object.keys(accelerated).length ? { ...preset, defaults: { ...defaults, ...accelerated } } : preset;
   // `sampling` is restored on switching Off; the preset's own sampler stays the active one.
   const { options, sampling, ...controls } = ordinary;
-  return { ...preset, defaults: { ...preset.defaults, ...controls, mossOrdinarySampling: sampling ?? null,
-    mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
+  return { ...preset, defaults: { ...defaults, ...controls, ...accelerated, mossOrdinarySampling: sampling ?? null,
+    // The flow modes condition on the active negative prompt and run the active MOSS options (SLG,
+    // skipped layers, training shift), so those stay as saved. Only DMD's fixed step codes, which
+    // use none of them, bring back the inactive ordinary ones.
+    ...(flow ? { negativePrompt: defaults.negativePrompt ?? controls.negativePrompt } : {}),
+    mossImage: flow ? { ...active } : { ...options, acceleration: active.acceleration ?? "off" },
   } };
 }
 export function mossComponentPurpose(options, mode) {

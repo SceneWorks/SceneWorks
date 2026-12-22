@@ -96055,7 +96055,7 @@
         "guidanceScale": 3,
         "resolution": "1024x1024",
         "sampler": "euler",
-        "scheduler": "moss_training_grid",
+        "scheduler": "simple",
         "schedulerShift": 5,
         "steps": 50
       },
@@ -97383,7 +97383,7 @@
         "guidanceScale": 3,
         "resolution": "1024x1024",
         "sampler": "euler",
-        "scheduler": "moss_training_grid",
+        "scheduler": "simple",
         "schedulerShift": 5,
         "steps": 50
       },
