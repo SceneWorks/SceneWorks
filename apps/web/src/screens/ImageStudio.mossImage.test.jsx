@@ -632,6 +632,16 @@ describe("MOSS Image Studio", () => {
  // CFG 4 and shift 5 are defaults; only DMD's fixed step codes have no edit sampler.
  // An accelerated edit preset restores through the same top-level steps, Guidance and Schedule
  // shift as a text-to-image one, and keeps its active edit options (skipped layers and window).
+ // A cleared Steps box runs the LoRA default, so the preset records that default, never steps 0.
+ it.each([["turbo4_bf16",4],["turbo8_bf16",8],["dmd2_bf16",8]])("saves a %s edit preset with Steps cleared",async(acceleration,steps)=>{
+  const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd2_bf16:{installState:"installed"},moss_image_edit:{installState:"installed"}}};
+  const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};
+  const ctx = await render(baseContext({imageModels:[model],models:[model],studioLaunch:{id:`cleared-${acceleration}`,view:"Image",recipe}}));
+  await pick("Acceleration",acceleration);expect((await f("Steps")).value).toBe(String(steps));
+  await act(async()=>setInput(field(container,"Steps"),""));
+  await openSettingsTab("Style");await act(async()=>setInput(container.querySelector('input[aria-label="Preset name"]'),"Cleared"));await click((await styleEl(()=>buttonWithText("Save as preset"))));await click([...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find(b=>b.textContent.includes("This project")));
+  expect(ctx.createPreset.mock.calls[0][0].defaults).toMatchObject({steps,mossImage:{acceleration}});
+ });
  it("saves and applies an accelerated edit preset with its Preset Manager edits",async()=>{
   const model = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_image_edit:{installState:"installed"}}};
   const recipe = {mode:"edit_image",model:model.id,prompt:"make it blue",normalizedSettings:{width:512,height:512,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0"]}};

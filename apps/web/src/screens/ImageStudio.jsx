@@ -2548,8 +2548,12 @@ export function ImageStudio() {
       }
     },
     extraSaveGuard: () => nagError,
-    buildDefaults: () => ({
-      ...(moss ? { mossImage: mossEdit ? buildMossEditJobAdvanced({ mossImage }).mossImage : mossWireOptions(mossImage),
+    buildDefaults: () => {
+      // The edit builder resolves an accelerated edit's effective steps (a cleared box runs the LoRA
+      // default), so its preset records what Generate would run.
+      const mossEditJob = moss && mossEdit ? buildMossEditJobAdvanced({ mossImage, mossDmdSteps }) : null;
+      return ({
+      ...(moss ? { mossImage: mossEditJob ? mossEditJob.mossImage : mossWireOptions(mossImage),
         // An accelerated preset's steps, CFG and shift live once, in the top-level fields Preset
         // Manager edits; applying the preset reads them back into the accelerated controls.
         mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
@@ -2565,7 +2569,7 @@ export function ImageStudio() {
       mode,
       guidanceScale: supportsGuidance && !mossDmd ? finiteNumberOrUndefined(guidanceOverride) : undefined,
       ...(mossFlowAccel && supportsGuidance && finiteNumberOrUndefined(mossAccelGuidance) != null ? { guidanceScale: Number(mossAccelGuidance) } : {}),
-      steps: mossDmd ? Number(mossDmdSteps) : stepsFixed ? undefined : finiteNumberOrUndefined(stepsOverride),
+      steps: mossDmd ? (mossEditJob ? mossEditJob.steps : finiteNumberOrUndefined(mossDmdSteps)) : stepsFixed ? undefined : finiteNumberOrUndefined(stepsOverride),
       sampler,
       scheduler,
       schedulerShift: mossDmd ? (mossFlowAccel ? finiteNumberOrUndefined(mossAccelShift) : undefined) : finiteNumberOrUndefined(schedulerShiftToSend),
@@ -2605,7 +2609,8 @@ export function ImageStudio() {
         ? { ipAdapterScale, controlnetScale, trueCfgScale, viewAngle }
         : {}),
       ...refModState.presetDefaults,
-    }),
+    });
+    },
   });
 
   const persistedSettings = useMemo(() => ({
