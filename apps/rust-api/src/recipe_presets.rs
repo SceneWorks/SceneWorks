@@ -1484,6 +1484,39 @@ mod pag_preset_tests {
     }
 
     #[test]
+    fn accelerated_moss_preset_with_nag_and_blank_guidance_saves() {
+        let model = json!({
+            "id":"moss_image_sft", "family":"moss_image", "capabilities":["text_to_image","edit_image"],
+            "nag":{"defaultGuidance":3,"cfgOffGuidance":1,"workspace":{
+                "hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":8,
+                "maxTextTokens":8,"maxEditTextTokens":16,"activationElementBytes":4,"imagePatchEdge":16
+            }}
+        });
+        let write = |preset| {
+            recipe_preset_finalize_for_write(
+                preset,
+                "global",
+                true,
+                std::slice::from_ref(&model),
+                &[],
+            )
+        };
+        for workflow in ["edit_image", "text_to_image"] {
+            // The 8-step LoRA runs CFG 1 when the preset sets no guidance, so NAG is valid beside it.
+            let mut preset = json!({
+                "id":"turbo_nag","name":"Turbo NAG","model":"moss_image_sft","workflow":workflow,
+                "defaults":{"mode":workflow,"nag":{"negativePrompt":"blur"},
+                    "mossImage":{"acceleration":"turbo8_bf16"}}
+            });
+            let saved = write(preset.clone()).expect("blank guidance under turbo8 is CFG off");
+            assert!(saved["defaults"].get("guidanceScale").is_none());
+            preset["defaults"]["mossImage"]["acceleration"] = json!("off");
+            let error = write(preset).expect_err("ordinary MOSS keeps its CFG 3 default");
+            assert!(error.detail.contains("CFG"), "{}", error.detail);
+        }
+    }
+
+    #[test]
     fn model_preset_normalizes_valid_pag_and_rejects_general_or_malformed_pag() {
         let normalized = normalize_recipe_preset_for_write(
             json!({

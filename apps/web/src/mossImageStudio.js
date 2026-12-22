@@ -1,11 +1,18 @@
 // Image Studio's MOSS acceleration menus. Kept out of mossImage.js, which loads with the app shell,
 // because only the lazily loaded studio uses them.
-import { isMossImage, mossAccelerated, mossComponentPurpose, mossDmd2, mossDmd2Mode, mossFourStep, mossAccelerationMode, mossFourStepMode } from "./mossImage.js";
-// The sampler each accelerated mode starts from; a "default" scheduler is the mode's own schedule.
-export const mossDmd2Sampling = { sampler: "lcm", scheduler: "default" };
+import { isMossImage, mossAccelerated, mossDmd2, mossDmd2Mode, mossFourStep, mossAccelerationMode, mossFourStepMode, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "./mossImage.js";
+import { mossComponentPurpose } from "./mossImageComponents.js";
+export { mossDmd2Sampling } from "./mossImage.js";
+// The flow shift DMD2 was distilled on (e^1.5), its default; the engine's MOSS_DMD2_SHIFT.
+export const MOSS_DMD2_SHIFT = 4.481689;
 // DMD2 adds its own schedule to the model's scheduler menu, as "default". The menu comes from the
 // active backend's limits when the entry has them (an imported checkpoint does), so add it there too.
-export function mossSamplingModel(model, options) {
+// An unaccelerated edit starts from the edit author's Euler on the training grid, not the model's
+// text-to-image choice; both stay changeable.
+export function mossSamplingModel(model, options, mode) {
+  if (isMossImage(model) && mode === "edit_image" && !mossAccelerated(options)) {
+    return { ...model, defaults: { ...model.defaults, sampler: MOSS_EDIT_SAMPLER, scheduler: MOSS_EDIT_SCHEDULER } };
+  }
   if (!isMossImage(model) || !mossDmd2(options)) return model;
   const withDefault = (limits) => {
     const schedulers = limits?.schedulers;

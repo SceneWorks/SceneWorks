@@ -111,6 +111,27 @@ describe("recipeToStudioPatch", () => {
       },
     });
   });
+  // A turbo/DMD2 render with CFG conditioned on the negative it sent; DMD's fixed step codes have
+  // no negative branch, so only they restore the inactive ordinary one.
+  it.each([["turbo8_bf16", false], ["dmd2_bf16", false], ["turbo4_bf16", false], ["unmerged_bf16", true]])("replays the active negative prompt of a %s recipe", (acceleration, ordinaryNegative) => {
+    const ordinary = { options: { acceleration: "off" }, steps: 40, guidanceScale: 4.5, negativePrompt: "ordinary negative", schedulerShift: 6 };
+    const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: [], lighting: null };
+    const withAppearance = launch({ steps: 8, guidanceScale: 3, mossImage: { acceleration }, mossOrdinarySettings: ordinary, appearance, appearancePrompt: "Subject: a dancer", appearanceNegativePrompt: "blurry, watermark" }, { negativePrompt: "blurry, watermark, preset negatives" });
+    const plain = launch({ steps: 8, guidanceScale: 3, mossImage: { acceleration }, mossOrdinarySettings: ordinary }, { negativePrompt: "blurry, preset negatives" });
+    expect(recipeToStudioPatch(withAppearance, context).values.negativePrompt).toBe(ordinaryNegative ? "ordinary negative" : "blurry, watermark");
+    const values = recipeToStudioPatch(plain, context).values;
+    expect(values.negativePrompt).toBe(ordinaryNegative ? "ordinary negative" : "blurry, preset negatives");
+    expect(values).toMatchObject({ stepsOverride: 40, guidanceOverride: 4.5 });
+    if (!ordinaryNegative) expect(values).toMatchObject({ mossAccelGuidance: 3, schedulerShift: 6 });
+  });
+  // Before flow modes sent SLG, skipped layers and training shift, a turbo recipe recorded them only
+  // in its inactive ordinary settings; replay must not switch them on.
+  it.each([["turbo8_bf16", false], ["dmd2_bf16", false], ["unmerged_bf16", true]])("replays a %s recipe's recorded MOSS options", (acceleration, ordinaryOptions) => {
+    const ordinary = { options: { acceleration: "off", training_shift: 2, slg: { layers: [22], scale: 2, start: 0, stop: 0.5 } }, steps: 40, guidanceScale: 3, negativePrompt: "", schedulerShift: 6 };
+    const { values } = recipeToStudioPatch(launch({ steps: 8, mossImage: { acceleration, max_sequence_length: 2048 }, mossOrdinarySettings: ordinary }), context);
+    if (ordinaryOptions) expect(values.mossImage).toMatchObject({ acceleration, training_shift: 2, slg: ordinary.options.slg });
+    else expect(values.mossImage).toEqual({ acceleration, max_sequence_length: 2048 });
+  });
   it("restores raw appearance inputs and multiple look IDs rather than already composed text", () => {
     const appearance = { camera: null, film: "film-kodak-tri-x-400", looks: ["look-moody-dark", "look-light-leaks"], lighting: null };
     const { values, flags } = recipeToStudioPatch(launch({ appearance, appearancePrompt: "Subject: a dancer", appearanceNegativePrompt: "authored", styleId: "style" }, { negativePrompt: "authored, recipe negatives" }), context);
@@ -201,6 +222,24 @@ describe("recipeToStudioPatch", () => {
       adaptiveScale: "",
     });
     expect(withNestedMossPag.values.mossImage).not.toHaveProperty("pag");
+  });
+
+  it.each(["edit_image", "text_to_image"])("replays a DMD2 %s recipe that recorded no sampler on DMD2's LCM", (mode) => {
+    const { values } = recipeToStudioPatch(launch({ mossImage: { acceleration: "dmd2_bf16" }, steps: 8 }, { model: "moss_image_base", mode }), context);
+    expect({ sampler: values.sampler, scheduler: values.scheduler }).toEqual({ sampler: "lcm", scheduler: "default" });
+  });
+
+  it("replays an accelerated MOSS edit with its active options and the edit author's ordinary controls", () => {
+    const mossImage = { acceleration: "turbo8_bf16", max_sequence_length: 4096, uncond_skip_layers: [22], uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+    const { values } = recipeToStudioPatch(
+      launch({ mossImage, steps: 12, guidanceScale: 3, schedulerShift: 2, sampler: "er_sde", scheduler: "simple" }, { model: "moss_image_sft", mode: "edit_image" }),
+      context,
+    );
+    expect(values.mossImage).toMatchObject(mossImage);
+    expect({ steps: values.mossDmdSteps, guidance: values.mossAccelGuidance, shift: values.mossAccelShift }).toEqual({ steps: 12, guidance: 3, shift: 2 });
+    // Turning acceleration off returns to the edit author's 30 steps, CFG 4, shift 5 and Euler grid.
+    expect({ steps: values.stepsOverride, guidance: values.guidanceOverride, shift: values.schedulerShift }).toEqual({ steps: 30, guidance: 4, shift: 5 });
+    expect(values.mossOrdinarySampling).toEqual({ sampler: "euler", scheduler: "moss_training_grid" });
   });
 
 });

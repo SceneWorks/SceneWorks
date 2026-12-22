@@ -24,7 +24,8 @@ import { AUDIO_MODES, VIDEO_MODES, angleModelUsable, audioModelServesMode, candl
 import { promptEnhancementAvailable } from "../promptEnhancement.js";
 import { fixedStepsForModel, guidanceMethodOptionsFromModel } from "../samplerOptions.js";
 import { lossyAttentionAvailable } from "../lossyAttention.js";
-import { mossAccelerationAvailable, isMossEdit } from "../mossImage.js";
+import { isMossEdit, isMossImage } from "../mossImage.js";
+import { mossAccelerationAvailable } from "../mossImageComponents.js";
 import { pidToggleEligible } from "../pidEligibility.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";
 import { sourcePrecisionLabel } from "../quantTier.js";
@@ -114,6 +115,7 @@ const IMAGE = {
     "advanced.controlScale": controlPanel,
     "advanced.flux3_layout": (model) => isFlux3ImageModel(model),
     "advanced.mossImageEdit": (model, env) => isMossEdit(model, env.mode),
+    "advanced.mossImage.training_shift": (model) => isMossImage(model),
     "advanced.structuredPrompt": (model) => Boolean(model.structuredPrompt),
     // `showTierPicker`: more than one possible tier (an installed one is machine state).
     "advanced.quantTier": (model) => !sourcePrecisionLabel(model) && downloadTiers(model) > 1,
@@ -121,6 +123,7 @@ const IMAGE = {
   },
   handRendered: {
     "advanced.quantTier": "the tier picker in the Model tab (ImageStudio.jsx, `showTierPicker`)",
+    "advanced.mossImage.training_shift": "MossOrdinaryControls, drawn with the unconditional skip layers in the Sampling tab (ImageSamplingSettings.jsx)",
   },
 };
 

@@ -28,7 +28,7 @@ it.each(["candle", "mlx"])("projects MOSS SFT sampling menus and author defaults
   expect(samplerOptionsFromModel(model, backend)).toEqual(expect.arrayContaining(["euler", "er_sde"]));
   expect(schedulerOptionsFromModel(model, backend).sort()).toEqual(["beta", "moss_training_grid", "normal", "sgm_uniform", "simple"]);
   expect(samplerDefaultFromModel(model)).toBe("euler");
-  expect(schedulerDefaultFromModel(model)).toBe("moss_training_grid");
+  expect(schedulerDefaultFromModel(model)).toBe("simple");
 });
 
 describe("samplerOptions", () => {

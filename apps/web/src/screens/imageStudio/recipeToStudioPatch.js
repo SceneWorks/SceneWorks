@@ -1,8 +1,8 @@
 import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossEdit, mossAccelerated, mossEditDefaults, mossDefaults } from "../../mossImage.js";
 import { mossEnhancerFromRecipe } from "../../mossPromptEnhancer.js";
+import { isMossEdit, mossAccelerated, mossDmd2, mossDmd2Sampling, mossEditDefaults, mossBaseDefaults, mossFlowSampling, MOSS_EDIT_SAMPLER, MOSS_EDIT_SCHEDULER } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
 import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
 import { isFlux3ImageModel } from "../../modelEligibility.js";
@@ -160,21 +160,36 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (replayMossEdit) { values.widthOverride = settings.width ?? ""; values.heightOverride = settings.height ?? ""; }
   values.selectedLoraIds = loraIds;
   values.loraWeights = loraWeightMap;
-  const { pag: nestedMossPag, ...restMossImage } = rawSettings.mossImage ?? mossDefaults();
+  const { pag: nestedMossPag, ...restMossImage } = rawSettings.mossImage ?? mossBaseDefaults();
   values.mossImage = restMossImage;
   values.mossImageEdit = rawSettings.mossImageEdit ?? mossEditDefaults();
   values.mossImageAdvanced = rawSettings.mossImageAdvanced ?? mossAdvancedDefaults();
   values.mossPromptBatch = replayMossEdit ? replayPromptBatch ?? [] : [];
   values.mossDmdSteps = rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? rawSettings.steps ?? 8 : 8;
-  values.stepsOverride = replayMossEdit ? rawSettings.steps ?? 30 : rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? "" : rawSettings.steps ?? rawSettings.numInferenceSteps ?? "";
+  const replayAccel = mossAccelerated(rawSettings.mossImage);
+  // An accelerated edit's steps belong to its LoRA; the edit's own controls keep the author's 30.
+  values.stepsOverride = replayMossEdit ? (replayAccel ? 30 : rawSettings.steps ?? 30) : replayAccel ? "" : rawSettings.steps ?? rawSettings.numInferenceSteps ?? "";
   // The worker records the guidance an accelerated MOSS render resolved to (0 for 8-step DMD, 1 for
   // the turbo flows). That is not an ordinary CFG choice: carried into the ordinary control, turning
   // acceleration off samples the unconditional branch alone and ignores the prompt.
-  values.guidanceOverride = mossAccelerated(rawSettings.mossImage) ? "" : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
-  values.sampler = rawSettings.sampler ?? "default";
-  values.scheduler = rawSettings.scheduler ?? "default";
-  values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? null;
-  values.schedulerShift = rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
+  values.guidanceOverride = replayAccel ? (replayMossEdit ? 4 : "") : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
+  // The 4-step, 8-step and DMD2 modes keep their own CFG and shift, so a replay restores the ones the
+  // render used into those controls and leaves ordinary sampling's alone.
+  const replayFlowAccel = mossFlowSampling(rawSettings.mossImage);
+  values.mossAccelGuidance = replayFlowAccel ? rawSettings.guidanceScale ?? "" : "";
+  values.mossAccelShift = replayFlowAccel ? rawSettings.schedulerShift ?? null : null;
+  // An edit that recorded no sampler ran the author's Euler on the training grid, which turning an
+  // accelerated edit's LoRA off returns to.
+  const editSampling = { sampler: MOSS_EDIT_SAMPLER, scheduler: MOSS_EDIT_SCHEDULER };
+  const ordinaryEdit = replayMossEdit && !replayAccel;
+  // DMD2's own LCM is its default, but the MOSS sampler menu has no "default" to keep it by: a DMD2
+  // recipe that recorded none (an API-authored one) replays LCM, not the model's Euler.
+  const recordedDefault = mossDmd2(rawSettings.mossImage) ? mossDmd2Sampling
+    : ordinaryEdit ? editSampling : { sampler: "default", scheduler: "default" };
+  values.sampler = rawSettings.sampler ?? recordedDefault.sampler;
+  values.scheduler = rawSettings.scheduler ?? recordedDefault.scheduler;
+  values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? (replayMossEdit && replayFlowAccel ? editSampling : null);
+  values.schedulerShift = replayFlowAccel ? rawSettings.mossOrdinarySettings?.schedulerShift ?? (replayMossEdit ? 5 : null) : rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
   // sc-25681: the recorded CFG interval / caption-overflow policy (absent = the model's own).
   values.cfgInterval = rawSettings.cfgInterval?.join?.(", ") ?? "";
   values.captionOverflow = rawSettings.captionOverflow ?? "default";
@@ -200,8 +215,15 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   if (rawSettings.mossOrdinarySettings) {
     const ordinary = rawSettings.mossOrdinarySettings;
     const { pag: _ignoredOrdinaryPag, ...ordinaryOptions } = ordinary.options ?? {};
-    values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
-    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? ""; values.negativePrompt = ordinary.negativePrompt ?? ""; values.schedulerShift = ordinary.schedulerShift ?? null;
+    // A flow render ran the recorded MOSS options (SLG, skipped layers, training shift); only DMD's
+    // fixed step codes ignored them, so only they bring back the inactive ordinary ones.
+    if (!replayFlowAccel) values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
+    values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? "";
+    // The flow modes condition on the negative prompt the render really sent (recorded above, with
+    // any Appearance stack). Only DMD's fixed step codes leave it inactive, so only they restore the
+    // ordinary one.
+    if (!replayFlowAccel) values.negativePrompt = ordinary.negativePrompt ?? "";
+    values.schedulerShift = ordinary.schedulerShift ?? null;
   }
   // MOSS's enhancer: its sent knobs plus this image's recorded caption, which replays while the
   // prompt is unchanged (never the recorded caption list of another image in the set).

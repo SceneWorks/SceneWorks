@@ -1,7 +1,15 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
-export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// What every request falls back to. A restored recipe, preset or draft without the skip window keeps
+// that omission, which follows the SLG window or the whole schedule, as it did when it was saved.
+export const mossBaseDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
+// Fresh Studio state: layer 22 leaves the unconditional pass for the first half of the schedule, as
+// ComfyUI's MOSS template (SkipLayerGuidanceDiTSimple 0-0.5) and the Serenity recipe run it.
+export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop: 0.5 };
+export const mossDefaults = () => ({ ...mossBaseDefaults(), ...MOSS_UNCOND_SKIP_WINDOW });
+// The sampler DMD2 starts from; a "default" scheduler is its own schedule.
+export const mossDmd2Sampling = { sampler: "lcm", scheduler: "default" };
 export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
@@ -19,14 +27,18 @@ export function mossEightStepAcceleration(options, flow) {
 }
 export const mossAccelerated = (options) => Boolean(options?.acceleration && options.acceleration !== "off");
 export function mossWireOptions(options) {
-  const value = { ...mossDefaults(), ...options };
+  const value = { ...mossBaseDefaults(), ...options };
   // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
   delete value.pag;
   // The enhancer's knobs ride only an enhanced request (buildImageJobAdvanced adds them back).
   delete value.prompt_enhancer;
-  if (mossAccelerated(value)) {
+  // DMD's fixed step codes have no flow schedule, unconditional branch or SLG. The 4-step, 8-step and
+  // DMD2 LoRAs sample the ordinary flow schedule, so the user's controls ride along with them.
+  if (mossLegacyDmd(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
+    delete value.uncond_skip_start;
+    delete value.uncond_skip_stop;
     delete value.slg;
   }
   return value;
@@ -34,18 +46,27 @@ export function mossWireOptions(options) {
 // Hydrate inactive ordinary controls through the same state setters/snapshots as
 // active controls, so selecting None restores the author's previous settings.
 export function mossPresetWithOrdinarySettings(preset) {
-  const ordinary = preset?.defaults?.mossOrdinarySettings;
-  if (!ordinary) return preset;
+  const defaults = preset?.defaults;
+  if (!defaults) return preset;
+  const active = defaults.mossImage ?? {};
+  const flow = mossFlowSampling(active);
+  // An accelerated preset's top-level steps, Guidance and Schedule shift are the values its render
+  // used and the ones Preset Manager edits, so they are the one source for the accelerated controls.
+  const accelerated = mossAccelerated(active) ? {
+    ...(defaults.steps != null ? { mossDmdSteps: defaults.steps } : {}),
+    ...(flow ? { mossAccelGuidance: defaults.guidanceScale ?? "", mossAccelShift: defaults.schedulerShift ?? null } : {}),
+  } : {};
+  const ordinary = defaults.mossOrdinarySettings;
+  if (!ordinary) return Object.keys(accelerated).length ? { ...preset, defaults: { ...defaults, ...accelerated } } : preset;
   // `sampling` is restored on switching Off; the preset's own sampler stays the active one.
   const { options, sampling, ...controls } = ordinary;
-  return { ...preset, defaults: { ...preset.defaults, ...controls, mossOrdinarySampling: sampling ?? null,
-    mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
+  return { ...preset, defaults: { ...defaults, ...controls, ...accelerated, mossOrdinarySampling: sampling ?? null,
+    // The flow modes condition on the active negative prompt and run the active MOSS options (SLG,
+    // skipped layers, training shift), so those stay as saved. Only DMD's fixed step codes, which
+    // use none of them, bring back the inactive ordinary ones.
+    ...(flow ? { negativePrompt: defaults.negativePrompt ?? controls.negativePrompt } : {}),
+    mossImage: flow ? { ...active } : { ...options, acceleration: active.acceleration ?? "off" },
   } };
-}
-export function mossComponentPurpose(options, mode) {
-  if (mode === "edit_image") return "moss_image_edit";
-  if (mossFlowSampling(options)) return `moss_${options.acceleration}`;
-  return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
 }
 // What the studio's 8-step and 4-step options select. 8-step starts with flow sampling: the original
 // data-space sampler (`unmerged_bf16` / `full_fp32`) duplicates subjects above about 2 megapixels, so
@@ -53,20 +74,6 @@ export function mossComponentPurpose(options, mode) {
 export const mossAccelerationMode = "turbo8_bf16";
 export const mossFourStepMode = "turbo4_bf16";
 export const mossDmd2Mode = "dmd2_bf16";
-// Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
-// catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
-// carries that purpose. Base, SFT and their imported fine-tunes declare it.
-export function mossAccelerationAvailable(model, mode) {
-  const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
-  return Boolean(purpose && model?.conditionalPurposes?.[purpose]);
-}
-export function mossComponentState(model, options, mode) {
-  const purpose = mossComponentPurpose(options, mode);
-  if (!purpose) return { ready: true, purpose: null, state: "installed" };
-  const component = model?.conditionalPurposes?.[purpose];
-  const state = component?.blocked ? "blocked" : component?.installState ?? "missing";
-  return { ready: state === "installed", purpose, state };
-}
 export function mossEditControlsError({ steps, guidanceScale, schedulerShift, max_sequence_length = 4096, training_shift = 1 }) {
   if (steps != null && steps !== "" && (!Number.isInteger(Number(steps)) || Number(steps) < 1)) return "MOSS edit steps must be a positive integer.";
   if (guidanceScale != null && guidanceScale !== "" && (!Number.isFinite(Number(guidanceScale)) || Number(guidanceScale) < 0)) return "MOSS edit guidance must be a finite nonnegative number.";
@@ -85,17 +92,55 @@ export function mossEditWireOptions(options) {
   }
   return value;
 }
+// The edit author's sampler and schedule. They are defaults: a request omits them so the engine keeps
+// its exact author path, and any other choice rides the request.
+export const MOSS_EDIT_SAMPLER = "euler";
+export const MOSS_EDIT_SCHEDULER = "moss_training_grid";
+const chosen = (value) => value !== "" && value != null && Number.isFinite(Number(value));
 // Shared by Studio and the eager Library/editor builder without importing ordinary caption tooling.
+// Edit takes every flow control text-to-image does: the 4-step, 8-step and DMD2 LoRAs (with their own
+// steps, CFG and shift), any sampler and schedule, skipped layers and SLG. Only DMD's fixed step codes
+// have no edit sampler, so they never ride an edit.
 export function buildMossEditJobAdvanced(state) {
+  const requested = state.mossImage?.acceleration ?? "off";
+  const acceleration = mossLegacyDmd({ acceleration: requested }) ? "off" : requested;
+  const accelerated = acceleration !== "off";
+  // A cleared Steps box shows the LoRA default (4 or 8) as its placeholder, so it runs that default.
+  const accelSteps = chosen(state.mossDmdSteps) ? state.mossDmdSteps : mossFourStep({ acceleration }) ? 4 : 8;
+  // Off, the author's Euler on the training grid is the engine's own edit path; an accelerated LoRA
+  // has its own defaults, so there every explicit choice rides.
+  const pick = (value, author) => value && value !== "default" && (accelerated || value !== author) ? value : null;
+  const sampler = pick(state.sampler, MOSS_EDIT_SAMPLER);
+  const scheduler = pick(state.scheduler, MOSS_EDIT_SCHEDULER);
   return {
     resolution: state.resolution,
-    mossImage: { acceleration: "off", max_sequence_length: state.mossImage?.max_sequence_length ?? 4096, training_shift: state.mossImage?.training_shift ?? 1, uncond_skip_layers: [] },
+    mossImage: {
+      acceleration,
+      max_sequence_length: state.mossImage?.max_sequence_length ?? 4096,
+      training_shift: state.mossImage?.training_shift ?? 1,
+      uncond_skip_layers: state.mossImage?.uncond_skip_layers ?? [],
+      // Skipped layers carry the window the state holds (fresh state has 0-0.5); a restored setting
+      // without one keeps the omission, which follows SLG's window or the whole run. With no skipped
+      // layers the edit's default request stays as it was.
+      ...(state.mossImage?.uncond_skip_layers?.length ? Object.fromEntries(["uncond_skip_start", "uncond_skip_stop"]
+        .filter((key) => state.mossImage[key] != null).map((key) => [key, state.mossImage[key]])) : {}),
+      ...(state.mossImage?.slg ? { slg: state.mossImage.slg } : {}),
+    },
+    ...(sampler ? { sampler } : {}),
+    ...(scheduler ? { scheduler } : {}),
     mossImageEdit: mossEditWireOptions(state.mossImageEdit),
     ...(state.mossImageAdvanced || state.mossPromptBatch?.length ? { mossImageAdvanced: mossAdvancedWire(state.mossImageAdvanced ?? { output: "images" }) } : {}),
     ...(state.mossPromptBatch?.length ? { promptBatch: state.mossPromptBatch.slice() } : {}),
-    steps: state.stepsOverride === "" || state.stepsOverride == null ? 30 : Number(state.stepsOverride),
-    guidanceScale: state.guidanceOverride === "" || state.guidanceOverride == null ? 4 : Number(state.guidanceOverride),
-    schedulerShift: state.schedulerShift == null || state.schedulerShift === "" ? 5 : Number(state.schedulerShift),
+    // An accelerated edit leaves a blank CFG or shift to the LoRA's own default (CFG 1, its shift).
+    ...(accelerated ? {
+      steps: Number(accelSteps),
+      ...(chosen(state.mossAccelGuidance) ? { guidanceScale: Number(state.mossAccelGuidance) } : {}),
+      ...(chosen(state.mossAccelShift) ? { schedulerShift: Number(state.mossAccelShift) } : {}),
+    } : {
+      steps: state.stepsOverride === "" || state.stepsOverride == null ? 30 : Number(state.stepsOverride),
+      guidanceScale: state.guidanceOverride === "" || state.guidanceOverride == null ? 4 : Number(state.guidanceOverride),
+      schedulerShift: state.schedulerShift == null || state.schedulerShift === "" ? 5 : Number(state.schedulerShift),
+    }),
     // Effective native rows replay directly; a scalar raw Style prompt cannot describe the batch.
     ...(state.styleId ? { styleId: state.styleId, ...(state.styleUserPrompt === null ? {} : { stylePrompt: state.styleUserPrompt ?? "" }) } : {}),
   };

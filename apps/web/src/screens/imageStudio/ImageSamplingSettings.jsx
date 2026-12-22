@@ -1,5 +1,5 @@
 import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
-import { mossAccelerationDeclared } from "../../mossImageStudio.js";
+import { MOSS_DMD2_SHIFT, mossAccelerationDeclared } from "../../mossImageStudio.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { minStepsForModel } from "../../modelLimits.js";
@@ -52,6 +52,10 @@ export function ImageSamplingSettings({
   setMossDmdSteps,
   setStepsOverride,
   mossDmdSteps,
+  mossAccelGuidance = "",
+  setMossAccelGuidance,
+  mossAccelShift = null,
+  setMossAccelShift,
   stepsOverride,
   supportsGuidance,
   setGuidanceOverride,
@@ -112,24 +116,35 @@ export function ImageSamplingSettings({
 }) {
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
+  // The original 8-step sampler ("default" in the 8-step menus) has no edit sampler, so an edit lists
+  // the flow samplers and schedules only.
+  const eightStepMenus = eightStep && !mossEdit;
   const fourStep = mossDmd && mossFourStep(mossImage);
   const dmd2 = mossDmd && mossDmd2(mossImage);
   const flowTurbo = mossDmd && mossFlowSampling(mossImage);
+  // Only DMD's fixed step codes leave nothing to adjust: no CFG branch, schedule or shift. The 4-step,
+  // 8-step and DMD2 LoRAs run the ordinary flow sampler, so every control stays live; their published
+  // CFG 1 and shift are the defaults, never a limit.
+  const fixedCodes = mossDmd && !flowTurbo;
+  const accelShiftDefault = dmd2 ? MOSS_DMD2_SHIFT : 5;
+  // Leaving DMD's data-space sampler lands on the model's declared schedule, not a hard-coded one.
+  const declaredScheduler = selectedModel?.defaults?.scheduler;
+  const flowSchedulerDefault = declaredScheduler && declaredScheduler !== "default" ? declaredScheduler : "simple";
   const selectSampler = (value) => {
-    if (eightStep) {
+    if (eightStepMenus) {
       if (value === "default") { setMossField("acceleration", mossEightStepAcceleration(mossImage, false)); return; }
-      if (legacyEight) setScheduler("moss_training_grid");
+      if (legacyEight) setScheduler(flowSchedulerDefault);
       setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
     }
     setSampler(value);
   };
   const selectScheduler = (value) => {
-    if (eightStep) {
+    if (eightStepMenus) {
       if (legacyEight && value === "default") return;
       if (legacyEight) setSampler("euler");
       setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
     }
-    setScheduler(eightStep && value === "default" ? "moss_training_grid" : value);
+    setScheduler(eightStepMenus && value === "default" ? flowSchedulerDefault : value);
   };
   // Only the precisions the checkpoint declares a package for; one left means there is nothing to choose.
   const precisionChoices = (choices) => choices.filter(({ value }) => mossAccelerationDeclared(selectedModel, value));
@@ -147,10 +162,10 @@ export function ImageSamplingSettings({
     model: selectedModel ?? { type: "image" },
   });
 
-  const resolvedSamplerOptions = eightStep
+  const resolvedSamplerOptions = eightStepMenus
     ? [...samplerOptions.filter((value) => value !== "default"), "default"]
     : samplerOptions;
-  const resolvedSchedulerOptions = eightStep
+  const resolvedSchedulerOptions = eightStepMenus
     ? ["default", ...schedulerOptions.filter((value) => value !== "default")]
     : schedulerOptions;
 
@@ -187,21 +202,13 @@ export function ImageSamplingSettings({
       },
     },
     {
-      id: "advanced.mossImage.training_shift",
-      visible: Boolean(moss && mossEdit),
-      binding: {
-        value: mossImage.training_shift ?? 1,
-        parse: Number,
-        onChange: (value) => setMossField("training_shift", value),
-      },
-    },
-    {
       id: "advanced.mossImage.uncond_skip_layers",
-      visible: Boolean(moss && !mossEdit),
+      visible: Boolean(moss),
       binding: {
         value: mossImage,
-        disabled: Boolean(mossDmd),
+        disabled: Boolean(fixedCodes),
         onChange: setMossField,
+        uncondPlaceholder: mossEdit ? "[] (edit default); [22] skips" : undefined,
       },
     },
     /* SW-7106: MiniMax-H3-Image's sampler. Euler is the released deterministic step;
@@ -264,8 +271,9 @@ export function ImageSamplingSettings({
       binding: {
         value: mossDmd ? mossDmdSteps : stepsOverride,
         onChange: (value) => (mossDmd ? setMossDmdSteps(value) : setStepsOverride(value)),
-        min: String(mossDmd ? (fourStep ? 4 : 1) : minStepsForModel(selectedModel)),
-        max: mossDmd ? "8" : moss ? undefined : String(maxStepsForModel(selectedModel)),
+        min: String(mossDmd ? 1 : minStepsForModel(selectedModel)),
+        // DMD was trained on step codes 1 to 8 and has no others; the flow LoRAs take any count.
+        max: fixedCodes ? "8" : moss ? undefined : String(maxStepsForModel(selectedModel)),
         placeholder: String(mossDmd ? (fourStep ? 4 : 8) : (stepsDefaultFromModel(selectedModel) ?? "")),
         after: (
           <>
@@ -280,11 +288,11 @@ export function ImageSamplingSettings({
       visible: Boolean(supportsGuidance),
       skipPredicate: true,
       binding: {
-        disabled: Boolean(mossDmd),
-        value: flowTurbo ? 1 : guidanceOverride,
-        onChange: setGuidanceOverride,
+        disabled: Boolean(fixedCodes),
+        value: flowTurbo ? mossAccelGuidance : guidanceOverride,
+        onChange: flowTurbo ? setMossAccelGuidance : setGuidanceOverride,
         placeholder: samplingGuidanceDefault == null ? "" : String(samplingGuidanceDefault),
-        after: supportsGuidance && moss && !mossDmd && guidanceOverride !== "" && Number(guidanceOverride) === 0 ? (
+        after: supportsGuidance && moss && !fixedCodes && (flowTurbo ? mossAccelGuidance : guidanceOverride) !== "" && Number(flowTurbo ? mossAccelGuidance : guidanceOverride) === 0 ? (
           <p className="field-hint">Guidance 0 ignores the prompt and follows only the negative prompt. Use 1 to turn guidance off, or clear it for the default ({samplingGuidanceDefault}).</p>
         ) : null,
       },
@@ -294,11 +302,11 @@ export function ImageSamplingSettings({
       visible: Boolean(showSchedulerShift),
       skipPredicate: true,
       binding: {
-        disabled: mossDmd || selectedModel?.image?.supportsSchedulerShift === false,
+        disabled: fixedCodes || selectedModel?.image?.supportsSchedulerShift === false,
         inputTitle: selectedModel?.image?.supportsSchedulerShift === false ? "This model has no native flow schedule shift." : undefined,
-        value: effectiveSchedulerShift,
-        onChange: setSchedulerShift,
-        placeholder: selectedModel?.defaults?.schedulerShift == null ? "Model default" : String(selectedModel.defaults.schedulerShift),
+        value: flowTurbo ? mossAccelShift ?? "" : effectiveSchedulerShift,
+        onChange: flowTurbo ? (value) => setMossAccelShift(value === "" ? null : value) : setSchedulerShift,
+        placeholder: flowTurbo ? String(accelShiftDefault) : selectedModel?.defaults?.schedulerShift == null ? "Model default" : String(selectedModel.defaults.schedulerShift),
       },
     },
     {
@@ -306,11 +314,10 @@ export function ImageSamplingSettings({
       visible: resolvedSamplerOptions.length > 0,
       skipPredicate: true,
       binding: {
-        value: mossEdit ? "euler" : legacyEight ? "default" : sampler,
+        value: legacyEight ? "default" : sampler,
         onChange: selectSampler,
-        disabled: Boolean(mossEdit),
         options: resolvedSamplerOptions,
-        optionLabels: eightStep ? MOSS_EIGHT_STEP_SAMPLER_LABELS : SAMPLER_LABELS,
+        optionLabels: eightStepMenus ? MOSS_EIGHT_STEP_SAMPLER_LABELS : SAMPLER_LABELS,
       },
     },
     {
@@ -318,9 +325,8 @@ export function ImageSamplingSettings({
       visible: resolvedSchedulerOptions.length > 0,
       skipPredicate: true,
       binding: {
-        value: mossEdit ? "moss_training_grid" : legacyEight ? "default" : scheduler,
+        value: legacyEight ? "default" : scheduler,
         onChange: selectScheduler,
-        disabled: Boolean(mossEdit),
         options: resolvedSchedulerOptions,
         optionLabels: dmd2 ? MOSS_DMD2_SCHEDULER_LABELS : SCHEDULER_LABELS,
       },
@@ -451,7 +457,7 @@ export function ImageSamplingSettings({
       skipPredicate: true,
       binding: {
         className: "prompt-field span-full",
-        disabled: Boolean(mossDmd),
+        disabled: Boolean(fixedCodes),
         value: negativePrompt,
         onChange: setNegativePrompt,
       },

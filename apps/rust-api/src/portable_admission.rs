@@ -2237,8 +2237,8 @@ fn registered_with_selected_components(
     }
     let advanced = payload.get("advanced").and_then(Value::as_object);
     let options = moss_image::options(advanced.unwrap_or(&JsonObject::new()))?;
-    let purpose = moss_image::request_purpose(payload, &options);
-    let selected = moss_image::selected_components_for_purpose(entry, purpose)?;
+    let purposes = moss_image::request_purposes(payload, &options);
+    let selected = moss_image::selected_components_for_purposes(entry, &purposes)?;
     // Enqueue binds the installed head whether or not this request enhances, and one that enhances
     // needs it. The row compared is always the registered one.
     let bound = moss_image::enhances_prompt(payload)

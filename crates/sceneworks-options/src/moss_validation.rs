@@ -112,12 +112,14 @@ pub fn edit_reference_slots(payload: &JsonObject) -> Result<Vec<String>, String>
 pub fn is_edit(payload: &JsonObject) -> bool {
     payload.get("mode").and_then(Value::as_str) == Some("edit_image")
 }
-pub fn request_purpose(payload: &JsonObject, options: &MossImageOptions) -> Option<&'static str> {
-    if is_edit(payload) {
-        Some(EDIT_PURPOSE)
-    } else {
-        purpose(options)
-    }
+/// Every optional package a request runs on. An edit loads the edit adapter beside whatever
+/// acceleration package it selects (the 4-step, 8-step or DMD2 LoRA stacks under the adapter).
+pub fn request_purposes(payload: &JsonObject, options: &MossImageOptions) -> Vec<&'static str> {
+    is_edit(payload)
+        .then_some(EDIT_PURPOSE)
+        .into_iter()
+        .chain(purpose(options))
+        .collect()
 }
 pub const REPORT_KEY: &str = "mossImageExecutionReport";
 /// `advanced.mossImage.prompt_enhancer`: the in-job enhancer's knobs and recorded captions.
@@ -171,6 +173,8 @@ pub fn options_schema() -> Value {
         "acceleration":{"type":"string","enum":modes,"default":"off"},
         "max_sequence_length":{"type":"integer","minimum":1,"maximum":4096,"default":4096},
         "uncond_skip_layers":{"anyOf":[{"type":"null"},layers.clone()]},
+        "uncond_skip_start":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},
+        "uncond_skip_stop":{"anyOf":[{"type":"null"},{"type":"number","minimum":0,"maximum":1}]},
         "training_shift":{"anyOf":[{"type":"null"},{"type":"number","exclusiveMinimum":0}]},
         "slg":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["layers","scale","start","stop"],"properties":{"layers":layers.clone(),"scale":{"type":"number","minimum":0},"start":{"type":"number","minimum":0,"maximum":1},"stop":{"type":"number","minimum":0,"maximum":1}}}]},
         "prompt_enhancer":{"type":"object","additionalProperties":false,"properties":{
@@ -519,7 +523,9 @@ pub fn materialize(
     advanced.insert("steps".into(), json!(resolved.steps));
     advanced.insert("guidanceScale".into(), json!(resolved.guidance));
     let mut options = request.moss_image.clone().expect("MOSS options");
-    if resolved.acceleration == MossImageAcceleration::Off {
+    // Every mode but DMD's fixed step codes samples the flow schedule, so its shift, training shift
+    // and skipped layers are recorded as resolved (the 4-step, 8-step and DMD2 LoRAs included).
+    if !matches!(resolved.acceleration, MossImageAcceleration::Dmd(_)) {
         options.training_shift = Some(resolved.training_shift);
         options.uncond_skip_layers = Some(resolved.uncond_skip_layers);
         advanced.insert("schedulerShift".into(), json!(resolved.shift));
@@ -714,6 +720,43 @@ mod imported_policy_tests {
             purpose(&options(effective["advanced"].as_object().unwrap()).unwrap()),
             Some("moss_turbo4_fp32")
         );
+    }
+    /// The turbo and DMD2 LoRAs run the flow sampler: their CFG 1 and shift are defaults, never a
+    /// lock. A user's CFG, negative prompt, shift, step count, SLG and skipped layers resolve as sent.
+    #[test]
+    fn flow_accelerations_keep_every_control_adjustable() {
+        let specs: Value = serde_json::from_str(include_str!(
+            "../../../config/manifests/registry/specs.json"
+        ))
+        .unwrap();
+        for (model, mode) in [
+            ("moss_image_sft", "turbo4_bf16"),
+            ("moss_image_sft", "turbo8_bf16"),
+            ("moss_image_base", "turbo8_bf16"),
+            ("moss_image_base", "dmd2_bf16"),
+        ] {
+            let mut entry = specs[model]["product"].as_object().unwrap().clone();
+            entry.insert("id".into(), json!(model));
+            let payload = json!({"model":model,"prompt":"a sign","negativePrompt":"blurry",
+                "advanced":{"steps":12,"guidanceScale":4.0,"schedulerShift":3.0,
+                    "mossImage":{"acceleration":mode,"training_shift":2.0,"uncond_skip_layers":[22],
+                        "slg":{"layers":[7,8,9],"scale":2.0,"start":0.01,"stop":0.5}}}})
+            .as_object()
+            .unwrap()
+            .clone();
+            let mut effective = payload.clone();
+            materialize(&payload, &entry, &mut effective).unwrap();
+            let advanced = &effective["advanced"];
+            assert_eq!(advanced["steps"], 12, "{model} {mode}");
+            assert_eq!(advanced["guidanceScale"], 4.0, "{model} {mode}");
+            assert_eq!(advanced["schedulerShift"], 3.0, "{model} {mode}");
+            assert_eq!(
+                advanced["mossImage"]["training_shift"], 2.0,
+                "{model} {mode}"
+            );
+            assert_eq!(advanced["mossImage"]["uncond_skip_layers"], json!([22]));
+            assert_eq!(advanced["mossImage"]["slg"]["stop"], 0.5);
+        }
     }
     #[test]
     fn imported_id_reuses_base_validation_and_materialization() {

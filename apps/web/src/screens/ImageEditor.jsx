@@ -63,7 +63,8 @@ import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
-import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
+import { mossComponentState } from "../mossImageComponents.js";
 import { activeLayerOf, drawLayerIntoCrop, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
