@@ -103,7 +103,8 @@ export function buildMossEditJobAdvanced(state) {
   const requested = state.mossImage?.acceleration ?? "off";
   const acceleration = mossLegacyDmd({ acceleration: requested }) ? "off" : requested;
   const accelerated = acceleration !== "off";
-  const accelSteps = state.mossDmdSteps ?? (mossFourStep({ acceleration }) ? 4 : 8);
+  // A cleared Steps box shows the LoRA default (4 or 8) as its placeholder, so it runs that default.
+  const accelSteps = chosen(state.mossDmdSteps) ? state.mossDmdSteps : mossFourStep({ acceleration }) ? 4 : 8;
   // Off, the author's Euler on the training grid is the engine's own edit path; an accelerated LoRA
   // has its own defaults, so there every explicit choice rides.
   const pick = (value, author) => value && value !== "default" && (accelerated || value !== author) ? value : null;

@@ -45,6 +45,9 @@ describe("MOSS edit shared product boundary", () => {
     expect(body.advanced).toMatchObject({ steps, sampler: "euler", scheduler: "simple", mossImage: { acceleration, uncond_skip_layers: [] } });
     expect(body.advanced).not.toHaveProperty("guidanceScale");
     expect(body.advanced).not.toHaveProperty("schedulerShift");
+    // A cleared Steps box runs the LoRA default it shows, never steps 0.
+    const cleared = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: "" }));
+    expect(cleared.advanced.steps).toBe(steps);
     const tuned = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: 12, mossAccelGuidance: "3", mossAccelShift: 2 }));
     expect(tuned.advanced).toMatchObject({ steps: 12, guidanceScale: 3, schedulerShift: 2 });
   });
