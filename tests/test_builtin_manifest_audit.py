@@ -1448,7 +1448,10 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
     )
     # The proof marker reports decimal GB; the catalog and the admission gate use GiB.
     assert math.isclose(candle["vramGbByTier"]["bf16"], 72.973e9 / 2**30, abs_tol=0.002)
-    assert "64 GB for q4, 67 GB for q8, and 70 GB for bf16" in scail["ui"]["description"]
+    assert (
+        "64 GB for q4, 67 GB for q8, and 70 GB for bf16 at 832x480; bf16 at 1280x704 needs 87 GB"
+        in scail["ui"]["description"]
+    )
 
     # Per OS (SW-7285): macOS installs the packed tiers from the MLX re-host, Windows/Linux from the
     # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.

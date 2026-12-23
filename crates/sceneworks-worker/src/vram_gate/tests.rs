@@ -3737,6 +3737,7 @@ fn scail2_requires_a_measured_bf16_row_and_splits_low_from_high_cards() {
         &entry,
         "bf16",
         BYTES_PER_GIB as u64,
+        832 * 480,
         "0",
         apply_vram_cap(None, Some(105.0)),
     )
@@ -3834,7 +3835,8 @@ fn shipped_scail2_catalog_admits_each_tier_at_its_own_measured_peak() {
     // 97,887 MiB total on an RTX PRO 6000.
     let card96 = apply_vram_cap(None, Some(97_887.0 / 1024.0));
     for tier in ["q4", "q8", "bf16"] {
-        let error = scail2_video_fit_error_with_adapter_bytes(entry, tier, 0, "0", card96);
+        let error =
+            scail2_video_fit_error_with_adapter_bytes(entry, tier, 0, 832 * 480, "0", card96);
         assert!(error.is_none(), "{tier}: {error:?}");
     }
     assert!(
@@ -3842,6 +3844,7 @@ fn shipped_scail2_catalog_admits_each_tier_at_its_own_measured_peak() {
             entry,
             "bf16",
             2 * BYTES_PER_GIB as u64,
+            1280 * 704,
             "0",
             card96
         )
@@ -3851,14 +3854,58 @@ fn shipped_scail2_catalog_admits_each_tier_at_its_own_measured_peak() {
 
     // A card between the tiers is refused by the selected tier's own peak, not by the catalog floor.
     let card68 = apply_vram_cap(None, Some(68.0));
-    assert!(scail2_video_fit_error_with_adapter_bytes(entry, "q8", 0, "0", card68).is_none());
-    let message = scail2_video_fit_error_with_adapter_bytes(entry, "bf16", 0, "0", card68)
-        .expect("67.962 GB measured + 2 GB reserve cannot fit 68 GB")
-        .to_string();
+    assert!(
+        scail2_video_fit_error_with_adapter_bytes(entry, "q8", 0, 832 * 480, "0", card68).is_none()
+    );
+    let message =
+        scail2_video_fit_error_with_adapter_bytes(entry, "bf16", 0, 832 * 480, "0", card68)
+            .expect("67.962 GB measured + 2 GB reserve cannot fit 68 GB")
+            .to_string();
     assert!(
         message.contains("needs ~70 GB") && message.contains("~68 GB"),
         "{message}"
     );
+}
+
+#[test]
+fn scail2_bf16_needs_its_larger_measured_peak_above_832x480() {
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("scail2_14b")
+        .expect("shipped SCAIL-2 catalog entry");
+    let small = 832 * 480;
+    let large = 1280 * 704;
+    let card80 = apply_vram_cap(None, Some(80.0));
+    let card96 = apply_vram_cap(None, Some(97_887.0 / 1024.0));
+    let fit = |tier, pixels, budget| {
+        scail2_video_fit_error_with_adapter_bytes(entry, tier, 0, pixels, "0", budget)
+            .map(|error| error.to_string())
+    };
+
+    assert_eq!(fit("bf16", small, card80), None);
+    assert_eq!(fit("bf16", large, card96), None);
+    let message = fit("bf16", large, card80).expect("84.909 GB + 2 GB reserve cannot fit 80 GB");
+    assert!(
+        message.contains("needs ~87 GB")
+            && message.contains("1280x704")
+            && message.contains("Render at 832x480"),
+        "{message}"
+    );
+    // Only bf16 has a measurement at the larger size.
+    assert_eq!(fit("q4", large, card80), None);
+    assert_eq!(fit("q8", large, card80), None);
+
+    // A warm model skips the cold-load gate, so the capacity check uses the card's total: it refuses
+    // a card that is too small and ignores memory the resident model already holds.
+    let capacity = |total_gb, pixels| {
+        let budget = VramBudget {
+            free_gb: 5.0,
+            total_gb,
+        };
+        scail2_card_capacity_error(entry, "bf16", 0, pixels, "0", Some(budget), None)
+    };
+    assert!(capacity(80.0, large).is_some());
+    assert!(capacity(80.0, small).is_none());
+    assert!(capacity(95.6, large).is_none());
+    assert!(scail2_card_capacity_error(entry, "bf16", 0, large, "0", None, None).is_none());
 }
 
 #[test]
@@ -3879,6 +3926,7 @@ fn scail2_source_ready_packed_tier_stays_closed_without_its_measured_fact_row() 
             &bf16_only,
             tier,
             0,
+            832 * 480,
             "0",
             apply_vram_cap(None, Some(500.0)),
         )

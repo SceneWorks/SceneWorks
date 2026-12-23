@@ -600,6 +600,15 @@ pub(crate) fn minimax_h3_fit_error_with_sparse(
     }
 }
 
+/// Output size of the catalog's SCAIL-2 `candle.vramGbByTier` rows.
+const SCAIL2_MEASURED_PIXELS: u64 = 832 * 480;
+
+/// Measured SCAIL-2 bf16 peak (GiB) at 1280x704, the largest size the catalog offers: 91,169,488,896
+/// bytes for a 77-frame, 8-step Lightning render through the app on an RTX PRO 6000. The catalog row
+/// is about 17 GiB lower because it was measured at 832x480. q4 and q8 have no measurement at this
+/// size, so they keep their catalog rows.
+const SCAIL2_BF16_LARGE_PEAK_GB: f64 = 84.909;
+
 /// Fail-closed admission for the shared SCAIL-2 Candle packages. Unlike the generic Wan gate, this
 /// never falls back to on-disk bytes or admits an absent row, which would turn an incomplete catalog
 /// into a real OOM. Each tier is sized by its own measured `candle.vramGbByTier` row;
@@ -613,17 +622,24 @@ pub(crate) fn scail2_video_fit_error(
     gpu_id: &str,
     budget: Option<VramBudget>,
 ) -> Option<WorkerError> {
-    scail2_video_fit_error_with_adapter_bytes(manifest_entry, "bf16", 0, gpu_id, budget)
+    scail2_video_fit_error_with_adapter_bytes(
+        manifest_entry,
+        "bf16",
+        0,
+        SCAIL2_MEASURED_PIXELS,
+        gpu_id,
+        budget,
+    )
 }
 
 pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
     manifest_entry: &JsonObject,
     tier_key: &str,
     adapter_bytes: u64,
+    output_pixels: u64,
     gpu_id: &str,
     budget: Option<VramBudget>,
 ) -> Option<WorkerError> {
-    const MEASURED_PIXELS: u64 = 832 * 480;
     let candle = manifest_entry.get("candle");
     let measured = candle
         .and_then(|value| value.get("measured"))
@@ -647,7 +663,7 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
         .filter_map(json_f64)
         .filter(|value| value.is_finite() && *value > 0.0)
         .fold(f64::INFINITY, f64::min);
-    let (true, Some(peak_gb), Some(min_memory_gb), Some(MEASURED_PIXELS)) = (
+    let (true, Some(peak_gb), Some(min_memory_gb), Some(SCAIL2_MEASURED_PIXELS)) = (
         measured == Some(true),
         peak_gb,
         min_memory_gb,
@@ -661,7 +677,6 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
             ),
         ));
     };
-    let base_needed_gb = peak_gb + HEADROOM_GB;
     let floor_needed_gb = (cheapest_peak_gb + HEADROOM_GB).ceil();
     if (min_memory_gb as f64) + f64::EPSILON < floor_needed_gb {
         return Some(WorkerError::InvalidPayload(format!(
@@ -671,7 +686,13 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
             floor_needed_gb as u64,
         )));
     }
-    let needed_gb = base_needed_gb + adapter_bytes as f64 / BYTES_PER_GIB;
+    let large_peak = tier_key == "bf16" && output_pixels > SCAIL2_MEASURED_PIXELS;
+    let peak_gb = if large_peak {
+        peak_gb.max(SCAIL2_BF16_LARGE_PEAK_GB)
+    } else {
+        peak_gb
+    };
+    let needed_gb = peak_gb + HEADROOM_GB + adapter_bytes as f64 / BYTES_PER_GIB;
     let decision = crate::admission::video::admit_video_plan_gib(
         crate::admission::AdmissionRouteFamily::VideoFailClosed,
         "scail2_14b",
@@ -692,10 +713,15 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
                      fits; verify the NVIDIA driver/runtime and retry."
                 )
             } else {
+                let (measured_at, advice) = if large_peak {
+                    ("1280x704, 77-frame", "Render at 832x480, select")
+                } else {
+                    ("832x480, 81-frame", "Select")
+                };
                 format!(
-                    "SCAIL-2 shared {tier_key} needs ~{needed} GB of free GPU VRAM (the measured 832x480, \
-                     81-frame render peak plus CUDA reserve), but GPU {gpu_id} has ~{available} GB \
-                     available. Select a measured SCAIL-2 tier that fits, or use a GPU with more free VRAM.",
+                    "SCAIL-2 shared {tier_key} needs ~{needed} GB of free GPU VRAM (the measured \
+                     {measured_at} render peak plus CUDA reserve), but GPU {gpu_id} has ~{available} GB \
+                     available. {advice} a measured SCAIL-2 tier that fits, or use a GPU with more free VRAM.",
                     needed = needed_gb.ceil() as i64,
                     available = budget.map_or(0.0, |b| b.free_gb).round() as i64,
                 )
@@ -716,6 +742,7 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes_and_minimum(
     manifest_entry: &JsonObject,
     tier_key: &str,
     adapter_bytes: u64,
+    output_pixels: u64,
     gpu_id: &str,
     budget: Option<VramBudget>,
     minimum: Option<&crate::admission::ComputedMinimum>,
@@ -727,8 +754,37 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes_and_minimum(
         manifest_entry,
         tier_key,
         adapter_bytes,
+        output_pixels,
         gpu_id,
         budget,
+    )
+}
+
+/// Refuse a SCAIL-2 request that this card could not hold even when empty. The cold-load gate is
+/// skipped when the model is already loaded, so a small render followed by a large one would
+/// otherwise never be checked against the larger peak. An unreadable budget is left to that gate.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn scail2_card_capacity_error(
+    manifest_entry: &JsonObject,
+    tier_key: &str,
+    adapter_bytes: u64,
+    output_pixels: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    let empty_card = budget.map(|budget| VramBudget {
+        free_gb: budget.total_gb,
+        total_gb: budget.total_gb,
+    })?;
+    scail2_video_fit_error_with_adapter_bytes_and_minimum(
+        manifest_entry,
+        tier_key,
+        adapter_bytes,
+        output_pixels,
+        gpu_id,
+        Some(empty_card),
+        minimum,
     )
 }
 

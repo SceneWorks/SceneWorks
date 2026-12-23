@@ -1052,6 +1052,7 @@ pub(super) fn scail2_cold_load_plan(
     manifest_entry: &JsonObject,
     resolved: ResolvedCandleScail2Model,
     adapter_bytes: u64,
+    output_pixels: u64,
     gpu_id: &str,
     minimum: Option<crate::admission::ComputedMinimum>,
 ) -> Scail2ColdLoadPlan {
@@ -1067,6 +1068,7 @@ pub(super) fn scail2_cold_load_plan(
             &manifest_entry,
             tier_key,
             adapter_bytes,
+            output_pixels,
             &gpu_id,
             budget,
             minimum.as_ref(),
@@ -2712,6 +2714,18 @@ pub(super) async fn generate_candle_scail2(
         adapter_bytes,
         sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
+    let output_pixels = u64::from(request.width) * u64::from(request.height);
+    if let Some(error) = crate::vram_gate::scail2_card_capacity_error(
+        &request.model_manifest_entry,
+        resolved.tier.key(),
+        adapter_bytes,
+        output_pixels,
+        &settings.gpu_id,
+        candle_video_vram_budget(settings).await,
+        scail2_minimum.as_ref(),
+    ) {
+        return Err(error);
+    }
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2720,6 +2734,7 @@ pub(super) async fn generate_candle_scail2(
         &request.model_manifest_entry,
         resolved,
         adapter_bytes,
+        output_pixels,
         &settings.gpu_id,
         scail2_minimum,
     );
@@ -2916,6 +2931,18 @@ pub(super) async fn generate_candle_scail2_replace(
         adapter_bytes,
         sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
+    let output_pixels = u64::from(request.width) * u64::from(request.height);
+    if let Some(error) = crate::vram_gate::scail2_card_capacity_error(
+        &request.model_manifest_entry,
+        resolved.tier.key(),
+        adapter_bytes,
+        output_pixels,
+        &settings.gpu_id,
+        candle_video_vram_budget(settings).await,
+        scail2_minimum.as_ref(),
+    ) {
+        return Err(error);
+    }
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2924,6 +2951,7 @@ pub(super) async fn generate_candle_scail2_replace(
         &request.model_manifest_entry,
         resolved,
         adapter_bytes,
+        output_pixels,
         &settings.gpu_id,
         scail2_minimum,
     );
