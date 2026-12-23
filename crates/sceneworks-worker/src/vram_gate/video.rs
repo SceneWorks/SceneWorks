@@ -600,11 +600,13 @@ pub(crate) fn minimax_h3_fit_error_with_sparse(
     }
 }
 
-/// Fail-closed admission for the shared SCAIL-2 Candle bf16 package. Unlike the generic Wan gate,
-/// SCAIL has no lower-memory Candle tier and no sequential/offload lifecycle, so falling back to
-/// on-disk bytes or admitting an absent row would turn an incomplete catalog into a real OOM. The
-/// exact production render owns `candle.vramGbByTier.bf16`; [`HEADROOM_GB`] remains the common CUDA
-/// reserve added by every measured-peak gate.
+/// Fail-closed admission for the shared SCAIL-2 Candle packages. Unlike the generic Wan gate, this
+/// never falls back to on-disk bytes or admits an absent row, which would turn an incomplete catalog
+/// into a real OOM. Each tier is sized by its own measured `candle.vramGbByTier` row;
+/// [`HEADROOM_GB`] remains the common CUDA reserve added by every measured-peak gate.
+///
+/// `candle.minMemoryGb` is the model-wide floor, so it has to cover only the cheapest measured tier.
+/// Holding every tier to it refused bf16 on any card, however large, once q4 lowered the floor.
 #[cfg(test)]
 pub(crate) fn scail2_video_fit_error(
     manifest_entry: &JsonObject,
@@ -637,6 +639,14 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
     let measured_pixels = candle
         .and_then(|value| value.get("vramMeasuredPixels"))
         .and_then(Value::as_u64);
+    let cheapest_peak_gb = candle
+        .and_then(|value| value.get("vramGbByTier"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|tiers| tiers.values())
+        .filter_map(json_f64)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .fold(f64::INFINITY, f64::min);
     let (true, Some(peak_gb), Some(min_memory_gb), Some(MEASURED_PIXELS)) = (
         measured == Some(true),
         peak_gb,
@@ -652,12 +662,13 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
         ));
     };
     let base_needed_gb = peak_gb + HEADROOM_GB;
-    if (min_memory_gb as f64) + f64::EPSILON < base_needed_gb.ceil() {
+    let floor_needed_gb = (cheapest_peak_gb + HEADROOM_GB).ceil();
+    if (min_memory_gb as f64) + f64::EPSILON < floor_needed_gb {
         return Some(WorkerError::InvalidPayload(format!(
             "SCAIL-2 Candle admission is unavailable because catalog minMemoryGb={min_memory_gb} \
-             is below the measured {tier_key} CUDA peak plus reserve (~{} GB). Refusing to load the \
+             is below its smallest measured CUDA peak plus reserve (~{} GB). Refusing to load the \
              selected {tier_key} package; update SceneWorks before retrying.",
-            base_needed_gb.ceil() as u64,
+            floor_needed_gb as u64,
         )));
     }
     let needed_gb = base_needed_gb + adapter_bytes as f64 / BYTES_PER_GIB;

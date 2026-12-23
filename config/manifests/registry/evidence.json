@@ -35122,7 +35122,7 @@
       "vramGbByTier": {
         "q4": 61.26,
         "q8": 64.928,
-        "bf16": 102.115
+        "bf16": 67.962
       },
       "vramMeasuredPixels": 399360,
       "measured": true

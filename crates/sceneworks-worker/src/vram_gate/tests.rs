@@ -3824,6 +3824,43 @@ fn scail2_admission_fails_closed_on_missing_or_unmeasured_catalog_truth() {
     assert!(message.contains("Refusing to load"), "{message}");
 }
 
+/// The shipped catalog must admit every SCAIL-2 tier on a 96 GB card. Its `minMemoryGb` is q4's
+/// floor, and holding bf16 to that floor refused the only tier that takes the Lightning LoRA on
+/// every card.
+#[test]
+fn shipped_scail2_catalog_admits_each_tier_at_its_own_measured_peak() {
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("scail2_14b")
+        .expect("shipped SCAIL-2 catalog entry");
+    // 97,887 MiB total on an RTX PRO 6000.
+    let card96 = apply_vram_cap(None, Some(97_887.0 / 1024.0));
+    for tier in ["q4", "q8", "bf16"] {
+        let error = scail2_video_fit_error_with_adapter_bytes(entry, tier, 0, "0", card96);
+        assert!(error.is_none(), "{tier}: {error:?}");
+    }
+    assert!(
+        scail2_video_fit_error_with_adapter_bytes(
+            entry,
+            "bf16",
+            2 * BYTES_PER_GIB as u64,
+            "0",
+            card96
+        )
+        .is_none(),
+        "bf16 must keep room for an adapter on a 96 GB card"
+    );
+
+    // A card between the tiers is refused by the selected tier's own peak, not by the catalog floor.
+    let card68 = apply_vram_cap(None, Some(68.0));
+    assert!(scail2_video_fit_error_with_adapter_bytes(entry, "q8", 0, "0", card68).is_none());
+    let message = scail2_video_fit_error_with_adapter_bytes(entry, "bf16", 0, "0", card68)
+        .expect("67.962 GB measured + 2 GB reserve cannot fit 68 GB")
+        .to_string();
+    assert!(
+        message.contains("needs ~70 GB") && message.contains("~68 GB"),
+        "{message}"
+    );
+}
+
 #[test]
 fn scail2_source_ready_packed_tier_stays_closed_without_its_measured_fact_row() {
     // Artifact availability is deliberately not enough to load q4/q8. This branch retains the

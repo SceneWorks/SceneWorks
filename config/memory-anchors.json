@@ -18731,11 +18731,11 @@
         "repo": null,
         "revision": null,
         "path": "config/manifests/registry/evidence.json#scail2_14b/candle",
-        "sha256": "c6501206c1abcffddc669ef9f3ce8afb78f24a4560d1d6606609371d929799de",
+        "sha256": "62caecb53871c57870452f1b6a62dd34b1f594a3967a162179f5dc10f6ba93bb",
         "recordId": null,
         "envelopeBytes": null,
         "values": {
-          "vramGbByTier": "102.115"
+          "vramGbByTier": "67.962"
         }
       }
     },

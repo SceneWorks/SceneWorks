@@ -10621,11 +10621,14 @@
           "schedulers": ["default"]
         }
       },
-      // Exact shared-package Candle/CUDA evidence. The bf16 row is the sc-18473 production capture;
+      // Exact shared-package Candle/CUDA evidence, in GiB. The bf16 row was re-measured after
+      // inference#1692 moved the CUDA DiT blocks from f32 to bf16: the same sc-18473 production
+      // proof (832x480 / 81 frames / 1 step) now reports overallPeakGb=72.973 (decimal GB), which is
+      // 67.962 GiB. The q4/q8 rows predate that change and are kept as conservative upper bounds;
       // epic 20738 terminal artifact 9492288293 adds q4/q8 at the identical 832x480 output geometry.
       // q4 uses the larger of its ordinary and six-reference cells (62,730 MiB); q8 peaked at
       // 66,486 MiB. The default q4 blanket is ceil(61.260 + the shared 2 GiB reserve) = 64.
-      // The earlier bf16 evidence used inference
+      // The superseded f32 bf16 evidence used inference
       // 3174984b20334bb029170e367be234de0b3f8753 loaded the Model Manager bf16 directory from
       // SceneWorks/scail2-mlx@ce88cfdb1008f395e9c820e525e6db7b6695f7b3 through the production
       // candle_gen_scail2 provider and rendered 832x480 / 81 frames / 1 step. GitHub Actions run
@@ -10638,7 +10641,7 @@
       "ui": {
         "scail2MultiReference": true,
         "label": "SCAIL-2",
-        "description": "zai-org SCAIL-2 character animation: give ordered reference character images and a driving video, and SCAIL-2 animates the supplied characters with the driving motion (the driving clip sets the motion and timing). Built on Wan2.1-14B; native MLX on macOS and native Candle on NVIDIA Windows/Linux admit the same installable q4, q8, and bf16 package variants when installed. Measured Candle floors are 64 GB for q4, 67 GB for q8, and 105 GB for bf16. Runs minutes-per-clip (segmented 14B denoise).",
+        "description": "zai-org SCAIL-2 character animation: give ordered reference character images and a driving video, and SCAIL-2 animates the supplied characters with the driving motion (the driving clip sets the motion and timing). Built on Wan2.1-14B; native MLX on macOS and native Candle on NVIDIA Windows/Linux admit the same installable q4, q8, and bf16 package variants when installed. Measured Candle floors are 64 GB for q4, 67 GB for q8, and 70 GB for bf16. Runs minutes-per-clip (segmented 14B denoise).",
         "recommendedFor": ["animate_character"],
         "durationHint": "Segmented 14B denoise — keep clips at 5s or less. Generates at 16fps; the driving clip sets the motion and timing.",
         "promptGuide": {
