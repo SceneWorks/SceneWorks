@@ -7454,3 +7454,97 @@ fn lightning_preserves_executed_overlay_observations_without_promoting_them() {
         }
     }
 }
+
+// -------------------------------------------------------------------------------------
+// SW-F410: SCAIL-2 video peaks split into fixed weights and a working set that grows.
+// -------------------------------------------------------------------------------------
+
+fn scail2_anchors(tier: &str) -> ModelQuantAnchors<'static> {
+    packaged_memory_anchors()
+        .expect("packaged anchors")
+        .anchors_for_model_quant(&ModelQuantKey::video(
+            "scail2_14b",
+            AnchorBackend::Candle,
+            tier,
+            None,
+            None,
+        ))
+}
+
+#[test]
+fn scail2_bf16_resident_peak_scales_to_the_real_1280x704_render() {
+    let resident = scail2_anchors("bf16")
+        .resident
+        .expect("measured bf16 resident anchor");
+    let peak = |width, height, frames| {
+        resident
+            .scale_resident_video_peak(width, height, frames)
+            .expect("priced")
+    };
+    // At and below the anchor the answer is the measurement, for every offered clip length.
+    for (width, height, frames) in [
+        (832, 480, 77),
+        (832, 480, 61),
+        (832, 480, 45),
+        (480, 832, 77),
+        (512, 288, 77),
+    ] {
+        assert_eq!(peak(width, height, frames), resident.measured_peak_bytes());
+    }
+    // The app's 1280x704, 77-frame render peaked at 91,169,488,896 bytes with the 8-step LoRA
+    // loaded. The estimate plus that LoRA must cover it without giving up a 96 GB card.
+    let with_lora = peak(1280, 704, 77) + 739_472_104;
+    assert!(with_lora >= 91_169_488_896, "{with_lora}");
+    assert!((with_lora as f64) < 91_169_488_896.0 * 1.03, "{with_lora}");
+    // The same render without the LoRA peaked at 90,732,232,704 bytes.
+    assert!(peak(1280, 704, 77) >= 90_732_232_704);
+    // Shorter clips keep the measured length's price, longer ones pay for the extra frames.
+    assert_eq!(peak(1280, 704, 45), peak(1280, 704, 77));
+    assert_eq!(peak(1280, 704, 61), peak(1280, 704, 77));
+    assert!(peak(1280, 704, 81) > peak(1280, 704, 77));
+    assert!(peak(832, 480, 81) > peak(832, 480, 77));
+
+    // A bounded capture is not a resident anchor.
+    let optimized = scail2_anchors("bf16").optimized.expect("optimized anchor");
+    assert_eq!(optimized.scale_resident_video_peak(1280, 704, 77), None);
+}
+
+/// The Candle engine now computes q4 and q8 differently from when their anchors were captured and
+/// neither has an optimized anchor, so they are not priced from half a pair.
+#[test]
+fn scail2_resident_estimate_needs_both_anchors() {
+    let store = packaged_memory_anchors().expect("packaged anchors");
+    let query = |model_id, tier, mode| crate::admission::VideoMinimumQuery {
+        model_id,
+        backend: AnchorBackend::Candle,
+        tier,
+        width: 1280,
+        height: 704,
+        frames: 77,
+        mode,
+        transformer_variant: None,
+        decoder: None,
+        overlay_bytes: 0,
+    };
+    let estimate = |model_id, tier, mode| {
+        crate::admission::resolve_resident_video_peak_from_store(
+            store,
+            &query(model_id, tier, mode),
+        )
+    };
+    let animate = estimate("scail2_14b", "bf16", "animate_character").expect("bf16 pair");
+    let replace = estimate("scail2_14b", "bf16", "replace_person").expect("bf16 pair");
+    assert_eq!(replace - animate, 254_000_000);
+    for tier in ["q4", "q8"] {
+        assert_eq!(estimate("scail2_14b", tier, "animate_character"), None);
+    }
+    assert_eq!(estimate("wan_2_2_t2v_14b", "bf16", "text_to_video"), None);
+
+    let bf16 = query("scail2_14b", "bf16", "animate_character");
+    // The engine takes no low-memory context from the app, so that anchor is not a minimum.
+    assert!(scail2_anchors("bf16").optimized.is_some());
+    assert_eq!(
+        crate::admission::resolve_video_minimum_from_store(store, &bf16),
+        None
+    );
+}

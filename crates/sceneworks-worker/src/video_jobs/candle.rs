@@ -1034,6 +1034,27 @@ pub(crate) async fn candle_video_vram_budget(
         .ok()
 }
 
+/// Measured-anchor estimate of one SCAIL-2 request's peak at its own size, adapters excluded (the
+/// gate adds those). `None` for a tier without both anchors, which keeps its catalog row.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn scail2_resident_estimate_bytes(request: &VideoRequest, tier: &str) -> Option<u64> {
+    sceneworks_core::admission::resolve_resident_video_peak_from_store(
+        sceneworks_core::memory_anchor::packaged_memory_anchors()?,
+        &sceneworks_core::admission::VideoMinimumQuery {
+            model_id: &request.model,
+            backend: sceneworks_core::memory_anchor::AnchorBackend::Candle,
+            tier,
+            width: request.width,
+            height: request.height,
+            frames: wan_frame_count(request.raw_frame_count()),
+            mode: &request.mode,
+            transformer_variant: None,
+            decoder: None,
+            overlay_bytes: 0,
+        },
+    )
+}
+
 /// The SCAIL model directory and its one-shot cold-load admission travel together. Carrying both in
 /// this plan makes the contract structural: each production arm must attach the plan to its
 /// [`VideoGenInput`], while the shared generator cache decides atomically whether the exact key is a
@@ -1052,7 +1073,7 @@ pub(super) fn scail2_cold_load_plan(
     manifest_entry: &JsonObject,
     resolved: ResolvedCandleScail2Model,
     adapter_bytes: u64,
-    output_pixels: u64,
+    resident_estimate_bytes: Option<u64>,
     gpu_id: &str,
     minimum: Option<crate::admission::ComputedMinimum>,
 ) -> Scail2ColdLoadPlan {
@@ -1068,7 +1089,7 @@ pub(super) fn scail2_cold_load_plan(
             &manifest_entry,
             tier_key,
             adapter_bytes,
-            output_pixels,
+            resident_estimate_bytes,
             &gpu_id,
             budget,
             minimum.as_ref(),
@@ -2714,12 +2735,12 @@ pub(super) async fn generate_candle_scail2(
         adapter_bytes,
         sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
-    let output_pixels = u64::from(request.width) * u64::from(request.height);
+    let resident_estimate_bytes = scail2_resident_estimate_bytes(request, resolved.tier.key());
     if let Some(error) = crate::vram_gate::scail2_card_capacity_error(
         &request.model_manifest_entry,
         resolved.tier.key(),
         adapter_bytes,
-        output_pixels,
+        resident_estimate_bytes,
         &settings.gpu_id,
         candle_video_vram_budget(settings).await,
         scail2_minimum.as_ref(),
@@ -2734,7 +2755,7 @@ pub(super) async fn generate_candle_scail2(
         &request.model_manifest_entry,
         resolved,
         adapter_bytes,
-        output_pixels,
+        resident_estimate_bytes,
         &settings.gpu_id,
         scail2_minimum,
     );
@@ -2931,12 +2952,12 @@ pub(super) async fn generate_candle_scail2_replace(
         adapter_bytes,
         sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
-    let output_pixels = u64::from(request.width) * u64::from(request.height);
+    let resident_estimate_bytes = scail2_resident_estimate_bytes(request, resolved.tier.key());
     if let Some(error) = crate::vram_gate::scail2_card_capacity_error(
         &request.model_manifest_entry,
         resolved.tier.key(),
         adapter_bytes,
-        output_pixels,
+        resident_estimate_bytes,
         &settings.gpu_id,
         candle_video_vram_budget(settings).await,
         scail2_minimum.as_ref(),
@@ -2951,7 +2972,7 @@ pub(super) async fn generate_candle_scail2_replace(
         &request.model_manifest_entry,
         resolved,
         adapter_bytes,
-        output_pixels,
+        resident_estimate_bytes,
         &settings.gpu_id,
         scail2_minimum,
     );

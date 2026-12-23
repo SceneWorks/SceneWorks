@@ -1145,6 +1145,12 @@ pub fn resolve_video_minimum_from_store(
     if query.width == 0 || query.height == 0 || query.frames == 0 {
         return None;
     }
+    // SCAIL-2 on Candle has a measured low-memory anchor that no app request can reach: the engine's
+    // `project_catalog_context` accepts only the resident strategy. Publishing it as the minimum
+    // admits a job that then loads everything (84.5 GiB at 1280x704 on a simulated 60 GB card).
+    if query.model_id == "scail2_14b" && query.backend == AnchorBackend::Candle {
+        return None;
+    }
     let (transformer_variant, decoder) = if query.model_id == "ltx_2_5" {
         (query.transformer_variant, query.decoder)
     } else {
@@ -1276,6 +1282,27 @@ pub fn resolve_video_minimum_from_store(
     }
 
     None
+}
+
+/// Peak bytes of the fully resident composition for one video request, or `None` when the route is
+/// not priced this way or either of its two anchors is missing. See
+/// [`crate::memory_anchor::MemoryAnchor::scale_resident_video_peak`].
+pub fn resolve_resident_video_peak_from_store(
+    store: &MemoryAnchorStore,
+    query: &VideoMinimumQuery<'_>,
+) -> Option<u64> {
+    let anchors = store.anchors_for_model_quant(&ModelQuantKey::video(
+        query.model_id,
+        query.backend,
+        query.tier,
+        None,
+        None,
+    ));
+    let (resident, _) = anchors.resident.zip(anchors.optimized)?;
+    resident
+        .scale_resident_video_peak(query.width, query.height, query.frames)?
+        .checked_add(resident.mode_component_bytes_for(query.mode))?
+        .checked_add(query.overlay_bytes)
 }
 
 /// Resolve a video cell's minimum from `store`, falling back to the `wan_2_2_t2v_14b` family cell
@@ -6820,10 +6847,8 @@ mod tests {
         assert_eq!(ltx25_candle_min.basis, EvidenceBasis::AnchorDerived);
         assert!(ltx25_candle_min.minimum_bytes > 0);
 
-        // 3. Packaged scail2_14b Candle q4 (mode animate_character canonicalizes to animation).
-        //    Its staged capture (~33.18 GB) stays `interim` until deeper equivalent rungs are
-        //    measured, so minimum resolution selects the staged interim anchor (`AnchorDerived`)
-        //    rather than the ~85.53 GB unoptimized resident capture.
+        // 3. SCAIL-2 on Candle publishes no minimum: its low-memory captures exist, but the engine
+        //    loads everything for an app request, so the worker gate sizes it by the resident peak.
         let scail_payload = json_obj(json!({
             "model": "scail2_14b",
             "mode": "animate_character",
@@ -6832,22 +6857,17 @@ mod tests {
             "frames": 77,
             "variant": "q4",
         }));
-        let scail_min = registry
-            .compute(&MinimumLookupContext::new(
+        for tier in ["q4", "q8", "bf16"] {
+            let mut payload = scail_payload.clone();
+            payload.insert("variant".to_owned(), json!(tier));
+            let resolution = registry.compute(&MinimumLookupContext::new(
                 &JobType::VideoGenerate,
-                &scail_payload,
+                &payload,
                 "candle",
                 Some(store),
-            ))
-            .resolved()
-            .expect("scail2_14b Candle q4 min")
-            .clone();
-        assert_eq!(scail_min.basis, EvidenceBasis::AnchorDerived);
-        assert!(
-            scail_min.minimum_bytes < 40 * BYTES_PER_GIB,
-            "scail2_14b Candle q4 must resolve from its staged interim capture (~33.18 GB), got {}",
-            scail_min.minimum_bytes
-        );
+            ));
+            assert!(resolution.resolved().is_none(), "{tier}");
+        }
     }
 
     #[test]
@@ -7025,7 +7045,7 @@ mod tests {
             &template,
             "scail2_14b",
             "scail2",
-            AnchorBackend::Candle,
+            AnchorBackend::Mlx,
             "q4",
             "replacement",
             832,
@@ -7045,7 +7065,7 @@ mod tests {
             .compute(&MinimumLookupContext::new(
                 &JobType::VideoGenerate,
                 &scail_replace,
-                "candle",
+                "mlx",
                 Some(&fixture_store),
             ))
             .resolved()
