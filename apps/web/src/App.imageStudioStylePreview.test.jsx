@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { withImageStudioContext, settle } from "./main.testSupport.jsx";
 import { openSettingsTab } from "./screens/imageStudio/studioTestUtils.js";
-import { STYLE_GROUPS, styleHintForId, styleTextForId } from "./data/styleCatalog.js";
+import { STYLE_GROUPS, styleTextForId } from "./data/styleCatalog.js";
+import { loadStyleHints, styleHintForId } from "./data/styleHints.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
 
 // sc-13131 — End-to-end wiring guard for the live Style preview. Renders the real ImageStudio,
@@ -150,6 +151,7 @@ describe("Image Studio — live Style preview parity (sc-13131)", () => {
     expect(before.length).toBeGreaterThan(1);
 
     await selectStyle(firstStyle.name);
+    await act(async () => { await loadStyleHints(); });
 
     // Style selected → exactly ONE pill, carrying that style's tailored subject prompt.
     const after = [...document.body.querySelectorAll(".suggestion-row .suggestion")];
@@ -279,6 +281,7 @@ describe("Image Studio — live Style preview parity (sc-13131)", () => {
       // subject prompt on a model that wants tags.
       seedPersistedStyle();
       await renderStudio(TAG_MODEL);
+      await act(async () => { await loadStyleHints(); });
       const hint = styleHintForId(firstStyle.id);
       expect(hint).toEqual(expect.any(String));
       const pills = [...document.body.querySelectorAll(".suggestion-row .suggestion")];

@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 
-export function MossOrdinaryControls({ options, disabled, onChange, uncondPlaceholder = "[22] (author default); [] disables" }) {
+export function MossOrdinaryControls({ options, disabled, onChange, uncondPlaceholder = "[22] (author default); [] disables", showTrainingShift = true }) {
   return <>
-    <label>Training shift<MossNumberInput disabled={disabled} value={options.training_shift ?? 1} onChange={(value) => onChange("training_shift", value)} /></label>
+    {showTrainingShift ? <label>Training shift<MossNumberInput disabled={disabled} value={options.training_shift ?? 1} onChange={(value) => onChange("training_shift", value)} /></label> : null}
     <label>Unconditional skip layers<MossLayerInput disabled={disabled} value={options.uncond_skip_layers} placeholder={uncondPlaceholder} onChange={(value) => onChange("uncond_skip_layers", value)} /></label>
     {/* The part of the schedule in which those layers leave the unconditional (negative) pass. A
         restored setting without one follows the SLG window, else the whole run: its placeholder shows

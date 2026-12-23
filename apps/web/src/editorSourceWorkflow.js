@@ -46,7 +46,7 @@ import {
   WORKFLOW_STATUS_WORKFLOW,
   blobIsPng,
   looksLikeWorkflowCandidate,
-} from "./workflowShare.js";
+} from "./embeddedWorkflow.js";
 
 /// The file went to the reader; the answer has not come back yet.
 export const SOURCE_WORKFLOW_PENDING = "pending";

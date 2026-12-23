@@ -1,5 +1,6 @@
 import { validatePortableRequest } from "./portableValidation.js";
-import { isChainedDenoisePassesActive, workflowModelId } from "./workflowShare.js";
+import { isChainedDenoisePassesActive } from "./embeddedWorkflow.js";
+import { workflowModelId } from "./workflowShare.js";
 
 export async function validateChainedDenoiseImport(
   share,
