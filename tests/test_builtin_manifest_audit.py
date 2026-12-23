@@ -1433,20 +1433,22 @@ def test_measured_memory_rows_declare_their_workload_geometry():
 
 
 def test_scail2_candle_admission_matches_the_validated_shared_package_evidence():
-    """sc-20744: terminal receipts promote exact q4/q8 alongside the established bf16 row."""
+    """sc-20744 receipts own q4/q8; bf16 is the inference#1692 re-measurement, in GiB."""
     manifest = _load_builtin_models_manifest()
     scail = next(model for model in manifest["models"] if model["id"] == "scail2_14b")
     candle = scail["candle"]
     assert candle == {
         "minMemoryGb": 64,
-        "vramGbByTier": {"q4": 61.260, "q8": 64.928, "bf16": 102.115},
+        "vramGbByTier": {"q4": 61.260, "q8": 64.928, "bf16": 67.962},
         "vramMeasuredPixels": 832 * 480,
         "measured": True,
     }
     assert candle["minMemoryGb"] == math.ceil(
         candle["vramGbByTier"]["q4"] + 2
     )
-    assert "64 GB for q4, 67 GB for q8, and 105 GB for bf16" in scail["ui"]["description"]
+    # The proof marker reports decimal GB; the catalog and the admission gate use GiB.
+    assert math.isclose(candle["vramGbByTier"]["bf16"], 72.973e9 / 2**30, abs_tol=0.002)
+    assert "64 GB for q4, 67 GB for q8, and 70 GB for bf16" in scail["ui"]["description"]
 
     # Per OS (SW-7285): macOS installs the packed tiers from the MLX re-host, Windows/Linux from the
     # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.
@@ -1483,6 +1485,7 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
         "9089420126",
         "de62f67b175ca91519602d5e024baf5342907b9fbe8d1297ad5abb561748bac9",
         "overallPeakGb=102.115",
+        "overallPeakGb=72.973",
     ]:
         assert exact_evidence in scail_section
 
