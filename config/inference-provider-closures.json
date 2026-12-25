@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "838918040ed3709ba8c755b707e810a8bec26b57",
+  "inferenceRevision": "c2b2c1db95aa7d4b951ae12e17688fce8ff49bec",
   "providers": {
     "candle:anima_base": {
       "crate": "crates/media/candle-gen/candle-gen-anima",
@@ -1364,7 +1364,7 @@
     },
     "candle:scail2_14b": {
       "crate": "crates/media/candle-gen/candle-gen-scail2",
-      "digest": "f7820460bf8cf2832d30c22695d71f60c7c9526f55277b57af00308bac50fdf3",
+      "digest": "579d1bf65ede5346cdb513f468c438477f424aeb2f4aa3e19049ea6fa297a3fe",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",

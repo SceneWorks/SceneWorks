@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "838918040ed3709ba8c755b707e810a8bec26b57",
+  "inferenceRevision": "c2b2c1db95aa7d4b951ae12e17688fce8ff49bec",
   "models": {
     "anima_base:candle": {
       "entryPoints": [
@@ -57920,7 +57920,7 @@
         "crates/media/candle-gen/candle-gen-scail2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "655f8d9a20e366305d065211d9d7136721551da61345ba25178d3465813a3855",
+      "digest": "1482bac7b92f094d51a05a1ca98eb8ad83d81920d36eb399430171900f33fb2e",
       "closureFileCount": 758,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",

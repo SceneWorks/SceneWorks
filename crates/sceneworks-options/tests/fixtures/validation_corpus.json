@@ -8327,7 +8327,7 @@
       "candle": {
         "minMemoryGb": 64,
         "vramGbByTier": {
-          "bf16": 102.115,
+          "bf16": 67.962,
           "q4": 61.26,
           "q8": 64.928
         },
@@ -8495,7 +8495,7 @@
         "model": "${HF_CACHE}/SceneWorks/scail2-mlx"
       },
       "ui": {
-        "description": "zai-org SCAIL-2 character animation: give ordered reference character images and a driving video, and SCAIL-2 animates the supplied characters with the driving motion (the driving clip sets the motion and timing). Built on Wan2.1-14B; native MLX on macOS and native Candle on NVIDIA Windows/Linux admit the same installable q4, q8, and bf16 package variants when installed. Measured Candle floors are 64 GB for q4, 67 GB for q8, and 105 GB for bf16. Runs minutes-per-clip (segmented 14B denoise).",
+        "description": "zai-org SCAIL-2 character animation: give ordered reference character images and a driving video, and SCAIL-2 animates the supplied characters with the driving motion (the driving clip sets the motion and timing). Built on Wan2.1-14B; native MLX on macOS and native Candle on NVIDIA Windows/Linux admit the same installable q4, q8, and bf16 package variants when installed. Measured Candle floors are 64 GB for q4, 67 GB for q8, and 70 GB for bf16 at 832x480; bf16 at 1280x704 needs 87 GB. Runs minutes-per-clip (segmented 14B denoise).",
         "durationHint": "Segmented 14B denoise — keep clips at 5s or less. Generates at 16fps; the driving clip sets the motion and timing.",
         "label": "SCAIL-2",
         "promptGuide": {

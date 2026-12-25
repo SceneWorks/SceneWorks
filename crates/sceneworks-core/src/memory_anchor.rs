@@ -4025,6 +4025,18 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f410-scail2/scail2-14b-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f410-scail2/scail2-14b-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f410-scail2/scail2-14b-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f410-scail2/scail2-14b-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json"
@@ -4225,6 +4237,19 @@ pub const fn decode_tiled_bound_bytes(voxels: i128) -> i128 {
 pub const MLX_ACTIVE_RECAPTURE_SPREAD: f64 = 0.1260183508475594;
 
 pub const ANCHOR_ALLOCATOR_ENVELOPE_MARGIN: f64 = 0.17;
+
+/// Allowance on a peak scaled past its measured size by [`MemoryAnchor::scale_resident_video_peak`]:
+/// the Candle recapture spread, since the law itself is checked against real renders at the largest
+/// offered size.
+const VIDEO_WORKING_SET_SCALING_SPREAD: f64 = 0.02;
+
+/// Weight bytes the engine held on the device while SCAIL-2's Candle bf16 resident anchor was
+/// captured: text encoder and CLIP 25,251,948,544, transformer 33,278,377,216, VAE 507,570,124.
+///
+/// The anchor row's `componentBytes` are file sizes. The engine widens the text encoder from bf16 to
+/// f32 on load, and scaling that difference as working memory would price 1280x704 near 99 GiB
+/// against 84.5 GiB measured. A recapture on an engine that holds different weights must update it.
+const SCAIL2_CANDLE_BF16_HELD_WEIGHT_BYTES: u64 = 59_037_895_884;
 
 /// Validation-only tightness budget: the corpus validation test refuses a derived bound more than
 /// this fraction above the measured allocator envelope, so the margins above stay falsifiable
@@ -9310,6 +9335,66 @@ impl MemoryAnchor {
             denoise,
             decode,
         })
+    }
+
+    /// How much larger the request's working memory is than this video anchor's, as `(request,
+    /// anchor)` latent volumes. Each axis is floored at the anchor's own: nothing measured says how
+    /// much memory a smaller canvas or a shorter clip gives back.
+    fn video_working_set_growth(&self, width: u32, height: u32, frames: u32) -> (i128, i128) {
+        let temporal = self
+            .resolved_architecture_facts()
+            .and_then(|facts| facts.vae_temporal_scale)
+            .unwrap_or(4)
+            .max(1);
+        let latent_frames =
+            |frames: u32| i128::from(1 + frames.saturating_sub(1).div_ceil(temporal));
+        let area = |width: u32, height: u32| i128::from(width) * i128::from(height);
+        let anchor_area = area(self.geometry.width, self.geometry.height);
+        let anchor_frames = latent_frames(self.geometry.frames);
+        (
+            area(width, height).max(anchor_area) * latent_frames(frames).max(anchor_frames),
+            anchor_area * anchor_frames,
+        )
+    }
+
+    /// `fixed` weights plus the rest of `peak` scaled by the working-set growth. Returns the
+    /// measured peak itself when the request is no larger than the anchor.
+    fn scale_video_working_set(peak: u64, fixed: u64, growth: (i128, i128)) -> Option<u64> {
+        let (request, anchor) = growth;
+        if request <= anchor {
+            return Some(peak);
+        }
+        let working_set = i128::from(peak.checked_sub(fixed).filter(|bytes| *bytes > 0)?);
+        let scaled = i128::from(fixed) + scale_up(working_set, request, anchor);
+        widened_by(scaled, VIDEO_WORKING_SET_SCALING_SPREAD)
+    }
+
+    /// Peak of the fully resident composition at the request size, from this measured resident
+    /// video anchor: held weights stay fixed and the rest grows with the latent volume. `None` for
+    /// a route whose held weights are not recorded. Checked against two real SCAIL-2 renders at
+    /// 1280x704.
+    pub fn scale_resident_video_peak(&self, width: u32, height: u32, frames: u32) -> Option<u64> {
+        let regime = self.measured_regime;
+        if self.geometry.frames <= 1
+            || width == 0
+            || height == 0
+            || frames == 0
+            || regime.staged
+            || regime.decode_tiled
+            || regime.attention_chunked
+            || regime.transformer_windowed
+        {
+            return None;
+        }
+        let held_weights = match (self.model_id.as_str(), self.backend, self.tier.as_str()) {
+            ("scail2_14b", AnchorBackend::Candle, "bf16") => SCAIL2_CANDLE_BF16_HELD_WEIGHT_BYTES,
+            _ => return None,
+        };
+        Self::scale_video_working_set(
+            self.measured_peak_bytes(),
+            held_weights,
+            self.video_working_set_growth(width, height, frames),
+        )
     }
 
     /// D5 interim image minimum from a single derivable resident or Candle lane-default staged
