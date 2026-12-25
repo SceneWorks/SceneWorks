@@ -4243,6 +4243,10 @@ pub const ANCHOR_ALLOCATOR_ENVELOPE_MARGIN: f64 = 0.17;
 /// offered size.
 const VIDEO_WORKING_SET_SCALING_SPREAD: f64 = 0.02;
 
+/// Allowance for the step-to-step spread of a denoise that streams its transformer blocks: 31,042 to
+/// 32,642 MiB across one SCAIL-2 render at 1280x704.
+const STREAMED_DENOISE_STEP_SPREAD: f64 = 0.05;
+
 /// Weight bytes the engine held on the device while SCAIL-2's Candle bf16 resident anchor was
 /// captured: text encoder and CLIP 25,251,948,544, transformer 33,278,377,216, VAE 507,570,124.
 ///
@@ -9341,18 +9345,24 @@ impl MemoryAnchor {
 
     /// Denoise peak while one transformer block at a time is on the device. Almost all of it is
     /// working memory, which grows with the latent volume; the token and latent buffers alone price
-    /// SCAIL-2 at 1280x704 near 22 GiB against 30.6 GiB measured.
+    /// SCAIL-2 at 1280x704 near 22 GiB against 31.9 GiB measured. The peak moved by 5% between
+    /// steps of that one render, so a scaled figure carries [`STREAMED_DENOISE_STEP_SPREAD`].
     fn streamed_block_denoise_peak(&self, width: u32, height: u32, frames: u32) -> Option<u64> {
         let blocks = self
             .resolved_architecture_facts()
             .and_then(|facts| facts.transformer_blocks)
             .filter(|blocks| *blocks > 0)?;
         let block_bytes = self.resolved_component_bytes()?.transformer / u64::from(blocks);
-        Self::scale_video_working_set(
+        let growth = self.video_working_set_growth(width, height, frames);
+        let peak = Self::scale_video_working_set(
             self.phase_active_peak_bytes.denoise,
             block_bytes,
-            self.video_working_set_growth(width, height, frames),
-        )
+            growth,
+        )?;
+        if growth.0 <= growth.1 {
+            return Some(peak);
+        }
+        widened_by(i128::from(peak), STREAMED_DENOISE_STEP_SPREAD)
     }
 
     /// How much larger the request's working memory is than this video anchor's, as `(request,

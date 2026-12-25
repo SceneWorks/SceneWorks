@@ -7583,16 +7583,16 @@ fn scail2_low_memory_minimum_covers_only_requests_the_engine_can_stream() {
             );
         }
     }
-    // The app's low-memory 1280x704, 77-frame render took the whole card to 31,361 MiB.
+    // The app's low-memory 1280x704, 77-frame render took the whole card to 32,642 MiB.
     let large = minimum(crate::admission::VideoMinimumQuery {
         width: 1280,
         height: 704,
         ..base
     })
     .unwrap();
-    let rendered = 31_361 * 1024 * 1024;
-    assert!(large >= rendered, "{large}");
-    assert!((large as f64) < rendered as f64 * 1.06, "{large}");
+    let rendered = 32_642_u64 * 1024 * 1024;
+    assert!(large as f64 >= rendered as f64 * 1.04, "{large}");
+    assert!((large as f64) < rendered as f64 * 1.08, "{large}");
     for refused in [
         crate::admission::VideoMinimumQuery { tier: "q4", ..base },
         crate::admission::VideoMinimumQuery { tier: "q8", ..base },
