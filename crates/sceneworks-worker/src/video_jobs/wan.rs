@@ -1860,6 +1860,25 @@ pub(super) fn video_load_spec(input: &VideoGenInput) -> LoadSpec {
             spec = spec.with_load_shape(gen_core::LoadShape::DeferredMaterialization);
         }
     }
+    // SCAIL-2 bf16 on Candle can stream its transformer blocks, which needs a deferred load and
+    // refuses adapters. The route is what gives the loaded provider a memory contract. A deferred
+    // load still renders fully resident when admission selects that. Several characters are outside
+    // the engine's memory contract and keep the load their own fit check was measured on.
+    if cfg!(not(target_os = "macos"))
+        && input.engine_id == "scail2_14b"
+        && spec.quantize.is_none()
+        && spec.adapters.is_empty()
+        && input
+            .conditioning
+            .iter()
+            .filter(|item| matches!(item, Conditioning::Reference { .. }))
+            .count()
+            == 1
+    {
+        spec = spec
+            .with_resolved_route("scail2_14b")
+            .with_load_shape(gen_core::LoadShape::DeferredMaterialization);
+    }
     spec
 }
 

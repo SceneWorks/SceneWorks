@@ -739,14 +739,35 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes_and_minimum(
     if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
         return None;
     }
-    scail2_video_fit_error_with_adapter_bytes(
+    let refusal = scail2_video_fit_error_with_adapter_bytes(
         manifest_entry,
         tier_key,
         adapter_bytes,
         resident_estimate_bytes,
         gpu_id,
         budget,
-    )
+    )?;
+    // With a low-memory mode available, its figure is the one a card has to reach.
+    let (Some(minimum), Some(budget)) = (
+        minimum.filter(|minimum| !minimum.exact_replay_pinned),
+        budget,
+    ) else {
+        return Some(refusal);
+    };
+    let needed_gb = minimum.minimum_bytes as f64 / BYTES_PER_GIB + HEADROOM_GB;
+    Some(crate::admission::memory_refusal_gb(
+        crate::admission::BudgetDomain::DeviceVram,
+        "scail2_low_memory",
+        needed_gb,
+        budget.free_gb,
+        format!(
+            "SCAIL-2 {tier_key} needs ~{needed} GB of free GPU VRAM even in its low-memory mode, \
+             but GPU {gpu_id} has ~{available} GB available. Free some GPU memory or use a GPU \
+             with more free VRAM.",
+            needed = needed_gb.ceil() as i64,
+            available = budget.free_gb.round() as i64,
+        ),
+    ))
 }
 
 /// Refuse a SCAIL-2 request that this card could not hold even when empty. The cold-load gate is

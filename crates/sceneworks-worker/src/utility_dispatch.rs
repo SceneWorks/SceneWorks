@@ -4436,12 +4436,16 @@ mod minimum_admission_pre_guard_tests {
         let fixture = mma4_video_fixture_store();
         let registry = crate::admission::MinimumRegistry::default_providers();
 
-        // H3 and VACE-Fun: fail-closed families whose legacy refusal reads weights/loaded contract, so
-        // pre-guard warns at minimum - 1 and fits at minimum + 1. SCAIL-2 publishes no minimum here.
+        // H3, SCAIL-2 and VACE-Fun: fail-closed families whose legacy refusal reads weights/loaded
+        // contract, so pre-guard warns at minimum - 1 and fits at minimum + 1.
         let cases = [
             (
                 "minimax_h3",
                 json!({ "model": "minimax_h3", "mode": "text_to_video", "width": 1344, "height": 768, "frames": 124, "variant": "q4" }),
+            ),
+            (
+                "scail2_14b",
+                json!({ "model": "scail2_14b", "mode": "animate_character", "width": 832, "height": 480, "frames": 77, "variant": "bf16" }),
             ),
             (
                 "wan_2_2_vace_fun_14b",

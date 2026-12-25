@@ -1145,10 +1145,10 @@ pub fn resolve_video_minimum_from_store(
     if query.width == 0 || query.height == 0 || query.frames == 0 {
         return None;
     }
-    // SCAIL-2 on Candle has a measured low-memory anchor that no app request can reach: the engine's
-    // `project_catalog_context` accepts only the resident strategy. Publishing it as the minimum
-    // admits a job that then loads everything (84.5 GiB at 1280x704 on a simulated 60 GB card).
-    if query.model_id == "scail2_14b" && query.backend == AnchorBackend::Candle {
+    if query.model_id == "scail2_14b"
+        && query.backend == AnchorBackend::Candle
+        && !scail2_candle_low_memory_request(query)
+    {
         return None;
     }
     let (transformer_variant, decoder) = if query.model_id == "ltx_2_5" {
@@ -1282,6 +1282,21 @@ pub fn resolve_video_minimum_from_store(
     }
 
     None
+}
+
+/// Whether the Candle engine can render this SCAIL-2 request in its low-memory composition. A
+/// minimum published for any other request admits a job that then loads everything.
+///
+/// Only bf16 has a capture of that composition. Transformer block streaming refuses adapters, and
+/// the engine takes a memory context only for these canvases and clip lengths.
+fn scail2_candle_low_memory_request(query: &VideoMinimumQuery<'_>) -> bool {
+    query.tier == "bf16"
+        && query.overlay_bytes == 0
+        && matches!(
+            (query.width, query.height),
+            (832, 480) | (480, 832) | (1280, 704) | (704, 1280)
+        )
+        && matches!(query.frames, 45 | 61 | 77)
 }
 
 /// Peak bytes of the fully resident composition for one video request, or `None` when the route is
@@ -6847,8 +6862,8 @@ mod tests {
         assert_eq!(ltx25_candle_min.basis, EvidenceBasis::AnchorDerived);
         assert!(ltx25_candle_min.minimum_bytes > 0);
 
-        // 3. SCAIL-2 on Candle publishes no minimum: its low-memory captures exist, but the engine
-        //    loads everything for an app request, so the worker gate sizes it by the resident peak.
+        // 3. SCAIL-2 on Candle publishes a minimum only where the engine can run its low-memory
+        //    composition: bf16 without adapters, at an admitted size and length.
         let scail_payload = json_obj(json!({
             "model": "scail2_14b",
             "mode": "animate_character",
@@ -6866,7 +6881,7 @@ mod tests {
                 "candle",
                 Some(store),
             ));
-            assert!(resolution.resolved().is_none(), "{tier}");
+            assert_eq!(resolution.resolved().is_some(), tier == "bf16", "{tier}");
         }
     }
 

@@ -4238,7 +4238,7 @@ pub const MLX_ACTIVE_RECAPTURE_SPREAD: f64 = 0.1260183508475594;
 
 pub const ANCHOR_ALLOCATOR_ENVELOPE_MARGIN: f64 = 0.17;
 
-/// Allowance on a peak scaled past its measured size by [`MemoryAnchor::scale_resident_video_peak`]:
+/// Allowance on a peak scaled past its measured size by [`MemoryAnchor::scale_video_working_set`]:
 /// the Candle recapture spread, since the law itself is checked against real renders at the largest
 /// offered size.
 const VIDEO_WORKING_SET_SCALING_SPREAD: f64 = 0.02;
@@ -9298,6 +9298,8 @@ impl MemoryAnchor {
                 )
                 .unwrap_or(bounded_denoise)
             }
+        } else if self.model_id == "scail2_14b" && self.backend == AnchorBackend::Candle {
+            self.streamed_block_denoise_peak(request.width, request.height, request.frames)?
         } else {
             bounded_denoise
         };
@@ -9335,6 +9337,22 @@ impl MemoryAnchor {
             denoise,
             decode,
         })
+    }
+
+    /// Denoise peak while one transformer block at a time is on the device. Almost all of it is
+    /// working memory, which grows with the latent volume; the token and latent buffers alone price
+    /// SCAIL-2 at 1280x704 near 22 GiB against 30.6 GiB measured.
+    fn streamed_block_denoise_peak(&self, width: u32, height: u32, frames: u32) -> Option<u64> {
+        let blocks = self
+            .resolved_architecture_facts()
+            .and_then(|facts| facts.transformer_blocks)
+            .filter(|blocks| *blocks > 0)?;
+        let block_bytes = self.resolved_component_bytes()?.transformer / u64::from(blocks);
+        Self::scale_video_working_set(
+            self.phase_active_peak_bytes.denoise,
+            block_bytes,
+            self.video_working_set_growth(width, height, frames),
+        )
     }
 
     /// How much larger the request's working memory is than this video anchor's, as `(request,
