@@ -3,6 +3,8 @@ import React from "react";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import { isIdeogram46 } from "../../ideogram46.js";
 import { Ideogram46Controls } from "../../components/lazyIdeogram46Controls.js";
+import { lazyInteraction } from "../../components/LazyScreen.jsx";
+import { mossEditGeneration, mossEditPlaceholders, withMossEditGeneration } from "../../mossEditSampling.js";
 import { MossReferencePicker } from "../../components/MossReferencePicker.jsx";
 import { EditPromptTemplates } from "../../components/EditPromptTemplates.jsx";
 import { assetDisplayUrl } from "../../components/assetMedia.jsx";
@@ -24,6 +26,39 @@ import { BOX_PALETTE, MAX_BOX_PALETTE, addPaletteColor, boxMetadataGaps, removeP
 import { maskHasContent } from "./maskShared.js";
 import { EditorLoraPanel } from "./EditorLoraPanel.jsx";
 import { EditorDeAiPanel } from "./EditorDeAiPanel.jsx";
+
+// Only mounted for a MOSS edit model; lazy-loaded to keep the Image Editor under its route budget.
+const MossEditSamplingControls = lazyInteraction(
+  () => import("../../components/MossEditSamplingControls.jsx"), "MossEditSamplingControls", "MOSS sampling settings",
+);
+
+// A MOSS edit's own settings, shared by AI Edit and Boxes. `sharedGuidance` leaves Guidance to the
+// panel's own box.
+function EditorMossSettings({ sharedGuidance = false, sourceNote, selectedEditModel, token, jobs, mossImageEdit, setMossImageEdit, mossEditSettings, setMossEditSettings, mossSampling, mossBackend, mossEditError, downloadConditionalComponents, tensorAssets, importTensorAsset, setEditPrompt, imageAssets, characters, projectId, refAssetIds, setRefAssetIds, maxEditReferences }) {
+  return <>
+    <MossImageEditControls
+      model={selectedEditModel} token={token} jobs={jobs}
+      options={mossImageEdit} onChange={setMossImageEdit}
+      generation={mossEditGeneration(mossEditSettings)}
+      onGenerationChange={(next) => setMossEditSettings(withMossEditGeneration(mossEditSettings, next))}
+      placeholders={mossEditPlaceholders(mossEditSettings)}
+      sharedGuidance={sharedGuidance} showNegativePrompt={!mossSampling?.nag}
+      advanced={mossEditSettings.mossImageAdvanced}
+      onAdvancedChange={(value) => setMossEditSettings({ ...mossEditSettings, mossImageAdvanced: value })}
+      assets={tensorAssets} importAsset={importTensorAsset}
+      promptBatch={mossEditSettings.promptBatch}
+      onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }}
+    />
+    <MossEditSamplingControls
+      token={token} model={selectedEditModel} backend={mossBackend} jobs={jobs}
+      settings={mossEditSettings} onChange={setMossEditSettings}
+      pagError={mossSampling?.pagError} onDownload={downloadConditionalComponents}
+    />
+    <p className="ie-note">{sourceNote}</p>
+    <MossReferencePicker assets={imageAssets} characters={characters} projectId={projectId} importAsset={importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={maxEditReferences - 1} firstOrdinal={2} />
+    {mossEditError ? <p role="alert">{mossEditError}</p> : null}
+  </>;
+}
 
 let renderObserverForTests = null;
 export function setImageEditorToolPanelRenderObserverForTests(observer) { renderObserverForTests = observer; }
@@ -893,7 +928,7 @@ function EditorCutoutPanel({
 
 export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(props) {
   useMediaTicket();
-  const { mossEdit, mossEditReady, mossEditError, mossImageEdit, setMossImageEdit, mossEditSettings, setMossEditSettings, token, jobs } = props;
+  const { mossEdit, mossEditReady, mossEditError, mossEditSettings, setMossEditSettings } = props;
   const { maxEditReferences, aiOp, canMask, clearMask, createLoraDownloadJob, createModelDownloadJob, editAspect, editFitMode, editGuidance, editLora, editLoraDownloadRequested, editLoraInstalled, editLoraRequiredMissing, editLoraSelection, editModel, editModels, editPrompt, editSeed, editorPickerLoras, imageAssets, maskActive, maskBaseImage, maskBrush, maskErase, maskLines, maskMode, maskRefineRadius, maskSubTool, multiRefCapable, refAssetIds, refineMask, editTransparent, setEditTransparent, requestEditLoraDownload, requestSmartSelectDownload, runEdit, selectedEditLoras, selectedEditModel, setEditAspect, setEditFitMode, setEditGuidance, setEditModel, setEditPrompt, setEditSeed, setMaskBrush, setMaskErase, setMaskMode, setMaskRefineRadius, setMaskSubTool, setRefAssetIds, setRefPickerOpen, setShowIncompatibleEditLoras, showIncompatibleEditLoras, smartSelectCapabilitySupported, smartSelectDownloadRequested, smartSelectModel, smartSelectSupported } = props;
   const renderPanel = () => {
     if (editModels.length === 0) {
@@ -1016,12 +1051,7 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
           <Ideogram46Controls edit tiers={props.devTiers} options={props.ideogram46} onChange={props.setIdeogram46} />
           <MossReferencePicker legend="Additional reference images" assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={Infinity} firstOrdinal={2} />
         </>}
-        {mossEdit ? <>
-          <MossImageEditControls model={selectedEditModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} generation={mossEditSettings} sharedGuidance onGenerationChange={setMossEditSettings} advanced={mossEditSettings.mossImageAdvanced} onAdvancedChange={(value) => setMossEditSettings({ ...mossEditSettings, mossImageAdvanced: value })} assets={props.tensorAssets} importAsset={props.importTensorAsset} promptBatch={mossEditSettings.promptBatch} onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }} />
-          <p>The working image is Image 1. Additional slots follow it in order.</p>
-          <MossReferencePicker assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={maxEditReferences - 1} firstOrdinal={2} />
-          {mossEditError ? <p role="alert">{mossEditError}</p> : null}
-        </> : null}
+        {mossEdit ? <div className="ie-section"><EditorMossSettings {...props} sharedGuidance sourceNote="The working image is Image 1. Additional slots follow it in order." /></div> : null}
         <div hidden={mossEdit}>
         <EditorLoraPanel
           selectedModel={selectedEditModel}
@@ -1307,12 +1337,12 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
               <input
                 className="ie-input"
                 min={0}
-                onChange={(event) => mossEdit ? setMossEditSettings({ ...mossEditSettings, guidanceScale: Number(event.target.value) }) : setEditGuidance(event.target.value)}
-                placeholder={guidanceDefaultFromModel(selectedEditModel)?.toString() ?? "Default"}
+                onChange={(event) => mossEdit ? setMossEditSettings(withMossEditGeneration(mossEditSettings, { ...mossEditGeneration(mossEditSettings), guidanceScale: event.target.value === "" ? "" : Number(event.target.value) })) : setEditGuidance(event.target.value)}
+                placeholder={mossEdit ? String(mossEditPlaceholders(mossEditSettings).guidanceScale) : guidanceDefaultFromModel(selectedEditModel)?.toString() ?? "Default"}
                 step={0.1}
                 style={{ fontFamily: "var(--ie-mono)" }}
                 type="number"
-                value={mossEdit ? mossEditSettings.guidanceScale : editGuidance}
+                value={mossEdit ? mossEditGeneration(mossEditSettings).guidanceScale : editGuidance}
                 aria-label="Guidance"
               />
             </div>
@@ -1333,7 +1363,7 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
 });
 
 export const ImageEditorBoxesPanel = React.memo(function ImageEditorBoxesPanel(props) {
-  const { mossEdit, mossEditReady, mossEditError, mossImageEdit, setMossImageEdit, mossEditSettings, setMossEditSettings, token, jobs, imageAssets, refAssetIds, setRefAssetIds, maxEditReferences } = props;
+  const { mossEdit, mossEditReady, mossEditError, imageAssets, refAssetIds, setRefAssetIds } = props;
   const { aiOp, boxColor, boxes, chooseBoxColor, clearBoxes, composedPrompt, createModelDownloadJob, deleteBox, editModel, editModels, editPrompt, runBoxEdit, selectedBox, selectedBoxGaps, selectedBoxId, selectedEditModel, setEditModel, setEditPrompt, setSelectedBoxId, updateBox } = props;
   const renderPanel = () => (
     <>
@@ -1488,12 +1518,7 @@ export const ImageEditorBoxesPanel = React.memo(function ImageEditorBoxesPanel(p
           <Ideogram46Controls edit tiers={props.devTiers} options={props.ideogram46} onChange={props.setIdeogram46} />
           <MossReferencePicker legend="Additional reference images" assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={Infinity} firstOrdinal={2} />
         </>}
-        {mossEdit ? <>
-            <MossImageEditControls model={selectedEditModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} generation={mossEditSettings} onGenerationChange={setMossEditSettings} advanced={mossEditSettings.mossImageAdvanced} onAdvancedChange={(value) => setMossEditSettings({ ...mossEditSettings, mossImageAdvanced: value })} assets={props.tensorAssets} importAsset={props.importTensorAsset} promptBatch={mossEditSettings.promptBatch} onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }} />
-            <p>The baked working image is Image 1. Additional slots follow it in order.</p>
-            <MossReferencePicker assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={maxEditReferences - 1} firstOrdinal={2} />
-            {mossEditError ? <p role="alert">{mossEditError}</p> : null}
-          </> : null}
+        {mossEdit ? <EditorMossSettings {...props} sourceNote="The baked working image is Image 1. Additional slots follow it in order." /> : null}
           {editModels.length ? (
             <>
               <select className="ie-select" onChange={(event) => setEditModel(event.target.value)} value={editModel}>

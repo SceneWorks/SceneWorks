@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isChainedDenoisePassesActive, isLowResStartActive } from "../workflowShare.js";
+import { isChainedDenoisePassesActive, isLowResStartActive } from "../embeddedWorkflow.js";
 
 const reasonText = (reason) => ({
   support_unknown: "Exact replay support is unavailable for this job. Use Duplicate to generate again.",

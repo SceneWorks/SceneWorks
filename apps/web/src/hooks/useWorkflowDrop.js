@@ -14,10 +14,9 @@ import {
 import {
   isChainedDenoisePassesActive,
   looksLikeWorkflowCandidate,
-  recipeFromWorkflowShare,
-  workflowReplaySeed,
   WORKFLOW_STATUS_WORKFLOW,
-} from "../workflowShare.js";
+} from "../embeddedWorkflow.js";
+import { recipeFromWorkflowShare, workflowReplaySeed } from "../workflowShare.js";
 
 // "Someone sent you a workflow, you drag it onto SceneWorks, you are in its destination studio
 // with their settings loaded" (sc-15951, epic 15945) — and its twin, "that asset is already in your

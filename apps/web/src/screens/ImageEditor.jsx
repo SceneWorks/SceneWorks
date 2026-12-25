@@ -48,7 +48,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { appConfirm } from "../appConfirm.jsx";
 
-import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock, servedBackend } from "../modelEligibility.js";
 import { assetUrl, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 // sc-24113 — the per-model ordered-reference ceiling. See `imageReferenceLimits.js`.
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
@@ -59,11 +59,11 @@ import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { useLoraSelection } from "../components/LoraPickerField.jsx";
 import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 
-import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
-import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossEditDefaults, mossEditWireOptions } from "../mossImage.js";
+import { mossEditorDefaults, resolveMossEditSampling } from "../mossEditSampling.js";
 import { mossComponentState } from "../mossImageComponents.js";
 import { activeLayerOf, drawLayerIntoCrop, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
@@ -235,6 +235,8 @@ export function ImageEditor() {
     // Managed image-edit LoRA download (epic 10871, sc-11069): a missing Krea edit LoRA
     // offers a one-click fetch, mirroring the Image Studio Edit tab.
     createLoraDownloadJob,
+    // A MOSS edit's optional acceleration packages (SW-7610).
+    downloadConditionalComponents,
     // Global theme (sc-10244): the redesign top-bar ☾/☀ toggle drives the app-wide
     // data-theme, not a screen-local override — consistent with the rest of the app.
     theme = "light",
@@ -390,7 +392,7 @@ export function ImageEditor() {
   const [editGuidance, setEditGuidance] = useState("");
   const [devControls, setIdeogram46] = useState(ideogram46Defaults);
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
-  const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
+  const [mossEditSettings, setMossEditSettings] = useState(mossEditorDefaults);
   // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
   const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
   const devTiers = useMemo(() => isIdeogram46(selectedEditModel)
@@ -465,11 +467,19 @@ export function ImageEditor() {
     if (caps.length && !caps.some((model) => model.id === detailModel)) setDetailModel(caps[0].id);
   }, [imageModels, detailModel]);
 
-  const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, null, "edit_image").ready;
+  const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, mossEditSettings, "edit_image").ready;
+  const mossBackend = servedBackend(macCapabilities);
+  const mossSampling = useMemo(() => mossEdit ? resolveMossEditSampling(selectedEditModel, mossEditSettings) : null,
+    [mossEdit, selectedEditModel, mossEditSettings]);
+  // What an edit sends: the drafts resolved to their request blocks. NAG replaces the CFG negative
+  // prompt, so its text stays in the box and off the request, as in Image Studio.
+  const mossEditJobSettings = mossSampling
+    ? { ...mossEditSettings, pagBlock: mossSampling.pag, nagBlock: mossSampling.nag, ...(mossSampling.nag ? { negativePrompt: "" } : {}) }
+    : mossEditSettings;
   let mossEditError = "";
   if (mossEdit) {
-    mossEditError = mossEditControlsError(mossEditSettings);
-    mossEditError ||= mossAdvancedIssue(mossEditSettings.mossImageAdvanced, { assets, prompt: editPrompt, prompts: mossEditSettings.promptBatch ?? [], negativePrompt: mossEditSettings.negativePrompt, width: mossEditSettings.width, height: mossEditSettings.height, context: mossEditSettings.max_sequence_length });
+    mossEditError = mossSampling.error;
+    mossEditError ||= mossAdvancedIssue(mossEditSettings.mossImageAdvanced, { assets, prompt: editPrompt, prompts: mossEditSettings.promptBatch ?? [], negativePrompt: mossEditJobSettings.negativePrompt, width: mossEditSettings.width, height: mossEditSettings.height, context: mossEditSettings.max_sequence_length });
     try { mossEditWireOptions(mossImageEdit); } catch (error) { mossEditError = error.message; }
     if (![mossEditSettings.width, mossEditSettings.height].every((size) => Number.isInteger(size) && size >= 16 && size <= 4096 && size % 16 === 0)) mossEditError = "MOSS edit dimensions must be multiples of 16 in 16–4096.";
     if (refAssetIds.length > 3 || refAssetIds.some((id) => !(assets ?? []).some((asset) => asset.id === id && assetCanRenderAsImage(asset)))) mossEditError = "An ordered MOSS reference is missing or exceeds four total slots. Reacquire it before editing.";
@@ -1626,7 +1636,7 @@ export function ImageEditor() {
           requestedGpu,
           sourceAssetId: scratch.id,
           mossImageEdit,
-          mossEditSettings,
+          mossEditSettings: mossEditJobSettings,
           ideogram46,
           referenceAssetIds: mossEdit || isIdeogram46(editModel) ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
@@ -1753,7 +1763,7 @@ export function ImageEditor() {
   ideogram46,
   mossEdit,
   editPrompt,
-  mossEditSettings,
+  mossEditSettings: mossEditJobSettings,
   editModel,
   editLoraRequiredMissing,
   mossEditReady,
@@ -2129,6 +2139,9 @@ export function ImageEditor() {
     mossEditError,
     mossImageEdit,
     mossEditSettings,
+    mossSampling,
+    mossBackend,
+    downloadConditionalComponents,
     token,
     jobs,
     maxEditReferences,
@@ -2204,6 +2217,9 @@ export function ImageEditor() {
     mossEditError,
     mossImageEdit,
     mossEditSettings,
+    mossSampling,
+    mossBackend,
+    downloadConditionalComponents,
     token,
     jobs,
     imageAssets,

@@ -47,7 +47,7 @@ import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { issue } from "../validation/issues.js";
 import { Modal } from "./Modal.jsx";
-import { assetImportedWorkflow } from "../workflowShare.js";
+import { assetImportedWorkflow } from "../embeddedWorkflow.js";
 import { depthAssetDetails, isDepthAsset } from "../depthJobs.js";
 
 export { assetSeed } from "../assetSeed.js";

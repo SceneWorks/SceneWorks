@@ -177,6 +177,8 @@ export const OTHER_OPTION_SURFACES = Object.freeze({
   "components/WorkflowDropPanel.jsx": "the workflow import panel",
   "components/IrisRestoreControls.jsx": "inside the `image.upscale.scale` Iris restore editor",
   "components/MossImageEditControls.jsx": "inside the `advanced.mossImageEdit` editor",
+  "components/MossEditSamplingControls.jsx": "the Image Editor's MOSS edit settings, which repeat Image Studio's controls",
+  "components/PagControl.jsx": "the `advanced.pag` editor",
   "screens/imageStudio/imageOptionRenderers.jsx": "Image Studio's custom-renderer editors",
   "screens/VideoStudio.jsx": "evaluates VIDEO_OPTION_REGISTRY applicability for Video Studio submission; controls are drawn in its panels",
   "screens/yue2Lab/Yue2GenerationSettings.jsx": "inside the `yue2.kind` Song Lab editor",

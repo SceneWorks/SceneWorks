@@ -24,7 +24,7 @@ const GEN_FIELDS = [
 ];
 
 // The exact conditional edit package is managed independently of generic LoRAs and DMD.
-export function MossImageEditControls({ model, token, jobs = [], options, onChange, generation, onGenerationChange, advanced, onAdvancedChange, assets, importAsset, promptBatch, onPromptBatchChange, sharedGuidance = false }) {
+export function MossImageEditControls({ model, token, jobs = [], options, onChange, generation, onGenerationChange, advanced, onAdvancedChange, assets, importAsset, promptBatch, onPromptBatchChange, sharedGuidance = false, placeholders = {}, showNegativePrompt = true }) {
   const [download, setDownload] = useState({ busy: false, error: "", jobs: [] });
   const [acknowledged, setAcknowledged] = useState(false);
   const state = mossComponentState(model, null, "edit_image");
@@ -61,10 +61,10 @@ export function MossImageEditControls({ model, token, jobs = [], options, onChan
           <GeneratedOptionControl
             key={key}
             spec={IMAGE_OPTION_REGISTRY.require(specId)}
-            binding={{ ...overrides, parse: Number, value: generation[key] ?? (key === "training_shift" ? 1 : ""), onChange: (v) => onGenerationChange({ ...generation, [key]: v }) }}
+            binding={{ ...overrides, ...(placeholders[key] == null ? {} : { placeholder: String(placeholders[key]) }), parse: (text) => text === "" ? "" : Number(text), value: generation[key] ?? (key === "training_shift" ? 1 : ""), onChange: (v) => onGenerationChange({ ...generation, [key]: v }) }}
           />
         ))}
-        <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("image.negativePrompt")} binding={{ ariaLabel: "Negative prompt", value: generation.negativePrompt, onChange: (v) => onGenerationChange({ ...generation, negativePrompt: v }) }} />
+        {showNegativePrompt ? <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("image.negativePrompt")} binding={{ ariaLabel: "Negative prompt", value: generation.negativePrompt, onChange: (v) => onGenerationChange({ ...generation, negativePrompt: v }) }} /> : null}
       </> : null}
       {onAdvancedChange ? (
         <GeneratedOptionControl

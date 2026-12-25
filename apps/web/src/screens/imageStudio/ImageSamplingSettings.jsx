@@ -1,5 +1,5 @@
 import { mossDmd2, mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
-import { MOSS_DMD2_SHIFT, mossAccelerationDeclared } from "../../mossImageStudio.js";
+import { MOSS_DMD2_SCHEDULE_LABEL, MOSS_DMD2_SHIFT, mossPrecisionChoices } from "../../mossImageStudio.js";
 import React from "react";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
 import { minStepsForModel } from "../../modelLimits.js";
@@ -11,8 +11,7 @@ import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
 import { IMAGE_CUSTOM_RENDERERS } from "./imageOptionRenderers.jsx";
 
-// In DMD2 mode "default" is the schedule the LoRA was distilled on.
-const MOSS_DMD2_SCHEDULER_LABELS = { ...SCHEDULER_LABELS, default: "DMD2 schedule (recommended)" };
+const MOSS_DMD2_SCHEDULER_LABELS = { ...SCHEDULER_LABELS, default: MOSS_DMD2_SCHEDULE_LABEL };
 // In 8-step mode "default" is the distillation's original data-space sampler, not the model default.
 const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8-step · up to 2 MP" };
 
@@ -146,16 +145,7 @@ export function ImageSamplingSettings({
     }
     setScheduler(eightStepMenus && value === "default" ? flowSchedulerDefault : value);
   };
-  // Only the precisions the checkpoint declares a package for; one left means there is nothing to choose.
-  const precisionChoices = (choices) => choices.filter(({ value }) => mossAccelerationDeclared(selectedModel, value));
-  const fourStepPrecision = precisionChoices([
-    { value: "turbo4_bf16", label: "Standard precision · less memory" },
-    { value: "turbo4_fp32", label: "Full precision · more memory" },
-  ]);
-  const eightStepPrecision = precisionChoices([
-    { value: legacyEight ? "unmerged_bf16" : "turbo8_bf16", label: "Standard precision · less memory" },
-    { value: legacyEight ? "full_fp32" : "turbo8_fp32", label: "Full precision · more memory" },
-  ]);
+  const precisionChoices = mossDmd ? mossPrecisionChoices(selectedModel, mossImage) : [];
   const modelSpecific = Boolean(moss || showH3ImageSampler || pagCapability || multiPhaseAvailable);
   const optionContext = buildOptionContext({
     operation: mossEdit ? "edit_image" : "text_to_image",
@@ -171,25 +161,14 @@ export function ImageSamplingSettings({
 
   const modelSpecificItems = [
     {
-      key: "moss-accel-4step",
+      key: "moss-accel-precision",
       id: "advanced.mossImage.acceleration",
-      visible: Boolean(moss && fourStep && fourStepPrecision.length > 1),
+      visible: Boolean(moss && precisionChoices.length > 1),
       binding: {
         label: "Acceleration precision",
         value: mossImage.acceleration,
         onChange: (value) => setMossField("acceleration", value),
-        options: fourStepPrecision,
-      },
-    },
-    {
-      key: "moss-accel-8step",
-      id: "advanced.mossImage.acceleration",
-      visible: Boolean(moss && eightStep && eightStepPrecision.length > 1),
-      binding: {
-        label: "Acceleration precision",
-        value: mossImage.acceleration,
-        onChange: (value) => setMossField("acceleration", value),
-        options: eightStepPrecision,
+        options: precisionChoices,
       },
     },
     {
