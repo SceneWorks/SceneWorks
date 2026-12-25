@@ -129,6 +129,9 @@ export function buildMossEditJobAdvanced(state) {
     ...(sampler ? { sampler } : {}),
     ...(scheduler ? { scheduler } : {}),
     mossImageEdit: mossEditWireOptions(state.mossImageEdit),
+    // Resolved by the Image Editor against the model's declared capability; absent when off.
+    ...(state.pagBlock ? { pag: state.pagBlock } : {}),
+    ...(state.nagBlock ? { nag: state.nagBlock } : {}),
     ...(state.mossImageAdvanced || state.mossPromptBatch?.length ? { mossImageAdvanced: mossAdvancedWire(state.mossImageAdvanced ?? { output: "images" }) } : {}),
     ...(state.mossPromptBatch?.length ? { promptBatch: state.mossPromptBatch.slice() } : {}),
     // An accelerated edit leaves a blank CFG or shift to the LoRA's own default (CFG 1, its shift).

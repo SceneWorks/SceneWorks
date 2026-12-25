@@ -74,19 +74,16 @@ export function buildEditJobBody({
       width: mossEditSettings.width ?? width ?? 512, height: mossEditSettings.height ?? height ?? 512,
       referenceAssetIds: refs,
       fitMode,
-      advanced: {
-        // Resolved by the editor against the model's declared capability; absent when off.
-        ...(mossEditSettings.pagBlock ? { pag: mossEditSettings.pagBlock } : {}),
-        ...(mossEditSettings.nagBlock ? { nag: mossEditSettings.nagBlock } : {}),
-        ...buildMossEditJobAdvanced({ mossImageEdit,
+      advanced: buildMossEditJobAdvanced({ mossImageEdit,
         // One flat settings object holds the MOSS options; the builder reads only its own keys.
         mossImage: mossEditSettings,
+        pagBlock: mossEditSettings.pagBlock, nagBlock: mossEditSettings.nagBlock,
         sampler: mossEditSettings.sampler, scheduler: mossEditSettings.scheduler,
         mossDmdSteps: mossEditSettings.mossDmdSteps, mossAccelGuidance: mossEditSettings.mossAccelGuidance, mossAccelShift: mossEditSettings.mossAccelShift,
         mossImageAdvanced: mossEditSettings.mossImageAdvanced,
         mossPromptBatch: mossEditSettings.promptBatch,
         stepsOverride: mossEditSettings.steps ?? 30, guidanceOverride: mossEditSettings.guidanceScale ?? guidanceScale ?? 4,
-        schedulerShift: mossEditSettings.schedulerShift ?? 5 }) },
+        schedulerShift: mossEditSettings.schedulerShift ?? 5 }),
     };
   }
   // Guidance override (sc-10275): only sent when the user set a finite value —
