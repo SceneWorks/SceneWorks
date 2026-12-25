@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -48,7 +48,7 @@ jobs:
       # main-only save would leave it with nothing to restore and cold on every dispatch. The
       # 2026-08-15 cache inventory carried no entry from this lane at all, so it is not what was
       # starving the PR lanes. Do not re-symmetrise this with the lanes above.
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2 (v2.9.1+1)
 
       # Tauri v2's Ubuntu/WebKitGTK build prerequisites. gstreamer1.0-libav
       # supplies the H.264 decoder that WebKitGTK lacks on stock Ubuntu and is
@@ -140,7 +140,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
       - name: Resolve and record the exact Linux package artifact
