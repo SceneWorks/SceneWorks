@@ -3222,7 +3222,8 @@ async fn canonicalize_image_model_payload_with_replay_changes(
                         .and_then(Value::as_object)
                         .unwrap_or(&JsonObject::new()),
                 )
-                .map_err(ApiError::bad_request)?;
+                .map_err(ApiError::bad_request)?
+                .resolve(request.width, request.height);
                 payload
                     .entry("advanced".to_owned())
                     .or_insert_with(|| json!({}))

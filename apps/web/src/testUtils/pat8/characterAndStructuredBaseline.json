@@ -2089,7 +2089,8 @@
           "disabled": false,
           "min": "16",
           "max": "4096",
-          "step": "1"
+          "step": "1",
+          "disabledReason": "Leave empty to match the output's longer side. Much smaller references can shrink the picture or change the scene."
         },
         {
           "role": "checkbox",

@@ -2087,7 +2087,7 @@
       "id": "advanced.mossImageEdit.reference_max_edge",
       "shape": "integer",
       "default": {
-        "literal": "512"
+        "provider": "AuthoredEditOptions::resolve"
       },
       "appliesWhen": {
         "family": "moss_image"
@@ -2096,9 +2096,11 @@
         "label": "Reference maximum edge",
         "renderer": "number",
         "group": "sampling",
+        "tooltip": "Leave empty to match the output's longer side. Much smaller references can shrink the picture or change the scene.",
         "min": "16",
         "max": "4096",
-        "step": "1"
+        "step": "1",
+        "placeholder": "Output size"
       }
     },
     {
@@ -3441,7 +3443,7 @@
         "object": "EditOptions"
       },
       "default": {
-        "provider": "EditOptions::default"
+        "provider": "AuthoredEditOptions::resolve"
       },
       "appliesWhen": {
         "family": "moss_image"

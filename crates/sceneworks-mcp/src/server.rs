@@ -777,7 +777,7 @@ pub struct GenerateImageArgs {
     #[schemars(schema_with = "moss_image_options_schema")]
     pub moss_image: Option<Value>,
     #[schemars(
-        description = "Native MOSS Base/SFT edit controls, mapped to advanced.mossImageEdit: reference_max_edge (16–4096, default 512, Lanczos resize without crop) and use_kv_cache (default true). Requires edit_image and ordered referenceAssetIds. Edit defaults: 512×512, 30 steps, CFG 4, schedulerShift 5, sampler euler, scheduler moss_training_grid; these are only defaults. mossImage takes acceleration (turbo4/turbo8/dmd2, not unmerged_bf16/full_fp32), uncond_skip_layers, slg, training_shift and max_sequence_length, and sampler, scheduler and PAG stay adjustable. Masks and generic LoRAs are unsupported."
+        description = "Native MOSS Base/SFT edit controls, mapped to advanced.mossImageEdit: reference_max_edge (16–4096, Lanczos resize without crop; omit it to match the output's longer side, since a reference smaller than the output can shrink the picture or change the scene) and use_kv_cache (default true). Requires edit_image and ordered referenceAssetIds. Edit defaults: 512×512, 30 steps, CFG 4, schedulerShift 5, sampler euler, scheduler moss_training_grid; these are only defaults. mossImage takes acceleration (turbo4/turbo8/dmd2, not unmerged_bf16/full_fp32), uncond_skip_layers, slg, training_shift and max_sequence_length, and sampler, scheduler and PAG stay adjustable. Masks and generic LoRAs are unsupported."
     )]
     #[schemars(schema_with = "moss_image_edit_options_schema")]
     pub moss_image_edit: Option<Value>,
@@ -4447,7 +4447,9 @@ mod tests {
         assert!(edit.to_string().contains("use_kv_cache"));
         let strict = sceneworks_core::moss_image::edit_options_schema();
         assert_eq!(strict["additionalProperties"], false);
-        assert_eq!(strict["properties"]["reference_max_edge"]["default"], 512);
+        assert!(strict["properties"]["reference_max_edge"]
+            .get("default")
+            .is_none());
         assert_eq!(strict["properties"]["use_kv_cache"]["default"], true);
         for model in ["moss_image_base", "moss_image_sft"] {
             let options = json!({"reference_max_edge":768,"use_kv_cache":false});

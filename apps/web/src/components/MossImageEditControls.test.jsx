@@ -36,6 +36,24 @@ describe("conditional MOSS edit package installation",()=>{
     expect(guidance.querySelector("input").value).toBe("4");
     expect(guidance.closest("details").open).toBe(false);
   });
+  it("shows an unset reference edge as the output size and lets a typed one be cleared again", async () => {
+    const onChange = vi.fn();
+    ({root,container}=mountRoot());
+    const field = () => [...container.querySelectorAll("label")].find((item) => item.textContent.startsWith("Reference maximum edge")).querySelector("input");
+    const show = (options) => act(async () => root.render(<MossImageEditControls model={{id:"moss_image_sft",conditionalPurposes:{moss_image_edit:{installState:"installed"}}}} options={options} onChange={onChange} />));
+    const type = (value) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field(), value);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await show({ use_kv_cache: true });
+    expect(field().value).toBe("");
+    expect(field().placeholder).toBe("Output size");
+    await type("768");
+    expect(onChange).toHaveBeenLastCalledWith({ reference_max_edge: 768, use_kv_cache: true });
+    await show({ reference_max_edge: 768, use_kv_cache: true });
+    await type("");
+    expect(onChange).toHaveBeenLastCalledWith({ reference_max_edge: "", use_kv_cache: true });
+  });
   it("drives reference_max_edge and use_kv_cache controls from native IMAGE_OPTION_REGISTRY specs", async () => {
     ({root,container}=mountRoot());
     const maxEdgeSpec = IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge");

@@ -29,7 +29,7 @@ describe("Image Editor MOSS edit settings", () => {
     expect(body(model).advanced).toEqual({
       resolution: undefined,
       mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [] },
-      mossImageEdit: { reference_max_edge: 512, use_kv_cache: true },
+      mossImageEdit: { use_kv_cache: true },
       mossImageAdvanced: { output: "images" },
       steps: 30, guidanceScale: 4, schedulerShift: 5,
     });

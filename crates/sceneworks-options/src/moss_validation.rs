@@ -33,8 +33,36 @@ pub const OPTIONS_KEY: &str = "mossImage";
 pub const EDIT_OPTIONS_KEY: &str = "mossImageEdit";
 pub const EDIT_REPORT_KEY: &str = "mossImageEditExecutionReport";
 pub const EDIT_PURPOSE: &str = "moss_image_edit";
+/// Edit controls as a request carries them. An omitted edge follows the output size.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct AuthoredEditOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_max_edge: Option<u32>,
+    pub use_kv_cache: bool,
+}
+impl Default for AuthoredEditOptions {
+    fn default() -> Self {
+        Self {
+            reference_max_edge: None,
+            use_kv_cache: true,
+        }
+    }
+}
+impl AuthoredEditOptions {
+    /// References sit centred on the output at their own size, so one smaller than the output covers
+    /// only its middle and the model invents the rest (SW-7693). Unset, the edge is the output's.
+    pub fn resolve(self, width: u32, height: u32) -> EditOptions {
+        EditOptions {
+            reference_max_edge: self
+                .reference_max_edge
+                .unwrap_or_else(|| width.max(height).clamp(16, 4096)),
+            use_kv_cache: self.use_kv_cache,
+        }
+    }
+}
+/// Edit controls as a render runs and records them.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct EditOptions {
     pub reference_max_edge: u32,
     pub use_kv_cache: bool,
@@ -52,17 +80,20 @@ pub fn edit_options_schema() -> Value {
     json!({
         "type": "object", "additionalProperties": false,
         "properties": {
-            "reference_max_edge": {"type": "integer", "minimum": 16, "maximum": 4096, "default": 512},
+            "reference_max_edge": {"type": "integer", "minimum": 16, "maximum": 4096, "description": "Omitted, it is the longer side of the output."},
             "use_kv_cache": {"type": "boolean", "default": true}
         }
     })
 }
-pub fn edit_options(advanced: &JsonObject) -> Result<EditOptions, String> {
-    let options: EditOptions = advanced.get(EDIT_OPTIONS_KEY).map_or_else(
-        || Ok(EditOptions::default()),
+pub fn edit_options(advanced: &JsonObject) -> Result<AuthoredEditOptions, String> {
+    let options: AuthoredEditOptions = advanced.get(EDIT_OPTIONS_KEY).map_or_else(
+        || Ok(AuthoredEditOptions::default()),
         |v| serde_json::from_value(v.clone()).map_err(|e| format!("advanced.mossImageEdit: {e}")),
     )?;
-    if !(16..=4096).contains(&options.reference_max_edge) {
+    if options
+        .reference_max_edge
+        .is_some_and(|edge| !(16..=4096).contains(&edge))
+    {
         return Err("MOSS edit reference_max_edge must be in 16..=4096".into());
     }
     Ok(options)
@@ -537,7 +568,8 @@ pub fn materialize(
     if is_edit(authored) {
         advanced.insert(
             EDIT_OPTIONS_KEY.into(),
-            serde_json::to_value(edit_options(advanced)?).expect("MOSS edit options"),
+            serde_json::to_value(edit_options(advanced)?.resolve(request.width, request.height))
+                .expect("MOSS edit options"),
         );
     }
     Ok(())
@@ -546,6 +578,36 @@ pub fn materialize(
 #[cfg(test)]
 mod imported_policy_tests {
     use super::*;
+    /// SW-7693: an omitted reference edge follows the output; a chosen one is kept.
+    #[test]
+    fn omitted_reference_edge_follows_the_output() {
+        let resolve = |advanced: Value, width, height| {
+            edit_options(advanced.as_object().unwrap())
+                .unwrap()
+                .resolve(width, height)
+                .reference_max_edge
+        };
+        for omitted in [json!({}), json!({"mossImageEdit":{"use_kv_cache":false}})] {
+            assert_eq!(resolve(omitted.clone(), 512, 512), 512);
+            assert_eq!(resolve(omitted.clone(), 1024, 1536), 1536);
+            assert_eq!(resolve(omitted, 2048, 1152), 2048);
+        }
+        let chosen = json!({"mossImageEdit":{"reference_max_edge":512}});
+        assert_eq!(resolve(chosen, 2048, 2048), 512);
+        let mut effective = json!({"model":"moss_image_sft","mode":"edit_image","prompt":"p",
+            "referenceAssetIds":["a"],"width":1024,"height":768});
+        let authored = effective.as_object().unwrap().clone();
+        materialize(
+            &authored,
+            &JsonObject::new(),
+            effective.as_object_mut().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            effective["advanced"]["mossImageEdit"],
+            json!({"reference_max_edge":1024,"use_kv_cache":true})
+        );
+    }
     /// Image Studio shows the engine's default enhancer system prompt for editing, so its copy
     /// must be the engine constant byte for byte.
     #[test]
