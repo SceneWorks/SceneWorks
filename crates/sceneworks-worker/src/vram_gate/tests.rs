@@ -3921,6 +3921,29 @@ fn scail2_bf16_is_gated_on_its_estimate_for_the_request_size() {
     assert!(capacity(80.0, small).is_none());
     assert!(capacity(95.6, large).is_none());
     assert!(scail2_card_capacity_error(entry, "bf16", 0, large, "0", None, None).is_none());
+
+    // Without adapters the low-memory figure decides, and is the one a refusal names.
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "scail2_14b",
+        "candle",
+        "bf16",
+        1280,
+        704,
+        77,
+        "animate_character",
+        None,
+        None,
+        0,
+        false,
+    );
+    assert!(minimum.is_some());
+    let low = |gb| {
+        let card = apply_vram_cap(None, Some(gb));
+        scail2_card_capacity_error(entry, "bf16", 0, large, "0", card, minimum.as_ref())
+            .map(|error| error.to_string())
+    };
+    assert_eq!(low(48.0), None);
+    assert!(low(16.0).expect("too small").contains("low-memory mode"));
 }
 
 #[test]

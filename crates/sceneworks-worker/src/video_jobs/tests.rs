@@ -558,6 +558,32 @@ fn scail_plural_reservation_input() -> VideoGenInput {
     input
 }
 
+/// Only the bf16, adapter-free, single-character Candle load can stream transformer blocks.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn scail2_loads_deferred_only_where_blocks_can_stream() {
+    let input =
+        |characters: usize| scail_fit_input(Path::new("scail-metadata-fixture"), characters);
+    let deferred = |input: &VideoGenInput| {
+        let spec = video_load_spec(input);
+        let deferred = spec.load_shape == gen_core::LoadShape::DeferredMaterialization;
+        assert_eq!(spec.resolved_route.is_some(), deferred);
+        deferred
+    };
+    assert!(deferred(&input(1)));
+    assert!(!deferred(&input(2)));
+    let mut packed = input(1);
+    packed.quant = Some(Quant::Q4);
+    assert!(!deferred(&packed));
+    let mut adapted = input(1);
+    adapted.adapters.specs = vec![AdapterSpec::new(
+        PathBuf::from("lora.safetensors"),
+        1.0,
+        gen_core::AdapterKind::Lora,
+    )];
+    assert!(!deferred(&adapted));
+}
+
 #[cfg(native_lane)]
 fn scail_fit_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();

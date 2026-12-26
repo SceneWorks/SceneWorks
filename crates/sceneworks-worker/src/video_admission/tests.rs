@@ -131,6 +131,95 @@ fn the_retained_credit_is_reduced_by_what_the_cap_clipped() {
     assert_eq!(attributed.reclaimable_bytes, 56 * GIB);
 }
 
+/// SCAIL-2 bf16 on Candle picks fully resident, then low-memory, then refuses, from the budget alone.
+#[test]
+fn scail2_bf16_uses_low_memory_only_when_the_resident_render_does_not_fit() {
+    let mut contract = with_load_shape(
+        fixture_contract_with_realization(
+            47,
+            14,
+            &[
+                MemoryStrategy::StagedResidency,
+                MemoryStrategy::BoundedDecode,
+                MemoryStrategy::BoundedAttention,
+                MemoryStrategy::BoundedTransformerResidency,
+            ],
+            MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: true,
+                block_materialization: MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        ),
+        LoadShape::DeferredMaterialization,
+    );
+    contract.provider_id = "scail2_14b".to_owned();
+    let bf16 = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    let request = |free_gib: u64, overlay_bytes| {
+        let mut request = inputs(77, budget(96.0), 0);
+        request.lane = VideoLane::Candle;
+        request.model_id = "scail2_14b";
+        request.model_family = "scail2";
+        request.route = "scail2_14b";
+        request.mode = "animate_character";
+        request.reference_count = 1;
+        request.reference_shape = "image";
+        request.tier = bf16;
+        request.width = 1280;
+        request.height = 704;
+        request.fps = 16;
+        request.transformer_variant = None;
+        request.decoder = None;
+        request.overlay_bytes = overlay_bytes;
+        request.runtime = Some(VideoRuntimeMemoryState {
+            budget: MemoryBudget {
+                total_bytes: 96 * GIB,
+                committed_bytes: (96 - free_gib) * GIB,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 2 * GIB,
+            },
+            cache_state: MemoryCacheState::Cold,
+            load_policy: OffloadPolicy::Resident,
+            provider_resident_bytes: 0,
+        });
+        request
+    };
+    let generator = fixture_generator(Some(contract));
+    let admit = |request| admit_video_generation(&generator, request);
+
+    assert_eq!(admit(request(90, 0)), VideoAdmissionOutcome::default());
+
+    let low = admit(request(46, 0));
+    assert_eq!(low.refusal, None);
+    let context = low.context.expect("the low-memory context is attached");
+    assert_eq!(
+        context.selection.strategy,
+        MemoryStrategy::BoundedTransformerResidency
+    );
+    assert!(low.memory.expect("rung knobs").stream_transformer_blocks);
+
+    assert!(admit(request(16, 0)).refusal.is_some());
+    // An adapter cannot stream, so it needs room for everything.
+    assert!(admit(request(46, GIB)).refusal.is_some());
+    assert_eq!(admit(request(92, GIB)), VideoAdmissionOutcome::default());
+
+    // Without a contract, or with one that declines, the engine would load everything.
+    let refused = |generator: &dyn gen_core::Generator| {
+        admit_video_generation(generator, request(46, 0))
+            .refusal
+            .is_some()
+    };
+    assert!(refused(&fixture_generator(None)));
+    assert!(refused(&shape_gated_generator(generator.contract.clone())));
+    let mut unread = request(46, 0);
+    unread.runtime = None;
+    assert!(admit(unread).refusal.is_some());
+}
+
 const FITTED_CURVE_CLOSURE: &str =
     "87a27d5dcab7bfcbe962fb0cb6cd16a75e8e04f2c194bcaa0b14f633d4ff5db3";
 

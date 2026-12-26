@@ -7539,12 +7539,70 @@ fn scail2_resident_estimate_needs_both_anchors() {
         assert_eq!(estimate("scail2_14b", tier, "animate_character"), None);
     }
     assert_eq!(estimate("wan_2_2_t2v_14b", "bf16", "text_to_video"), None);
+}
 
-    let bf16 = query("scail2_14b", "bf16", "animate_character");
-    // The engine takes no low-memory context from the app, so that anchor is not a minimum.
-    assert!(scail2_anchors("bf16").optimized.is_some());
-    assert_eq!(
-        crate::admission::resolve_video_minimum_from_store(store, &bf16),
-        None
-    );
+/// The low-memory figure is published only for requests the engine can render that way.
+#[test]
+fn scail2_low_memory_minimum_covers_only_requests_the_engine_can_stream() {
+    let store = packaged_memory_anchors().expect("packaged anchors");
+    let base = crate::admission::VideoMinimumQuery {
+        model_id: "scail2_14b",
+        backend: AnchorBackend::Candle,
+        tier: "bf16",
+        width: 832,
+        height: 480,
+        frames: 77,
+        mode: "animate_character",
+        transformer_variant: None,
+        decoder: None,
+        overlay_bytes: 0,
+    };
+    let minimum = |query| {
+        crate::admission::resolve_video_minimum_from_store(store, &query)
+            .map(|resolved| resolved.minimum_bytes)
+    };
+    let measured = scail2_anchors("bf16")
+        .optimized
+        .expect("optimized anchor")
+        .measured_peak_bytes();
+    assert_eq!(minimum(base), Some(measured));
+    for (width, height) in [(1280, 704), (704, 1280)] {
+        for frames in [45, 61, 77] {
+            let query = crate::admission::VideoMinimumQuery {
+                width,
+                height,
+                frames,
+                ..base
+            };
+            let bytes = minimum(query).expect("admitted size");
+            let resident =
+                crate::admission::resolve_resident_video_peak_from_store(store, &query).unwrap();
+            assert!(
+                bytes >= measured && bytes < resident,
+                "{width}x{height}x{frames}"
+            );
+        }
+    }
+    // The app's low-memory 1280x704, 77-frame render took the whole card to 32,642 MiB.
+    let large = minimum(crate::admission::VideoMinimumQuery {
+        width: 1280,
+        height: 704,
+        ..base
+    })
+    .unwrap();
+    let rendered = 32_642_u64 * 1024 * 1024;
+    assert!(large as f64 >= rendered as f64 * 1.04, "{large}");
+    assert!((large as f64) < rendered as f64 * 1.08, "{large}");
+    for refused in [
+        crate::admission::VideoMinimumQuery { tier: "q4", ..base },
+        crate::admission::VideoMinimumQuery { tier: "q8", ..base },
+        crate::admission::VideoMinimumQuery {
+            overlay_bytes: 1,
+            ..base
+        },
+        crate::admission::VideoMinimumQuery { width: 640, ..base },
+        crate::admission::VideoMinimumQuery { frames: 81, ..base },
+    ] {
+        assert_eq!(minimum(refused), None, "{refused:?}");
+    }
 }

@@ -2077,6 +2077,26 @@ pub(crate) struct ResolvedVideoMinimum {
     pub(crate) source_anchor_id: Option<String>,
 }
 
+fn video_minimum_query<'a>(
+    request: &VideoAdmissionInputs<'a>,
+) -> sceneworks_core::admission::VideoMinimumQuery<'a> {
+    sceneworks_core::admission::VideoMinimumQuery {
+        model_id: request.model_id,
+        backend: match request.lane {
+            VideoLane::Mlx => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            VideoLane::Candle => sceneworks_core::memory_anchor::AnchorBackend::Candle,
+        },
+        tier: crate::mlx_fit_gate::plan_tier_key(request.tier),
+        width: request.width,
+        height: request.height,
+        frames: request.frames,
+        mode: request.mode,
+        transformer_variant: request.transformer_variant,
+        decoder: request.decoder,
+        overlay_bytes: request.overlay_bytes,
+    }
+}
+
 /// Resolve the video request's catalog-only minimum from the active anchor store (packaged store
 /// in production, or test-injected store via [`with_injected_exceeded_bound_store`]).
 pub(crate) fn resolve_video_request_minimum(
@@ -2086,25 +2106,9 @@ pub(crate) fn resolve_video_request_minimum(
         return None;
     }
     let store = exceeded_bound_store()?;
-    let backend = match request.lane {
-        VideoLane::Mlx => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
-        VideoLane::Candle => sceneworks_core::memory_anchor::AnchorBackend::Candle,
-    };
-    let query = sceneworks_core::admission::VideoMinimumQuery {
-        model_id: request.model_id,
-        backend,
-        tier: crate::mlx_fit_gate::plan_tier_key(request.tier),
-        width: request.width,
-        height: request.height,
-        frames: request.frames,
-        mode: request.mode,
-        transformer_variant: request.transformer_variant,
-        decoder: request.decoder,
-        overlay_bytes: request.overlay_bytes,
-    };
     let resolved = sceneworks_core::admission::resolve_video_minimum_from_store_with_manifest(
         store,
-        &query,
+        &video_minimum_query(request),
         request.manifest_entry,
     )?;
     Some(ResolvedVideoMinimum {
@@ -2335,6 +2339,114 @@ fn build_optimized_minimum_outcome(
         memory_warning,
         memory_refusal: None,
     }
+}
+
+/// Admission for a route whose fully resident peak is priced at the request size from its two
+/// anchors (SCAIL-2 bf16 on Candle): render fully resident when that fits, in the low-memory
+/// composition when only that fits, and refuse otherwise. `None` for every other route.
+///
+/// The ladder cannot decide this one. Its floors come from the files' stored widths, which sit
+/// about 12 GB below what the engine holds. A request whose low-memory context cannot be attached is
+/// refused, because the engine would load everything for it.
+fn admit_sized_resident_video(
+    generator: &dyn gen_core::Generator,
+    request: &VideoAdmissionInputs<'_>,
+    minimum: Option<&ResolvedVideoMinimum>,
+) -> Option<VideoAdmissionOutcome> {
+    // Several characters have their own measured fit check.
+    if request.lane != VideoLane::Candle || request.reference_count > 1 {
+        return None;
+    }
+    let resident_bytes = sceneworks_core::admission::resolve_resident_video_peak_from_store(
+        exceeded_bound_store()?,
+        &video_minimum_query(request),
+    )?
+    .saturating_add(request.nag_workspace_bytes);
+    let contract = generator.memory_strategy_contract();
+    let refuse = |needed_bytes: u64, available_bytes: u64, reason: &str| {
+        let gib = |bytes: u64| bytes as f64 / sceneworks_core::memory_anchor::BYTES_PER_GIB;
+        VideoAdmissionOutcome::refused_for_memory(
+            request.lane,
+            needed_bytes,
+            available_bytes,
+            format!(
+                "{} at {}x{}, {} frames needs ~{:.0} GB of free GPU VRAM, but ~{:.0} GB is \
+                 available. {reason}",
+                request.route,
+                request.width,
+                request.height,
+                request.frames,
+                gib(needed_bytes).ceil(),
+                gib(available_bytes).floor(),
+            ),
+        )
+    };
+    let Some(runtime) = request.runtime else {
+        // Only a published minimum lets a job past the load gate without room for the resident
+        // render, so without one the load gate has already checked it.
+        return Some(match minimum {
+            Some(_) => VideoAdmissionOutcome::refused(format!(
+                "{} could not read free GPU VRAM, so it cannot tell whether this render fits. \
+                 Verify the NVIDIA driver and retry.",
+                request.route
+            )),
+            None => VideoAdmissionOutcome::default(),
+        });
+    };
+    let (_, budget_bytes) = effective_total_video_budget_bytes(runtime, contract);
+    let outcome = if budget_bytes >= resident_bytes {
+        crate::memory_guard::record_active_job_memory_context(
+            Some(resident_bytes),
+            Some(budget_bytes),
+        );
+        VideoAdmissionOutcome::default()
+    } else {
+        match minimum {
+            Some(minimum) if budget_bytes >= minimum.minimum_bytes => {
+                let optimized = contract
+                    .filter(|_| request.allows_minimum_fallback())
+                    .map(|contract| {
+                        build_optimized_minimum_outcome(
+                            generator, request, contract, runtime, minimum,
+                        )
+                    })
+                    .filter(|outcome| {
+                        outcome
+                            .context
+                            .as_ref()
+                            .is_some_and(|context| context.selection.strategy.is_optimized())
+                    });
+                optimized.unwrap_or_else(|| {
+                    refuse(
+                        resident_bytes,
+                        budget_bytes,
+                        "The low-memory mode is not available for this request.",
+                    )
+                })
+            }
+            Some(minimum) => refuse(
+                minimum.minimum_bytes,
+                budget_bytes,
+                "This is the low-memory figure. Free some GPU memory and retry.",
+            ),
+            None => refuse(
+                resident_bytes,
+                budget_bytes,
+                "Render at a smaller size, or free some GPU memory and retry.",
+            ),
+        }
+    };
+    tracing::info!(
+        event = "video_sized_resident_admission",
+        route = request.route,
+        resident_bytes,
+        minimum_bytes = minimum.map(|minimum| minimum.minimum_bytes),
+        budget_bytes,
+        cache_state = ?runtime.cache_state,
+        strategy = ?outcome.context.as_ref().map(|context| context.selection.strategy),
+        refused = outcome.refusal.is_some(),
+    );
+    Some(outcome)
 }
 
 /// Route one video generation through the video gate and turn its verdict into per-request rung
@@ -2692,6 +2804,11 @@ fn admit_video_generation_with_curves_and_profiles(
         return VideoAdmissionOutcome::default();
     }
     let resolved_minimum = resolve_video_request_minimum(&request);
+    if let Some(outcome) =
+        admit_sized_resident_video(generator, &request, resolved_minimum.as_ref())
+    {
+        return outcome;
+    }
     let contract = generator.memory_strategy_contract();
     let has_native_facts = contract
         .and_then(|contract| contract.phase_facts.as_ref())
