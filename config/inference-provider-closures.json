@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "620de33d7eeb108d759d392f1ceeae626e2641f6",
+  "inferenceRevision": "ebbae73891ea4380728bcf5849be0c34acd0b393",
   "providers": {
     "candle:anima_base": {
       "crate": "crates/media/candle-gen/candle-gen-anima",
@@ -1364,7 +1364,7 @@
     },
     "candle:scail2_14b": {
       "crate": "crates/media/candle-gen/candle-gen-scail2",
-      "digest": "ac09c0edf14c776843ebd823f5d58ae2c7a73fad5257c1841a276d779246f80f",
+      "digest": "d59f62dfeed53140e89fa1fd193ed1e2685a8ca238018ec1e1db0bf22c99063b",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1722,7 +1722,7 @@
     },
     "candle:wan2_2_i2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "6bb8bde51715b80df4ed5c656b7a7f0d9a2483dc79be3f27c1909f5467640fd5",
+      "digest": "c083bf9a436a946e65398cbfbd11d4886477ba779d321e53a12afccdd5b0fe69",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1767,7 +1767,7 @@
     },
     "candle:wan2_2_t2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "eac8f7a5a2d5c60bc0a1295784c64e80a2474ddadb3ff9f592d7c76b3282beea",
+      "digest": "f77c3edc3a2c33be801b5bb0f02f022e22d115690e36ff44bdfd5605fc3dfd85",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1812,7 +1812,7 @@
     },
     "candle:wan2_2_ti2v_5b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "52405852b40122553e6768c7329aa99b8c97eed5e7ba444f12f2e1ded1b9b04b",
+      "digest": "0965d67c58f0b01fe7aecc41889c5c92b2978973344ffde092595a042dbaccbc",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1857,7 +1857,7 @@
     },
     "candle:wan2_2_vace_fun_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "eaaf837090e07afc140a97bb76301b1c023df8965c98868c77ccf65ea4b3e784",
+      "digest": "f611403b1c0563f2b0361cbcd91415051581767dededc0cd76651bfff5147708",
       "sharedContractDigest": "11ffa8e7da5e44760dbbcceae4c09a4f01c1020ed1831b14339f97e2c23d2277",
       "closureCrates": [
         "crates/contracts/core-llm",
