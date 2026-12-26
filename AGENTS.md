@@ -43,7 +43,10 @@
   fi
   ```
 
-- Put scratch work in a task-owned directory under `t/`; don't create other
+- Put scratch work in a task-owned directory under
+  `$DEV_HOST_ROOT/hosts/<host>/t/`, never in a `t/` at the root: cleanup does not
+  empty that one. Cleanup deletes entries idle for 7 days, so move results worth
+  keeping to `campaigns/<project>/<id>/evidence`. Don't create other
   drive-root temp, cache or campaign folders. A script line that must keep a
   machine path outside the root carries a `dev-host: allow-path <reason>` comment.
 - Never search from `/` or `$HOME` (`find /`, `find ~`): the walk reaches iCloud
