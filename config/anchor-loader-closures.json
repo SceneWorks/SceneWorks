@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "620de33d7eeb108d759d392f1ceeae626e2641f6",
+  "inferenceRevision": "ebbae73891ea4380728bcf5849be0c34acd0b393",
   "models": {
     "anima_base:candle": {
       "entryPoints": [
@@ -57920,7 +57920,7 @@
         "crates/media/candle-gen/candle-gen-scail2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "58173be19c5d8637915c27693d7afeefd806ea26ebf2cb50c7de3ef15e7cefba",
+      "digest": "a9e2565ce92fb6bee40b29e10f4d71db129a343dd24771282be203bcdd9a90eb",
       "closureFileCount": 758,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -70067,7 +70067,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/memory_strategy.rs"
       ],
-      "digest": "388268d6e4e822fa8c885e39718ca4943f55f2f55eda23cc7cf0240b55d6ed39",
+      "digest": "d8fd010a411ba767fc03841794addf51f9604c0bda2aed422a65d2d0ae5e10d7",
       "closureFileCount": 744,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -71540,7 +71540,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "2ac6e5f814594283758a4dc4b9ced3bf94fe3c110e5d12fb5ab00098220e4a61",
+      "digest": "4f5765de53a4431a121ad520c07815b72737894bf1afca13eceb117e150ba0e2",
       "closureFileCount": 744,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -73013,7 +73013,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "54ec257f86307ef8cc650387a7040a43ab2518ac7110793211e7fcc426baa649",
+      "digest": "ebb9c6ac4b71d51a8e3761fd1632d8b7e11475e5cc6e0e5cc52a0f0470c75a1b",
       "closureFileCount": 744,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -74486,7 +74486,7 @@
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-wan/src/model_vace_fun.rs"
       ],
-      "digest": "321bf9bf102bd2bd539e242fcf630400ed1c68d5a5a91f7ebf6c2df83afd9d74",
+      "digest": "44463699cf6fd74e1aedbb208e0238e8ea68c01b5b5c617fb1d889a0ef7bd56a",
       "closureFileCount": 744,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
