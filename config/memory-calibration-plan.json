@@ -3365,7 +3365,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -3461,7 +3461,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -3557,7 +3557,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -7988,7 +7988,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8042,7 +8042,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8096,7 +8096,7 @@
           "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8150,7 +8150,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8204,7 +8204,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8258,7 +8258,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8312,7 +8312,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8366,7 +8366,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -8420,7 +8420,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -11685,7 +11685,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -11742,7 +11742,7 @@
           "stageResidency": true,
           "decodeTileEdge": 384,
           "decodeOverlap": 64,
-          "attentionChunkSize": 16777216,
+          "attentionChunkSize": 1073741824,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
