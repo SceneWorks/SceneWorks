@@ -152,6 +152,10 @@ COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ ./docs/calibration/sw
 COPY docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/
 COPY docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/
 COPY docs/calibration/sw-f410-scail2/ ./docs/calibration/sw-f410-scail2/
+COPY docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/ ./docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/
+COPY docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/ ./docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/
+COPY docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/ ./docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/
+COPY docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/ ./docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
@@ -338,6 +342,10 @@ COPY docs/calibration/sw-7549-final-ltx-2-5-bf16-1-candle/ ./docs/calibration/sw
 COPY docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-1-mlx/
 COPY docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/ ./docs/calibration/sw-7549-final-ltx-2-5-q8-2-mlx/
 COPY docs/calibration/sw-f410-scail2/ ./docs/calibration/sw-f410-scail2/
+COPY docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/ ./docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/
+COPY docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/ ./docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/
+COPY docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/ ./docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/
+COPY docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/ ./docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
