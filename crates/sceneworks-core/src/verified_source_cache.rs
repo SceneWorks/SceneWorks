@@ -300,21 +300,10 @@ mod single_flight {
 /// reports the shared read's progress.
 const SHARED_HASH_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The clock every stamp this store takes is dated by. Tests may skew it on their own thread, so a
-/// stamp can be made racy (or settled) by construction instead of by racing the wall clock.
-fn clock() -> StoreClockV1 {
-    #[cfg(test)]
-    {
-        StoreClockV1::skewed(tests::CLOCK_SKEW_NANOS.with(std::cell::Cell::get))
-    }
-    #[cfg(not(test))]
-    {
-        StoreClockV1::SYSTEM
-    }
-}
-
+/// The one place this store takes a stamp. Tests may freeze its observation time on their own
+/// thread, so a stamp can be made racy by construction instead of by racing the wall clock.
 fn stamp_of(path: &Path) -> io::Result<SourceStampV1> {
-    let stamp = SourceStampV1::of(path, clock())?;
+    let stamp = SourceStampV1::of(path, StoreClockV1::SYSTEM)?;
     #[cfg(test)]
     let stamp = tests::transform_stamp(stamp);
     Ok(stamp)
@@ -1024,8 +1013,9 @@ mod tests {
     }
 
     thread_local! {
-        /// How far this test thread's store clock runs from the system clock ([`clock`]).
-        pub(super) static CLOCK_SKEW_NANOS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        /// The observation time of every stamp this test thread's store takes, while frozen.
+        static FROZEN_OBSERVED_NANOS: std::cell::Cell<Option<i64>> =
+            const { std::cell::Cell::new(None) };
         static STAMP_FIXTURE: std::cell::Cell<StampFixtureMode> = const {
             std::cell::Cell::new(StampFixtureMode {
                 zero_change_time: false,
@@ -1035,6 +1025,9 @@ mod tests {
     }
 
     pub(super) fn transform_stamp(mut stamp: SourceStampV1) -> SourceStampV1 {
+        if let Some(observed) = FROZEN_OBSERVED_NANOS.with(std::cell::Cell::get) {
+            stamp.observed_nanos = Some(observed);
+        }
         let mode = STAMP_FIXTURE.with(std::cell::Cell::get);
         if mode.zero_change_time {
             #[cfg(unix)]
@@ -1096,28 +1089,22 @@ mod tests {
         }
     }
 
-    /// Run the store on a clock `skew` from the system clock until dropped.
-    struct SkewedClock;
+    /// Holds this test thread's store clock still until dropped.
+    struct FrozenClock;
 
-    impl SkewedClock {
-        fn set_nanos(nanos: i64) -> Self {
-            CLOCK_SKEW_NANOS.with(|clock| clock.set(nanos));
-            Self
-        }
-    }
-
-    impl Drop for SkewedClock {
+    impl Drop for FrozenClock {
         fn drop(&mut self) {
-            CLOCK_SKEW_NANOS.with(|clock| clock.set(0));
+            FROZEN_OBSERVED_NANOS.with(|observed| observed.set(None));
         }
     }
 
-    /// Skew the test clock so `clock()` lands right on `path`'s modified time (inside
-    /// `SOURCE_STAMP_GRANULARITY_NANOS`) without racing wall-clock ticks.
-    fn racy_clock_for(path: &Path) -> SkewedClock {
+    /// Freeze the store clock right on `path`'s modified time, so every stamp of `path` is racy
+    /// until the clock is dropped. A clock that kept running from there would leave the
+    /// `SOURCE_STAMP_GRANULARITY_NANOS` window whenever a loaded host paused the test.
+    fn racy_clock_for(path: &Path) -> FrozenClock {
         let stamp = SourceStampV1::of(path, StoreClockV1::SYSTEM).unwrap();
-        let delta = stamp.modified_nanos.unwrap() - stamp.observed_nanos.unwrap();
-        SkewedClock::set_nanos(delta)
+        FROZEN_OBSERVED_NANOS.with(|observed| observed.set(Some(stamp.modified_nanos.unwrap())));
+        FrozenClock
     }
 
     fn sha(bytes: &[u8]) -> String {
@@ -1237,13 +1224,13 @@ mod tests {
             }
             Ok(())
         };
-        let before = SourceStampV1::of(&path, clock()).unwrap();
+        let before = stamp_of(&path).unwrap();
         assert_eq!(
             cache.verify(&path, &sha(b"weights"), &link_once).unwrap(),
             SourceVerification::Hashed
         );
         assert!(
-            !before.identifies_same_entry(&SourceStampV1::of(&path, clock()).unwrap()),
+            !before.identifies_same_entry(&stamp_of(&path).unwrap()),
             "the link moved the stamp"
         );
         assert_eq!(
@@ -1446,12 +1433,12 @@ mod tests {
         std::fs::write(&path, b"weights").unwrap();
         settle(&path);
         let path = std::fs::canonicalize(&path).unwrap();
-        // The file settled ten seconds ago by the system clock. A store clock aligned to its
+        // The file settled ten seconds ago by the system clock. A store clock frozen at its
         // modified time dates the before-stamp inside the racy window; the hash's `check` puts the
         // clock right, so every stamp after it is settled.
-        let skew = std::cell::RefCell::new(Some(racy_clock_for(&path)));
+        let frozen = std::cell::RefCell::new(Some(racy_clock_for(&path)));
         let settle_clock = || {
-            skew.borrow_mut().take();
+            frozen.borrow_mut().take();
             Ok(())
         };
         assert_eq!(
@@ -1460,7 +1447,7 @@ mod tests {
                 .unwrap(),
             SourceVerification::Hashed
         );
-        assert!(skew.borrow().is_none(), "the hash ran");
+        assert!(frozen.borrow().is_none(), "the hash ran");
         assert_eq!(
             cache.verify(&path, &sha(b"weights"), &|| Ok(())).unwrap(),
             SourceVerification::Hashed,
@@ -1476,9 +1463,7 @@ mod tests {
             let _racy = racy_clock_for(&path);
             cache.observe(&path).unwrap()
         };
-        assert!(!SourceStampV1::of(&path, clock())
-            .unwrap()
-            .is_racy_for_verified_cache());
+        assert!(!stamp_of(&path).unwrap().is_racy_for_verified_cache());
         assert!(
             !cache.record_hashed(observed, &sha(b"other")).unwrap(),
             "a verdict whose before-stamp was racy is never recorded"
