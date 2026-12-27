@@ -1501,6 +1501,54 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/flux2-dev-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-flux2-dev-bf16/flux2-dev-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-large/sd3-5-large-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-sd3-5-medium/sd3-5-medium-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/wan-2-2-vace-fun-14b-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7549-final-mlx-resume-wan-2-2-vace-fun-14b-1-progress/wan-2-2-vace-fun-14b-q4-mlx-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7549-mlx/anima-base-bf16-mlx-evidence.json"),
     ),
