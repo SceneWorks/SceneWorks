@@ -8,9 +8,9 @@ use gen_core::{
 };
 pub use sceneworks_options::moss_validation::{
     edit_backend_eligible, edit_options, edit_options_schema, edit_reference_ids,
-    edit_reference_slots, is_edit, is_moss, options_schema, EditOptions, EDIT_OPTIONS_KEY,
-    EDIT_PURPOSE, EDIT_REPORT_KEY, OPTIONS_KEY, PROMPT_ENHANCER_COMPONENT, PROMPT_ENHANCER_KEY,
-    PROMPT_ENHANCER_PURPOSE, REPORT_KEY,
+    edit_reference_slots, is_edit, is_moss, options_schema, AuthoredEditOptions, EditOptions,
+    EDIT_OPTIONS_KEY, EDIT_PURPOSE, EDIT_REPORT_KEY, OPTIONS_KEY, PROMPT_ENHANCER_COMPONENT,
+    PROMPT_ENHANCER_KEY, PROMPT_ENHANCER_PURPOSE, REPORT_KEY,
 };
 use serde_json::{json, Value};
 pub fn options(advanced: &JsonObject) -> Result<MossImageOptions, String> {
@@ -300,7 +300,7 @@ mod tests {
                 [EDIT_PURPOSE]
             );
             let options = edit_options(p["advanced"].as_object().unwrap()).unwrap();
-            assert_eq!(options.reference_max_edge, 768);
+            assert_eq!(options.reference_max_edge, Some(768));
             assert!(!options.use_kv_cache);
         }
     }

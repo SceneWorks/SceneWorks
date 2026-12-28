@@ -304,7 +304,7 @@ pub struct ImageAdvanced {
     pub flux3_layout: Option<Bound<JsonObject>>,
     pub flux3_reference_ids: Option<Bound<Vec<String>>>,
     pub moss_image: Option<Bound<gen_core::moss_image::MossImageOptions>>,
-    pub moss_image_edit: Option<Bound<crate::moss_image::EditOptions>>,
+    pub moss_image_edit: Option<Bound<crate::moss_image::AuthoredEditOptions>>,
     pub moss_image_advanced: Option<Bound<crate::moss_image_advanced::EditAdvanced>>,
     pub pag: Option<Bound<sceneworks_options::pag::PagWireConfig>>,
     pub nag: Option<Bound<sceneworks_options::nag::NagWireConfig>>,

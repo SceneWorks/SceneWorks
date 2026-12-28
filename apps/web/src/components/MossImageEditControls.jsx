@@ -54,7 +54,7 @@ export function MossImageEditControls({ model, token, jobs = [], options, onChan
     <GeneratedOptionDisclosure className="moss-edit-advanced" summary="Advanced (optional)">
       {state.ready ? <p className="field-hint">Exact adapter: chinoll/Moss-Image-Edit. Weight license: unspecified; base-model and code licenses do not establish adapter terms.</p> : null}
       <p>Normal editing only needs reference images and a prompt. Tensor files and the settings below are optional.</p>
-      <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge")} binding={{ parse: Number, value: options.reference_max_edge, onChange: (v) => onChange({ ...options, reference_max_edge: v }) }} />
+      <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge")} binding={{ parse: (text) => text === "" ? "" : Number(text), value: options.reference_max_edge ?? "", onChange: (v) => onChange({ ...options, reference_max_edge: v }) }} />
       <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.use_kv_cache")} binding={{ className: "", value: options.use_kv_cache, onChange: (v) => onChange({ ...options, use_kv_cache: v }) }} />
       {generation ? <>
         {GEN_FIELDS.filter(([key]) => !(sharedGuidance && key === "guidanceScale")).map(([key, specId, overrides]) => (

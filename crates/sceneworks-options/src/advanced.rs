@@ -191,11 +191,13 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("pag", "start", Number, Model("pag.defaultStart"), ModelField("pag"), WhatToMake, "PagConfig.start").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "stop", Number, Model("pag.defaultStop"), ModelField("pag"), WhatToMake, "PagConfig.stop").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "adaptiveScale", Number, Literal("0"), ModelField("pag"), WhatToMake, "PagConfig.adaptive_scale").aliases(&["adaptive_scale"]).limits(&["finite >= 0"]),
-    nested!("mossImageEdit", "reference_max_edge", Integer, Literal("512"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge")
+    nested!("mossImageEdit", "reference_max_edge", Integer, Provider("AuthoredEditOptions::resolve"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge")
         .limits(&["16..=4096"])
         .ui("Reference maximum edge", "number")
         .ui_group("sampling")
-        .ui_bounds(Some("16"), Some("4096"), Some("1")),
+        .ui_bounds(Some("16"), Some("4096"), Some("1"))
+        .ui_placeholder("Output size")
+        .ui_tooltip("Leave empty to match the output's longer side. Much smaller references can shrink the picture or change the scene."),
     nested!("mossImageEdit", "use_kv_cache", Bool, Literal("true"), MOSS, MachineBudget, "MossImageEditInputs.use_kv_cache")
         .ui("Cache reference K/V", "checkbox")
         .ui_group("sampling"),
@@ -518,7 +520,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("flux3_layout", Object("Flux3Layout"), Absent, Family("flux3"), WhatToMake, "FLUX.3 soft layout guidance").limits(&["flux3::validate_request"]).ui("Layout", "layoutEditor"),
     opt!("flux3_reference_ids", Strings, Absent, Family("flux3"), WhatToMake, "FLUX.3 reference attachment ordering").limits(&["unique; one per ordered reference, at most 10"]),
     opt!("mossImage", Object("MossImageOptions"), Provider("MossImageOptions::default"), MOSS, WhatToMake, "GenerationRequest.moss_image").limits(&["MossImageResolved::resolve"]).ui("MOSS generation", "mossImage"),
-    opt!("mossImageEdit", Object("EditOptions"), Provider("EditOptions::default"), MOSS, WhatToMake, "MOSS edit input preparation").limits(&["moss_image::edit_options"]).ui("MOSS references", "mossImageEdit"),
+    opt!("mossImageEdit", Object("EditOptions"), Provider("AuthoredEditOptions::resolve"), MOSS, WhatToMake, "MOSS edit input preparation").limits(&["moss_image::edit_options"]).ui("MOSS references", "mossImageEdit"),
     opt!("mossImageAdvanced", Object("EditAdvanced"), Absent, MOSS, WhatToMake, "MossImageAdvancedInputs").limits(&["moss_image_advanced::options"]).ui("MOSS edit tensors", "mossImageAdvanced"),
     opt!("promptBatch", Strings, Absent, IMAGE, WhatToMake, "ordered native prompt batch").limits(&["image.maxPromptBatchImages"]).ui("Prompt batch", "promptBatch"),
     // LTX-2.3's checkpoint table and LTX-2.5's backend-specific native routes are different declarations.

@@ -1426,7 +1426,8 @@ pub(super) async fn generate_moss_stream_with_runtime(
         .moss_image_edit
         .as_ref()
         .map(|bound| bound.value)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .resolve(native.width, native.height);
     let references = if edit {
         sceneworks_core::moss_image::edit_reference_ids(&job.payload)
             .map_err(WorkerError::InvalidPayload)?

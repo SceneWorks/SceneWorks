@@ -453,9 +453,9 @@ Draws boxes that suggest where things should appear in a FLUX 3 image. **Add pla
 
 ### MOSS references
 
-The MOSS-Image edit panel, shown in Edit mode. Install the MOSS edit adapter once (its license is unspecified, so the panel asks you to acknowledge that), add one to four reference images in order, and write a prompt. **Advanced (optional)** holds three more settings. **Reference maximum edge** is how large, in pixels along the long side, MOSS-Image reads the references (16 to 4096, default 512); they keep their proportions, and a larger value costs more memory and time. **Cache reference K/V** reuses the references' attention data across the edit instead of recomputing it; it is a speed and memory setting, on by default. The NPY roles supply precomputed prompt embeddings, per-prompt negative strings or starting noise, or ask for raw latents instead of images; leave every role at None for normal editing, and note that supplied noise replaces the seed.
+The MOSS-Image edit panel, shown in Edit mode. Install the MOSS edit adapter once (its license is unspecified, so the panel asks you to acknowledge that), add one to four reference images in order, and write a prompt. **Advanced (optional)** holds three more settings. **Reference maximum edge** is how large, in pixels along the long side, MOSS-Image reads the references (16 to 4096); they keep their proportions, and a larger value costs more memory and time. Leave it empty to match the output's longer side: a reference much smaller than the output can shrink the picture or change the scene. **Cache reference K/V** reuses the references' attention data across the edit instead of recomputing it; it is a speed and memory setting, on by default. The NPY roles supply precomputed prompt embeddings, per-prompt negative strings or starting noise, or ask for raw latents instead of images; leave every role at None for normal editing, and note that supplied noise replaces the seed.
 
-- **Default:** chosen by the model runtime (EditOptions::default)
+- **Default:** chosen by the model runtime (AuthoredEditOptions::resolve)
 - **Models:** 2 of 44: MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.mossImageEdit`
 

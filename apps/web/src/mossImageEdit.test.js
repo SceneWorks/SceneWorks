@@ -70,6 +70,8 @@ describe("MOSS edit shared product boundary", () => {
   it("validates the exact edge/cache object rather than accepting freeform reports", () => {
     for (const options of [{ reference_max_edge: 15 }, { reference_max_edge: 4097 }, { reference_max_edge: 32.5 }, { use_kv_cache: "false" }, { executionReport: {} }]) expect(() => mossEditWireOptions(options)).toThrow();
     expect(mossEditWireOptions({ reference_max_edge: 16, use_kv_cache: false })).toEqual({ reference_max_edge: 16, use_kv_cache: false });
+    // A blank box leaves the edge to the server, which matches it to the output (SW-7693).
+    for (const edge of ["", null, undefined]) expect(mossEditWireOptions({ reference_max_edge: edge })).toEqual({ use_kv_cache: true });
   });
   it("requires the edit package independently of installed DMD and respects corruption/blocked states", () => {
     const model = { conditionalPurposes: { moss_dmd_full_fp32: { installState: "installed" } } };

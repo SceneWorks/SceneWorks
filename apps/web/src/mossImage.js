@@ -10,7 +10,8 @@ export const MOSS_UNCOND_SKIP_WINDOW = { uncond_skip_start: 0, uncond_skip_stop:
 export const mossDefaults = () => ({ ...mossBaseDefaults(), ...MOSS_UNCOND_SKIP_WINDOW });
 // The sampler DMD2 starts from; a "default" scheduler is its own schedule.
 export const mossDmd2Sampling = { sampler: "lcm", scheduler: "default" };
-export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: true });
+// No reference_max_edge: the server matches it to the output's longer side and records the number.
+export const mossEditDefaults = () => ({ use_kv_cache: true });
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
 
@@ -84,7 +85,8 @@ export function mossEditControlsError({ steps, guidanceScale, schedulerShift, ma
 }
 export function mossEditWireOptions(options) {
   const value = { ...mossEditDefaults(), ...options };
-  if (!Number.isInteger(value.reference_max_edge) || value.reference_max_edge < 16 || value.reference_max_edge > 4096) {
+  if (value.reference_max_edge === "" || value.reference_max_edge == null) delete value.reference_max_edge;
+  else if (!Number.isInteger(value.reference_max_edge) || value.reference_max_edge < 16 || value.reference_max_edge > 4096) {
     throw new Error("MOSS edit reference maximum edge must be an integer in 16–4096.");
   }
   if (typeof value.use_kv_cache !== "boolean" || Object.keys(value).some((key) => !["reference_max_edge", "use_kv_cache"].includes(key))) {
