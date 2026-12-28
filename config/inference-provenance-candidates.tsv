@@ -572,7 +572,7 @@ crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs	83a944bcbe1303b75310ccc
 crates/media/mlx-gen/mlx-gen-sana/src/pipeline.rs	435a511672bddb21f9b306d7d14ad771b24083d1	7294eafc9437a5221982512bb13f41304314efd7b09946be9ef98bfe2d42d1b4	architecture:crates/media/mlx-gen/mlx-gen-sana
 crates/media/mlx-gen/mlx-gen-sana/src/scm.rs	06ea5245cbecfc0dbfba1f0e46f52a49ca0c0bc4	7294eafc9437a5221982512bb13f41304314efd7b09946be9ef98bfe2d42d1b4	architecture:crates/media/mlx-gen/mlx-gen-sana
 crates/media/mlx-gen/mlx-gen-sana/src/transformer.rs	2587d3514cb18a365e04784d8c4e536b38a18392	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-sana
-crates/media/mlx-gen/mlx-gen-scail2/src/memory_strategy.rs	260f197b793b81a13eec9766d223b17f2e98a905	3e5c8e858fe3f1282b820f80d509be7c455afe8d046d90b7cb378140ebecb386	architecture:crates/media/mlx-gen/mlx-gen-scail2
+crates/media/mlx-gen/mlx-gen-scail2/src/memory_strategy.rs	cbb30f091b6d0fd34d4b3987eef5217d0dbca152	3e5c8e858fe3f1282b820f80d509be7c455afe8d046d90b7cb378140ebecb386	architecture:crates/media/mlx-gen/mlx-gen-scail2
 crates/media/mlx-gen/mlx-gen-scail2/src/rope.rs	461112e73bc0c4131b0751555fddee376399bdb6	4fef4f2f7b0a30255c93470cd1b02a7642010608966a627fcea34b24d4ce4110	architecture:crates/media/mlx-gen/mlx-gen-scail2
 crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs	81797383e703573648cba934fcde9e8d5a2d765b	34685acc925d60791c8d6707c4027321ed9dc62c68dc213590994c517d1533f9	architecture:crates/media/mlx-gen/mlx-gen-sd3
 crates/media/mlx-gen/mlx-gen-sd3/src/text.rs	b4186435f871e36ecf649f0442291978d66aa6e9	cd090fc8621720380a22f95afb40a2e4bd8d9d7f6dd28099927a0032253bd2c7	architecture:crates/media/mlx-gen/mlx-gen-sd3
@@ -623,7 +623,7 @@ crates/media/mlx-gen/mlx-gen-wan/src/config.rs	51bffe281a646627094c84ae2e010a4e4
 crates/media/mlx-gen/mlx-gen-wan/src/convert.rs	e4689cf8863aa0259f14469aa03a9fc01a265481	fb581f8cd025099950a4b486ce729c322f3f39cbd1dfc44c685aaca1996b8415	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/feature_cache.rs	eded1e657bece722bd6cbe9b55e211bb273b3307	2e01018e65f8f1e279bc16e89359022da0def06ad8320585036a0e3180e26aa5	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/lib.rs	32383b243ff9465938967bca2ee2aa44b61c4a02	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-wan
-crates/media/mlx-gen/mlx-gen-wan/src/memory_strategy.rs	eaacfa89baf8071a17fb99e6e82b86b50b29cf5f	3e5c8e858fe3f1282b820f80d509be7c455afe8d046d90b7cb378140ebecb386	architecture:crates/media/mlx-gen/mlx-gen-wan
+crates/media/mlx-gen/mlx-gen-wan/src/memory_strategy.rs	64aeb909a22ccd2eaccf8512482c3a4188765a12	3e5c8e858fe3f1282b820f80d509be7c455afe8d046d90b7cb378140ebecb386	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/model_vace.rs	af62c851aceea46a3c36b933446425e0a123dab6	bd0594847547d78405dbd19311b9087eaae9352c00b4def1ec6fe798216de5b1	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/model/a14b_generate.rs	f42fbc906044a4e2c6c7ab9f5e98ebd9eaf05e70	d77a96a80bbb9769643dd005eccaebcc715f74b56afe2c4ba22a0ebbc2a6fe34	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/model/a14b.rs	3cce5e0f0f57edbbee9cc8a6102be67c741cb901	9e5b1dac32e4de284db8dd1011b437e65137b9a329a35ad4697e66316b76aaec	architecture:crates/media/mlx-gen/mlx-gen-wan
@@ -634,8 +634,8 @@ crates/media/mlx-gen/mlx-gen-wan/src/pipeline/denoise.rs	8258c85f976276d28a5993c
 crates/media/mlx-gen/mlx-gen-wan/src/rope.rs	11d494e175a81974a375d04aa75781cb1a49ce00	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/scheduler.rs	97cd678206cbc9baa9fbffc59ad721d51d5f7cbc	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/training.rs	1cf531e520c8576c75ed0818960cf9969630186e	170354d5ab330ea6628d7f0cd7cfd828b50cb4f7599e4ee15937c62ef063eadd	architecture:crates/media/mlx-gen/mlx-gen-wan
-crates/media/mlx-gen/mlx-gen-wan/src/transformer.rs	6bdea3385d54427a8d9c319941e4742fb70b5dbb	64a9c443e44f8ee27d263597f868f48f98021998411b8082ba80eb25433332cd	architecture:crates/media/mlx-gen/mlx-gen-wan
-crates/media/mlx-gen/mlx-gen-wan/src/vace.rs	2c11dc8e8ec20af17d5950953f78480c69113beb	bbbcb4b82b1bb7a7f32a2ff611df8bd5f149da72fe36993b833d02184f8df1bb	architecture:crates/media/mlx-gen/mlx-gen-wan
+crates/media/mlx-gen/mlx-gen-wan/src/transformer.rs	e626c8b80d79cb6e256e7b1cf315c3b099867e3d	64a9c443e44f8ee27d263597f868f48f98021998411b8082ba80eb25433332cd	architecture:crates/media/mlx-gen/mlx-gen-wan
+crates/media/mlx-gen/mlx-gen-wan/src/vace.rs	afabaf04a51e0f34a63e1b911c3d6604e6b4bd2c	bbbcb4b82b1bb7a7f32a2ff611df8bd5f149da72fe36993b833d02184f8df1bb	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-wan/src/vae.rs	c9b77f1d3a8e71820270dc594f868ff50e75a128	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-wan
 crates/media/mlx-gen/mlx-gen-z-image/src/attention.rs	189603218244a1e199a9370921c5abd0fcac9650	bd0594847547d78405dbd19311b9087eaae9352c00b4def1ec6fe798216de5b1	architecture:crates/media/mlx-gen/mlx-gen-z-image
 crates/media/mlx-gen/mlx-gen-z-image/src/context_block.rs	64e000c1de50a19d1b245a9dc53fd624a7c0bdf0	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-z-image
